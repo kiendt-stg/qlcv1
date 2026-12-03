@@ -11,6 +11,7 @@ export const KPI_COLLAPSED_STORAGE_KEY = 'vnpt_kpi_collapsed_v1';
 
 export const MAX_REGULAR_USERS = 10;
 export const DELETED_USER_TTL_MS = 12 * 60 * 60 * 1000;
+export const TRASH_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
 export const ONLINE_ACTIVE_WINDOW_MS = 2 * 60 * 1000;
 
 export const DEFAULT_SERVICES: string[] = [

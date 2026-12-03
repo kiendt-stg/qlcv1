@@ -46,6 +46,7 @@ import { ProfileInfoModal } from './components/ProfileInfoModal';
 import { RecordModal } from './components/RecordModal';
 import { RenewalCenterModal } from './components/RenewalCenterModal';
 import { ToastContainer } from './components/ToastContainer';
+import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
 import {
   DEFAULT_DOC_STATUSES,
@@ -57,6 +58,7 @@ import {
   KPI_VISIBLE_STORAGE_KEY,
   SESSION_STORAGE_KEY,
   THEME_STORAGE_KEY,
+  TRASH_RECORD_TTL_MS,
 } from './constants';
 import {
   ensureAuthSignedIn,
@@ -76,6 +78,7 @@ import {
   ThemeMode,
   ToastItem,
   ToastType,
+  TrashedContractRecord,
   UserAccountData,
   UserProfile,
 } from './types';
@@ -95,6 +98,18 @@ import {
   parseRecordServices,
   parseVNDateInputToISO,
 } from './utils/formatters';
+
+function pruneExpiredTrashItems(
+  items: TrashedContractRecord[] | undefined,
+  nowMs = Date.now()
+): TrashedContractRecord[] {
+  if (!Array.isArray(items)) return [];
+  return items.filter((item) => {
+    if (!item || !item.record || !item.deletedAt) return false;
+    const ms = new Date(item.deletedAt).getTime();
+    return Number.isFinite(ms) && nowMs - ms < TRASH_RECORD_TTL_MS;
+  });
+}
 
 interface InlineTextCellProps {
   value: string;
@@ -209,6 +224,7 @@ export default function App() {
 
   // Workspace Data
   const [records, setRecords] = useState<ContractRecord[]>([]);
+  const [trashedRecords, setTrashedRecords] = useState<TrashedContractRecord[]>([]);
   const [services, setServices] = useState<string[]>([...DEFAULT_SERVICES]);
   const [docStatuses, setDocStatuses] = useState<string[]>([...DEFAULT_DOC_STATUSES]);
   const [lockedPeriods, setLockedPeriods] = useState<Record<string, boolean>>({});
@@ -271,6 +287,7 @@ export default function App() {
   }>({ open: false, forced: false });
   const [adminMembersModalOpen, setAdminMembersModalOpen] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [trashModalOpen, setTrashModalOpen] = useState(false);
 
   // Confirm Dialog & Toasts
   const [confirmState, setConfirmState] = useState<{
@@ -299,6 +316,7 @@ export default function App() {
     viewedMemberUsername,
     viewedMemberDisplayName,
     records,
+    trashedRecords,
     services,
     docStatuses,
     lockedPeriods,
@@ -313,6 +331,7 @@ export default function App() {
       viewedMemberUsername,
       viewedMemberDisplayName,
       records,
+      trashedRecords,
       services,
       docStatuses,
       lockedPeriods,
@@ -325,6 +344,7 @@ export default function App() {
     viewedMemberUsername,
     viewedMemberDisplayName,
     records,
+    trashedRecords,
     services,
     docStatuses,
     lockedPeriods,
@@ -392,6 +412,7 @@ export default function App() {
     store[targetUser] = {
       ...existing,
       records: cur.records,
+      trashedRecords: pruneExpiredTrashItems(cur.trashedRecords),
       services: cur.services,
       docStatuses: cur.docStatuses,
       lockedPeriods: cur.lockedPeriods,
@@ -418,6 +439,7 @@ export default function App() {
     async (
       nextOverrides: Partial<{
         records: ContractRecord[];
+        trashedRecords: TrashedContractRecord[];
         services: string[];
         docStatuses: string[];
         lockedPeriods: Record<string, boolean>;
@@ -434,6 +456,9 @@ export default function App() {
       const sortedRecords = (nextOverrides.records ?? cur.records)
         .slice()
         .sort(compareRecordsByContractDateAsc);
+      const validTrash = pruneExpiredTrashItems(
+        nextOverrides.trashedRecords ?? cur.trashedRecords
+      );
 
       const payload: Partial<UserAccountData> = {
         username: targetUser,
@@ -442,6 +467,7 @@ export default function App() {
             ? cur.viewedMemberDisplayName
             : cur.activeProfileName || targetUser,
         records: sortedRecords,
+        trashedRecords: validTrash,
         services: nextOverrides.services ?? cur.services,
         docStatuses: nextOverrides.docStatuses ?? cur.docStatuses,
         lockedPeriods: nextOverrides.lockedPeriods ?? cur.lockedPeriods,
@@ -508,6 +534,8 @@ export default function App() {
       const sortedRecs = (Array.isArray(userData.records) ? userData.records : [])
         .slice()
         .sort(compareRecordsByContractDateAsc);
+      const rawTrash = Array.isArray(userData.trashedRecords) ? userData.trashedRecords : [];
+      const validTrash = pruneExpiredTrashItems(rawTrash);
 
       setActiveUsername(uname);
       setActiveProfileName(userData.displayName || uname);
@@ -524,6 +552,7 @@ export default function App() {
       setMustChangePassword(forcePwd);
 
       setRecords(sortedRecs);
+      setTrashedRecords(validTrash);
       setServices(
         Array.isArray(userData.services) && userData.services.length
           ? [...userData.services]
@@ -550,6 +579,7 @@ export default function App() {
       await saveFullUserData(uname, {
         lastActiveAt: nowIso,
         sessionStartedAt: nowIso,
+        ...(rawTrash.length !== validTrash.length ? { trashedRecords: validTrash } : {}),
       });
 
       if (forcePwd) {
@@ -587,12 +617,14 @@ export default function App() {
 
   const handleLogout = useCallback(() => {
     setUserMenuOpen(false);
+    setTrashModalOpen(false);
     setActiveUsername('');
     setActiveProfileName('');
     setActiveUserProfile(createDefaultProfile());
     setViewedMemberUsername('');
     setViewedMemberDisplayName('');
     setViewedMemberProfile(createDefaultProfile());
+    setTrashedRecords([]);
     setIsAdminUser(false);
     setCurrentSessionStartedAt(null);
     safeStorage.removeItem(SESSION_STORAGE_KEY);
@@ -626,6 +658,7 @@ export default function App() {
         const nextRecords = (Array.isArray(remoteData.records) ? remoteData.records : [])
           .slice()
           .sort(compareRecordsByContractDateAsc);
+        const nextTrashedRecords = pruneExpiredTrashItems(remoteData.trashedRecords);
         const nextServices =
           Array.isArray(remoteData.services) && remoteData.services.length
             ? [...remoteData.services]
@@ -642,6 +675,7 @@ export default function App() {
 
         const curSnapshot = JSON.stringify({
           records: cur.records,
+          trashedRecords: cur.trashedRecords,
           services: cur.services,
           docStatuses: cur.docStatuses,
           lockedPeriods: cur.lockedPeriods,
@@ -649,6 +683,7 @@ export default function App() {
         });
         const nextSnapshot = JSON.stringify({
           records: nextRecords,
+          trashedRecords: nextTrashedRecords,
           services: nextServices,
           docStatuses: nextDocStatuses,
           lockedPeriods: nextLockedPeriods,
@@ -657,6 +692,7 @@ export default function App() {
 
         if (curSnapshot !== nextSnapshot) {
           setRecords(nextRecords);
+          setTrashedRecords(nextTrashedRecords);
           setServices(nextServices);
           setDocStatuses(nextDocStatuses);
           setLockedPeriods(nextLockedPeriods);
@@ -991,19 +1027,146 @@ export default function App() {
     await persistWorkspaceData({ records: nextRecords });
   };
 
+  const handlePruneExpiredTrash = useCallback(async () => {
+    const validTrash = pruneExpiredTrashItems(latestWorkspaceRef.current.trashedRecords);
+    if (validTrash.length !== latestWorkspaceRef.current.trashedRecords.length) {
+      setTrashedRecords(validTrash);
+      await persistWorkspaceData({ trashedRecords: validTrash });
+    }
+  }, [persistWorkspaceData]);
+
+  // Periodically auto-purge expired (>24h) trash items while workspace is open
+  useEffect(() => {
+    if (!activeUsername) return;
+    const timer = setInterval(() => {
+      void handlePruneExpiredTrash();
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [activeUsername, handlePruneExpiredTrash]);
+
   const handleDeleteRecord = (rec: ContractRecord) => {
     if (isRecordLocked(rec, lockedPeriods)) {
       showToast('Hợp đồng thuộc kỳ lương đã Chốt sổ, không thể xóa.', 'warning');
       return;
     }
     requestConfirm(
-      'Xóa hợp đồng',
-      `Bạn có chắc chắn muốn xóa hợp đồng của khách hàng "${rec.customerName}" (Mã TB: ${rec.subscriberCode})?`,
+      'Chuyển hợp đồng vào Thùng rác',
+      `Hợp đồng của khách hàng "${rec.customerName}" (Mã TB: ${rec.subscriberCode}) sẽ được chuyển vào Thùng rác và lưu giữ 24 giờ để bạn có thể khôi phục.`,
       async () => {
         const nextRecords = records.filter((r) => r.id !== rec.id);
+        const nowIso = new Date().toISOString();
+        const validExistingTrash = pruneExpiredTrashItems(trashedRecords).filter(
+          (t) => t.record.id !== rec.id
+        );
+        const nextTrash: TrashedContractRecord[] = [
+          { record: rec, deletedAt: nowIso },
+          ...validExistingTrash,
+        ];
         setRecords(nextRecords);
-        await persistWorkspaceData({ records: nextRecords });
-        showToast('Đã xóa bản ghi hợp đồng.', 'info');
+        setTrashedRecords(nextTrash);
+        await persistWorkspaceData({ records: nextRecords, trashedRecords: nextTrash });
+        showToast('Đã chuyển vào Thùng rác (lưu giữ 24 giờ để khôi phục).', 'info');
+      }
+    );
+  };
+
+  const handleRestoreTrashRecord = async (recordId: string) => {
+    const nowMs = Date.now();
+    const validTrash = pruneExpiredTrashItems(trashedRecords, nowMs);
+    const targetItem = validTrash.find((t) => t.record.id === recordId);
+
+    if (!targetItem) {
+      setTrashedRecords(validTrash);
+      await persistWorkspaceData({ trashedRecords: validTrash });
+      showToast('Hợp đồng đã quá hạn 24 giờ hoặc không còn trong Thùng rác.', 'warning');
+      return;
+    }
+
+    if (isRecordLocked(targetItem.record, lockedPeriods)) {
+      showToast(
+        'Hợp đồng này thuộc kỳ lương đã Chốt sổ. Vui lòng mở khóa kỳ lương trước khi khôi phục.',
+        'warning'
+      );
+      return;
+    }
+
+    const exists = records.some((r) => r.id === targetItem.record.id);
+    const nextRecords = (exists ? records : [...records, targetItem.record]).sort(
+      compareRecordsByContractDateAsc
+    );
+    const nextTrash = validTrash.filter((t) => t.record.id !== recordId);
+
+    setRecords(nextRecords);
+    setTrashedRecords(nextTrash);
+    await persistWorkspaceData({ records: nextRecords, trashedRecords: nextTrash });
+    showToast(`Đã khôi phục hợp đồng "${targetItem.record.customerName}".`, 'success');
+  };
+
+  const handleRestoreAllTrash = async () => {
+    const nowMs = Date.now();
+    const validTrash = pruneExpiredTrashItems(trashedRecords, nowMs);
+    if (validTrash.length === 0) {
+      setTrashedRecords([]);
+      await persistWorkspaceData({ trashedRecords: [] });
+      showToast('Không có hợp đồng hợp lệ để khôi phục.', 'info');
+      return;
+    }
+
+    const lockedRemaining: TrashedContractRecord[] = [];
+    const toRestore: ContractRecord[] = [];
+    const existingIds = new Set(records.map((r) => r.id));
+
+    validTrash.forEach((item) => {
+      if (isRecordLocked(item.record, lockedPeriods)) {
+        lockedRemaining.push(item);
+      } else if (!existingIds.has(item.record.id)) {
+        existingIds.add(item.record.id);
+        toRestore.push(item.record);
+      }
+    });
+
+    const nextRecords = [...records, ...toRestore].sort(compareRecordsByContractDateAsc);
+    setRecords(nextRecords);
+    setTrashedRecords(lockedRemaining);
+    await persistWorkspaceData({ records: nextRecords, trashedRecords: lockedRemaining });
+
+    if (lockedRemaining.length > 0) {
+      showToast(
+        `Đã khôi phục ${toRestore.length} hợp đồng. Còn ${lockedRemaining.length} hợp đồng thuộc kỳ đã Chốt sổ chưa thể khôi phục.`,
+        'warning'
+      );
+    } else {
+      showToast(`Đã khôi phục toàn bộ ${toRestore.length} hợp đồng từ Thùng rác!`, 'success');
+    }
+  };
+
+  const handlePermanentDeleteTrash = (recordId: string) => {
+    const targetItem = trashedRecords.find((t) => t.record.id === recordId);
+    if (!targetItem) return;
+    requestConfirm(
+      'Xóa vĩnh viễn hợp đồng',
+      `Hợp đồng của khách hàng "${targetItem.record.customerName}" sẽ bị xóa vĩnh viễn và không thể khôi phục lại. Bạn chắc chắn chứ?`,
+      async () => {
+        const nextTrash = pruneExpiredTrashItems(trashedRecords).filter(
+          (t) => t.record.id !== recordId
+        );
+        setTrashedRecords(nextTrash);
+        await persistWorkspaceData({ trashedRecords: nextTrash });
+        showToast('Đã xóa vĩnh viễn hợp đồng khỏi Thùng rác.', 'info');
+      }
+    );
+  };
+
+  const handleEmptyTrash = () => {
+    const validTrash = pruneExpiredTrashItems(trashedRecords);
+    if (validTrash.length === 0) return;
+    requestConfirm(
+      'Dọn sạch Thùng rác',
+      `Xóa vĩnh viễn toàn bộ ${validTrash.length} hợp đồng trong Thùng rác? Sau khi xóa sẽ không thể khôi phục.`,
+      async () => {
+        setTrashedRecords([]);
+        await persistWorkspaceData({ trashedRecords: [] });
+        showToast('Đã dọn sạch toàn bộ Thùng rác.', 'info');
       }
     );
   };
@@ -1226,6 +1389,7 @@ export default function App() {
       .slice()
       .sort(compareRecordsByContractDateAsc);
     setRecords(sortedRecs);
+    setTrashedRecords(pruneExpiredTrashItems(member.trashedRecords));
     setServices(
       Array.isArray(member.services) && member.services.length
         ? [...member.services]
@@ -1259,6 +1423,7 @@ export default function App() {
           .slice()
           .sort(compareRecordsByContractDateAsc)
       );
+      setTrashedRecords(pruneExpiredTrashItems(adminData.trashedRecords));
       setServices(
         Array.isArray(adminData.services) && adminData.services.length
           ? [...adminData.services]
@@ -1276,6 +1441,7 @@ export default function App() {
       );
     } else {
       setRecords([]);
+      setTrashedRecords([]);
       setServices([...DEFAULT_SERVICES]);
       setDocStatuses([...DEFAULT_DOC_STATUSES]);
       setLockedPeriods({});
@@ -1464,6 +1630,7 @@ export default function App() {
       username: targetUsername,
       profile: targetProfile,
       records,
+      trashedRecords: pruneExpiredTrashItems(trashedRecords),
       services,
       docStatuses,
       lockedPeriods,
@@ -1549,6 +1716,10 @@ export default function App() {
 
   const isSelectedPeriodLocked =
     selectedPeriod !== 'ALL' && isPeriodLocked(selectedPeriod, lockedPeriods);
+  const activeTrashCount = useMemo(
+    () => pruneExpiredTrashItems(trashedRecords).length,
+    [trashedRecords]
+  );
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -2232,6 +2403,21 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setTrashModalOpen(true)}
+              title="Hợp đồng đã xóa được giữ lại 24 giờ để khôi phục"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 text-xs font-bold transition cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+              <span>Thùng rác</span>
+              {activeTrashCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
+                  {activeTrashCount}
+                </span>
+              )}
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[10px] font-medium">
@@ -2956,6 +3142,18 @@ export default function App() {
         onClose={() => setDriveModalOpen(false)}
         onSaveClientId={handleSaveGoogleClientId}
         onDownloadBackup={handleDownloadBackupJson}
+      />
+
+      <TrashModal
+        open={trashModalOpen}
+        items={trashedRecords}
+        lockedPeriods={lockedPeriods}
+        onClose={() => setTrashModalOpen(false)}
+        onRestore={handleRestoreTrashRecord}
+        onRestoreAll={handleRestoreAllTrash}
+        onPermanentDelete={handlePermanentDeleteTrash}
+        onEmptyTrash={handleEmptyTrash}
+        onPruneExpired={handlePruneExpiredTrash}
       />
     </div>
   );

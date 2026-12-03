@@ -21,6 +21,11 @@ export interface ContractRecord {
   note: string;
 }
 
+export interface TrashedContractRecord {
+  record: ContractRecord;
+  deletedAt: string;
+}
+
 export interface UserProfile {
   displayName?: string;
   employeeCode: string;
@@ -39,6 +44,7 @@ export interface UserAccountData extends UserProfile {
   role?: 'admin' | 'member' | string;
   mustChangePassword?: boolean;
   records: ContractRecord[];
+  trashedRecords?: TrashedContractRecord[];
   services: string[];
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
