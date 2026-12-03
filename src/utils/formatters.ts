@@ -1,0 +1,392 @@
+import { DEFAULT_UNIT_HEADER, DELETED_USER_TTL_MS } from '../constants';
+import {
+  ContractRecord,
+  CustomerDirectoryItem,
+  RecordMetrics,
+  RenewalInfo,
+  UserProfile,
+} from '../types';
+
+export function normalizeUnitHeader(rawVal?: string | null): string {
+  const clean = String(rawVal ?? '').trim();
+  if (
+    !clean ||
+    clean === 'TẬP ĐOÀN BƯU CHÍNH VIỄN THÔNG VIỆT NAM — VNPT' ||
+    clean === 'TẬP ĐOÀN BƯU CHÍNH VIỄN THÔNG VIỆT NAM - VNPT'
+  ) {
+    return DEFAULT_UNIT_HEADER;
+  }
+  return clean;
+}
+
+export function createDefaultProfile(overrides: Partial<UserProfile> = {}): UserProfile {
+  return {
+    employeeCode: '',
+    jobTitle: '',
+    workplace: '',
+    approverTitle: 'Xác nhận của Quản lý / Kế toán',
+    approverJobTitle: '',
+    approverName: '',
+    ...overrides,
+    unitHeader: normalizeUnitHeader(overrides.unitHeader),
+  };
+}
+
+export function formatVND(amount: number | string | undefined | null): string {
+  const num = Math.round(Number(amount) || 0);
+  return num.toLocaleString('vi-VN') + ' ₫';
+}
+
+export function getTodayISODate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatDateVN(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const parts = String(isoDate).split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function parseVNDateInputToISO(inputStr?: string | null): string | null {
+  const raw = String(inputStr || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+
+  const digitsOnly = raw.replace(/\D/g, '');
+  let day = 0;
+  let month = 0;
+  let year = 0;
+
+  if (digitsOnly.length === 8 && !raw.includes('/') && !raw.includes('-')) {
+    day = parseInt(digitsOnly.slice(0, 2), 10);
+    month = parseInt(digitsOnly.slice(2, 4), 10);
+    year = parseInt(digitsOnly.slice(4, 8), 10);
+  } else {
+    const m = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (!m) return null;
+    day = parseInt(m[1], 10);
+    month = parseInt(m[2], 10);
+    year = parseInt(m[3], 10);
+  }
+
+  if (year < 1990 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const dObj = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dObj.getUTCFullYear() !== year ||
+    dObj.getUTCMonth() !== month - 1 ||
+    dObj.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function getContractDateSortKey(record?: Partial<ContractRecord> | null): string {
+  const raw = String((record && record.contractDate) || '').trim();
+  if (!raw) return '9999-99-99';
+
+  const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${String(isoMatch[2]).padStart(2, '0')}-${String(isoMatch[3]).padStart(2, '0')}`;
+  }
+
+  const vnMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (vnMatch) {
+    return `${vnMatch[3]}-${String(vnMatch[2]).padStart(2, '0')}-${String(vnMatch[1]).padStart(2, '0')}`;
+  }
+
+  return raw.toLowerCase();
+}
+
+export function compareRecordsByContractDateAsc(a: ContractRecord, b: ContractRecord): number {
+  const keyA = getContractDateSortKey(a);
+  const keyB = getContractDateSortKey(b);
+  const dateCmp = keyA.localeCompare(keyB, 'vi', { numeric: true, sensitivity: 'base' });
+  if (dateCmp !== 0) return dateCmp;
+
+  const codeA = String(a?.paymentCode || '').trim();
+  const codeB = String(b?.paymentCode || '').trim();
+  const codeCmp = codeA.localeCompare(codeB, 'vi', { numeric: true, sensitivity: 'base' });
+  if (codeCmp !== 0) return codeCmp;
+
+  const nameA = String(a?.customerName || '').trim();
+  const nameB = String(b?.customerName || '').trim();
+  const nameCmp = nameA.localeCompare(nameB, 'vi', { numeric: true, sensitivity: 'base' });
+  if (nameCmp !== 0) return nameCmp;
+
+  const idA = String(a?.id || '').trim();
+  const idB = String(b?.id || '').trim();
+  return idA.localeCompare(idB, 'vi', { numeric: true, sensitivity: 'base' });
+}
+
+export function getYearMonth(isoDate?: string | null): string {
+  const key = getContractDateSortKey({ contractDate: isoDate || '' });
+  if (!key || key === '9999-99-99' || key.length < 7) return '';
+  return key.slice(0, 7);
+}
+
+export function formatPeriodLabel(ym?: string | null): string {
+  if (!ym || ym === 'ALL') return 'Tất cả các kỳ';
+  const [y, m] = ym.split('-');
+  return `${m}/${y}`;
+}
+
+export function parseRecordServices(rec?: Partial<ContractRecord> | null): string[] {
+  if (!rec) return [];
+  if (Array.isArray(rec.services) && rec.services.length) {
+    return rec.services.map((s) => String(s).trim()).filter(Boolean);
+  }
+  if (rec.service) {
+    return String(rec.service)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+export function computeRenewalInfo(rec: Partial<ContractRecord>): RenewalInfo {
+  const cycle = Number(rec.cycleMonths) || 0;
+  if (!rec.contractDate || cycle <= 0) {
+    return { hasCycle: false, expiryISO: '', expiryVN: 'Không thời hạn', daysLeft: null, status: 'NONE' };
+  }
+  const parts = String(rec.contractDate).split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) {
+    return { hasCycle: false, expiryISO: '', expiryVN: '—', daysLeft: null, status: 'NONE' };
+  }
+  const start = new Date(parts[0], parts[1] - 1, parts[2]);
+  const expiry = new Date(start.getFullYear(), start.getMonth() + cycle, start.getDate());
+  const expiryISO = `${expiry.getFullYear()}-${String(expiry.getMonth() + 1).padStart(2, '0')}-${String(
+    expiry.getDate()
+  ).padStart(2, '0')}`;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const daysLeft = Math.round((expiry.getTime() - today.getTime()) / 86400000);
+  let status: RenewalInfo['status'] = 'ACTIVE';
+  if (daysLeft < 0) status = 'EXPIRED';
+  else if (daysLeft <= 60) status = 'EXPIRING_60';
+  return {
+    hasCycle: true,
+    expiryISO,
+    expiryVN: formatDateVN(expiryISO),
+    daysLeft,
+    status,
+  };
+}
+
+export function numberToVietnameseCurrencyWords(amount: number): string {
+  const num = Math.round(Number(amount) || 0);
+  if (num === 0) return 'Không đồng chẵn./.';
+  const digits = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
+  const units = ['', 'nghìn', 'triệu', 'tỷ', 'nghìn tỷ', 'triệu tỷ'];
+
+  function readTriple(triple: number, showZeroHundred: boolean): string {
+    const h = Math.floor(triple / 100);
+    const t = Math.floor((triple % 100) / 10);
+    const u = triple % 10;
+    let res = '';
+    if (h > 0 || showZeroHundred) {
+      res += digits[h] + ' trăm ';
+    }
+    if (t === 0 && u > 0 && (h > 0 || showZeroHundred)) {
+      res += 'lẻ ';
+    } else if (t === 1) {
+      res += 'mười ';
+    } else if (t > 1) {
+      res += digits[t] + ' mươi ';
+    }
+    if (u > 0) {
+      if (u === 1 && t > 1) res += 'mốt';
+      else if (u === 5 && t >= 1) res += 'lăm';
+      else if (u === 4 && t > 1) res += 'tư';
+      else res += digits[u];
+    }
+    return res.trim();
+  }
+
+  let temp = num;
+  const groups: number[] = [];
+  while (temp > 0) {
+    groups.push(temp % 1000);
+    temp = Math.floor(temp / 1000);
+  }
+
+  const parts: string[] = [];
+  for (let i = groups.length - 1; i >= 0; i--) {
+    if (groups[i] > 0) {
+      const showZero = i < groups.length - 1;
+      parts.push(`${readTriple(groups[i], showZero)} ${units[i]}`.trim());
+    }
+  }
+  const sentence = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1) + ' đồng chẵn./.';
+}
+
+export function computeRecordMetrics(rec: ContractRecord, selectedPeriod: string): RecordMetrics {
+  const feePreTax = Number(rec.feePreTax) || 0;
+  const equipFeePreTax = Number(rec.equipmentFee) || 0;
+  const equipQty = Number(rec.equipmentQty) || 0;
+
+  const serviceAfterTax = Math.round(feePreTax * 1.08);
+  const equipAfterTax = Math.round(equipFeePreTax * 1.08);
+  const feeAfterTax = serviceAfterTax + equipAfterTax;
+
+  const hasInvoiceDate = Boolean(rec.invoiceDate && rec.invoiceDate.trim());
+  const isPaid = Boolean(rec.paymentDate && rec.paymentDate.trim());
+
+  const contractMonth = getYearMonth(rec.contractDate);
+  const invoiceMonth = getYearMonth(rec.invoiceDate);
+  const paymentMonth = getYearMonth(rec.paymentDate);
+
+  const unitSalaryPct = hasInvoiceDate ? Number(rec.unitSalaryPct) || 0 : 0;
+  const commissionPct = isPaid ? Number(rec.commissionPct) || 0 : 0;
+
+  const rawUnitSalary = hasInvoiceDate ? Math.round(feePreTax * (unitSalaryPct / 100)) : 0;
+  const rawCommission = isPaid ? Math.round(feePreTax * (commissionPct / 100)) : 0;
+
+  let unitSalaryAmount = rawUnitSalary;
+  let commissionAmount = rawCommission;
+  let periodRole: RecordMetrics['periodRole'] = 'ALL';
+
+  if (selectedPeriod && selectedPeriod !== 'ALL') {
+    if (hasInvoiceDate && invoiceMonth === selectedPeriod) {
+      unitSalaryAmount = rawUnitSalary;
+      commissionAmount = isPaid && paymentMonth === selectedPeriod ? rawCommission : 0;
+      periodRole = 'CURRENT_MONTH_CONTRACT';
+    } else if (isPaid && paymentMonth === selectedPeriod) {
+      unitSalaryAmount = 0;
+      commissionAmount = rawCommission;
+      periodRole = 'PRIOR_MONTH_PAID_NOW';
+    } else {
+      unitSalaryAmount = 0;
+      commissionAmount = 0;
+      periodRole = 'OUTSIDE';
+    }
+  }
+
+  let rowClass = 'row-unbilled-unpaid';
+  let cardClass = 'card-unbilled-unpaid';
+  let statusLabel = 'Chưa xuất HĐ';
+
+  if (!hasInvoiceDate && !isPaid) {
+    rowClass = 'row-unbilled-unpaid';
+    cardClass = 'card-unbilled-unpaid';
+    statusLabel = 'Chưa xuất HĐ';
+  } else if (!hasInvoiceDate && isPaid) {
+    rowClass = 'row-unbilled-paid';
+    cardClass = 'card-unbilled-paid';
+    statusLabel = 'Chưa xuất HĐ • Đã TT';
+  } else if (hasInvoiceDate && !isPaid) {
+    rowClass = 'row-billed-unpaid';
+    cardClass = 'card-billed-unpaid';
+    statusLabel = 'Đã xuất HĐ • Chưa TT';
+  } else {
+    rowClass = 'row-billed-paid';
+    cardClass = 'card-billed-paid';
+    statusLabel = 'Đã xuất HĐ • Đã TT';
+  }
+
+  return {
+    feePreTax,
+    equipFeePreTax,
+    equipQty,
+    serviceAfterTax,
+    equipAfterTax,
+    feeAfterTax,
+    hasInvoiceDate,
+    isPaid,
+    contractMonth,
+    invoiceMonth,
+    paymentMonth,
+    unitSalaryPct,
+    commissionPct,
+    unitSalaryAmount,
+    commissionAmount,
+    netIncomeAmount: unitSalaryAmount + commissionAmount,
+    periodRole,
+    rowClass,
+    cardClass,
+    statusLabel,
+  };
+}
+
+export function isPeriodLocked(
+  ym: string | undefined | null,
+  lockedPeriods: Record<string, boolean>
+): boolean {
+  return Boolean(ym && lockedPeriods && lockedPeriods[ym]);
+}
+
+export function isRecordLocked(
+  rec: ContractRecord | null | undefined,
+  lockedPeriods: Record<string, boolean>
+): boolean {
+  if (!rec) return false;
+  const cMonth = getYearMonth(rec.contractDate);
+  const iMonth = getYearMonth(rec.invoiceDate);
+  const pMonth = getYearMonth(rec.paymentDate);
+  return (
+    isPeriodLocked(cMonth, lockedPeriods) ||
+    isPeriodLocked(iMonth, lockedPeriods) ||
+    isPeriodLocked(pMonth, lockedPeriods)
+  );
+}
+
+export function buildCustomerDirectory(records: ContractRecord[]): CustomerDirectoryItem[] {
+  const map = new Map<string, CustomerDirectoryItem>();
+  records.forEach((r) => {
+    const taxId = String(r.taxId || '').trim();
+    const customerName = String(r.customerName || '').trim();
+    if (!taxId && !customerName) return;
+
+    const key = taxId ? `tax:${taxId.toLowerCase()}` : `name:${customerName.toLowerCase()}`;
+    const existing = map.get(key);
+    const svcs = parseRecordServices(r);
+
+    if (!existing) {
+      map.set(key, {
+        taxId,
+        customerName,
+        contractCount: 1,
+        lastDate: r.contractDate || '',
+        lastServices: svcs,
+      });
+    } else {
+      existing.contractCount += 1;
+      if (taxId && !existing.taxId) existing.taxId = taxId;
+      if (customerName && (!existing.customerName || (r.contractDate || '') >= existing.lastDate)) {
+        existing.customerName = customerName;
+      }
+      if ((r.contractDate || '') >= existing.lastDate) {
+        existing.lastDate = r.contractDate || '';
+        existing.lastServices = svcs;
+      }
+    }
+  });
+  return Array.from(map.values()).sort((a, b) => (b.lastDate || '').localeCompare(a.lastDate || ''));
+}
+
+export function formatOnlineDuration(sessionStartedAt?: string): string {
+  if (!sessionStartedAt) return '';
+  const startMs = new Date(sessionStartedAt).getTime();
+  if (Number.isNaN(startMs)) return '';
+  const diffMins = Math.max(1, Math.floor((Date.now() - startMs) / 60000));
+  if (diffMins < 60) return `${diffMins} phút`;
+  const hrs = Math.floor(diffMins / 60);
+  const mins = diffMins % 60;
+  return `${hrs}g ${mins}p`;
+}
+
+export function formatRemainingRestoreTime(deletedAt?: string | null): string {
+  if (!deletedAt) return '—';
+  const remMs = DELETED_USER_TTL_MS - (Date.now() - new Date(deletedAt).getTime());
+  if (remMs <= 0) return 'Sắp xóa';
+  const hrs = Math.floor(remMs / 3600000);
+  const mins = Math.floor((remMs % 3600000) / 60000);
+  return `Còn ${hrs}g ${mins}p`;
+}

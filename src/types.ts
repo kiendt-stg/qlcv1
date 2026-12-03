@@ -1,0 +1,134 @@
+export interface ContractRecord {
+  id: string;
+  contractDate: string;
+  docStatus: string;
+  paymentCode: string;
+  subscriberCode: string;
+  services: string[];
+  service: string;
+  taxId: string;
+  customerName: string;
+  cycleMonths: number;
+  packageName: string;
+  feePreTax: number;
+  equipmentFee: number;
+  equipmentQty: number;
+  invoiceDate: string;
+  invoiceNo: string;
+  paymentDate: string;
+  unitSalaryPct: number;
+  commissionPct: number;
+  note: string;
+}
+
+export interface UserProfile {
+  displayName?: string;
+  employeeCode: string;
+  jobTitle: string;
+  workplace: string;
+  unitHeader: string;
+  approverTitle: string;
+  approverJobTitle: string;
+  approverName: string;
+}
+
+export interface UserAccountData extends UserProfile {
+  username: string;
+  displayName: string;
+  password?: string;
+  role?: 'admin' | 'member' | string;
+  mustChangePassword?: boolean;
+  records: ContractRecord[];
+  services: string[];
+  docStatuses: string[];
+  lockedPeriods: Record<string, boolean>;
+  googleClientId?: string;
+  lastActiveAt?: string;
+  sessionStartedAt?: string;
+  deletedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RecordMetrics {
+  feePreTax: number;
+  equipFeePreTax: number;
+  equipQty: number;
+  serviceAfterTax: number;
+  equipAfterTax: number;
+  feeAfterTax: number;
+  hasInvoiceDate: boolean;
+  isPaid: boolean;
+  contractMonth: string;
+  invoiceMonth: string;
+  paymentMonth: string;
+  unitSalaryPct: number;
+  commissionPct: number;
+  unitSalaryAmount: number;
+  commissionAmount: number;
+  netIncomeAmount: number;
+  periodRole: 'ALL' | 'CURRENT_MONTH_CONTRACT' | 'PRIOR_MONTH_PAID_NOW' | 'OUTSIDE';
+  rowClass: string;
+  cardClass: string;
+  statusLabel: string;
+}
+
+export interface RenewalInfo {
+  hasCycle: boolean;
+  expiryISO: string;
+  expiryVN: string;
+  daysLeft: number | null;
+  status: 'NONE' | 'EXPIRED' | 'EXPIRING_60' | 'ACTIVE';
+}
+
+export type KpiMetricId =
+  | 'totalFeePreTax'
+  | 'totalFeeAfterTax'
+  | 'unbilledAmount'
+  | 'unpaidAmount'
+  | 'paidAmount'
+  | 'totalEquipFeePreTax'
+  | 'totalEquipQty'
+  | 'unitSalaryTotal'
+  | 'commissionTotal'
+  | 'netSalaryTotal';
+
+export interface KpiMetricConfig {
+  id: KpiMetricId;
+  label: string;
+  badgeColor: 'blue' | 'indigo' | 'red' | 'amber' | 'emerald' | 'purple' | 'slate';
+  defaultVisible: boolean;
+}
+
+export interface KpiTotals {
+  count: number;
+  totalFeePreTax: number;
+  totalFeeAfterTax: number;
+  totalEquipFeePreTax: number;
+  totalEquipQty: number;
+  unbilledAmount: number;
+  unpaidAmount: number;
+  paidAmount: number;
+  unitSalaryTotal: number;
+  commissionTotal: number;
+  netSalaryTotal: number;
+}
+
+export type ToastType = 'success' | 'error' | 'warning' | 'info';
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  type: ToastType;
+}
+
+export type DisplayMode = 'table' | 'card';
+export type ThemeMode = 'light' | 'dark';
+
+export interface CustomerDirectoryItem {
+  taxId: string;
+  customerName: string;
+  contractCount: number;
+  lastDate: string;
+  lastServices: string[];
+}
