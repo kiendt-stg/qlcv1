@@ -8,6 +8,7 @@ import {
   deleteDoc,
   collection,
   getDocs,
+  onSnapshot,
   Firestore,
 } from 'firebase/firestore';
 import {
@@ -175,9 +176,18 @@ export async function fetchUserByUsername(username: string): Promise<UserAccount
   return userData;
 }
 
-export async function saveFullUserData(username: string, data: Partial<UserAccountData>): Promise<void> {
+export interface SaveUserDataResult {
+  localSaved: boolean;
+  cloudSynced: boolean;
+  error?: string;
+}
+
+export async function saveFullUserData(
+  username: string,
+  data: Partial<UserAccountData>
+): Promise<SaveUserDataResult> {
   const uname = username.trim().toLowerCase();
-  if (!uname) return;
+  if (!uname) return { localSaved: false, cloudSynced: false };
 
   const store = getLocalUsersStore();
   const existing = store[uname] || ({ username: uname } as UserAccountData);
@@ -191,22 +201,88 @@ export async function saveFullUserData(username: string, data: Partial<UserAccou
   store[uname] = merged;
   setLocalUsersStore(store);
 
-  if (db) {
+  if (!db) {
+    return { localSaved: true, cloudSynced: false, error: 'Firestore chưa được khởi tạo.' };
+  }
+
+  try {
+    await ensureAuthSignedIn();
+    await setDoc(
+      getUserDocRef(uname),
+      {
+        ...data,
+        username: uname,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return { localSaved: true, cloudSynced: true };
+  } catch (err) {
+    console.warn('Firestore save warning:', err);
+    return {
+      localSaved: true,
+      cloudSynced: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export function subscribeUserAccount(
+  username: string,
+  onData: (data: UserAccountData, meta: { fromCache: boolean; hasPendingWrites: boolean }) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const uname = username.trim().toLowerCase();
+  if (!db || !uname) return () => {};
+
+  let unsubFirestore: (() => void) | null = null;
+  let cancelled = false;
+
+  void ensureAuthSignedIn().finally(() => {
+    if (cancelled || !db) return;
     try {
-      await ensureAuthSignedIn();
-      await setDoc(
+      unsubFirestore = onSnapshot(
         getUserDocRef(uname),
-        {
-          ...data,
-          username: uname,
-          updatedAt: new Date().toISOString(),
+        (snap) => {
+          if (cancelled || !snap.exists()) return;
+          const remoteData = {
+            ...(snap.data() as UserAccountData),
+            username: uname,
+          };
+
+          if (!snap.metadata.hasPendingWrites) {
+            const store = getLocalUsersStore();
+            store[uname] = {
+              ...(store[uname] || {}),
+              ...remoteData,
+              username: uname,
+            };
+            setLocalUsersStore(store);
+          }
+
+          onData(remoteData, {
+            fromCache: snap.metadata.fromCache,
+            hasPendingWrites: snap.metadata.hasPendingWrites,
+          });
         },
-        { merge: true }
+        (err) => {
+          console.warn('Firestore realtime subscription warning:', err);
+          if (onError) onError(err);
+        }
       );
     } catch (err) {
-      console.warn('Firestore save warning:', err);
+      console.warn('Firestore realtime setup warning:', err);
+      if (onError) onError(err);
     }
-  }
+  });
+
+  return () => {
+    cancelled = true;
+    if (unsubFirestore) {
+      unsubFirestore();
+      unsubFirestore = null;
+    }
+  };
 }
 
 export async function countActiveRegularUsers(): Promise<number> {

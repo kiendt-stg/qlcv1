@@ -117,11 +117,14 @@ tr.data-row:hover {
 }
 
 .cell-input {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   background-color: rgba(255, 255, 255, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.65);
   border-radius: 6px;
-  padding: 4px 7px;
-  font-size: 12px;
+  padding: 3px 6px;
+  font-size: 11px;
+  line-height: 1.3;
   color: inherit;
   font-weight: 500;
   transition: all 0.15s ease;
@@ -147,11 +150,17 @@ tr.data-row:hover {
   animation: slideInRight 0.25s ease-out forwards;
 }
 
-/* Payslip A4 Print Styles */
+/* Payslip A4 Landscape Print Styles */
 @media print {
   @page {
-    size: A4 portrait;
-    margin: 12mm;
+    size: A4 landscape;
+    margin: 10mm 11mm;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    height: auto !important;
+    overflow: visible !important;
   }
   body * {
     visibility: hidden !important;
@@ -188,71 +197,143 @@ tr.data-row:hover {
     box-shadow: none !important;
     color: #0f172a !important;
     background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  #payslipPrintArea .overflow-x-auto {
+    overflow: visible !important;
   }
   #payslipPrintArea table {
     page-break-inside: auto;
+  }
+  #payslipPrintArea thead {
+    display: table-header-group;
   }
   #payslipPrintArea tr {
     page-break-inside: avoid;
     page-break-after: auto;
   }
+  #payslipSignatureBlock {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }
 
-/* Dark Theme Overrides */
+/* Dark Theme Overrides — Refined Midnight Slate & Eye-Friendly Contrast */
 html.dark-theme,
 body.dark-theme {
-  background-color: #0b1120 !important;
-  color: #f1f5f9 !important;
+  background-color: #090d16 !important;
+  background-image:
+    radial-gradient(ellipse 85% 45% at 50% -12%, rgba(56, 189, 248, 0.08), transparent),
+    radial-gradient(ellipse 65% 38% at 90% 0%, rgba(99, 102, 241, 0.07), transparent);
+  background-attachment: fixed;
+  color: #e2e8f0 !important;
 }
 
-.dark-theme header,
+.dark-theme header {
+  background-color: rgba(15, 23, 42, 0.84) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #f1f5f9 !important;
+  border-color: rgba(148, 163, 184, 0.14) !important;
+  box-shadow: 0 4px 24px -10px rgba(2, 6, 23, 0.75) !important;
+}
+
 .dark-theme section.bg-white,
-.dark-theme .bg-white,
+.dark-theme .bg-white {
+  background-color: #111827 !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(148, 163, 184, 0.14) !important;
+  box-shadow: 0 8px 28px -12px rgba(2, 6, 23, 0.65);
+}
+
 .dark-theme #filterPopover,
 .dark-theme #kpiCustomizePopover,
 .dark-theme #excelImportDropdown,
 .dark-theme #userProfileDropdown,
 .dark-theme #modalMultiServiceDropdown,
 .dark-theme #customerDirectoryDropdown {
-  background-color: #1e293b !important;
+  background-color: #162033 !important;
   color: #f1f5f9 !important;
-  border-color: #334155 !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  box-shadow: 0 20px 44px -12px rgba(2, 6, 23, 0.8) !important;
+}
+
+.dark-theme .bg-white\/90,
+.dark-theme .bg-white\/85,
+.dark-theme .bg-white\/80,
+.dark-theme .bg-white\/75 {
+  background-color: rgba(15, 23, 42, 0.72) !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
 }
 
 .dark-theme .bg-slate-50,
 .dark-theme .bg-slate-50\/70,
+.dark-theme .bg-slate-50\/90,
 .dark-theme .bg-slate-100 {
-  background-color: #0f172a !important;
+  background-color: #0d1424 !important;
   color: #e2e8f0 !important;
-  border-color: #334155 !important;
+  border-color: rgba(148, 163, 184, 0.14) !important;
 }
 
-.dark-theme .bg-slate-200 {
-  background-color: #334155 !important;
-  color: #f8fafc !important;
+.dark-theme .bg-slate-200,
+.dark-theme .bg-slate-200\/70 {
+  background-color: rgba(51, 65, 85, 0.6) !important;
+  color: #cbd5e1 !important;
+  border-color: rgba(100, 116, 139, 0.35) !important;
 }
 
+/* Header & Table Sticky Chrome */
+.dark-theme .sticky-thead th {
+  background-color: #0c1322 !important;
+  color: #cbd5e1 !important;
+  border-color: #223047 !important;
+}
+.dark-theme .sticky-thead th.sticky-col-stt {
+  background-color: #090e1a !important;
+}
+.dark-theme tfoot,
+.dark-theme tfoot tr,
+.dark-theme tfoot td {
+  background-color: #0a101d !important;
+  border-color: #223047 !important;
+}
+
+/* Luminous VNPT Brand SVG outside white payslip print area */
+.dark-theme svg[aria-label="Logo VNPT"] g,
+.dark-theme svg[aria-label="Logo VNPT"] text {
+  fill: #60a5fa;
+}
+
+/* Typography Hierarchy */
 .dark-theme .text-slate-950,
 .dark-theme .text-slate-900,
 .dark-theme .text-slate-800 {
-  color: #f8fafc !important;
+  color: #f1f5f9 !important;
 }
 .dark-theme .text-slate-700 {
-  color: #e2e8f0 !important;
+  color: #cbd5e1 !important;
 }
 .dark-theme .text-slate-600 {
-  color: #cbd5e1 !important;
+  color: #94a3b8 !important;
 }
 .dark-theme .text-slate-500,
 .dark-theme .text-slate-400 {
-  color: #94a3b8 !important;
+  color: #7c8ea6 !important;
+}
+
+/* Preserve dark text on solid amber badges/toasts */
+.dark-theme .bg-amber-500.text-slate-950,
+.dark-theme .bg-amber-500 .text-slate-950 {
+  color: #0f172a !important;
 }
 
 .dark-theme .text-blue-900,
 .dark-theme .text-blue-800,
 .dark-theme .text-blue-700,
 .dark-theme .text-blue-600 {
-  color: #60a5fa !important;
+  color: #7dd3fc !important;
 }
 .dark-theme .text-indigo-950,
 .dark-theme .text-indigo-900,
@@ -274,46 +355,50 @@ body.dark-theme {
   color: #d8b4fe !important;
 }
 .dark-theme .text-red-700,
-.dark-theme .text-red-600 {
-  color: #fca5a5 !important;
+.dark-theme .text-red-600,
+.dark-theme .text-rose-700 {
+  color: #fda4af !important;
 }
 
+/* Silky Soft Tinted Cards & Badges */
 .dark-theme .bg-blue-50,
 .dark-theme .bg-blue-50\/70,
 .dark-theme .bg-blue-50\/75,
 .dark-theme .bg-blue-50\/80,
 .dark-theme .bg-sky-50 {
-  background-color: rgba(30, 58, 138, 0.35) !important;
-  border-color: rgba(59, 130, 246, 0.35) !important;
+  background-color: rgba(37, 99, 235, 0.14) !important;
+  border-color: rgba(96, 165, 250, 0.28) !important;
 }
 .dark-theme .bg-indigo-50,
 .dark-theme .bg-indigo-50\/70,
 .dark-theme .bg-indigo-50\/80,
 .dark-theme .bg-indigo-50\/90 {
-  background-color: rgba(49, 46, 129, 0.38) !important;
-  border-color: rgba(99, 102, 241, 0.35) !important;
+  background-color: rgba(99, 102, 241, 0.14) !important;
+  border-color: rgba(129, 140, 248, 0.28) !important;
 }
 .dark-theme .bg-emerald-50,
 .dark-theme .bg-emerald-50\/70,
-.dark-theme .bg-emerald-50\/80 {
-  background-color: rgba(6, 78, 59, 0.38) !important;
-  border-color: rgba(16, 185, 129, 0.35) !important;
+.dark-theme .bg-emerald-50\/80,
+.dark-theme .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.13) !important;
+  border-color: rgba(52, 211, 153, 0.28) !important;
 }
 .dark-theme .bg-amber-50,
 .dark-theme .bg-amber-50\/70,
 .dark-theme .bg-amber-50\/80,
 .dark-theme .bg-amber-50\/90 {
-  background-color: rgba(120, 53, 15, 0.38) !important;
-  border-color: rgba(245, 158, 11, 0.35) !important;
+  background-color: rgba(245, 158, 11, 0.13) !important;
+  border-color: rgba(251, 191, 36, 0.28) !important;
 }
 .dark-theme .bg-purple-50,
 .dark-theme .bg-purple-50\/80 {
-  background-color: rgba(88, 28, 135, 0.35) !important;
-  border-color: rgba(168, 85, 247, 0.35) !important;
+  background-color: rgba(168, 85, 247, 0.14) !important;
+  border-color: rgba(192, 132, 252, 0.28) !important;
 }
-.dark-theme .bg-red-50 {
-  background-color: rgba(127, 29, 29, 0.38) !important;
-  border-color: rgba(239, 68, 68, 0.35) !important;
+.dark-theme .bg-red-50,
+.dark-theme .bg-rose-50 {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+  border-color: rgba(251, 113, 133, 0.28) !important;
 }
 
 .dark-theme .border-slate-100,
@@ -322,123 +407,168 @@ body.dark-theme {
 .dark-theme .border-slate-200\/90,
 .dark-theme .border-slate-300,
 .dark-theme .border-slate-300\/70,
+.dark-theme .border-blue-200,
+.dark-theme .border-blue-200\/90,
+.dark-theme .border-indigo-200,
+.dark-theme .border-amber-200\/90,
+.dark-theme .border-amber-300,
 .dark-theme .divide-slate-100 > * + *,
 .dark-theme .divide-slate-200 > * + *,
 .dark-theme .divide-slate-300\/60 > * + * {
-  border-color: #334155 !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
 }
 
+/* Inputs & Form Controls */
 .dark-theme input[type="text"],
 .dark-theme input[type="password"],
 .dark-theme input[type="number"],
 .dark-theme input[type="date"],
 .dark-theme select,
 .dark-theme textarea {
-  background-color: #0f172a !important;
-  border-color: #475569 !important;
-  color: #f8fafc !important;
+  background-color: #0b1220 !important;
+  border-color: #2c3b52 !important;
+  color: #f1f5f9 !important;
+}
+.dark-theme input[type="text"]:focus,
+.dark-theme input[type="password"]:focus,
+.dark-theme input[type="number"]:focus,
+.dark-theme input[type="date"]:focus,
+.dark-theme select:focus,
+.dark-theme textarea:focus {
+  border-color: #3b82f6 !important;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22);
 }
 .dark-theme input::placeholder,
 .dark-theme textarea::placeholder {
   color: #64748b !important;
 }
 .dark-theme .cell-input {
-  background-color: rgba(15, 23, 42, 0.85) !important;
-  border-color: rgba(100, 116, 139, 0.65) !important;
+  background-color: rgba(11, 18, 32, 0.72) !important;
+  border-color: rgba(148, 163, 184, 0.25) !important;
   color: inherit !important;
 }
+.dark-theme .cell-input:focus {
+  background-color: #0f172a !important;
+  border-color: #60a5fa !important;
+  box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.22) !important;
+}
 .dark-theme .cell-input:disabled {
-  background-color: rgba(15, 23, 42, 0.45) !important;
+  background-color: rgba(15, 23, 42, 0.38) !important;
   color: #64748b !important;
+  border-color: rgba(100, 116, 139, 0.22) !important;
 }
 
+/* Subtle Interactive Hovers */
 .dark-theme .hover\:bg-slate-50:hover,
 .dark-theme .hover\:bg-slate-100:hover,
 .dark-theme .hover\:bg-slate-200:hover {
-  background-color: #334155 !important;
+  background-color: rgba(51, 65, 85, 0.5) !important;
 }
 .dark-theme .hover\:bg-blue-50:hover,
 .dark-theme .hover\:bg-blue-100:hover {
-  background-color: rgba(37, 99, 235, 0.25) !important;
+  background-color: rgba(59, 130, 246, 0.22) !important;
 }
 .dark-theme .hover\:bg-emerald-50:hover,
 .dark-theme .hover\:bg-emerald-100:hover {
-  background-color: rgba(16, 185, 129, 0.22) !important;
+  background-color: rgba(16, 185, 129, 0.2) !important;
 }
 .dark-theme .hover\:bg-amber-50:hover,
 .dark-theme .hover\:bg-amber-100:hover {
-  background-color: rgba(245, 158, 11, 0.22) !important;
+  background-color: rgba(245, 158, 11, 0.2) !important;
 }
 .dark-theme .hover\:bg-red-50:hover {
-  background-color: rgba(239, 68, 68, 0.22) !important;
+  background-color: rgba(244, 63, 94, 0.2) !important;
+}
+.dark-theme .hover\:bg-amber-500:hover {
+  background-color: #d97706 !important;
+  color: #ffffff !important;
+  border-color: #f59e0b !important;
+}
+.dark-theme .hover\:bg-red-600:hover {
+  background-color: #dc2626 !important;
+  color: #ffffff !important;
+  border-color: #ef4444 !important;
+}
+.dark-theme .hover\:bg-blue-600:hover {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+  border-color: #3b82f6 !important;
 }
 
+/* Calibrated, Low-Glare Row Status Colors */
 .dark-theme tr.row-unbilled-unpaid {
-  background-color: #172554 !important;
-  color: #fca5a5 !important;
+  background-color: #111d35 !important;
+  color: #fda4af !important;
 }
 .dark-theme tr.row-unbilled-paid {
-  background-color: #134e4a !important;
-  color: #fca5a5 !important;
+  background-color: #0e252c !important;
+  color: #fecdd3 !important;
 }
 .dark-theme tr.row-billed-unpaid {
-  background-color: #3b2a1e !important;
-  color: #fef3c7 !important;
+  background-color: #211c17 !important;
+  color: #fde68a !important;
 }
 .dark-theme tr.row-billed-paid {
-  background-color: #143326 !important;
-  color: #dcfce7 !important;
+  background-color: #0f251e !important;
+  color: #d1fae5 !important;
 }
 
-.dark-theme tr.row-unbilled-unpaid td.sticky-col-stt { background-color: #1e3a8a !important; }
-.dark-theme tr.row-unbilled-paid td.sticky-col-stt { background-color: #115e59 !important; }
-.dark-theme tr.row-billed-unpaid td.sticky-col-stt { background-color: #4a3525 !important; }
-.dark-theme tr.row-billed-paid td.sticky-col-stt { background-color: #164432 !important; }
+.dark-theme tr.row-unbilled-unpaid td.sticky-col-stt { background-color: #152442 !important; }
+.dark-theme tr.row-unbilled-paid td.sticky-col-stt { background-color: #122f38 !important; }
+.dark-theme tr.row-billed-unpaid td.sticky-col-stt { background-color: #2a231c !important; }
+.dark-theme tr.row-billed-paid td.sticky-col-stt { background-color: #132f26 !important; }
 
 .dark-theme tr.data-row:hover {
-  filter: brightness(1.12);
+  filter: brightness(1.09);
 }
 
+/* Calibrated Mobile Card Status Colors */
 .dark-theme .card-unbilled-unpaid {
-  background-color: #172554 !important;
-  color: #fca5a5 !important;
-  border-color: #1e40af !important;
+  background-color: #111d35 !important;
+  color: #fda4af !important;
+  border-color: rgba(96, 165, 250, 0.28) !important;
 }
 .dark-theme .card-unbilled-paid {
-  background-color: #134e4a !important;
-  color: #fca5a5 !important;
-  border-color: #115e59 !important;
+  background-color: #0e252c !important;
+  color: #fecdd3 !important;
+  border-color: rgba(45, 212, 191, 0.28) !important;
 }
 .dark-theme .card-billed-unpaid {
-  background-color: #3b2a1e !important;
-  color: #fef3c7 !important;
-  border-color: #78350f !important;
+  background-color: #211c17 !important;
+  color: #fde68a !important;
+  border-color: rgba(251, 191, 36, 0.25) !important;
 }
 .dark-theme .card-billed-paid {
-  background-color: #143326 !important;
-  color: #dcfce7 !important;
-  border-color: #065f46 !important;
+  background-color: #0f251e !important;
+  color: #d1fae5 !important;
+  border-color: rgba(52, 211, 153, 0.28) !important;
 }
 
+/* Sleek Dark Scrollbar */
 .dark-theme .table-scroll-container {
-  scrollbar-color: #64748b #0f172a;
+  scrollbar-color: #334155 #0b1220;
 }
 .dark-theme .table-scroll-container::-webkit-scrollbar-track {
-  background: #0f172a;
-  border-color: #334155;
+  background: #0b1220;
+  border-color: #1e293b;
 }
 .dark-theme .table-scroll-container::-webkit-scrollbar-thumb {
-  background: #475569;
-  border-color: #0f172a;
+  background: #334155;
+  border-color: #0b1220;
 }
 .dark-theme .table-scroll-container::-webkit-scrollbar-thumb:hover {
   background: #3b82f6;
 }
 
+/* Preserve Crisp White Paper Look Inside A4 Payslip Preview */
 .dark-theme #payslipPrintArea {
   background-color: #ffffff !important;
   color: #0f172a !important;
   border-color: #cbd5e1 !important;
+}
+.dark-theme #payslipPrintArea svg[aria-label="Logo VNPT"] g,
+.dark-theme #payslipPrintArea svg[aria-label="Logo VNPT"] text {
+  fill: #005AAB !important;
 }
 .dark-theme #payslipPrintArea .text-slate-950,
 .dark-theme #payslipPrintArea .text-slate-900,
@@ -449,6 +579,13 @@ body.dark-theme {
 .dark-theme #payslipPrintArea .text-slate-600,
 .dark-theme #payslipPrintArea .text-slate-500 {
   color: #475569 !important;
+}
+.dark-theme #payslipPrintArea .text-blue-700 {
+  color: #1d4ed8 !important;
+}
+.dark-theme #payslipPrintArea .bg-white {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
 }
 .dark-theme #payslipPrintArea .bg-slate-50,
 .dark-theme #payslipPrintArea .bg-slate-50\/90,
@@ -475,6 +612,17 @@ body.dark-theme {
 .dark-theme #payslipPrintArea .text-emerald-800,
 .dark-theme #payslipPrintArea .text-emerald-700 {
   color: #065f46 !important;
+}
+.dark-theme #payslipPrintArea .bg-emerald-50 {
+  background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
+}
+.dark-theme #payslipPrintArea .border-blue-200 {
+  border-color: #bfdbfe !important;
+}
+.dark-theme #payslipPrintArea .bg-slate-200 {
+  background-color: #e2e8f0 !important;
+  color: #334155 !important;
 }
 .dark-theme #payslipPrintArea .bg-amber-50\/80 {
   background-color: #fffbeb !important;

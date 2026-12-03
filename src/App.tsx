@@ -66,6 +66,7 @@ import {
   safeStorage,
   saveFullUserData,
   setLocalUsersStore,
+  subscribeUserAccount,
 } from './services/storage';
 import {
   ContractRecord,
@@ -212,7 +213,7 @@ export default function App() {
   const [docStatuses, setDocStatuses] = useState<string[]>([...DEFAULT_DOC_STATUSES]);
   const [lockedPeriods, setLockedPeriods] = useState<Record<string, boolean>>({});
   const [googleClientId, setGoogleClientId] = useState('');
-  const [autoSaveStatus, setAutoSaveStatus] = useState<'saved' | 'saving'>('saved');
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'saved' | 'saving' | 'local-only'>('saved');
 
   // UI Preferences
   const [themeMode, setThemeMode] = useState<ThemeMode>(() =>
@@ -286,6 +287,9 @@ export default function App() {
   const kpiCustomizeWrapperRef = useRef<HTMLDivElement>(null);
   const filterWrapperRef = useRef<HTMLDivElement>(null);
   const excelImportInputRef = useRef<HTMLInputElement>(null);
+  const isCloudWriteInFlightRef = useRef(false);
+  const lastCloudWarnAtRef = useRef(0);
+  const lastSttTapRef = useRef<{ id: string; time: number } | null>(null);
 
   // Latest state ref for unload & persistence
   const latestWorkspaceRef = useRef({
@@ -445,10 +449,27 @@ export default function App() {
       };
 
       setAutoSaveStatus('saving');
-      await saveFullUserData(targetUser, payload);
-      setAutoSaveStatus('saved');
+      isCloudWriteInFlightRef.current = true;
+      try {
+        const res = await saveFullUserData(targetUser, payload);
+        if (res.cloudSynced) {
+          setAutoSaveStatus('saved');
+        } else {
+          setAutoSaveStatus('local-only');
+          const now = Date.now();
+          if (now - lastCloudWarnAtRef.current > 15000) {
+            lastCloudWarnAtRef.current = now;
+            showToast(
+              'Chưa đồng bộ được lên Firebase (tạm lưu trên máy). Kiểm tra mạng hoặc tên miền Authorized domains trên Firebase.',
+              'warning'
+            );
+          }
+        }
+      } finally {
+        isCloudWriteInFlightRef.current = false;
+      }
     },
-    []
+    [showToast]
   );
 
   // Presence heartbeat every 45 seconds
@@ -564,7 +585,7 @@ export default function App() {
     restoreSession();
   }, [enterWorkspace]);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     setUserMenuOpen(false);
     setActiveUsername('');
     setActiveProfileName('');
@@ -575,7 +596,7 @@ export default function App() {
     setIsAdminUser(false);
     setCurrentSessionStartedAt(null);
     safeStorage.removeItem(SESSION_STORAGE_KEY);
-  };
+  }, []);
 
   // Current target user/profile (either self or inspected member by Admin)
   const isViewingMember = Boolean(isAdminUser && viewedMemberUsername);
@@ -583,6 +604,95 @@ export default function App() {
   const targetProfile: UserProfile = isViewingMember
     ? { ...viewedMemberProfile, displayName: viewedMemberDisplayName || viewedMemberUsername }
     : { ...activeUserProfile, displayName: activeProfileName || activeUsername };
+
+  // Real-time Firestore listener so updates from other web/tabs sync automatically
+  useEffect(() => {
+    if (!targetUsername) return;
+    let active = true;
+
+    const unsubscribe = subscribeUserAccount(
+      targetUsername,
+      (remoteData, meta) => {
+        if (!active || meta.hasPendingWrites || isCloudWriteInFlightRef.current) return;
+
+        const cur = latestWorkspaceRef.current;
+        const currentlyViewingMember = Boolean(cur.isAdminUser && cur.viewedMemberUsername);
+        if (!currentlyViewingMember && remoteData.deletedAt) {
+          showToast('Tài khoản này đã bị xóa trên hệ thống.', 'error');
+          handleLogout();
+          return;
+        }
+
+        const nextRecords = (Array.isArray(remoteData.records) ? remoteData.records : [])
+          .slice()
+          .sort(compareRecordsByContractDateAsc);
+        const nextServices =
+          Array.isArray(remoteData.services) && remoteData.services.length
+            ? [...remoteData.services]
+            : [...DEFAULT_SERVICES];
+        const nextDocStatuses =
+          Array.isArray(remoteData.docStatuses) && remoteData.docStatuses.length
+            ? [...remoteData.docStatuses]
+            : [...DEFAULT_DOC_STATUSES];
+        const nextLockedPeriods =
+          remoteData.lockedPeriods && typeof remoteData.lockedPeriods === 'object'
+            ? { ...remoteData.lockedPeriods }
+            : {};
+        const nextGoogleClientId = remoteData.googleClientId || '';
+
+        const curSnapshot = JSON.stringify({
+          records: cur.records,
+          services: cur.services,
+          docStatuses: cur.docStatuses,
+          lockedPeriods: cur.lockedPeriods,
+          googleClientId: cur.googleClientId,
+        });
+        const nextSnapshot = JSON.stringify({
+          records: nextRecords,
+          services: nextServices,
+          docStatuses: nextDocStatuses,
+          lockedPeriods: nextLockedPeriods,
+          googleClientId: nextGoogleClientId,
+        });
+
+        if (curSnapshot !== nextSnapshot) {
+          setRecords(nextRecords);
+          setServices(nextServices);
+          setDocStatuses(nextDocStatuses);
+          setLockedPeriods(nextLockedPeriods);
+          setGoogleClientId(nextGoogleClientId);
+          setAutoSaveStatus('saved');
+        }
+
+        const nextProfile = createDefaultProfile({
+          displayName: remoteData.displayName || targetUsername,
+          employeeCode: remoteData.employeeCode || '',
+          jobTitle: remoteData.jobTitle || '',
+          workplace: remoteData.workplace || '',
+          unitHeader: remoteData.unitHeader || DEFAULT_UNIT_HEADER,
+          approverTitle: remoteData.approverTitle || 'Xác nhận của Quản lý / Kế toán',
+          approverJobTitle: remoteData.approverJobTitle || '',
+          approverName: remoteData.approverName || '',
+        });
+
+        if (currentlyViewingMember) {
+          setViewedMemberDisplayName(remoteData.displayName || targetUsername);
+          setViewedMemberProfile(nextProfile);
+        } else {
+          setActiveProfileName(remoteData.displayName || targetUsername);
+          setActiveUserProfile(nextProfile);
+        }
+      },
+      () => {
+        setAutoSaveStatus('local-only');
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [targetUsername, handleLogout, showToast]);
 
   // Available payroll periods
   const availablePeriods = useMemo(() => {
@@ -814,6 +924,30 @@ export default function App() {
     await persistWorkspaceData({ records: nextRecords });
   };
 
+  const handleOpenEditModal = (rec: ContractRecord) => {
+    if (isRecordLocked(rec, lockedPeriods)) {
+      showToast(
+        'Hợp đồng này thuộc kỳ lương đã Chốt sổ. Hãy mở khóa kỳ lương nếu cần chỉnh sửa.',
+        'warning'
+      );
+      return;
+    }
+    setEditingRecord(rec);
+    setRecordModalOpen(true);
+  };
+
+  const handleSttTouchEnd = (e: React.TouchEvent, rec: ContractRecord) => {
+    const now = Date.now();
+    const prev = lastSttTapRef.current;
+    if (prev && prev.id === rec.id && now - prev.time < 350) {
+      lastSttTapRef.current = null;
+      e.preventDefault();
+      handleOpenEditModal(rec);
+    } else {
+      lastSttTapRef.current = { id: rec.id, time: now };
+    }
+  };
+
   const handleToggleQuickPayment = async (recordId: string) => {
     const rec = records.find((r) => r.id === recordId);
     if (!rec) return;
@@ -827,6 +961,12 @@ export default function App() {
     }
 
     const currentlyPaid = Boolean(rec.paymentDate && rec.paymentDate.trim());
+    const hasInvoiceDate = Boolean(rec.invoiceDate && rec.invoiceDate.trim());
+    if (!currentlyPaid && !hasInvoiceDate) {
+      showToast('Chưa có ngày hóa đơn — không thể xác nhận thanh toán.', 'warning');
+      return;
+    }
+
     let nextPayDate = '';
     if (!currentlyPaid) {
       const todayISO = getTodayISODate();
@@ -1537,15 +1677,27 @@ export default function App() {
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                     autoSaveStatus === 'saving'
                       ? 'bg-amber-50 text-amber-700 border-amber-200'
+                      : autoSaveStatus === 'local-only'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
                       : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
-                      autoSaveStatus === 'saving' ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
+                      autoSaveStatus === 'saving'
+                        ? 'bg-amber-500 animate-pulse'
+                        : autoSaveStatus === 'local-only'
+                        ? 'bg-rose-500'
+                        : 'bg-emerald-500'
                     }`}
                   />
-                  <span>{autoSaveStatus === 'saving' ? 'Đang lưu...' : 'Đã lưu tự động'}</span>
+                  <span>
+                    {autoSaveStatus === 'saving'
+                      ? 'Đang lưu...'
+                      : autoSaveStatus === 'local-only'
+                      ? 'Chỉ lưu trên máy'
+                      : 'Đã đồng bộ'}
+                  </span>
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 hidden sm:block">
@@ -2184,14 +2336,14 @@ export default function App() {
         {displayMode === 'table' ? (
           <section className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden min-h-[420px]">
             <div className="table-scroll-container flex-1 overflow-auto max-h-[calc(100vh-250px)] min-h-[380px]">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="sticky-thead">
+              <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
+                <thead className="sticky-thead text-[11px]">
                   <tr>
-                    <th className="sticky-col-stt px-3 py-3 font-bold text-center border-r border-slate-700 min-w-[76px]">
-                      STT / Sửa
+                    <th className="sticky-col-stt px-2 py-2.5 font-bold text-center border-r border-slate-700 min-w-[48px]">
+                      STT
                     </th>
-                    <th className="px-3 py-3 font-bold border-r border-slate-700">
-                      Ngày tạo HĐ (A–Z)
+                    <th className="px-3 py-2.5 font-bold border-r border-slate-700">
+                      Ngày tạo hợp đồng
                     </th>
                     <th className="px-3 py-3 font-bold border-r border-slate-700">
                       Trạng thái hồ sơ
@@ -2267,27 +2419,20 @@ export default function App() {
 
                       return (
                         <tr key={rec.id} className={`data-row ${m.rowClass} transition-colors`}>
-                          <td className="sticky-col-stt px-2 py-2.5 text-center font-bold border-r border-slate-300/70">
+                          <td
+                            onDoubleClick={() => handleOpenEditModal(rec)}
+                            onTouchEnd={(e) => handleSttTouchEnd(e, rec)}
+                            title={
+                              locked
+                                ? 'Kỳ đã chốt sổ'
+                                : 'Chạm 2 lần vào STT để mở bảng chỉnh sửa hợp đồng'
+                            }
+                            className="sticky-col-stt px-2 py-2.5 text-center font-bold border-r border-slate-300/70 select-none cursor-pointer group"
+                          >
                             <div className="inline-flex items-center justify-center gap-1">
-                              <span className="min-w-[20px]">{index + 1}</span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (locked) {
-                                    showToast(
-                                      'Hợp đồng này thuộc kỳ lương đã Chốt sổ. Hãy mở khóa kỳ lương nếu cần chỉnh sửa.',
-                                      'warning'
-                                    );
-                                    return;
-                                  }
-                                  setEditingRecord(rec);
-                                  setRecordModalOpen(true);
-                                }}
-                                title={locked ? 'Kỳ đã chốt sổ' : 'Sửa chi tiết hợp đồng'}
-                                className="p-1 rounded-lg bg-white/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 shadow-2xs transition cursor-pointer"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
+                              <span className="inline-flex items-center justify-center min-w-[22px] px-1 py-0.5 rounded-md group-hover:bg-blue-600/15 group-hover:text-blue-700 transition">
+                                {index + 1}
+                              </span>
                               {locked && (
                                 <span title="Kỳ đã chốt sổ">
                                   <Lock className="w-3 h-3 text-slate-600" />
@@ -2312,14 +2457,14 @@ export default function App() {
                                 </span>
                               )}
                           </td>
-                          <td className="px-2.5 py-2.5 border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 border-r border-slate-300/70">
                             <select
                               value={rec.docStatus || 'Đủ hồ sơ'}
                               disabled={locked}
                               onChange={(e) =>
                                 handleInlineFieldUpdate(rec.id, 'docStatus', e.target.value)
                               }
-                              className="cell-input font-semibold min-w-[130px]"
+                              className="cell-input font-medium min-w-[116px]"
                             >
                               {docStatuses.map((st) => (
                                 <option key={st} value={st}>
@@ -2328,48 +2473,48 @@ export default function App() {
                               ))}
                             </select>
                           </td>
-                          <td className="px-3 py-2.5 font-mono font-semibold whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 font-semibold whitespace-nowrap border-r border-slate-300/70">
                             {rec.paymentCode}
                           </td>
-                          <td className="px-3 py-2.5 font-mono font-semibold whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 font-semibold whitespace-nowrap border-r border-slate-300/70">
                             {rec.subscriberCode}
                           </td>
-                          <td className="px-3 py-2.5 border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 border-r border-slate-300/70">
                             {recServices.length > 0
                               ? recServices.map((s) => (
                                   <span
                                     key={s}
-                                    className="inline-block px-1.5 py-0.5 rounded bg-white/85 border border-black/10 text-[11px] font-semibold mr-1 mb-0.5"
+                                    className="inline-block px-1.5 py-0.5 rounded bg-white/85 border border-black/10 text-[10px] font-semibold mr-1 mb-0.5"
                                   >
                                     {s}
                                   </span>
                                 ))
                               : '-'}
                           </td>
-                          <td className="px-3 py-2.5 font-mono whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 font-medium whitespace-nowrap border-r border-slate-300/70">
                             {rec.taxId || '-'}
                           </td>
-                          <td className="px-3 py-2.5 font-bold border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 font-semibold border-r border-slate-300/70">
                             <div>{rec.customerName}</div>
                             {rec.note && (
-                              <div className="text-[11px] font-normal italic opacity-80 mt-0.5">
+                              <div className="text-[10px] font-normal italic opacity-80 mt-0.5">
                                 {rec.note}
                               </div>
                             )}
                           </td>
-                          <td className="px-3 py-2.5 border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 font-medium border-r border-slate-300/70">
                             {rec.packageName || '-'}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-bold whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 text-right font-semibold whitespace-nowrap border-r border-slate-300/70">
                             {formatVND(m.feePreTax)}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 text-right font-medium whitespace-nowrap border-r border-slate-300/70">
                             {formatVND(m.equipFeePreTax)}
                           </td>
-                          <td className="px-3 py-2.5 text-center font-bold border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 text-center font-semibold border-r border-slate-300/70">
                             {m.equipQty}
                           </td>
-                          <td className="px-2.5 py-2.5 whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2 py-2 whitespace-nowrap border-r border-slate-300/70">
                             <InlineTextCell
                               value={rec.invoiceDate ? formatDateVN(rec.invoiceDate) : ''}
                               placeholder="dd/mm/yyyy"
@@ -2378,19 +2523,19 @@ export default function App() {
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'invoiceDate', val)
                               }
-                              className="cell-input font-mono w-[96px] text-center"
+                              className="cell-input w-[88px] text-center"
                             />
                           </td>
-                          <td className="px-2.5 py-2.5 whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2 py-2 whitespace-nowrap border-r border-slate-300/70">
                             <InlineTextCell
                               value={rec.invoiceNo || ''}
                               placeholder={m.hasInvoiceDate ? 'Số HĐ' : 'Khóa'}
                               disabled={!m.hasInvoiceDate || locked}
                               onCommit={(val) => handleInlineFieldUpdate(rec.id, 'invoiceNo', val)}
-                              className="cell-input font-mono w-[96px]"
+                              className="cell-input w-[88px]"
                             />
                           </td>
-                          <td className="px-2.5 py-2.5 whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2 py-2 whitespace-nowrap border-r border-slate-300/70">
                             <InlineTextCell
                               value={rec.paymentDate ? formatDateVN(rec.paymentDate) : ''}
                               placeholder="dd/mm/yyyy"
@@ -2399,41 +2544,52 @@ export default function App() {
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'paymentDate', val)
                               }
-                              className="cell-input font-mono w-[96px] text-center"
+                              className="cell-input w-[88px] text-center"
                             />
                           </td>
-                          <td className="px-2.5 py-2.5 text-center whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-300/70">
                             <button
                               type="button"
-                              disabled={locked}
+                              disabled={locked || (!m.isPaid && !m.hasInvoiceDate)}
                               onClick={() => handleToggleQuickPayment(rec.id)}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shadow-2xs transition cursor-pointer ${
-                                m.isPaid
-                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                  : 'bg-white/90 hover:bg-amber-500 text-slate-800 hover:text-white border border-slate-300'
+                              title={
+                                locked
+                                  ? 'Kỳ đã chốt sổ'
+                                  : !m.isPaid && !m.hasInvoiceDate
+                                    ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
+                                    : m.isPaid
+                                      ? 'Nhấn để chuyển về Chưa TT'
+                                      : 'Nhấn để xác nhận Đã TT hôm nay'
+                              }
+                              className={`px-2 py-1 rounded-lg text-[11px] font-bold shadow-2xs transition ${
+                                locked || (!m.isPaid && !m.hasInvoiceDate)
+                                  ? 'bg-slate-200/70 text-slate-500 border border-dashed border-slate-300 opacity-65 cursor-not-allowed'
+                                  : m.isPaid
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                                    : 'bg-white/90 hover:bg-amber-500 text-slate-800 hover:text-white border border-slate-300 cursor-pointer'
                               }`}
                             >
                               {m.isPaid ? '✓ Đã TT' : 'Chưa TT'}
                             </button>
                           </td>
-                          <td className="px-2.5 py-2.5 text-center whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-300/70">
                             {!rInfo.hasCycle ? (
                               <span className="text-[11px] text-slate-500">Không TH</span>
                             ) : rInfo.status === 'EXPIRED' ? (
                               <div className="inline-flex flex-col items-center">
-                                <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold">
+                                <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold">
                                   Hết hạn ({Math.abs(rInfo.daysLeft ?? 0)}n)
                                 </span>
-                                <span className="text-[10px] font-mono mt-0.5">
+                                <span className="text-[10px] font-medium mt-0.5">
                                   {rInfo.expiryVN}
                                 </span>
                               </div>
                             ) : rInfo.status === 'EXPIRING_60' ? (
                               <div className="inline-flex flex-col items-center">
-                                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold">
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-bold">
                                   Còn {rInfo.daysLeft} ngày
                                 </span>
-                                <span className="text-[10px] font-mono mt-0.5">
+                                <span className="text-[10px] font-medium mt-0.5">
                                   {rInfo.expiryVN}
                                 </span>
                               </div>
@@ -2442,39 +2598,39 @@ export default function App() {
                                 <span className="px-1.5 py-0.5 rounded bg-emerald-600/15 text-emerald-800 text-[10px] font-bold">
                                   {rec.cycleMonths}T • Còn {rInfo.daysLeft}n
                                 </span>
-                                <span className="text-[10px] font-mono mt-0.5">
+                                <span className="text-[10px] font-medium mt-0.5">
                                   {rInfo.expiryVN}
                                 </span>
                               </div>
                             )}
                           </td>
-                          <td className="px-2 py-2.5 text-center whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-300/70">
                             <InlineNumberCell
                               value={Number(rec.unitSalaryPct) || 0}
                               disabled={locked}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'unitSalaryPct', val)
                               }
-                              className="cell-input w-[54px] text-center font-bold"
+                              className="cell-input w-[48px] text-center font-semibold"
                             />
                           </td>
-                          <td className="px-3 py-2.5 text-right font-bold whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 text-right font-semibold whitespace-nowrap border-r border-slate-300/70">
                             {formatVND(m.unitSalaryAmount)}
                           </td>
-                          <td className="px-2 py-2.5 text-center whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-300/70">
                             <InlineNumberCell
                               value={Number(rec.commissionPct) || 0}
                               disabled={locked}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'commissionPct', val)
                               }
-                              className="cell-input w-[54px] text-center font-bold"
+                              className="cell-input w-[48px] text-center font-semibold"
                             />
                           </td>
-                          <td className="px-3 py-2.5 text-right font-bold whitespace-nowrap border-r border-slate-300/70">
+                          <td className="px-2.5 py-2 text-right font-semibold whitespace-nowrap border-r border-slate-300/70">
                             {formatVND(m.commissionAmount)}
                           </td>
-                          <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
+                          <td className="px-2 py-2 text-center whitespace-nowrap">
                             <button
                               type="button"
                               disabled={locked}
@@ -2490,7 +2646,7 @@ export default function App() {
                     })
                   )}
                 </tbody>
-                <tfoot className="bg-slate-900 text-white font-bold text-xs sticky bottom-0 z-20">
+                <tfoot className="bg-slate-900 text-white font-bold text-[11px] tabular-nums sticky bottom-0 z-20">
                   <tr>
                     <td className="sticky-col-stt px-3 py-2.5 text-center bg-slate-950 border-r border-slate-700">
                       {totals.count} HĐ
@@ -2553,23 +2709,28 @@ export default function App() {
                       key={rec.id}
                       className={`p-4 rounded-2xl border shadow-2xs space-y-2.5 ${m.cardClass}`}
                     >
-                      <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start justify-between gap-2 font-sans tabular-nums">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-extrabold">
+                            <span
+                              onDoubleClick={() => handleOpenEditModal(rec)}
+                              onTouchEnd={(e) => handleSttTouchEnd(e, rec)}
+                              title={locked ? 'Kỳ đã chốt sổ' : 'Chạm 2 lần vào STT để chỉnh sửa'}
+                              className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-bold select-none cursor-pointer"
+                            >
                               #{index + 1}
                             </span>
-                            <span className="text-xs font-bold">
+                            <span className="text-[11px] font-semibold">
                               {formatDateVN(rec.contractDate)}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full bg-white/80 border border-black/10 text-[10px] font-bold">
+                            <span className="px-2 py-0.5 rounded-full bg-white/80 border border-black/10 text-[10px] font-semibold">
                               {rec.docStatus || 'Đủ hồ sơ'}
                             </span>
                           </div>
-                          <h4 className="text-sm font-extrabold mt-1 leading-snug">
+                          <h4 className="text-xs font-bold mt-1 leading-snug">
                             {rec.customerName}
                           </h4>
-                          <div className="text-[11px] font-mono opacity-85 mt-0.5">
+                          <div className="text-[11px] font-medium opacity-85 mt-0.5">
                             MST: {rec.taxId || '-'} • Mã TB: {rec.subscriberCode}
                           </div>
                         </div>
@@ -2607,32 +2768,32 @@ export default function App() {
                         {recServices.map((s) => (
                           <span
                             key={s}
-                            className="px-2 py-0.5 rounded bg-white/85 border border-black/10 text-[11px] font-semibold"
+                            className="px-2 py-0.5 rounded bg-white/85 border border-black/10 text-[10px] font-semibold"
                           >
                             {s}
                           </span>
                         ))}
                         {rec.packageName && (
-                          <span className="px-2 py-0.5 rounded bg-indigo-600/10 text-indigo-900 text-[11px] font-semibold">
+                          <span className="px-2 py-0.5 rounded bg-indigo-600/10 text-indigo-900 text-[10px] font-semibold">
                             Gói: {rec.packageName}
                           </span>
                         )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-white/75 border border-black/10 text-xs">
+                      <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-white/75 border border-black/10 text-[11px] tabular-nums">
                         <div>
                           <div className="text-[10px] opacity-75">Phí DV trước thuế</div>
-                          <div className="font-extrabold">{formatVND(m.feePreTax)}</div>
+                          <div className="font-bold">{formatVND(m.feePreTax)}</div>
                         </div>
                         <div>
                           <div className="text-[10px] opacity-75">Lương ĐG + Hoa hồng</div>
-                          <div className="font-extrabold text-emerald-700">
+                          <div className="font-bold text-emerald-700">
                             {formatVND(m.netIncomeAmount)}
                           </div>
                         </div>
                         <div>
                           <div className="text-[10px] opacity-75">Hóa đơn</div>
-                          <div className="font-mono font-semibold">
+                          <div className="font-semibold">
                             {m.hasInvoiceDate
                               ? `${formatDateVN(rec.invoiceDate)} (${rec.invoiceNo || 'Chưa số'})`
                               : 'Chưa xuất HĐ'}
@@ -2654,12 +2815,21 @@ export default function App() {
                         </span>
                         <button
                           type="button"
-                          disabled={locked}
+                          disabled={locked || (!m.isPaid && !m.hasInvoiceDate)}
                           onClick={() => handleToggleQuickPayment(rec.id)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold shadow-2xs cursor-pointer ${
-                            m.isPaid
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-white text-slate-900 border border-slate-300'
+                          title={
+                            locked
+                              ? 'Kỳ đã chốt sổ'
+                              : !m.isPaid && !m.hasInvoiceDate
+                                ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
+                                : undefined
+                          }
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shadow-2xs ${
+                            locked || (!m.isPaid && !m.hasInvoiceDate)
+                              ? 'bg-slate-200/70 text-slate-500 border border-dashed border-slate-300 opacity-65 cursor-not-allowed'
+                              : m.isPaid
+                                ? 'bg-emerald-600 text-white cursor-pointer'
+                                : 'bg-white text-slate-900 border border-slate-300 cursor-pointer'
                           }`}
                         >
                           {m.isPaid ? '✓ Đã thanh toán' : 'Xác nhận đã TT'}

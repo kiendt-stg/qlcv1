@@ -252,17 +252,17 @@ export const RenewalCenterModal: React.FC<RenewalCenterModalProps> = ({
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="font-bold text-slate-900">{rec.customerName}</div>
-                        <div className="text-[11px] font-mono text-slate-500">
+                        <div className="text-xs tabular-nums text-slate-500">
                           MST: {rec.taxId || '—'}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="font-semibold text-blue-700">{svcs}</div>
-                        <div className="text-[11px] font-mono text-slate-500">
+                        <div className="text-xs tabular-nums text-slate-500">
                           Mã TB: {rec.subscriberCode}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-bold">
+                      <td className="px-3 py-2.5 text-center tabular-nums font-bold">
                         {info.expiryVN}
                       </td>
                       <td className="px-3 py-2.5 text-center">

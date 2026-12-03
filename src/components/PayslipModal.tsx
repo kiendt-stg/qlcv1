@@ -3,6 +3,7 @@ import {
   Calendar,
   FileCheck2,
   FileSpreadsheet,
+  Loader2,
   Lock,
   Pencil,
   Printer,
@@ -10,6 +11,8 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
+import html2canvas from 'html2canvas-pro';
+import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 import { DEFAULT_UNIT_HEADER } from '../constants';
 import { ContractRecord, ToastType, UserProfile } from '../types';
@@ -74,6 +77,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
   const [selectedYm, setSelectedYm] = useState(getTodayISODate().slice(0, 7));
   const [unitEditorOpen, setUnitEditorOpen] = useState(false);
   const [unitDraft, setUnitDraft] = useState('');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const unitInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -183,20 +187,153 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
       });
 
     const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 22 },
+      { wch: 13 },
+      { wch: 13 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 28 },
+      { wch: 24 },
+      { wch: 18 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 16 },
+    ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, `PhieuLuong_${selectedYm}`);
     XLSX.writeFile(wb, `PhieuLuong_VNPT_${selectedYm}.xlsx`);
     showToast(`Đã xuất file Excel Phiếu lương tháng ${formatPeriodLabel(selectedYm)}.`, 'success');
   };
 
+  const exportPayslipToPdf = async (fromPrintFallback = false) => {
+    const printEl = document.getElementById('payslipPrintArea');
+    if (!printEl || isExportingPdf) return;
+
+    setIsExportingPdf(true);
+    try {
+      const canvas = await html2canvas(printEl, {
+        scale: 2,
+        backgroundColor: '#ffffff',
+        useCORS: true,
+        logging: false,
+        ignoreElements: (node) => node.classList?.contains('no-print'),
+        onclone: (clonedDoc) => {
+          clonedDoc.documentElement.classList.remove('dark-theme');
+          clonedDoc.body.classList.remove('dark-theme');
+          const clonedPrintArea = clonedDoc.getElementById('payslipPrintArea');
+          if (clonedPrintArea) {
+            clonedPrintArea.style.width = '1180px';
+            clonedPrintArea.style.maxWidth = 'none';
+            clonedPrintArea.style.border = 'none';
+            clonedPrintArea.style.borderRadius = '0';
+            clonedPrintArea.style.padding = '12px 16px';
+            clonedPrintArea.style.boxShadow = 'none';
+            clonedPrintArea.querySelectorAll<HTMLElement>('.overflow-x-auto').forEach((wrap) => {
+              wrap.style.overflow = 'visible';
+            });
+            clonedPrintArea.querySelectorAll<HTMLElement>('.truncate').forEach((node) => {
+              node.classList.remove('truncate');
+              node.style.whiteSpace = 'normal';
+            });
+          }
+        },
+      });
+
+      const pdf = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const marginX = 8;
+      const marginY = 8;
+      const contentWidth = pageWidth - marginX * 2;
+      const contentHeight = pageHeight - marginY * 2;
+      const pxPerMm = canvas.width / contentWidth;
+      const maxSliceHeightPx = Math.floor(contentHeight * pxPerMm);
+
+      let offsetY = 0;
+      let pageIndex = 0;
+
+      while (offsetY < canvas.height) {
+        const sliceHeightPx = Math.min(maxSliceHeightPx, canvas.height - offsetY);
+        const sliceCanvas = document.createElement('canvas');
+        sliceCanvas.width = canvas.width;
+        sliceCanvas.height = sliceHeightPx;
+        const ctx = sliceCanvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+          ctx.drawImage(
+            canvas,
+            0,
+            offsetY,
+            canvas.width,
+            sliceHeightPx,
+            0,
+            0,
+            canvas.width,
+            sliceHeightPx
+          );
+        }
+
+        const imgData = sliceCanvas.toDataURL('image/png');
+        const sliceHeightMm = sliceHeightPx / pxPerMm;
+        if (pageIndex > 0) pdf.addPage();
+        pdf.addImage(imgData, 'PNG', marginX, marginY, contentWidth, sliceHeightMm);
+
+        offsetY += sliceHeightPx;
+        pageIndex += 1;
+      }
+
+      const fileName = `PhieuLuong_VNPT_${selectedYm}.pdf`;
+      pdf.save(fileName);
+      showToast(
+        fromPrintFallback
+          ? `Khung xem trước đang chặn lệnh In — đã tự động tải file ${fileName} (A4 ngang).`
+          : `Đã tải file PDF khổ A4 ngang: ${fileName}`,
+        'success'
+      );
+    } catch {
+      showToast('Không thể tạo file PDF. Vui lòng thử lại.', 'error');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
+  const handlePrintPayslip = () => {
+    let printDialogOpened = false;
+    const markOpened = () => {
+      printDialogOpened = true;
+    };
+    window.addEventListener('beforeprint', markOpened, { once: true });
+    try {
+      window.print();
+    } catch {
+      // Blocked in sandboxed iframe
+    }
+    window.setTimeout(() => {
+      window.removeEventListener('beforeprint', markOpened);
+      if (!printDialogOpened) {
+        void exportPayslipToPdf(true);
+      }
+    }, 250);
+  };
+
   return (
     <div
       id="payslipModal"
-      className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[94] flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[94] flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
     >
       <div
         id="payslipModalDialog"
-        className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-5 sm:p-6 border border-slate-200 my-auto"
+        className="bg-white rounded-2xl shadow-2xl max-w-[1260px] w-full p-4 sm:p-6 border border-slate-200 my-auto"
       >
         <div className="no-print flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
           <div className="flex items-center gap-2.5">
@@ -208,7 +345,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 Phiếu Lương & Đối Soát Cuối Tháng
               </h3>
               <p className="text-xs text-slate-500">
-                Chốt số liệu kỳ lương, bảo vệ dữ liệu đã đối soát và xuất Phiếu lương chuẩn A4
+                Chốt số liệu kỳ lương, bảo vệ dữ liệu đã đối soát và xuất Phiếu lương A4 khổ ngang
               </p>
             </div>
           </div>
@@ -279,89 +416,113 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              disabled={isExportingPdf}
+              onClick={handlePrintPayslip}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition cursor-pointer"
             >
-              <Printer className="w-3.5 h-3.5" />
-              <span>In / Lưu PDF</span>
+              {isExportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Printer className="w-3.5 h-3.5" />
+              )}
+              <span>{isExportingPdf ? 'Đang tạo PDF...' : 'In / Lưu PDF (Khổ ngang)'}</span>
             </button>
           </div>
         </div>
 
-        {/* A4 PAYSLIP PRINTABLE PREVIEW AREA */}
+        {/* A4 LANDSCAPE PAYSLIP PRINTABLE PREVIEW AREA */}
         <div
           id="payslipPrintArea"
-          className="mt-4 bg-white border border-slate-300 rounded-xl p-5 sm:p-7 text-slate-900 space-y-5"
+          className="mt-4 bg-white border border-slate-300 rounded-xl p-4 sm:p-6 text-slate-900 space-y-4 font-sans tabular-nums"
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start pb-4 border-b-2 border-slate-800">
-            <div className="lg:col-span-7 flex items-start gap-3 min-w-0">
-              <div className="w-12 h-12 rounded-xl bg-white border border-blue-200 flex items-center justify-center shrink-0 p-1.5 mt-0.5">
-                <VnptLogo />
-              </div>
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-blue-700 break-words">
-                    {normalizeUnitHeader(targetProfile.unitHeader)}
-                  </span>
-                  {!unitEditorOpen && (
-                    <button
-                      type="button"
-                      onClick={openUnitEditor}
-                      title="Sửa nhanh tên đơn vị trên phiếu lương"
-                      className="no-print inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[10px] font-bold transition cursor-pointer shrink-0"
-                    >
-                      <Pencil className="w-2.5 h-2.5" />
-                      <span>Sửa đơn vị</span>
-                    </button>
+          {/* Document Header, Title & Compact Landscape Staff Strip */}
+          <div className="space-y-3 pb-3.5 border-b-2 border-slate-800">
+            <div className="flex flex-col sm:flex-row print:flex-row sm:items-start print:items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-white border border-blue-200 flex items-center justify-center shrink-0 p-1">
+                  <VnptLogo />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-blue-700 break-words">
+                      {normalizeUnitHeader(targetProfile.unitHeader)}
+                    </span>
+                    {!unitEditorOpen && (
+                      <button
+                        type="button"
+                        onClick={openUnitEditor}
+                        title="Sửa nhanh tên đơn vị trên phiếu lương"
+                        className="no-print inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[10px] font-bold transition cursor-pointer shrink-0"
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                        <span>Sửa đơn vị</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {unitEditorOpen && (
+                    <div className="no-print flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 pt-1">
+                      <input
+                        ref={unitInputRef}
+                        type="text"
+                        value={unitDraft}
+                        onChange={(e) => setUnitDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveUnit();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setUnitEditorOpen(false);
+                          }
+                        }}
+                        placeholder="VIỄN THÔNG CẦN THƠ - VNPT NGÃ NĂM"
+                        className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-blue-400 bg-white text-xs font-bold text-slate-900"
+                      />
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleSaveUnit}
+                          className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition cursor-pointer"
+                        >
+                          Lưu tên
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUnitEditorOpen(false)}
+                          className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
+              </div>
 
-                {unitEditorOpen && (
-                  <div className="no-print flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 pt-1">
-                    <input
-                      ref={unitInputRef}
-                      type="text"
-                      value={unitDraft}
-                      onChange={(e) => setUnitDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleSaveUnit();
-                        } else if (e.key === 'Escape') {
-                          e.preventDefault();
-                          setUnitEditorOpen(false);
-                        }
-                      }}
-                      placeholder="VIỄN THÔNG CẦN THƠ - VNPT NGÃ NĂM"
-                      className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-blue-400 bg-white text-xs font-bold text-slate-900"
-                    />
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={handleSaveUnit}
-                        className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition cursor-pointer"
-                      >
-                        Lưu tên
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setUnitEditorOpen(false)}
-                        className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
-                      >
-                        Hủy
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <h2 className="text-base sm:text-lg font-extrabold text-slate-950 uppercase leading-snug pt-0.5">
-                  BẢNG KÊ ĐỐI SOÁT LƯƠNG ĐƠN GIÁ & HOA HỒNG THÁNG {formatPeriodLabel(selectedYm)}
-                </h2>
+              <div className="flex sm:flex-col print:flex-col items-center sm:items-end print:items-end justify-between gap-0.5 text-[11px] shrink-0 sm:text-right print:text-right">
+                <div className="text-slate-600">
+                  Ngày lập phiếu:{' '}
+                  <strong className="text-slate-900">{formatDateVN(getTodayISODate())}</strong>
+                </div>
+                <div className="text-slate-600">
+                  Trạng thái kỳ:{' '}
+                  <strong className={locked ? 'text-emerald-700' : 'text-blue-700'}>
+                    {locked ? 'Đã chốt sổ đối soát' : 'Đang mở (Tạm tính)'}
+                  </strong>
+                </div>
               </div>
             </div>
 
-            <div className="lg:col-span-5 text-xs bg-slate-50/90 px-3.5 py-2.5 rounded-xl border border-slate-200/80 space-y-1.5">
-              <div className="no-print flex items-center justify-between gap-2 pb-1 mb-1 border-b border-slate-200/80">
+            <div className="text-center">
+              <h2 className="text-base sm:text-lg font-extrabold text-slate-950 uppercase tracking-tight leading-snug">
+                BẢNG KÊ ĐỐI SOÁT LƯƠNG ĐƠN GIÁ & HOA HỒNG THÁNG {formatPeriodLabel(selectedYm)}
+              </h2>
+            </div>
+
+            {/* Clean 1-Row Landscape Staff Info Strip */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 space-y-2">
+              <div className="no-print flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                   Thông tin nhân sự
                 </span>
@@ -371,58 +532,63 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition cursor-pointer"
                 >
                   <Pencil className="w-2.5 h-2.5" />
-                  <span>Sửa TT cá nhân</span>
+                  <span>Sửa thông tin</span>
                 </button>
               </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-slate-500 shrink-0">Nhân viên:</span>
-                <strong className="text-slate-950 text-right">
-                  {targetProfile.displayName || targetUsername}
-                </strong>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-slate-500 shrink-0">Mã nhân viên:</span>
-                <strong className="font-mono text-slate-900 text-right">
-                  {targetProfile.employeeCode || '—'}
-                </strong>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-slate-500 shrink-0">Chức danh:</span>
-                <strong className="text-slate-800 text-right">
-                  {targetProfile.jobTitle || '—'}
-                </strong>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-slate-500 shrink-0">Nơi làm việc:</span>
-                <strong className="text-slate-800 text-right">
-                  {targetProfile.workplace || '—'}
-                </strong>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-slate-500 shrink-0">Tài khoản:</span>
-                <span className="font-mono font-semibold text-blue-700 text-right">
-                  @{targetUsername}
-                </span>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-slate-500 shrink-0">Ngày lập phiếu:</span>
-                <strong className="text-slate-800 text-right">
-                  {formatDateVN(getTodayISODate())}
-                </strong>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="text-slate-500 shrink-0">Trạng thái kỳ:</span>
-                <strong className={`${locked ? 'text-emerald-700' : 'text-blue-700'} text-right`}>
-                  {locked ? 'Đã chốt sổ đối soát' : 'Đang mở (Tạm tính)'}
-                </strong>
+
+              <div className="grid grid-cols-2 sm:grid-cols-12 print:grid-cols-12 gap-x-5 gap-y-2 text-[11px]">
+                <div className="min-w-0 sm:col-span-3 print:col-span-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Họ và tên
+                  </div>
+                  <div className="font-bold text-slate-950 truncate mt-0.5">
+                    {targetProfile.displayName || targetUsername}
+                  </div>
+                </div>
+
+                <div className="min-w-0 sm:col-span-2 print:col-span-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Mã nhân viên
+                  </div>
+                  <div className="font-bold text-slate-900 mt-0.5">
+                    {targetProfile.employeeCode || '—'}
+                  </div>
+                </div>
+
+                <div className="min-w-0 sm:col-span-2 print:col-span-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Chức danh
+                  </div>
+                  <div className="font-semibold text-slate-800 truncate mt-0.5">
+                    {targetProfile.jobTitle || '—'}
+                  </div>
+                </div>
+
+                <div className="min-w-0 col-span-2 sm:col-span-3 print:col-span-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Nơi làm việc
+                  </div>
+                  <div className="font-semibold text-slate-800 truncate mt-0.5">
+                    {targetProfile.workplace || '—'}
+                  </div>
+                </div>
+
+                <div className="min-w-0 sm:col-span-2 print:col-span-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Tài khoản
+                  </div>
+                  <div className="font-semibold text-blue-700 truncate mt-0.5">
+                    @{targetUsername}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
           {/* 3 Summary Boxes + Vietnamese Words */}
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-3">
+              <div className="px-3.5 py-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
                   1. Tổng lương đơn giá
                 </div>
@@ -430,10 +596,10 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                   {formatVND(totalUnit)}
                 </div>
                 <div className="text-[10px] text-slate-500">
-                  Tính trên Phí DV trước thuế (HĐ xuất hóa đơn trong kỳ, không tính thiết bị)
+                  Tính trên Phí DV trước thuế (HĐ xuất hóa đơn trong kỳ, trừ phí thiết bị)
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+              <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
                   2. Tổng hoa hồng thực nhận
                 </div>
@@ -441,20 +607,22 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                   {formatVND(totalComm)}
                 </div>
                 <div className="text-[10px] text-slate-500">
-                  Tính trên Phí DV trước thuế (HĐ thanh toán trong kỳ, không tính thiết bị)
+                  Tính trên Phí DV trước thuế (HĐ thanh toán trong kỳ, trừ phí thiết bị)
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-900 text-white">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+              <div className="px-3.5 py-2.5 rounded-xl bg-slate-900 text-white print:bg-slate-100 print:text-slate-950 print:border-2 print:border-slate-800">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-300 print:text-slate-600">
                   3. Tổng thu nhập thực lãnh
                 </div>
-                <div className="text-base sm:text-lg font-extrabold text-amber-400 mt-0.5">
+                <div className="text-base sm:text-lg font-extrabold text-amber-400 print:text-slate-950 mt-0.5">
                   {formatVND(netTotal)}
                 </div>
-                <div className="text-[10px] text-emerald-300 font-semibold">(Mục 1 + Mục 2)</div>
+                <div className="text-[10px] text-emerald-300 print:text-emerald-700 font-semibold">
+                  Tổng thực nhận kỳ {formatPeriodLabel(selectedYm)} (Mục 1 + Mục 2)
+                </div>
               </div>
             </div>
-            <div className="px-3.5 py-2 rounded-lg bg-amber-50/80 border border-amber-200 text-xs">
+            <div className="px-3.5 py-1.5 rounded-lg bg-amber-50/80 border border-amber-200 text-xs">
               <span className="font-semibold text-slate-700">Số tiền bằng chữ: </span>
               <strong className="italic text-slate-950">
                 {numberToVietnameseCurrencyWords(netTotal)}
@@ -462,7 +630,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             </div>
           </div>
 
-          {/* Table 1 */}
+          {/* Table 1 — Landscape Wide Columns */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
@@ -473,79 +641,95 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
               </span>
             </div>
             <div className="overflow-x-auto border border-slate-300 rounded-lg">
-              <table className="w-full text-left border-collapse text-[11px]">
+              <table className="w-full text-left border-collapse text-[10.5px] print:text-[10px]">
                 <thead className="bg-slate-100 text-slate-900 border-b border-slate-300">
                   <tr>
-                    <th className="px-2 py-2 font-bold text-center border-r border-slate-300 w-8">
+                    <th className="px-1.5 py-2 font-bold text-center border-r border-slate-300 w-8">
                       STT
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
-                      Ngày xuất / Tạo HĐ
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                      Ngày tạo HĐ
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300">Mã TT / Mã TB</th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300">Khách hàng</th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300">Dịch vụ</th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                      Ngày xuất HĐ
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                      Mã thanh toán
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                      Mã thuê bao
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[230px] w-[26%]">
+                      Khách hàng
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[115px]">
+                      Dịch vụ
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
                       Phí DV trước thuế
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 text-center">% ĐG</th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                      % ĐG
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
                       Lương ĐG
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
                       Ngày TT
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 text-center">% HH</th>
-                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap">Hoa hồng</th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                      % HH
+                    </th>
+                    <th className="px-1.5 py-2 font-bold text-right whitespace-nowrap">Hoa hồng</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {newInPeriod.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="py-4 text-center text-slate-400 italic">
+                      <td colSpan={13} className="py-4 text-center text-slate-400 italic">
                         Không có hợp đồng xuất hóa đơn trong kỳ này.
                       </td>
                     </tr>
                   ) : (
                     newInPeriod.map(({ rec, m }, i) => (
                       <tr key={rec.id}>
-                        <td className="px-2 py-1.5 text-center border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300">
                           {i + 1}
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap">
+                          {formatDateVN(rec.contractDate)}
+                        </td>
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap font-medium">
                           {formatDateVN(rec.invoiceDate)}
-                          <br />
-                          <span className="text-[10px] text-slate-500">
-                            Tạo: {formatDateVN(rec.contractDate)}
-                          </span>
                         </td>
-                        <td className="px-2 py-1.5 font-mono border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap">
                           {rec.paymentCode}
-                          <br />
-                          <span className="text-slate-500">{rec.subscriberCode}</span>
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-300 font-semibold">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap text-slate-700">
+                          {rec.subscriberCode}
+                        </td>
+                        <td className="px-2 py-1.5 border-r border-slate-300 font-semibold min-w-[230px] leading-snug">
                           {rec.customerName}
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 min-w-[115px]">
                           {parseRecordServices(rec).join(', ')}
                         </td>
-                        <td className="px-2 py-1.5 text-right border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 text-right border-r border-slate-300 whitespace-nowrap">
                           {formatVND(m.feePreTax)}
                         </td>
-                        <td className="px-2 py-1.5 text-center border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
                           {m.unitSalaryPct}%
                         </td>
-                        <td className="px-2 py-1.5 text-right font-bold border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 text-right font-bold border-r border-slate-300 whitespace-nowrap">
                           {formatVND(m.unitSalaryAmount)}
                         </td>
-                        <td className="px-2 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
                           {rec.paymentDate ? formatDateVN(rec.paymentDate) : 'Chưa TT'}
                         </td>
-                        <td className="px-2 py-1.5 text-center border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
                           {m.commissionPct}%
                         </td>
-                        <td className="px-2 py-1.5 text-right font-bold whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 text-right font-bold whitespace-nowrap">
                           {formatVND(m.commissionAmount)}
                         </td>
                       </tr>
@@ -554,18 +738,18 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 </tbody>
                 <tfoot className="bg-slate-50 font-bold border-t border-slate-300">
                   <tr>
-                    <td colSpan={5} className="px-2 py-2 text-right border-r border-slate-300">
-                      Cộng mục I:
+                    <td colSpan={7} className="px-2 py-2 text-right border-r border-slate-300">
+                      Cộng mục I ({newInPeriod.length} HĐ):
                     </td>
-                    <td className="px-2 py-2 text-right border-r border-slate-300 whitespace-nowrap">
+                    <td className="px-1.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">
                       {formatVND(t1Fee)}
                     </td>
-                    <td className="px-2 py-2 border-r border-slate-300" />
-                    <td className="px-2 py-2 text-right text-indigo-800 border-r border-slate-300 whitespace-nowrap">
+                    <td className="px-1.5 py-2 border-r border-slate-300" />
+                    <td className="px-1.5 py-2 text-right text-indigo-800 border-r border-slate-300 whitespace-nowrap">
                       {formatVND(t1Unit)}
                     </td>
-                    <td colSpan={2} className="px-2 py-2 border-r border-slate-300" />
-                    <td className="px-2 py-2 text-right text-emerald-800 whitespace-nowrap">
+                    <td colSpan={2} className="px-1.5 py-2 border-r border-slate-300" />
+                    <td className="px-1.5 py-2 text-right text-emerald-800 whitespace-nowrap">
                       {formatVND(t1Comm)}
                     </td>
                   </tr>
@@ -574,7 +758,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             </div>
           </div>
 
-          {/* Table 2 */}
+          {/* Table 2 — Landscape Wide Columns */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
@@ -585,26 +769,40 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
               </span>
             </div>
             <div className="overflow-x-auto border border-slate-300 rounded-lg">
-              <table className="w-full text-left border-collapse text-[11px]">
+              <table className="w-full text-left border-collapse text-[10.5px] print:text-[10px]">
                 <thead className="bg-slate-100 text-slate-900 border-b border-slate-300">
                   <tr>
-                    <th className="px-2 py-2 font-bold text-center border-r border-slate-300 w-8">
+                    <th className="px-1.5 py-2 font-bold text-center border-r border-slate-300 w-8">
                       STT
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
-                      Ngày tạo / Kỳ cũ
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                      Kỳ gốc
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300">Mã TT / Mã TB</th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300">Khách hàng</th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300">Dịch vụ</th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                      Ngày xuất HĐ
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                      Mã thanh toán
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                      Mã thuê bao
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[240px] w-[28%]">
+                      Khách hàng
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[120px]">
+                      Dịch vụ
+                    </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
                       Phí DV trước thuế
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
                       Ngày TT
                     </th>
-                    <th className="px-2 py-2 font-bold border-r border-slate-300 text-center">% HH</th>
-                    <th className="px-2 py-2 font-bold text-right whitespace-nowrap">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                      % HH
+                    </th>
+                    <th className="px-1.5 py-2 font-bold text-right whitespace-nowrap">
                       Hoa hồng thực nhận
                     </th>
                   </tr>
@@ -612,44 +810,44 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 <tbody className="divide-y divide-slate-200">
                   {priorPaidInPeriod.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-4 text-center text-slate-400 italic">
+                      <td colSpan={11} className="py-4 text-center text-slate-400 italic">
                         Không có hợp đồng kỳ trước thanh toán trong kỳ này.
                       </td>
                     </tr>
                   ) : (
                     priorPaidInPeriod.map(({ rec, m }, i) => (
                       <tr key={rec.id}>
-                        <td className="px-2 py-1.5 text-center border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300">
                           {i + 1}
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap text-slate-600 font-medium">
+                          Kỳ {formatPeriodLabel(m.invoiceMonth || m.contractMonth)}
+                        </td>
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap">
                           {formatDateVN(rec.invoiceDate || rec.contractDate)}
-                          <br />
-                          <span className="text-slate-500">
-                            Kỳ {formatPeriodLabel(m.invoiceMonth || m.contractMonth)}
-                          </span>
                         </td>
-                        <td className="px-2 py-1.5 font-mono border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap">
                           {rec.paymentCode}
-                          <br />
-                          <span className="text-slate-500">{rec.subscriberCode}</span>
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-300 font-semibold">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap text-slate-700">
+                          {rec.subscriberCode}
+                        </td>
+                        <td className="px-2 py-1.5 border-r border-slate-300 font-semibold min-w-[240px] leading-snug">
                           {rec.customerName}
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 min-w-[120px]">
                           {parseRecordServices(rec).join(', ')}
                         </td>
-                        <td className="px-2 py-1.5 text-right border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 text-right border-r border-slate-300 whitespace-nowrap">
                           {formatVND(m.feePreTax)}
                         </td>
-                        <td className="px-2 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
                           {formatDateVN(rec.paymentDate)}
                         </td>
-                        <td className="px-2 py-1.5 text-center border-r border-slate-300">
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
                           {m.commissionPct}%
                         </td>
-                        <td className="px-2 py-1.5 text-right font-bold whitespace-nowrap">
+                        <td className="px-1.5 py-1.5 text-right font-bold whitespace-nowrap">
                           {formatVND(m.commissionAmount)}
                         </td>
                       </tr>
@@ -658,14 +856,14 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 </tbody>
                 <tfoot className="bg-slate-50 font-bold border-t border-slate-300">
                   <tr>
-                    <td colSpan={5} className="px-2 py-2 text-right border-r border-slate-300">
-                      Cộng mục II:
+                    <td colSpan={7} className="px-2 py-2 text-right border-r border-slate-300">
+                      Cộng mục II ({priorPaidInPeriod.length} HĐ):
                     </td>
-                    <td className="px-2 py-2 text-right border-r border-slate-300 whitespace-nowrap">
+                    <td className="px-1.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">
                       {formatVND(t2Fee)}
                     </td>
-                    <td colSpan={2} className="px-2 py-2 border-r border-slate-300" />
-                    <td className="px-2 py-2 text-right text-emerald-800 whitespace-nowrap">
+                    <td colSpan={2} className="px-1.5 py-2 border-r border-slate-300" />
+                    <td className="px-1.5 py-2 text-right text-emerald-800 whitespace-nowrap">
                       {formatVND(t2Comm)}
                     </td>
                   </tr>
@@ -675,7 +873,10 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           </div>
 
           {/* Signature Block */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 text-center text-xs">
+          <div
+            id="payslipSignatureBlock"
+            className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-8 pt-3 text-center text-xs"
+          >
             <div className="space-y-1 relative">
               <div className="no-print mb-1">
                 <button
@@ -692,7 +893,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 {targetProfile.jobTitle || ''}
               </div>
               <div className="text-[11px] italic text-slate-500">(Ký và ghi rõ họ tên)</div>
-              <div className="h-14" />
+              <div className="h-12" />
               <div className="font-bold text-slate-900">
                 {targetProfile.displayName || targetUsername}
               </div>
@@ -717,7 +918,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
               <div className="text-[11px] italic text-slate-500">
                 (Ký, đóng dấu xác nhận đối soát)
               </div>
-              <div className="h-14" />
+              <div className="h-12" />
               <div
                 className={
                   targetProfile.approverName

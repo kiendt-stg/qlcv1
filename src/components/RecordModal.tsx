@@ -465,7 +465,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             {c.customerName || '(Chưa đặt tên)'}
                           </div>
                           <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
-                            <span className="font-mono font-semibold text-blue-700">
+                            <span className="font-semibold tabular-nums text-blue-700">
                               {c.taxId || 'Không có MST'}
                             </span>
                             {c.lastServices.length > 0 && (
@@ -494,7 +494,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 required
                 value={contractDate}
                 onChange={(e) => setContractDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums"
               />
             </div>
 
@@ -523,11 +523,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       setTimeout(() => svcSearchInputRef.current?.focus(), 10);
                     }
                   }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white text-left flex items-center justify-between gap-2 cursor-pointer"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] bg-white text-left flex items-center justify-between gap-2 cursor-pointer"
                 >
                   <span
                     className={`truncate ${
-                      selectedServices.length === 0 ? 'text-slate-400' : 'font-bold text-slate-800'
+                      selectedServices.length === 0 ? 'text-slate-400' : 'font-semibold text-slate-800'
                     }`}
                   >
                     {selectedServices.length === 0
@@ -641,7 +641,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
               <select
                 value={docStatus}
                 onChange={(e) => setDocStatus(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium bg-white"
               >
                 {docStatuses.map((st) => (
                   <option key={st} value={st}>
@@ -663,7 +663,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 value={paymentCode}
                 onChange={(e) => setPaymentCode(e.target.value)}
                 placeholder="VD: STG-LD/00287976"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums"
               />
             </div>
             <div>
@@ -676,7 +676,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 value={subscriberCode}
                 onChange={(e) => setSubscriberCode(e.target.value)}
                 placeholder="VD: edu001orl"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums"
               />
             </div>
             <div>
@@ -692,7 +692,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 }}
                 onBlur={(e) => handleTaxIdLookup(e.target.value, true)}
                 placeholder="VD: 1801234567"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums"
               />
             </div>
           </div>
@@ -708,7 +708,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 placeholder="Nhập đầy đủ tên công ty hoặc cá nhân"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium"
               />
             </div>
             <div>
@@ -721,7 +721,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 value={cycleMonths}
                 onChange={(e) => setCycleMonths(e.target.value)}
                 placeholder="VD: 12, 24, 36..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-indigo-700"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-semibold tabular-nums text-indigo-700"
               />
             </div>
           </div>
@@ -734,7 +734,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 value={packageName}
                 onChange={(e) => setPackageName(e.target.value)}
                 placeholder="VD: CA-3 năm, HDDT 500 số..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium"
               />
             </div>
             <div>
@@ -749,7 +749,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 step="any"
                 value={feePreTax}
                 onChange={(e) => setFeePreTax(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-blue-700"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-semibold tabular-nums text-blue-700"
               />
             </div>
             <div>
@@ -762,7 +762,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 step="any"
                 value={equipmentFee}
                 onChange={(e) => setEquipmentFee(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-purple-700"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-semibold tabular-nums text-purple-700"
               />
             </div>
             <div>
@@ -773,7 +773,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 step={1}
                 value={equipmentQty}
                 onChange={(e) => setEquipmentQty(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-800"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-semibold tabular-nums text-slate-800"
               />
             </div>
           </div>
@@ -799,7 +799,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     }
                   }}
                   placeholder="dd/mm/yyyy hoặc ddmmyyyy"
-                  className="w-full pl-3 pr-8 py-2 rounded-xl border border-slate-300 text-xs font-mono bg-white"
+                  className="w-full pl-3 pr-8 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums bg-white"
                 />
                 <label className="absolute right-2 text-slate-400 hover:text-blue-600 cursor-pointer" title="Chọn nhanh trên lịch">
                   <Calendar className="w-3.5 h-3.5" />
@@ -829,7 +829,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 disabled={!hasValidInvoice}
                 onChange={(e) => setInvoiceNo(e.target.value)}
                 placeholder="VD: 0001245"
-                className={`w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono ${
+                className={`w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums ${
                   hasValidInvoice ? 'bg-white' : 'bg-slate-100'
                 }`}
               />
@@ -860,7 +860,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     }
                   }}
                   placeholder="dd/mm/yyyy hoặc ddmmyyyy"
-                  className="w-full pl-3 pr-8 py-2 rounded-xl border border-slate-300 text-xs font-mono bg-white"
+                  className="w-full pl-3 pr-8 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums bg-white"
                 />
                 <label className="absolute right-2 text-slate-400 hover:text-blue-600 cursor-pointer" title="Chọn nhanh trên lịch">
                   <Calendar className="w-3.5 h-3.5" />
@@ -892,7 +892,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 step={0.5}
                 value={unitSalaryPct}
                 onChange={(e) => setUnitSalaryPct(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-semibold tabular-nums"
               />
               <p className={`text-[11px] mt-1 ${hasValidInvoice ? 'text-indigo-700 font-medium' : 'text-slate-500'}`}>
                 {hasValidInvoice
@@ -911,7 +911,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 step={0.5}
                 value={commissionPct}
                 onChange={(e) => setCommissionPct(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-semibold tabular-nums bg-white"
               />
               <p className={`text-[11px] mt-1 ${hasValidPayment ? 'text-emerald-700 font-medium' : 'text-slate-500'}`}>
                 {hasValidPayment
@@ -926,7 +926,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Ghi chú thêm (nếu có)..."
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium"
               />
             </div>
           </div>
