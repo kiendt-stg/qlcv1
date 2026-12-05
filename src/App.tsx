@@ -46,9 +46,11 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { CustomOptionModal } from './components/CustomOptionModal';
 import { DebtStatusModal } from './components/DebtStatusModal';
 import { DriveModal } from './components/DriveModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PaymentQrModal } from './components/PaymentQrModal';
 import { PayslipModal } from './components/PayslipModal';
 import { ProfileInfoModal } from './components/ProfileInfoModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { RecordModal } from './components/RecordModal';
 import { RenewalCenterModal } from './components/RenewalCenterModal';
 import { ToastContainer } from './components/ToastContainer';
@@ -1894,6 +1896,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col">
       <ToastContainer toasts={toasts} />
+      <OfflineIndicator />
 
       <ConfirmModal
         open={confirmState.open}
@@ -2040,6 +2043,7 @@ export default function App() {
 
           {/* Mobile Compact Header Actions (1-row strictly <= 15% sticky height) */}
           <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+            <PWAInstallButton compact />
             <button
               type="button"
               onClick={() => setRenewalModalOpen(true)}
@@ -2268,6 +2272,8 @@ export default function App() {
                 </>
               )}
             </button>
+
+            <PWAInstallButton />
           </div>
         </div>
       </header>

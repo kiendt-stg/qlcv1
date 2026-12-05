@@ -1,0 +1,11 @@
+{
+  "appId": "vn.vnpt.qlcv",
+  "appName": "QLCV VNPT",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}
