@@ -5,17 +5,65 @@
   body {
     margin: 0;
     padding: 0;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: #f1f5f9;
+    font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: #eaf0f8;
+    background-image:
+      radial-gradient(ellipse 80% 50% at 15% -5%, rgba(56, 189, 248, 0.18), transparent),
+      radial-gradient(ellipse 70% 45% at 88% 5%, rgba(99, 102, 241, 0.14), transparent),
+      radial-gradient(ellipse 65% 45% at 50% 105%, rgba(16, 185, 129, 0.08), transparent);
+    background-attachment: fixed;
     color: #0f172a;
     font-size: 14px;
     line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
+  }
+
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
   button:active:not(:disabled) {
     transform: scale(0.985);
   }
+}
+
+.pb-safe {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* Light Mode Frosted Glass Surfaces */
+header {
+  background-color: rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border-color: rgba(255, 255, 255, 0.78) !important;
+  box-shadow: 0 4px 24px -10px rgba(15, 23, 42, 0.08), inset 0 -1px 0 rgba(148, 163, 184, 0.22);
+}
+
+section.bg-white,
+.bg-white {
+  background-color: rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  border-color: rgba(255, 255, 255, 0.82) !important;
+  box-shadow: 0 8px 30px -14px rgba(15, 23, 42, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.bg-white.shadow-2xl {
+  background-color: rgba(255, 255, 255, 0.9) !important;
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border-color: rgba(203, 213, 225, 0.75) !important;
+}
+
+.mobile-bottom-bar {
+  background-color: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-top: 1px solid rgba(203, 213, 225, 0.7);
+  box-shadow: 0 -8px 30px -12px rgba(15, 23, 42, 0.12);
 }
 
 /* Custom Table, Sticky Headers, Row Status Colors & Scrollbars */
@@ -96,24 +144,36 @@ tr.data-row:hover {
 }
 
 .card-unbilled-unpaid {
-  background-color: #e0f2fe;
+  background-color: rgba(224, 242, 254, 0.76);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #b91c1c;
-  border-color: #bae6fd;
+  border-color: rgba(125, 211, 252, 0.65);
+  box-shadow: 0 6px 20px -10px rgba(14, 165, 233, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .card-unbilled-paid {
-  background-color: #ccfbf1;
+  background-color: rgba(204, 251, 241, 0.76);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #b91c1c;
-  border-color: #99f6e4;
+  border-color: rgba(94, 234, 212, 0.65);
+  box-shadow: 0 6px 20px -10px rgba(20, 184, 166, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .card-billed-unpaid {
-  background-color: #f5ebe0;
+  background-color: rgba(245, 235, 224, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #0f172a;
-  border-color: #ebd9c8;
+  border-color: rgba(217, 179, 140, 0.55);
+  box-shadow: 0 6px 20px -10px rgba(180, 83, 9, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .card-billed-paid {
-  background-color: #dcfce7;
+  background-color: rgba(220, 252, 231, 0.76);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #0f172a;
-  border-color: #bbf7d0;
+  border-color: rgba(134, 239, 172, 0.65);
+  box-shadow: 0 6px 20px -10px rgba(16, 185, 129, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 
 .cell-input {
@@ -148,6 +208,13 @@ tr.data-row:hover {
 }
 .toast-item {
   animation: slideInRight 0.25s ease-out forwards;
+}
+
+#payslipPrintArea,
+#payslipPrintArea .bg-white {
+  background-color: #ffffff !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* Payslip A4 Landscape Print Styles */
@@ -219,67 +286,84 @@ tr.data-row:hover {
   }
 }
 
-/* Dark Theme Overrides — Refined Midnight Slate & Eye-Friendly Contrast */
+/* Dark Theme Overrides — Frosted Midnight Glassmorphism & Eye-Friendly Contrast */
 html.dark-theme,
 body.dark-theme {
-  background-color: #090d16 !important;
+  background-color: #060a13 !important;
   background-image:
-    radial-gradient(ellipse 85% 45% at 50% -12%, rgba(56, 189, 248, 0.08), transparent),
-    radial-gradient(ellipse 65% 38% at 90% 0%, rgba(99, 102, 241, 0.07), transparent);
+    radial-gradient(ellipse 85% 50% at 15% -10%, rgba(56, 189, 248, 0.16), transparent),
+    radial-gradient(ellipse 70% 42% at 88% 0%, rgba(99, 102, 241, 0.14), transparent),
+    radial-gradient(ellipse 65% 45% at 50% 105%, rgba(16, 185, 129, 0.08), transparent);
   background-attachment: fixed;
   color: #e2e8f0 !important;
 }
 
 .dark-theme header {
-  background-color: rgba(15, 23, 42, 0.84) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background-color: rgba(11, 18, 34, 0.7) !important;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   color: #f1f5f9 !important;
-  border-color: rgba(148, 163, 184, 0.14) !important;
-  box-shadow: 0 4px 24px -10px rgba(2, 6, 23, 0.75) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 8px 32px -12px rgba(2, 6, 23, 0.78) !important;
+}
+
+.dark-theme .mobile-bottom-bar {
+  background-color: rgba(11, 18, 34, 0.78) !important;
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-top-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 -10px 32px -12px rgba(2, 6, 23, 0.85) !important;
 }
 
 .dark-theme section.bg-white,
 .dark-theme .bg-white {
-  background-color: #111827 !important;
+  background-color: rgba(15, 23, 42, 0.62) !important;
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   color: #e2e8f0 !important;
-  border-color: rgba(148, 163, 184, 0.14) !important;
-  box-shadow: 0 8px 28px -12px rgba(2, 6, 23, 0.65);
+  border-color: rgba(255, 255, 255, 0.11) !important;
+  box-shadow: 0 10px 34px -14px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
+.dark-theme .bg-white.shadow-2xl,
 .dark-theme #filterPopover,
 .dark-theme #kpiCustomizePopover,
 .dark-theme #excelImportDropdown,
 .dark-theme #userProfileDropdown,
 .dark-theme #modalMultiServiceDropdown,
 .dark-theme #customerDirectoryDropdown {
-  background-color: #162033 !important;
+  background-color: rgba(16, 24, 42, 0.84) !important;
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
   color: #f1f5f9 !important;
-  border-color: rgba(148, 163, 184, 0.22) !important;
-  box-shadow: 0 20px 44px -12px rgba(2, 6, 23, 0.8) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  box-shadow: 0 24px 52px -12px rgba(2, 6, 23, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
 }
 
 .dark-theme .bg-white\/90,
 .dark-theme .bg-white\/85,
 .dark-theme .bg-white\/80,
-.dark-theme .bg-white\/75 {
-  background-color: rgba(15, 23, 42, 0.72) !important;
+.dark-theme .bg-white\/75,
+.dark-theme .bg-white\/55 {
+  background-color: rgba(15, 23, 42, 0.56) !important;
   color: #e2e8f0 !important;
-  border-color: rgba(148, 163, 184, 0.22) !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
 }
 
 .dark-theme .bg-slate-50,
+.dark-theme .bg-slate-50\/60,
 .dark-theme .bg-slate-50\/70,
+.dark-theme .bg-slate-50\/80,
 .dark-theme .bg-slate-50\/90,
 .dark-theme .bg-slate-100 {
-  background-color: #0d1424 !important;
+  background-color: rgba(15, 23, 42, 0.52) !important;
   color: #e2e8f0 !important;
-  border-color: rgba(148, 163, 184, 0.14) !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
 }
 
 .dark-theme .bg-slate-200,
 .dark-theme .bg-slate-200\/70 {
-  background-color: rgba(51, 65, 85, 0.6) !important;
+  background-color: rgba(51, 65, 85, 0.55) !important;
   color: #cbd5e1 !important;
   border-color: rgba(100, 116, 139, 0.35) !important;
 }
@@ -522,24 +606,32 @@ body.dark-theme {
   filter: brightness(1.09);
 }
 
-/* Calibrated Mobile Card Status Colors */
+/* Calibrated, Low-Glare Glass Mobile Card Status Colors */
 .dark-theme .card-unbilled-unpaid {
-  background-color: #111d35 !important;
+  background-color: rgba(17, 29, 53, 0.68) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #fda4af !important;
   border-color: rgba(96, 165, 250, 0.28) !important;
 }
 .dark-theme .card-unbilled-paid {
-  background-color: #0e252c !important;
+  background-color: rgba(14, 37, 44, 0.68) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #fecdd3 !important;
   border-color: rgba(45, 212, 191, 0.28) !important;
 }
 .dark-theme .card-billed-unpaid {
-  background-color: #211c17 !important;
+  background-color: rgba(33, 28, 23, 0.68) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #fde68a !important;
   border-color: rgba(251, 191, 36, 0.25) !important;
 }
 .dark-theme .card-billed-paid {
-  background-color: #0f251e !important;
+  background-color: rgba(15, 37, 30, 0.68) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #d1fae5 !important;
   border-color: rgba(52, 211, 153, 0.28) !important;
 }

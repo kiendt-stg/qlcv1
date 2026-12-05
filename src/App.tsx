@@ -20,10 +20,12 @@ import {
   Lock,
   LogOut,
   Moon,
+  MoreHorizontal,
   Pencil,
   PieChart,
   PlusCircle,
   Printer,
+  Search,
   ShieldCheck,
   Sliders,
   SlidersHorizontal,
@@ -32,6 +34,7 @@ import {
   Trash2,
   Upload,
   UserCog,
+  X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { AdminMembersModal } from './components/AdminMembersModal';
@@ -264,6 +267,7 @@ export default function App() {
 
   // Popovers & Dropdowns
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [mobileMoreMenuOpen, setMobileMoreMenuOpen] = useState(false);
   const [excelImportMenuOpen, setExcelImportMenuOpen] = useState(false);
   const [kpiCustomizeOpen, setKpiCustomizeOpen] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
@@ -300,9 +304,11 @@ export default function App() {
 
   // Refs for outside click & file input
   const userMenuWrapperRef = useRef<HTMLDivElement>(null);
+  const mobileMoreWrapperRef = useRef<HTMLDivElement>(null);
   const excelImportWrapperRef = useRef<HTMLDivElement>(null);
   const kpiCustomizeWrapperRef = useRef<HTMLDivElement>(null);
   const filterWrapperRef = useRef<HTMLDivElement>(null);
+  const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
   const excelImportInputRef = useRef<HTMLInputElement>(null);
   const isCloudWriteInFlightRef = useRef(false);
   const lastCloudWarnAtRef = useRef(0);
@@ -381,13 +387,20 @@ export default function App() {
       if (userMenuWrapperRef.current && !userMenuWrapperRef.current.contains(target)) {
         setUserMenuOpen(false);
       }
+      if (mobileMoreWrapperRef.current && !mobileMoreWrapperRef.current.contains(target)) {
+        setMobileMoreMenuOpen(false);
+      }
       if (excelImportWrapperRef.current && !excelImportWrapperRef.current.contains(target)) {
         setExcelImportMenuOpen(false);
       }
       if (kpiCustomizeWrapperRef.current && !kpiCustomizeWrapperRef.current.contains(target)) {
         setKpiCustomizeOpen(false);
       }
-      if (filterWrapperRef.current && !filterWrapperRef.current.contains(target)) {
+      if (
+        filterWrapperRef.current &&
+        !filterWrapperRef.current.contains(target) &&
+        (!mobileFilterTriggerRef.current || !mobileFilterTriggerRef.current.contains(target))
+      ) {
         setFilterPopoverOpen(false);
       }
     };
@@ -1705,10 +1718,10 @@ export default function App() {
   const visibleKpiConfigs = KPI_METRICS_CONFIG.filter((c) => kpiVisibleIds.includes(c.id));
   const kpiColsClass =
     visibleKpiConfigs.length <= 2
-      ? 'grid-cols-1 sm:grid-cols-2'
+      ? 'grid-cols-2'
       : visibleKpiConfigs.length === 3
-      ? 'grid-cols-1 sm:grid-cols-3'
-      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
+      ? 'grid-cols-2 sm:grid-cols-3'
+      : 'grid-cols-2 lg:grid-cols-4';
 
   const userMetaText = [activeUserProfile.employeeCode, activeUserProfile.jobTitle]
     .filter(Boolean)
@@ -1742,24 +1755,24 @@ export default function App() {
       {!activeUsername && <AuthScreen onLoginSuccess={enterWorkspace} />}
 
       {/* MAIN WORKSPACE HEADER */}
-      <header className="bg-white border-b border-slate-200/90 sticky top-0 z-30 shadow-2xs">
-        <div className="max-w-[1600px] mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="relative" ref={userMenuWrapperRef}>
+      <header className="bg-white/95 backdrop-blur-sm border-b border-slate-200/90 sticky top-0 z-30">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-4 py-2 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="relative shrink-0" ref={userMenuWrapperRef}>
               <button
                 type="button"
                 onClick={() => setUserMenuOpen((v) => !v)}
-                title="Nhấn vào logo VNPT để xem & chỉnh sửa thông tin tài khoản"
-                className="group relative w-11 h-11 rounded-xl bg-white hover:bg-blue-50 border border-blue-200/90 hover:border-blue-400 flex items-center justify-center shadow-xs shrink-0 p-1.5 transition cursor-pointer"
+                title="Xem & chỉnh sửa thông tin tài khoản"
+                className="group relative w-10 h-10 rounded-xl bg-white hover:bg-blue-50 border border-blue-200/80 hover:border-blue-400 flex items-center justify-center shrink-0 p-1.5 transition cursor-pointer"
               >
                 <VnptLogo />
-                <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-blue-600 text-white border-2 border-white flex items-center justify-center shadow-2xs">
+                <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-blue-600 text-white border-2 border-white flex items-center justify-center">
                   <UserCog className="w-2.5 h-2.5" />
                 </span>
               </button>
 
               {userMenuOpen && (
-                <div className="absolute left-0 mt-2 w-64 bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 space-y-1">
+                <div className="absolute left-0 mt-2 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 space-y-1">
                   <div className="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-100">
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-xs font-extrabold text-slate-900 truncate">
@@ -1772,9 +1785,9 @@ export default function App() {
                           setProfileModalState({ open: true, focus: 'personal' });
                         }}
                         title="Chỉnh sửa nhanh thông tin cá nhân"
-                        className="p-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-slate-200 transition cursor-pointer shrink-0"
+                        className="p-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-slate-200 transition cursor-pointer shrink-0"
                       >
-                        <Pencil className="w-3 h-3" />
+                        <Pencil className="w-3.5 h-3.5" />
                       </button>
                     </div>
                     <div className="text-[11px] text-blue-700 font-mono font-semibold truncate mt-0.5">
@@ -1794,7 +1807,7 @@ export default function App() {
                         setUserMenuOpen(false);
                         setAdminMembersModalOpen(true);
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 transition cursor-pointer"
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 transition cursor-pointer"
                     >
                       <ShieldCheck className="w-4 h-4 text-indigo-600" />
                       <span>Quản lý thành viên (Admin)</span>
@@ -1807,7 +1820,7 @@ export default function App() {
                       setUserMenuOpen(false);
                       setProfileModalState({ open: true, focus: 'personal' });
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
                   >
                     <IdCard className="w-4 h-4 text-emerald-600" />
                     <span>Chỉnh sửa thông tin cá nhân</span>
@@ -1819,7 +1832,7 @@ export default function App() {
                       setUserMenuOpen(false);
                       setChangePwdModalState({ open: true, forced: false });
                     }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition cursor-pointer"
                   >
                     <KeyRound className="w-4 h-4 text-blue-600" />
                     <span>Đổi mật khẩu</span>
@@ -1830,7 +1843,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
                   >
                     <LogOut className="w-4 h-4 text-red-600" />
                     <span>Đổi user / Đăng xuất</span>
@@ -1839,75 +1852,168 @@ export default function App() {
               )}
             </div>
 
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
-                  Quản Lý Công Việc VNPT
-                </h1>
+            <div className="min-w-0">
+              <h1 className="text-[13px] sm:text-[15px] font-bold text-slate-900 tracking-tight whitespace-nowrap truncate">
+                Quản Lý Công Việc VNPT
+              </h1>
+              <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-slate-500 whitespace-nowrap">
+                <span className="truncate max-w-[110px] sm:max-w-[180px] font-medium text-slate-700">
+                  {activeProfileName || activeUsername || 'Tài khoản'}
+                </span>
+                <span aria-hidden="true">·</span>
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  className={
                     autoSaveStatus === 'saving'
-                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                      ? 'text-amber-600 font-medium'
                       : autoSaveStatus === 'local-only'
-                      ? 'bg-rose-50 text-rose-700 border-rose-200'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  }`}
+                        ? 'text-rose-600 font-medium'
+                        : 'text-emerald-600 font-medium'
+                  }
                 >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      autoSaveStatus === 'saving'
-                        ? 'bg-amber-500 animate-pulse'
-                        : autoSaveStatus === 'local-only'
-                        ? 'bg-rose-500'
-                        : 'bg-emerald-500'
-                    }`}
-                  />
-                  <span>
-                    {autoSaveStatus === 'saving'
-                      ? 'Đang lưu...'
-                      : autoSaveStatus === 'local-only'
-                      ? 'Chỉ lưu trên máy'
+                  {autoSaveStatus === 'saving'
+                    ? 'Đang lưu...'
+                    : autoSaveStatus === 'local-only'
+                      ? 'Lưu máy'
                       : 'Đã đồng bộ'}
-                  </span>
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 hidden sm:block">
-                Nhấn vào logo VNPT để chỉnh sửa tài khoản • Theo dõi Hợp đồng, Công nợ, Gia hạn & Lương
-              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Mobile Compact Header Actions (1-row strictly <= 15% sticky height) */}
+          <div className="flex sm:hidden items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setRenewalModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold transition cursor-pointer"
+              title="Nhắc gia hạn"
+              className={`h-10 min-w-[44px] px-2.5 inline-flex items-center justify-center gap-1 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                renewalNeedActionCount > 0
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : 'bg-slate-50 text-slate-700 border-slate-200'
+              }`}
             >
-              <BellRing className="w-3.5 h-3.5 text-blue-600" />
+              <BellRing
+                className={`w-4 h-4 ${
+                  renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-blue-600'
+                }`}
+              />
+              <span className="tabular-nums">{renewalNeedActionCount}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              title="Chuyển đổi giao diện Sáng / Tối"
+              className="h-10 w-10 inline-flex items-center justify-center rounded-xl bg-slate-50 text-slate-700 border border-slate-200 transition cursor-pointer"
+            >
+              {themeMode === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-indigo-600" />
+              )}
+            </button>
+
+            <div className="relative" ref={mobileMoreWrapperRef}>
+              <button
+                type="button"
+                onClick={() => setMobileMoreMenuOpen((v) => !v)}
+                title="Tiện ích Excel & Drive"
+                className="h-10 w-10 inline-flex items-center justify-center rounded-xl bg-slate-50 text-slate-700 border border-slate-200 transition cursor-pointer"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+
+              {mobileMoreMenuOpen && (
+                <div className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreMenuOpen(false);
+                      downloadExcelTemplate();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 cursor-pointer"
+                  >
+                    <FileDown className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Tải file mẫu Excel (.xlsx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreMenuOpen(false);
+                      excelImportInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>Nhập dữ liệu từ Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreMenuOpen(false);
+                      handleExportToExcel();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>Xuất danh sách Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreMenuOpen(false);
+                      setDriveModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 cursor-pointer"
+                  >
+                    <HardDrive className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Sao lưu Google Drive</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Desktop / Tablet Full Header Actions */}
+          <div className="hidden sm:flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setRenewalModalOpen(true)}
+              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                renewalNeedActionCount > 0
+                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+            >
+              <BellRing
+                className={`w-3.5 h-3.5 ${
+                  renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-blue-600'
+                }`}
+              />
               <span>Nhắc gia hạn</span>
               <span
-                className={`px-1.5 py-0.5 rounded-full text-white text-[10px] font-extrabold ${
-                  renewalNeedActionCount > 0 ? 'bg-red-600' : 'bg-emerald-600'
+                className={`font-bold tabular-nums ${
+                  renewalNeedActionCount > 0 ? 'text-rose-700' : 'text-emerald-600'
                 }`}
               >
-                {renewalNeedActionCount}
+                ({renewalNeedActionCount})
               </span>
             </button>
 
             <button
               type="button"
               onClick={() => setDebtModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold transition cursor-pointer"
+              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <PieChart className="w-3.5 h-3.5 text-amber-600" />
-              <span>Tình hình công nợ</span>
+              <span>Công nợ</span>
             </button>
 
             <div className="relative" ref={excelImportWrapperRef}>
               <button
                 type="button"
                 onClick={() => setExcelImportMenuOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer transition"
+                className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer transition whitespace-nowrap shrink-0"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
                 <span>Nhập Excel</span>
@@ -1922,7 +2028,7 @@ export default function App() {
               />
 
               {excelImportMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-2xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
+                <div className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
                   <div className="px-3 py-1.5 border-b border-slate-100">
                     <div className="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider">
                       Nhập dữ liệu từ Excel
@@ -1971,7 +2077,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleExportToExcel}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5 text-blue-600" />
               <span>Xuất Excel</span>
@@ -1980,17 +2086,17 @@ export default function App() {
             <button
               type="button"
               onClick={() => setDriveModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition cursor-pointer"
+              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
             >
-              <HardDrive className="w-3.5 h-3.5" />
-              <span>Google Drive</span>
+              <HardDrive className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Drive</span>
             </button>
 
             <button
               type="button"
               onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               title="Chuyển đổi giao diện Sáng / Tối"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer"
+              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
             >
               {themeMode === 'dark' ? (
                 <>
@@ -2044,25 +2150,26 @@ export default function App() {
       )}
 
       {/* MAIN DASHBOARD & TABLE CONTENT */}
-      <main className="flex-1 flex flex-col max-w-[1600px] w-full mx-auto px-4 py-3 gap-3">
+      <main className="flex-1 flex flex-col max-w-[1600px] w-full mx-auto px-3 sm:px-4 pt-2.5 sm:py-3 pb-24 sm:pb-3 gap-2.5">
         {/* 1. KPI SUMMARY CARDS */}
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs shrink-0">
-          <div className="px-3.5 py-2 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+        <section className="bg-white rounded-2xl sm:rounded-xl border border-slate-200/80 shrink-0">
+          <div className="px-3 sm:px-3.5 py-2 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
+              <span className="font-bold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
                 <LayoutDashboard className="w-3.5 h-3.5 text-blue-600" />
                 <span>Tổng quan chỉ số</span>
               </span>
-              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="font-medium text-blue-700 whitespace-nowrap">
                 {selectedPeriod === 'ALL'
                   ? 'Tất cả các kỳ'
-                  : `Kỳ tháng ${formatPeriodLabel(selectedPeriod)}`}
+                  : `Kỳ ${formatPeriodLabel(selectedPeriod)}`}
               </span>
               {isKpiCollapsed && (
-                <span className="text-xs font-semibold text-slate-600">
-                  {visibleKpiConfigs.slice(0, 3).map((cfg, idx) => (
+                <span className="text-xs font-medium text-slate-600 tabular-nums hidden md:inline">
+                  {visibleKpiConfigs.slice(0, 3).map((cfg) => (
                     <React.Fragment key={cfg.id}>
-                      {idx > 0 && <span className="text-slate-300 mx-1.5">•</span>}
+                      <span className="text-slate-300 mx-1.5">·</span>
                       <span className="inline-flex items-center gap-1">
                         <span>{cfg.label}:</span>
                         <strong className="text-slate-900">
@@ -2080,19 +2187,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setKpiCustomizeOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
                 >
                   <Sliders className="w-3 h-3 text-blue-600" />
-                  <span>Tùy chỉnh</span>
-                  <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px]">
-                    {kpiVisibleIds.length}
-                  </span>
+                  <span>Tùy chỉnh ({kpiVisibleIds.length})</span>
                 </button>
 
                 {kpiCustomizeOpen && (
-                  <div className="absolute right-0 mt-1.5 w-72 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-40">
+                  <div className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-40">
                     <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-                      <span className="text-[11px] font-extrabold text-slate-800 uppercase">
+                      <span className="text-[11px] font-bold text-slate-800">
                         Chọn thẻ hiển thị
                       </span>
                       <button
@@ -2107,7 +2211,7 @@ export default function App() {
                       {KPI_METRICS_CONFIG.map((item) => (
                         <label
                           key={item.id}
-                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs"
+                          className="flex items-center justify-between gap-2 px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs"
                         >
                           <span className="font-medium text-slate-700">{item.label}</span>
                           <input
@@ -2130,7 +2234,7 @@ export default function App() {
                   setIsKpiCollapsed(next);
                   safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, String(next));
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
               >
                 {isKpiCollapsed ? (
                   <ChevronDown className="w-3 h-3" />
@@ -2143,15 +2247,15 @@ export default function App() {
           </div>
 
           {!isKpiCollapsed && (
-            <div className={`p-3 grid ${kpiColsClass} gap-2.5`}>
+            <div className={`p-2 sm:p-2.5 grid ${kpiColsClass} gap-2 sm:gap-2.5`}>
               {visibleKpiConfigs.map((cfg) => {
                 const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
                 return (
-                  <div key={cfg.id} className={`p-3 rounded-xl border ${st.card} transition`}>
-                    <div className={`text-[11px] font-bold uppercase tracking-wider ${st.title}`}>
+                  <div key={cfg.id} className={`px-2.5 py-2 sm:px-3.5 sm:py-2.5 rounded-xl sm:rounded-lg border ${st.card} transition`}>
+                    <div className={`text-[10px] sm:text-[11px] font-semibold leading-tight line-clamp-1 ${st.title}`}>
                       {cfg.label}
                     </div>
-                    <div className={`text-base sm:text-lg font-extrabold ${st.val} mt-0.5`}>
+                    <div className={`text-sm sm:text-lg font-extrabold tabular-nums tracking-tight ${st.val} mt-0.5 truncate`}>
                       {kpiValueFormatters[cfg.id]()}
                     </div>
                   </div>
@@ -2161,31 +2265,52 @@ export default function App() {
           )}
         </section>
 
-        {/* 2. COMPACT ACTION BAR & GROUPED FILTER BOX */}
-        <section className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex flex-wrap items-center gap-2.5">
+        {/* 2. COMPACT ACTION BAR & DIRECT SEARCH */}
+        <section className="bg-white px-3 sm:px-3.5 py-2.5 rounded-2xl sm:rounded-xl border border-slate-200/80 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => {
                 setEditingRecord(null);
                 setRecordModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <PlusCircle className="w-3.5 h-3.5" />
               <span>Thêm Công Việc</span>
             </button>
 
-            <div className="flex flex-wrap items-center gap-1.5 bg-amber-50/90 border border-amber-200/90 rounded-xl px-2 py-1">
-              <div className="flex items-center gap-1.5">
+            <div className="relative flex items-center w-full sm:w-auto">
+              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 sm:left-2.5 pointer-events-none" />
+              <input
+                type="text"
+                value={filterKeyword}
+                onChange={(e) => setFilterKeyword(e.target.value)}
+                placeholder="Tìm khách hàng, MST, mã TB..."
+                className="h-10 sm:h-8 w-full sm:w-56 pl-9 sm:pl-8 pr-8 sm:pr-7 rounded-xl sm:rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+              />
+              {filterKeyword && (
+                <button
+                  type="button"
+                  onClick={() => setFilterKeyword('')}
+                  title="Xóa từ khóa tìm kiếm"
+                  className="absolute right-2 sm:right-1.5 p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="h-10 sm:h-8 flex-1 sm:flex-initial flex items-center gap-1.5 bg-amber-50/80 border border-amber-200 rounded-xl sm:rounded-lg px-2.5 sm:px-2 min-w-0">
                 <CalendarRange className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                <span className="text-xs font-bold text-amber-900 whitespace-nowrap">
+                <span className="text-xs font-semibold text-amber-900 whitespace-nowrap hidden sm:inline">
                   Kỳ lương:
                 </span>
                 <select
                   value={selectedPeriod}
                   onChange={(e) => setSelectedPeriod(e.target.value)}
-                  className="bg-white border border-amber-300 rounded-lg px-2 py-0.5 text-xs font-bold text-slate-800"
+                  className="w-full sm:w-auto bg-white border border-amber-300 rounded-lg sm:rounded-md px-2 py-1 sm:py-0.5 text-xs font-bold text-slate-800 truncate"
                 >
                   <option value="ALL">Tất cả các kỳ</option>
                   {availablePeriods.map((ym) => (
@@ -2195,28 +2320,66 @@ export default function App() {
                     </option>
                   ))}
                 </select>
+
+                {selectedPeriod !== 'ALL' && (
+                  <div className="hidden md:flex items-center gap-1.5 pl-2 border-l border-amber-300/80 whitespace-nowrap">
+                    <span className="text-[11px] font-medium text-amber-900">Lương nhận:</span>
+                    <span className="text-xs font-extrabold text-emerald-700 tabular-nums">
+                      {formatVND(totals.netSalaryTotal)}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              {selectedPeriod !== 'ALL' && (
-                <div className="flex items-center gap-1.5 pl-2 border-l border-amber-300/80">
-                  <span className="text-[11px] font-semibold text-amber-900">Lương nhận:</span>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-xs font-extrabold shadow-2xs">
-                    {formatVND(totals.netSalaryTotal)}
-                  </span>
-                </div>
-              )}
+              {/* Mobile-inline view switcher right beside Period selector */}
+              <div
+                className="flex sm:hidden h-10 items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 shrink-0"
+                role="group"
+                aria-label="Chế độ hiển thị"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDisplayMode('table');
+                    safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'table');
+                  }}
+                  className={`h-full inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                    displayMode === 'table'
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <TableIcon className="w-3.5 h-3.5" />
+                  <span>Bảng</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDisplayMode('card');
+                    safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'card');
+                  }}
+                  className={`h-full inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                    displayMode === 'card'
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Thẻ</span>
+                </button>
+              </div>
             </div>
 
             <button
               type="button"
               onClick={() => setPayslipModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <FileCheck2 className="w-3.5 h-3.5" />
               <span>Phiếu lương / Chốt sổ</span>
               {isSelectedPeriodLocked && (
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-extrabold">
-                  Đã chốt
+                <span className="text-[10px] font-extrabold text-emerald-200">
+                  · Đã chốt
                 </span>
               )}
             </button>
@@ -2225,12 +2388,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setFilterPopoverOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-200 transition cursor-pointer"
+                className="hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
-                <span>Bộ Lọc Tìm Kiếm</span>
+                <span>Bộ lọc</span>
                 {activeFilterCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px]">
+                  <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] tabular-nums">
                     {activeFilterCount}
                   </span>
                 )}
@@ -2238,10 +2401,10 @@ export default function App() {
               </button>
 
               {filterPopoverOpen && (
-                <div className="absolute left-0 mt-2 w-[320px] sm:w-[440px] bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 z-40 space-y-3">
+                <div className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:left-0 sm:top-auto sm:mt-2 w-auto sm:w-[440px] max-h-[75vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3">
                   <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                    <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider">
-                      Bộ Lọc Dữ Liệu & Kỳ Lương
+                    <span className="text-xs font-bold text-slate-800">
+                      Bộ lọc dữ liệu & Kỳ lương
                     </span>
                     <button
                       type="button"
@@ -2272,7 +2435,7 @@ export default function App() {
                         ))}
                       </select>
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-amber-200/60 text-[11px]">
+                    <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-amber-200/60 text-[11px] tabular-nums">
                       <div className="bg-white/90 px-2 py-1 rounded-lg border border-amber-100">
                         <div className="text-slate-500 text-[10px]">Lương đơn giá</div>
                         <div className="font-bold text-indigo-700">
@@ -2304,7 +2467,7 @@ export default function App() {
                         value={filterKeyword}
                         onChange={(e) => setFilterKeyword(e.target.value)}
                         placeholder="Tên khách hàng, MST, Mã TT, Mã TB, Số HĐ..."
-                        className="w-full px-3 py-1.5 rounded-xl border border-slate-300 text-xs"
+                        className="w-full px-3 py-2 sm:py-1.5 rounded-xl border border-slate-300 text-xs"
                       />
                     </div>
 
@@ -2315,7 +2478,7 @@ export default function App() {
                       <select
                         value={filterService}
                         onChange={(e) => setFilterService(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                        className="w-full px-2.5 py-2 sm:py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
                       >
                         <option value="ALL">Tất cả dịch vụ</option>
                         {services.map((s) => (
@@ -2333,7 +2496,7 @@ export default function App() {
                       <select
                         value={filterDocStatus}
                         onChange={(e) => setFilterDocStatus(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                        className="w-full px-2.5 py-2 sm:py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
                       >
                         <option value="ALL">Tất cả hồ sơ</option>
                         {docStatuses.map((st) => (
@@ -2351,7 +2514,7 @@ export default function App() {
                       <select
                         value={filterInvoiceStatus}
                         onChange={(e) => setFilterInvoiceStatus(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                        className="w-full px-2.5 py-2 sm:py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
                       >
                         <option value="ALL">Tất cả (Đã & Chưa xuất)</option>
                         <option value="UNBILLED">Chưa xuất hóa đơn (Chữ đỏ)</option>
@@ -2366,7 +2529,7 @@ export default function App() {
                       <select
                         value={filterPaymentStatus}
                         onChange={(e) => setFilterPaymentStatus(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                        className="w-full px-2.5 py-2 sm:py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
                       >
                         <option value="ALL">Tất cả thanh toán</option>
                         <option value="UNPAID">Chưa thanh toán (Nâu nhạt)</option>
@@ -2381,7 +2544,7 @@ export default function App() {
                       <select
                         value={filterRenewalStatus}
                         onChange={(e) => setFilterRenewalStatus(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
+                        className="w-full px-2.5 py-2 sm:py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
                       >
                         <option value="ALL">Tất cả trạng thái gia hạn</option>
                         <option value="EXPIRED">Đã hết hạn sử dụng</option>
@@ -2395,7 +2558,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setFilterPopoverOpen(false)}
-                      className="px-3.5 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+                      className="px-4 py-2 sm:py-1.5 rounded-xl bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                     >
                       Đóng bộ lọc
                     </button>
@@ -2408,21 +2571,21 @@ export default function App() {
               type="button"
               onClick={() => setTrashModalOpen(true)}
               title="Hợp đồng đã xóa được giữ lại 24 giờ để khôi phục"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 text-xs font-bold transition cursor-pointer"
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <Trash2 className="w-3.5 h-3.5 text-rose-500" />
               <span>Thùng rác</span>
               {activeTrashCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tabular-nums">
-                  {activeTrashCount}
+                <span className="font-bold text-rose-600 tabular-nums">
+                  ({activeTrashCount})
                 </span>
               )}
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-[10px] font-medium">
+          <div className="hidden sm:flex flex-wrap items-center gap-2 text-[11px] font-medium">
             <div
-              className="inline-flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200"
+              className="h-8 inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200"
               role="group"
               aria-label="Chế độ hiển thị"
             >
@@ -2432,14 +2595,14 @@ export default function App() {
                   setDisplayMode('table');
                   safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'table');
                 }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                className={`h-full inline-flex items-center gap-1 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   displayMode === 'table'
                     ? 'bg-white text-blue-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <TableIcon className="w-3.5 h-3.5" />
-                <span>Bảng (PC)</span>
+                <span>Bảng</span>
               </button>
               <button
                 type="button"
@@ -2447,27 +2610,29 @@ export default function App() {
                   setDisplayMode('card');
                   safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'card');
                 }}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                className={`h-full inline-flex items-center gap-1 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   displayMode === 'card'
                     ? 'bg-white text-blue-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
-                <span>Thẻ (Mobile)</span>
+                <span>Thẻ</span>
               </button>
             </div>
 
-            <div className="hidden sm:flex flex-wrap items-center gap-1.5">
-              <span className="text-slate-400">Chú thích:</span>
-              <span className="px-1.5 py-0.5 rounded bg-[#e0f2fe] text-[#b91c1c] border border-sky-200">
-                Chưa xuất HĐ
+            <div className="hidden xl:flex items-center gap-3 text-[11px] text-slate-600 whitespace-nowrap pl-1">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#e0f2fe] border border-red-400/70 inline-block" />
+                <span>Chưa xuất HĐ</span>
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-[#f5ebe0] text-[#0f172a] border border-amber-200/80">
-                Đã xuất HĐ • Chưa TT
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#f5ebe0] border border-amber-400/80 inline-block" />
+                <span>Chưa TT</span>
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-[#dcfce7] text-[#0f172a] border border-emerald-200">
-                Đã xuất HĐ • Đã TT
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-[#dcfce7] border border-emerald-400/80 inline-block" />
+                <span>Đã TT</span>
               </span>
             </div>
           </div>
@@ -2475,43 +2640,43 @@ export default function App() {
 
         {/* Active Payroll Period Rule Banner */}
         {selectedPeriod !== 'ALL' && (
-          <div className="bg-indigo-50/90 border border-indigo-200 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="bg-indigo-50/90 border border-indigo-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2.5 text-xs text-indigo-950">
               <div className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
                 <Calculator className="w-4 h-4" />
               </div>
               <div>
-                <div>
-                  Đang xem kỳ đối soát lương{' '}
-                  <strong>Tháng {formatPeriodLabel(selectedPeriod)}</strong>{' '}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span>
+                    Kỳ đối soát lương <strong>Tháng {formatPeriodLabel(selectedPeriod)}</strong>
+                  </span>
                   {isSelectedPeriodLocked && (
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold ml-1">
-                      ĐÃ CHỐT SỔ
+                    <span className="text-[11px] font-bold text-emerald-700">
+                      · Đã chốt sổ
                     </span>
                   )}
                 </div>
                 <div className="text-[11px] text-indigo-700 mt-0.5">
-                  HĐ xuất hóa đơn trong tháng tính <strong>Lương ĐG</strong> • Thanh toán trong tháng tính <strong>Hoa hồng</strong> (Tính trên Phí DV trước thuế, không tính phí thiết bị).
+                  HĐ xuất hóa đơn trong tháng tính <strong>Lương ĐG</strong> · Thanh toán trong tháng tính <strong>Hoa hồng</strong> (Tính trên Phí DV trước thuế).
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 bg-white px-3 py-2 rounded-xl border border-indigo-200 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
               <span className="text-[11px] font-semibold text-slate-600">
-                Tổng lương nhận kỳ{' '}
-                <strong className="text-indigo-700">{formatPeriodLabel(selectedPeriod)}</strong>:
+                Tổng nhận:
               </span>
-              <span className="text-[11px] font-bold text-slate-700">
+              <span className="text-[11px] font-semibold text-slate-700">
                 {formatVND(totals.unitSalaryTotal)} + {formatVND(totals.commissionTotal)} =
               </span>
-              <span className="text-sm font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200">
+              <span className="text-sm font-extrabold text-emerald-700">
                 {formatVND(totals.netSalaryTotal)}
               </span>
               <button
                 type="button"
                 onClick={() => setPayslipModalOpen(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer ml-1"
+                className="h-8 inline-flex items-center gap-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
               >
-                <Printer className="w-3 h-3" />
+                <Printer className="w-3.5 h-3.5" />
                 <span>Phiếu lương / Chốt sổ</span>
               </button>
             </div>
@@ -2520,8 +2685,8 @@ export default function App() {
 
         {/* 3A. DESKTOP MAIN DATA TABLE */}
         {displayMode === 'table' ? (
-          <section className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden min-h-[420px]">
-            <div className="table-scroll-container flex-1 overflow-auto max-h-[calc(100vh-250px)] min-h-[380px]">
+          <section className="flex-1 flex flex-col bg-white rounded-xl border border-slate-200/90 overflow-hidden min-h-[420px]">
+            <div className="table-scroll-container flex-1 overflow-auto max-h-[calc(100vh-225px)] min-h-[380px]">
               <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
                 <thead className="sticky-thead text-[11px]">
                   <tr>
@@ -2875,8 +3040,8 @@ export default function App() {
           </section>
         ) : (
           /* 3B. MOBILE CARD VIEW SECTION */
-          <section className="flex-1 flex flex-col gap-3">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <section className="flex-1 flex flex-col gap-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
               {filteredRecords.length === 0 ? (
                 <div className="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400">
                   <p className="text-sm font-semibold text-slate-600">
@@ -2893,48 +3058,41 @@ export default function App() {
                   return (
                     <div
                       key={rec.id}
-                      className={`p-4 rounded-2xl border shadow-2xs space-y-2.5 ${m.cardClass}`}
+                      className={`p-3.5 sm:p-4 rounded-2xl border space-y-2.5 ${m.cardClass}`}
                     >
                       <div className="flex items-start justify-between gap-2 font-sans tabular-nums">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span
-                              onDoubleClick={() => handleOpenEditModal(rec)}
-                              onTouchEnd={(e) => handleSttTouchEnd(e, rec)}
-                              title={locked ? 'Kỳ đã chốt sổ' : 'Chạm 2 lần vào STT để chỉnh sửa'}
-                              className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-bold select-none cursor-pointer"
+                          <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(rec)}
+                              title={locked ? 'Kỳ đã chốt sổ' : 'Chạm để mở chỉnh sửa'}
+                              className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-bold cursor-pointer"
                             >
                               #{index + 1}
-                            </span>
-                            <span className="text-[11px] font-semibold">
+                            </button>
+                            <span className="font-semibold">
                               {formatDateVN(rec.contractDate)}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full bg-white/80 border border-black/10 text-[10px] font-semibold">
+                            <span aria-hidden="true" className="opacity-50">·</span>
+                            <span className="font-semibold opacity-90">
                               {rec.docStatus || 'Đủ hồ sơ'}
                             </span>
+                            {locked && <Lock className="w-3 h-3 opacity-70" />}
                           </div>
-                          <h4 className="text-xs font-bold mt-1 leading-snug">
+                          <h4 className="text-[13px] font-bold mt-1 leading-snug">
                             {rec.customerName}
                           </h4>
-                          <div className="text-[11px] font-medium opacity-85 mt-0.5">
-                            MST: {rec.taxId || '-'} • Mã TB: {rec.subscriberCode}
+                          <div className="text-[11px] font-medium opacity-80 mt-0.5 truncate">
+                            MST: {rec.taxId || '-'} · Mã TB: {rec.subscriberCode}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => {
-                              if (locked) {
-                                showToast(
-                                  'Hợp đồng này thuộc kỳ lương đã Chốt sổ. Hãy mở khóa kỳ lương nếu cần chỉnh sửa.',
-                                  'warning'
-                                );
-                                return;
-                              }
-                              setEditingRecord(rec);
-                              setRecordModalOpen(true);
-                            }}
-                            className="p-1.5 rounded-lg bg-white/90 text-blue-700 border border-blue-200 cursor-pointer"
+                            onClick={() => handleOpenEditModal(rec)}
+                            title="Chỉnh sửa hợp đồng"
+                            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-white/85 text-blue-700 border border-blue-200/80 cursor-pointer"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
@@ -2942,7 +3100,8 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleDeleteRecord(rec)}
-                              className="p-1.5 rounded-lg bg-white/90 text-red-600 border border-red-200 cursor-pointer"
+                              title="Chuyển vào thùng rác"
+                              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-white/85 text-red-600 border border-red-200/80 cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -2950,23 +3109,19 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap gap-1">
-                        {recServices.map((s) => (
-                          <span
-                            key={s}
-                            className="px-2 py-0.5 rounded bg-white/85 border border-black/10 text-[10px] font-semibold"
-                          >
-                            {s}
-                          </span>
-                        ))}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="font-medium opacity-90">
+                          {recServices.join(', ') || 'Chưa chọn dịch vụ'}
+                        </span>
                         {rec.packageName && (
-                          <span className="px-2 py-0.5 rounded bg-indigo-600/10 text-indigo-900 text-[10px] font-semibold">
-                            Gói: {rec.packageName}
-                          </span>
+                          <>
+                            <span aria-hidden="true" className="opacity-50">·</span>
+                            <span className="font-semibold">Gói {rec.packageName}</span>
+                          </>
                         )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-white/75 border border-black/10 text-[11px] tabular-nums">
+                      <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-white/55 border border-black/10 text-[11px] tabular-nums">
                         <div>
                           <div className="text-[10px] opacity-75">Phí DV trước thuế</div>
                           <div className="font-bold">{formatVND(m.feePreTax)}</div>
@@ -2993,7 +3148,7 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
                         <span className="text-[11px] font-bold">
                           {m.isPaid
                             ? `Đã TT: ${formatDateVN(rec.paymentDate)}`
@@ -3010,12 +3165,12 @@ export default function App() {
                                 ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
                                 : undefined
                           }
-                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shadow-2xs ${
+                          className={`min-h-[40px] px-3.5 rounded-xl text-[11px] font-bold shadow-2xs transition ${
                             locked || (!m.isPaid && !m.hasInvoiceDate)
                               ? 'bg-slate-200/70 text-slate-500 border border-dashed border-slate-300 opacity-65 cursor-not-allowed'
                               : m.isPaid
                                 ? 'bg-emerald-600 text-white cursor-pointer'
-                                : 'bg-white text-slate-900 border border-slate-300 cursor-pointer'
+                                : 'bg-white/90 text-slate-900 border border-slate-300 cursor-pointer'
                           }`}
                         >
                           {m.isPaid ? '✓ Đã thanh toán' : 'Xác nhận đã TT'}
@@ -3027,10 +3182,10 @@ export default function App() {
               )}
             </div>
 
-            <div className="bg-slate-900 text-white rounded-2xl p-3.5 shadow-md text-xs">
+            <div className="bg-slate-900 text-white rounded-2xl p-3.5 shadow-md text-xs tabular-nums">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  Tổng: <strong>{totals.count} HĐ</strong> • DT trước thuế:{' '}
+                  Tổng: <strong>{totals.count} HĐ</strong> · DT trước thuế:{' '}
                   <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong>
                 </span>
                 <span>
@@ -3044,6 +3199,74 @@ export default function App() {
           </section>
         )}
       </main>
+
+      {/* MOBILE THUMB-ZONE STICKY BOTTOM ACTION BAR */}
+      <nav
+        aria-label="Thanh tác vụ nhanh trên điện thoại"
+        className="sm:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
+      >
+        <div className="grid grid-cols-5 items-center h-14 px-1">
+          <button
+            type="button"
+            onClick={() => setDebtModalOpen(true)}
+            className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-blue-600 text-[10px] font-semibold cursor-pointer"
+          >
+            <PieChart className="w-5 h-5 text-amber-500" />
+            <span>Công nợ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPayslipModalOpen(true)}
+            className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-indigo-600 text-[10px] font-semibold cursor-pointer"
+          >
+            <FileCheck2 className="w-5 h-5 text-indigo-500" />
+            <span>Phiếu lương</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEditingRecord(null);
+              setRecordModalOpen(true);
+            }}
+            className="flex flex-col items-center justify-center cursor-pointer"
+          >
+            <span className="w-11 h-11 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center transition">
+              <PlusCircle className="w-6 h-6" />
+            </span>
+          </button>
+
+          <button
+            ref={mobileFilterTriggerRef}
+            type="button"
+            onClick={() => setFilterPopoverOpen((v) => !v)}
+            className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-blue-600 text-[10px] font-semibold cursor-pointer"
+          >
+            <SlidersHorizontal className="w-5 h-5 text-blue-500" />
+            <span>Bộ lọc</span>
+            {activeFilterCount > 0 && (
+              <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTrashModalOpen(true)}
+            className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-rose-600 text-[10px] font-semibold cursor-pointer"
+          >
+            <Trash2 className="w-5 h-5 text-rose-500" />
+            <span>Thùng rác</span>
+            {activeTrashCount > 0 && (
+              <span className="absolute top-1.5 right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                {activeTrashCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </nav>
 
       {/* MODALS */}
       <RecordModal
