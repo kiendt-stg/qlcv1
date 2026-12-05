@@ -217,6 +217,20 @@ tr.data-row:hover {
   -webkit-backdrop-filter: none !important;
 }
 
+.qr-light-frame,
+.dark-theme .qr-light-frame {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(203, 213, 225, 0.9) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.dark-theme .qr-light-frame .text-slate-900 { color: #0f172a !important; }
+.dark-theme .qr-light-frame .text-slate-600 { color: #475569 !important; }
+.dark-theme .qr-light-frame .text-blue-700 { color: #1d4ed8 !important; }
+.dark-theme .qr-light-frame .text-emerald-700 { color: #047857 !important; }
+.dark-theme .qr-light-frame .bg-slate-100 { background-color: #f1f5f9 !important; color: #334155 !important; }
+
 /* Payslip A4 Landscape Print Styles */
 @media print {
   @page {

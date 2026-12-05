@@ -25,6 +25,7 @@ import {
   PieChart,
   PlusCircle,
   Printer,
+  QrCode,
   Search,
   ShieldCheck,
   Sliders,
@@ -44,6 +45,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { CustomOptionModal } from './components/CustomOptionModal';
 import { DebtStatusModal } from './components/DebtStatusModal';
 import { DriveModal } from './components/DriveModal';
+import { PaymentQrModal } from './components/PaymentQrModal';
 import { PayslipModal } from './components/PayslipModal';
 import { ProfileInfoModal } from './components/ProfileInfoModal';
 import { RecordModal } from './components/RecordModal';
@@ -297,6 +299,7 @@ export default function App() {
   const [adminMembersModalOpen, setAdminMembersModalOpen] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
+  const [qrRecord, setQrRecord] = useState<ContractRecord | null>(null);
 
   // Confirm Dialog & Toasts
   const [confirmState, setConfirmState] = useState<{
@@ -2904,6 +2907,8 @@ export default function App() {
                       const locked = isRecordLocked(rec, lockedPeriods);
                       const recServices = parseRecordServices(rec);
                       const rInfo = computeRenewalInfo(rec);
+                      const hasInvoiceNo = Boolean(rec.invoiceNo && rec.invoiceNo.trim());
+                      const canShowPaymentQr = hasInvoiceNo && Boolean(rec.paymentCode && rec.paymentCode.trim());
 
                       return (
                         <tr key={rec.id} className={`data-row ${m.rowClass} transition-colors`}>
@@ -2962,7 +2967,19 @@ export default function App() {
                             </select>
                           </td>
                           <td className="px-2.5 py-2 font-semibold whitespace-nowrap border-r border-slate-300/70">
-                            {rec.paymentCode}
+                            {canShowPaymentQr ? (
+                              <button
+                                type="button"
+                                onClick={() => setQrRecord(rec)}
+                                title={`Nhấn để tạo mã QR thanh toán SHB (Số HĐ: ${rec.invoiceNo})`}
+                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-blue-50/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 font-semibold transition cursor-pointer"
+                              >
+                                <span>{rec.paymentCode}</span>
+                                <QrCode className="w-3.5 h-3.5 shrink-0" />
+                              </button>
+                            ) : (
+                              rec.paymentCode || '-'
+                            )}
                           </td>
                           <td className="px-2.5 py-2 font-semibold whitespace-nowrap border-r border-slate-300/70">
                             {rec.subscriberCode}
@@ -3191,6 +3208,8 @@ export default function App() {
                   const locked = isRecordLocked(rec, lockedPeriods);
                   const recServices = parseRecordServices(rec);
                   const rInfo = computeRenewalInfo(rec);
+                  const hasInvoiceNo = Boolean(rec.invoiceNo && rec.invoiceNo.trim());
+                  const canShowPaymentQr = hasInvoiceNo && Boolean(rec.paymentCode && rec.paymentCode.trim());
 
                   return (
                     <div
@@ -3223,6 +3242,25 @@ export default function App() {
                           <div className="text-[11px] font-medium opacity-80 mt-0.5 truncate">
                             MST: {rec.taxId || '-'} · Mã TB: {rec.subscriberCode}
                           </div>
+                          {rec.paymentCode && (
+                            <div className="mt-1.5">
+                              {canShowPaymentQr ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setQrRecord(rec)}
+                                  title={`Nhấn để mở mã QR SHB (Số HĐ: ${rec.invoiceNo})`}
+                                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 text-[11px] font-bold transition cursor-pointer"
+                                >
+                                  <QrCode className="w-3.5 h-3.5 shrink-0" />
+                                  <span>QR Mã TT: {rec.paymentCode}</span>
+                                </button>
+                              ) : (
+                                <span className="text-[11px] font-medium opacity-80">
+                                  Mã TT: {rec.paymentCode}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -3514,6 +3552,13 @@ export default function App() {
         onPermanentDelete={handlePermanentDeleteTrash}
         onEmptyTrash={handleEmptyTrash}
         onPruneExpired={handlePruneExpiredTrash}
+      />
+
+      <PaymentQrModal
+        open={Boolean(qrRecord)}
+        record={qrRecord}
+        onClose={() => setQrRecord(null)}
+        showToast={showToast}
       />
     </div>
   );
