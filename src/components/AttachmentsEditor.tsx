@@ -1,12 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
+  Contact,
+  Copy,
   Download,
   ExternalLink,
   FileText,
   ImagePlus,
   Link2,
+  Loader2,
   Paperclip,
+  ScanText,
   Trash2,
   X,
   ZoomIn,
@@ -20,12 +25,27 @@ import {
   MAX_ATTACHMENTS_PER_RECORD,
   sanitizeExternalUrl,
 } from '../utils/attachments';
+import {
+  copyTextValue,
+  CustomerOcrCandidate,
+  ExtractedCustomerInfo,
+  extractCustomerFromDataUrl,
+  prepareFileForOcr,
+} from '../utils/ocr';
 
 interface AttachmentsEditorProps {
   attachments: ContractAttachment[];
   allRecords: ContractRecord[];
   currentRecordId?: string;
   readOnly?: boolean;
+  defaultCustomerName?: string;
+  defaultTaxId?: string;
+  onLinkCustomer?: (payload: {
+    customerName: string;
+    taxId: string;
+    attachments: ContractAttachment[];
+  }) => Promise<void> | void;
+  onExtractedCustomer?: (info: ExtractedCustomerInfo) => void;
   onChange: (next: ContractAttachment[]) => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
@@ -41,6 +61,10 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
   allRecords,
   currentRecordId,
   readOnly = false,
+  defaultCustomerName = '',
+  defaultTaxId = '',
+  onLinkCustomer,
+  onExtractedCustomer,
   onChange,
   showToast,
 }) => {
@@ -50,6 +74,103 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
   const [showLinkForm, setShowLinkForm] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [previewItem, setPreviewItem] = useState<ContractAttachment | null>(null);
+  const [linkCustName, setLinkCustName] = useState(defaultCustomerName);
+  const [linkTaxId, setLinkTaxId] = useState(defaultTaxId);
+  const [linkingCust, setLinkingCust] = useState(false);
+  const [linkedDone, setLinkedDone] = useState(false);
+  const [scanningAttId, setScanningAttId] = useState<string | null>(null);
+  const [ocrCandidates, setOcrCandidates] = useState<CustomerOcrCandidate[]>([]);
+  const ocrSourceMapRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    setLinkCustName(defaultCustomerName);
+  }, [defaultCustomerName]);
+
+  useEffect(() => {
+    setLinkTaxId(defaultTaxId);
+  }, [defaultTaxId]);
+
+  useEffect(() => {
+    setLinkedDone(false);
+    if (attachments.length === 0) {
+      setOcrCandidates([]);
+    }
+  }, [attachments.length]);
+
+  const canExtractFromAttachment = (att: ContractAttachment) =>
+    att.kind === 'image' ||
+    (att.kind === 'file' && att.mimeType === 'application/pdf');
+
+  const applyCandidateToFields = (cand: CustomerOcrCandidate) => {
+    setLinkCustName(cand.customerName);
+    setLinkTaxId(cand.taxId);
+    setLinkedDone(false);
+    if (onExtractedCustomer) {
+      onExtractedCustomer({
+        customerName: cand.customerName,
+        taxId: cand.taxId,
+      });
+    }
+    showToast(
+      `Đã chọn ${cand.label}: ${[cand.customerName, cand.taxId ? `MST ${cand.taxId}` : ''].filter(Boolean).join(' · ')}`,
+      'success'
+    );
+  };
+
+  const runOcrOnAttachment = async (
+    att: ContractAttachment,
+    overwriteExisting: boolean
+  ) => {
+    if (readOnly || !canExtractFromAttachment(att)) return;
+    setScanningAttId(att.id);
+    try {
+      const sourceDataUrl = ocrSourceMapRef.current[att.id] || att.url;
+      const extracted = await extractCustomerFromDataUrl(sourceDataUrl);
+      const candidates = Array.isArray(extracted.candidates)
+        ? extracted.candidates
+        : [];
+      setOcrCandidates(candidates);
+
+      if (!extracted.customerName && !extracted.taxId) {
+        showToast(
+          'Không tìm thấy Tên khách hàng hoặc Mã số thuế rõ nét trong ảnh này.',
+          'warning'
+        );
+        return;
+      }
+
+      const nextName = overwriteExisting
+        ? extracted.customerName || linkCustName
+        : linkCustName.trim() || extracted.customerName;
+      const nextTax = overwriteExisting
+        ? extracted.taxId || linkTaxId
+        : linkTaxId.trim() || extracted.taxId;
+
+      setLinkCustName(nextName);
+      setLinkTaxId(nextTax);
+      setLinkedDone(false);
+
+      if (onExtractedCustomer) {
+        onExtractedCustomer({
+          customerName: overwriteExisting ? extracted.customerName : nextName,
+          taxId: overwriteExisting ? extracted.taxId : nextTax,
+        });
+      }
+
+      const summaryParts = [
+        extracted.customerName,
+        extracted.taxId ? `MST: ${extracted.taxId}` : '',
+      ].filter(Boolean);
+      showToast(`Đã đọc tự động từ ảnh: ${summaryParts.join(' · ')}`, 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể đọc thông tin từ ảnh.',
+        'warning'
+      );
+    } finally {
+      setScanningAttId(null);
+    }
+  };
 
   const remainingSlots = Math.max(0, MAX_ATTACHMENTS_PER_RECORD - attachments.length);
   const uploadDisabled = compressing || remainingSlots <= 0;
@@ -71,6 +192,16 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
       const added: ContractAttachment[] = [];
       for (const file of picked) {
         const att = await fileToAttachment(file, category);
+        if (
+          (onLinkCustomer || onExtractedCustomer) &&
+          (file.type.startsWith('image/') || file.type === 'application/pdf')
+        ) {
+          try {
+            ocrSourceMapRef.current[att.id] = await prepareFileForOcr(file);
+          } catch {
+            // Fall back to compressed attachment URL if high-res preparation fails
+          }
+        }
         added.push(att);
       }
 
@@ -89,6 +220,15 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
       }
 
       onChange(nextList);
+
+      const firstScannable = added.find((item) => canExtractFromAttachment(item));
+      if (
+        firstScannable &&
+        (onLinkCustomer || onExtractedCustomer) &&
+        (!linkCustName.trim() || !linkTaxId.trim())
+      ) {
+        void runOcrOnAttachment(firstScannable, false);
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể xử lý tệp minh chứng.', 'error');
     } finally {
@@ -136,6 +276,27 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
     link.href = att.url;
     link.download = att.name || 'ChungTu';
     link.click();
+  };
+
+  const handleTriggerLinkCustomer = async () => {
+    if (!onLinkCustomer || readOnly) return;
+    const cleanName = linkCustName.trim();
+    const cleanTax = linkTaxId.trim();
+    if (!cleanName && !cleanTax) {
+      showToast('Vui lòng nhập Tên khách hàng hoặc Mã số thuế để link vào danh mục.', 'warning');
+      return;
+    }
+    setLinkingCust(true);
+    try {
+      await onLinkCustomer({
+        customerName: cleanName,
+        taxId: cleanTax,
+        attachments,
+      });
+      setLinkedDone(true);
+    } finally {
+      setLinkingCust(false);
+    }
   };
 
   return (
@@ -267,6 +428,45 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
         </div>
       )}
 
+      {scanningAttId && (
+        <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-semibold flex items-center gap-2">
+          <Loader2 className="w-3.5 h-3.5 text-emerald-600 animate-spin shrink-0" />
+          <span>Đang tự động đọc Tên khách hàng &amp; Mã số thuế từ ảnh...</span>
+        </div>
+      )}
+
+      {!readOnly && ocrCandidates.length > 1 && (
+        <div className="p-2.5 rounded-xl bg-emerald-50/75 border border-emerald-200/90 space-y-1.5">
+          <div className="text-[11px] font-bold text-emerald-900 flex items-center gap-1.5">
+            <ScanText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>Ảnh có nhiều đơn vị — chạm để chọn đúng khách hàng cần lấy:</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {ocrCandidates.map((cand, idx) => {
+              const isSelected =
+                cand.customerName.trim().toLowerCase() === linkCustName.trim().toLowerCase() &&
+                cand.taxId.trim().toLowerCase() === linkTaxId.trim().toLowerCase();
+              return (
+                <button
+                  key={`${cand.label}-${cand.taxId}-${idx}`}
+                  type="button"
+                  onClick={() => applyCandidateToFields(cand)}
+                  className={`px-2.5 py-1 rounded-lg border text-left text-[11px] transition cursor-pointer ${
+                    isSelected
+                      ? 'bg-emerald-600 text-white border-emerald-700 font-bold shadow-2xs'
+                      : 'bg-white text-slate-700 border-emerald-200 hover:bg-emerald-50 font-medium'
+                  }`}
+                >
+                  <span className="opacity-85">{cand.label}:</span>{' '}
+                  <span className="font-bold">{cand.customerName || '(Chưa rõ tên)'}</span>
+                  {cand.taxId ? ` · MST ${cand.taxId}` : ''}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {attachments.length === 0 ? (
         <div className="text-[11px] text-slate-500 italic">
           Chưa có chứng từ đính kèm. Chụp ảnh trực tiếp, chọn ảnh/file (PDF, văn bản ≤ 140 KB) hoặc gắn Link Drive để lưu minh chứng.
@@ -327,7 +527,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
                 <div className="text-xs font-semibold text-slate-800 truncate mt-0.5">
                   {att.name}
                 </div>
-                <div className="flex items-center gap-2 mt-1">
+                <div className="flex flex-wrap items-center gap-2 mt-1">
                   {att.kind === 'image' ? (
                     <>
                       <button
@@ -366,6 +566,23 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
+
+                  {!readOnly &&
+                    (onLinkCustomer || onExtractedCustomer) &&
+                    canExtractFromAttachment(att) && (
+                      <button
+                        type="button"
+                        disabled={Boolean(scanningAttId)}
+                        onClick={() => void runOcrOnAttachment(att, true)}
+                        className="text-[11px] font-bold text-emerald-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-50"
+                        title="Tự động trích xuất Tên khách hàng & Mã số thuế từ ảnh này"
+                      >
+                        <ScanText className="w-3 h-3" />
+                        <span>
+                          {scanningAttId === att.id ? 'Đang quét...' : 'Quét Tên & MST'}
+                        </span>
+                      </button>
+                    )}
                 </div>
               </div>
 
@@ -381,6 +598,86 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {onLinkCustomer && !readOnly && attachments.length > 0 && (
+        <div className="p-3 rounded-xl bg-blue-50/85 border border-blue-200/90 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-blue-900 flex items-center gap-1.5">
+              <Contact className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>Link ảnh này vào Danh mục Khách hàng (chọn nhanh cho HĐ sau)</span>
+            </span>
+            {linkedDone && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                <Check className="w-3 h-3" />
+                <span>Đã link vào danh mục</span>
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+            <div className="sm:col-span-5 relative flex items-center">
+              <input
+                type="text"
+                value={linkCustName}
+                onChange={(e) => {
+                  setLinkCustName(e.target.value);
+                  setLinkedDone(false);
+                }}
+                placeholder="Tên khách hàng (tự đọc từ ảnh hoặc nhập)..."
+                className="w-full h-9 sm:h-8 pl-2.5 pr-8 rounded-lg border border-blue-200 bg-white text-xs font-medium"
+              />
+              {linkCustName.trim() && (
+                <button
+                  type="button"
+                  title="Copy Tên khách hàng"
+                  onClick={async () => {
+                    if (await copyTextValue(linkCustName)) {
+                      showToast('Đã copy Tên khách hàng.', 'success');
+                    }
+                  }}
+                  className="absolute right-1.5 p-1 rounded text-slate-400 hover:text-blue-600 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="sm:col-span-4 relative flex items-center">
+              <input
+                type="text"
+                value={linkTaxId}
+                onChange={(e) => {
+                  setLinkTaxId(e.target.value);
+                  setLinkedDone(false);
+                }}
+                placeholder="Mã số thuế / CCCD..."
+                className="w-full h-9 sm:h-8 pl-2.5 pr-8 rounded-lg border border-blue-200 bg-white text-xs font-mono"
+              />
+              {linkTaxId.trim() && (
+                <button
+                  type="button"
+                  title="Copy Mã số thuế"
+                  onClick={async () => {
+                    if (await copyTextValue(linkTaxId)) {
+                      showToast('Đã copy Mã số thuế.', 'success');
+                    }
+                  }}
+                  className="absolute right-1.5 p-1 rounded text-slate-400 hover:text-blue-600 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={linkingCust}
+              onClick={() => void handleTriggerLinkCustomer()}
+              className="sm:col-span-3 h-9 sm:h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 shadow-xs transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              <Contact className="w-3.5 h-3.5 shrink-0" />
+              <span>{linkingCust ? 'Đang lưu...' : 'Link Danh mục KH'}</span>
+            </button>
+          </div>
         </div>
       )}
 

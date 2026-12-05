@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Contact,
   Download,
   Edit3,
   FileCheck2,
@@ -46,6 +47,7 @@ import { AdminMembersModal } from './components/AdminMembersModal';
 import { AuthScreen } from './components/AuthScreen';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { ConfirmModal } from './components/ConfirmModal';
+import { CustomerDirectoryModal } from './components/CustomerDirectoryModal';
 import { CustomOptionModal } from './components/CustomOptionModal';
 import { DebtStatusModal } from './components/DebtStatusModal';
 import { DriveModal } from './components/DriveModal';
@@ -90,9 +92,11 @@ import {
 import {
   ContractAttachment,
   ContractRecord,
+  CustomerDirectoryItem,
   DisplayMode,
   KpiMetricId,
   KpiTotals,
+  SavedCustomerEntry,
   ThemeMode,
   ToastItem,
   ToastType,
@@ -243,6 +247,7 @@ export default function App() {
   // Workspace Data
   const [records, setRecords] = useState<ContractRecord[]>([]);
   const [trashedRecords, setTrashedRecords] = useState<TrashedContractRecord[]>([]);
+  const [savedCustomers, setSavedCustomers] = useState<SavedCustomerEntry[]>([]);
   const [services, setServices] = useState<string[]>([...DEFAULT_SERVICES]);
   const [docStatuses, setDocStatuses] = useState<string[]>([...DEFAULT_DOC_STATUSES]);
   const [lockedPeriods, setLockedPeriods] = useState<Record<string, boolean>>({});
@@ -313,6 +318,9 @@ export default function App() {
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [qrRecord, setQrRecord] = useState<ContractRecord | null>(null);
   const [attachmentRecord, setAttachmentRecord] = useState<ContractRecord | null>(null);
+  const [customerDirModalOpen, setCustomerDirModalOpen] = useState(false);
+  const [prefillCustomerForModal, setPrefillCustomerForModal] =
+    useState<CustomerDirectoryItem | null>(null);
 
   // Confirm Dialog & Toasts
   const [confirmState, setConfirmState] = useState<{
@@ -349,6 +357,7 @@ export default function App() {
     viewedMemberProfile,
     records,
     trashedRecords,
+    savedCustomers,
     services,
     docStatuses,
     lockedPeriods,
@@ -366,6 +375,7 @@ export default function App() {
       viewedMemberProfile,
       records,
       trashedRecords,
+      savedCustomers,
       services,
       docStatuses,
       lockedPeriods,
@@ -381,6 +391,7 @@ export default function App() {
     viewedMemberProfile,
     records,
     trashedRecords,
+    savedCustomers,
     services,
     docStatuses,
     lockedPeriods,
@@ -456,6 +467,7 @@ export default function App() {
       ...existing,
       records: cur.records,
       trashedRecords: pruneExpiredTrashItems(cur.trashedRecords),
+      savedCustomers: cur.savedCustomers,
       services: cur.services,
       docStatuses: cur.docStatuses,
       lockedPeriods: cur.lockedPeriods,
@@ -481,6 +493,8 @@ export default function App() {
   const handleLogout = useCallback(() => {
     setUserMenuOpen(false);
     setTrashModalOpen(false);
+    setCustomerDirModalOpen(false);
+    setPrefillCustomerForModal(null);
     setActiveUsername('');
     setActiveProfileName('');
     setActiveUserProfile(createDefaultProfile());
@@ -488,6 +502,7 @@ export default function App() {
     setViewedMemberDisplayName('');
     setViewedMemberProfile(createDefaultProfile());
     setTrashedRecords([]);
+    setSavedCustomers([]);
     setIsAdminUser(false);
     setCurrentSessionStartedAt(null);
     safeStorage.removeItem(SESSION_STORAGE_KEY);
@@ -516,6 +531,9 @@ export default function App() {
         .slice()
         .sort(compareRecordsByContractDateAsc);
       const nextTrashedRecords = pruneExpiredTrashItems(remoteData.trashedRecords);
+      const nextSavedCustomers = Array.isArray(remoteData.savedCustomers)
+        ? remoteData.savedCustomers
+        : [];
       const nextServices =
         Array.isArray(remoteData.services) && remoteData.services.length
           ? [...remoteData.services]
@@ -552,6 +570,7 @@ export default function App() {
       const curSnapshot = JSON.stringify({
         records: cur.records,
         trashedRecords: cur.trashedRecords,
+        savedCustomers: cur.savedCustomers,
         services: cur.services,
         docStatuses: cur.docStatuses,
         lockedPeriods: cur.lockedPeriods,
@@ -570,6 +589,7 @@ export default function App() {
       const nextSnapshot = JSON.stringify({
         records: nextRecords,
         trashedRecords: nextTrashedRecords,
+        savedCustomers: nextSavedCustomers,
         services: nextServices,
         docStatuses: nextDocStatuses,
         lockedPeriods: nextLockedPeriods,
@@ -590,6 +610,7 @@ export default function App() {
       if (hasChanged) {
         setRecords(nextRecords);
         setTrashedRecords(nextTrashedRecords);
+        setSavedCustomers(nextSavedCustomers);
         setServices(nextServices);
         setDocStatuses(nextDocStatuses);
         setLockedPeriods(nextLockedPeriods);
@@ -738,6 +759,7 @@ export default function App() {
 
       setRecords(sortedRecs);
       setTrashedRecords(validTrash);
+      setSavedCustomers(Array.isArray(userData.savedCustomers) ? userData.savedCustomers : []);
       setServices(
         Array.isArray(userData.services) && userData.services.length
           ? [...userData.services]
@@ -771,6 +793,9 @@ export default function App() {
               .sort(compareRecordsByContractDateAsc);
             setRecords(flushedRecs);
             setTrashedRecords(pruneExpiredTrashItems(flushed.data.trashedRecords));
+            setSavedCustomers(
+              Array.isArray(flushed.data.savedCustomers) ? flushed.data.savedCustomers : []
+            );
           }
         } else {
           setAutoSaveStatus('local-only');
@@ -1167,6 +1192,67 @@ export default function App() {
         : 'Đã xóa toàn bộ chứng từ của hợp đồng.',
       'success'
     );
+  };
+
+  const handleUpsertSavedCustomer = async (payload: {
+    customerName: string;
+    taxId: string;
+    attachments: ContractAttachment[];
+  }) => {
+    const cleanName = payload.customerName.trim();
+    const cleanTax = payload.taxId.trim();
+    if (!cleanName && !cleanTax) {
+      showToast('Vui lòng nhập Tên khách hàng hoặc Mã số thuế để lưu danh mục.', 'warning');
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const normTax = cleanTax.toLowerCase();
+    const normName = cleanName.toLowerCase();
+    const existing = savedCustomers.find(
+      (c) =>
+        (normTax && c.taxId.trim().toLowerCase() === normTax) ||
+        (!normTax && normName && c.customerName.trim().toLowerCase() === normName)
+    );
+
+    const prevAtts = existing && Array.isArray(existing.attachments) ? existing.attachments : [];
+    const mergedAtts = [...prevAtts];
+    (payload.attachments || []).forEach((att) => {
+      if (!mergedAtts.some((m) => m.id === att.id)) {
+        mergedAtts.push(att);
+      }
+    });
+
+    const entry: SavedCustomerEntry = {
+      id: existing?.id || `cust_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      customerName: cleanName || existing?.customerName || cleanTax,
+      taxId: cleanTax || existing?.taxId || '',
+      attachments: mergedAtts.slice(0, 6),
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+      ...(existing?.note ? { note: existing.note } : {}),
+    };
+
+    const nextSaved = existing
+      ? savedCustomers.map((c) => (c.id === existing.id ? entry : c))
+      : [entry, ...savedCustomers];
+
+    setSavedCustomers(nextSaved);
+    await executeCloudMutation({ type: 'upsertSavedCustomer', customer: entry });
+    showToast('Đã link khách hàng và ảnh chứng từ vào Danh mục KH.', 'success');
+  };
+
+  const handleDeleteSavedCustomer = async (customerId: string) => {
+    setSavedCustomers((prev) => prev.filter((c) => c.id !== customerId));
+    await executeCloudMutation({ type: 'deleteSavedCustomer', customerId });
+    showToast('Đã xóa khách hàng khỏi danh mục đã lưu.', 'info');
+  };
+
+  const handleCreateContractFromCustomer = (item: CustomerDirectoryItem) => {
+    setCustomerDirModalOpen(false);
+    setEditingRecord(null);
+    setPrefillCustomerForModal(item);
+    setRecordModalOpen(true);
   };
 
   const handleSttTouchEnd = (e: React.TouchEvent, rec: ContractRecord) => {
@@ -1604,6 +1690,7 @@ export default function App() {
       .sort(compareRecordsByContractDateAsc);
     setRecords(sortedRecs);
     setTrashedRecords(pruneExpiredTrashItems(member.trashedRecords));
+    setSavedCustomers(Array.isArray(member.savedCustomers) ? member.savedCustomers : []);
     setServices(
       Array.isArray(member.services) && member.services.length
         ? [...member.services]
@@ -1638,6 +1725,7 @@ export default function App() {
           .sort(compareRecordsByContractDateAsc)
       );
       setTrashedRecords(pruneExpiredTrashItems(adminData.trashedRecords));
+      setSavedCustomers(Array.isArray(adminData.savedCustomers) ? adminData.savedCustomers : []);
       setServices(
         Array.isArray(adminData.services) && adminData.services.length
           ? [...adminData.services]
@@ -1656,6 +1744,7 @@ export default function App() {
     } else {
       setRecords([]);
       setTrashedRecords([]);
+      setSavedCustomers([]);
       setServices([...DEFAULT_SERVICES]);
       setDocStatuses([...DEFAULT_DOC_STATUSES]);
       setLockedPeriods({});
@@ -1845,6 +1934,7 @@ export default function App() {
       profile: targetProfile,
       records,
       trashedRecords: pruneExpiredTrashItems(trashedRecords),
+      savedCustomers,
       services,
       docStatuses,
       lockedPeriods,
@@ -2180,6 +2270,17 @@ export default function App() {
 
               {mobileMoreMenuOpen && (
                 <div className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreMenuOpen(false);
+                      setCustomerDirModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-blue-700 bg-blue-50/70 hover:bg-blue-100 cursor-pointer"
+                  >
+                    <Contact className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>Danh mục KH (Chụp / Lưu)</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -2863,6 +2964,16 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setCustomerDirModalOpen(true)}
+              title="Danh mục khách hàng & ảnh minh chứng đã lưu"
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Contact className="w-3.5 h-3.5 text-blue-600" />
+              <span>Danh mục KH</span>
+            </button>
 
             <button
               type="button"
@@ -3808,16 +3919,20 @@ export default function App() {
         open={recordModalOpen}
         editingRecord={editingRecord}
         allRecords={records}
+        savedCustomers={savedCustomers}
+        prefillCustomer={prefillCustomerForModal}
         services={services}
         docStatuses={docStatuses}
         lockedPeriods={lockedPeriods}
         onClose={() => {
           setRecordModalOpen(false);
           setEditingRecord(null);
+          setPrefillCustomerForModal(null);
         }}
         onSave={handleSaveRecord}
         onOpenCustomOption={(t) => setCustomOptionModalType(t)}
         onQuickAddService={handleQuickAddService}
+        onLinkCustomer={handleUpsertSavedCustomer}
         showToast={showToast}
       />
 
@@ -3929,6 +4044,18 @@ export default function App() {
         isLocked={isRecordLocked(attachmentRecord, lockedPeriods)}
         onClose={() => setAttachmentRecord(null)}
         onSaveAttachments={handleSaveAttachments}
+        onLinkCustomer={handleUpsertSavedCustomer}
+        showToast={showToast}
+      />
+
+      <CustomerDirectoryModal
+        open={customerDirModalOpen}
+        records={records}
+        savedCustomers={savedCustomers}
+        onClose={() => setCustomerDirModalOpen(false)}
+        onSaveCustomer={handleUpsertSavedCustomer}
+        onDeleteSavedCustomer={handleDeleteSavedCustomer}
+        onCreateContractFromCustomer={handleCreateContractFromCustomer}
         showToast={showToast}
       />
     </div>

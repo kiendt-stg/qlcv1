@@ -59,6 +59,7 @@ export interface UserAccountData extends UserProfile {
   mustChangePassword?: boolean;
   records: ContractRecord[];
   trashedRecords?: TrashedContractRecord[];
+  savedCustomers?: SavedCustomerEntry[];
   services: string[];
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
@@ -145,10 +146,23 @@ export interface ToastItem {
 export type DisplayMode = 'table' | 'card';
 export type ThemeMode = 'light' | 'dark';
 
+export interface SavedCustomerEntry {
+  id: string;
+  customerName: string;
+  taxId: string;
+  note?: string;
+  attachments?: ContractAttachment[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CustomerDirectoryItem {
+  id?: string;
   taxId: string;
   customerName: string;
   contractCount: number;
   lastDate: string;
   lastServices: string[];
+  savedAttachments?: ContractAttachment[];
+  fromSavedDirectory?: boolean;
 }

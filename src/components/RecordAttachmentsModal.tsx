@@ -10,6 +10,11 @@ interface RecordAttachmentsModalProps {
   isLocked: boolean;
   onClose: () => void;
   onSaveAttachments: (recordId: string, attachments: ContractAttachment[]) => Promise<void>;
+  onLinkCustomer?: (payload: {
+    customerName: string;
+    taxId: string;
+    attachments: ContractAttachment[];
+  }) => Promise<void> | void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -20,6 +25,7 @@ export const RecordAttachmentsModal: React.FC<RecordAttachmentsModalProps> = ({
   isLocked,
   onClose,
   onSaveAttachments,
+  onLinkCustomer,
   showToast,
 }) => {
   const [items, setItems] = useState<ContractAttachment[]>([]);
@@ -91,6 +97,9 @@ export const RecordAttachmentsModal: React.FC<RecordAttachmentsModalProps> = ({
           allRecords={allRecords}
           currentRecordId={record.id}
           readOnly={isLocked}
+          defaultCustomerName={record.customerName || ''}
+          defaultTaxId={record.taxId || ''}
+          onLinkCustomer={onLinkCustomer}
           onChange={setItems}
           showToast={showToast}
         />

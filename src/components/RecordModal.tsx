@@ -10,7 +10,13 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { ContractAttachment, ContractRecord, CustomerDirectoryItem, ToastType } from '../types';
+import {
+  ContractAttachment,
+  ContractRecord,
+  CustomerDirectoryItem,
+  SavedCustomerEntry,
+  ToastType,
+} from '../types';
 import {
   buildCustomerDirectory,
   formatDateVN,
@@ -27,6 +33,8 @@ interface RecordModalProps {
   open: boolean;
   editingRecord: ContractRecord | null;
   allRecords: ContractRecord[];
+  savedCustomers?: SavedCustomerEntry[];
+  prefillCustomer?: CustomerDirectoryItem | null;
   services: string[];
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
@@ -34,6 +42,11 @@ interface RecordModalProps {
   onSave: (record: ContractRecord, isEdit: boolean) => Promise<void>;
   onOpenCustomOption: (type: 'service' | 'docStatus') => void;
   onQuickAddService: (serviceName: string) => Promise<string>;
+  onLinkCustomer?: (payload: {
+    customerName: string;
+    taxId: string;
+    attachments: ContractAttachment[];
+  }) => Promise<void> | void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -41,6 +54,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   open,
   editingRecord,
   allRecords,
+  savedCustomers = [],
+  prefillCustomer = null,
   services,
   docStatuses,
   lockedPeriods,
@@ -48,6 +63,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   onSave,
   onOpenCustomOption,
   onQuickAddService,
+  onLinkCustomer,
   showToast,
 }) => {
   const [contractDate, setContractDate] = useState(getTodayISODate());
@@ -88,7 +104,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const invoiceDateRef = useRef<HTMLInputElement>(null);
   const paymentDateRef = useRef<HTMLInputElement>(null);
 
-  const customerDirectory = useMemo(() => buildCustomerDirectory(allRecords), [allRecords]);
+  const customerDirectory = useMemo(
+    () => buildCustomerDirectory(allRecords, savedCustomers),
+    [allRecords, savedCustomers]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -136,8 +155,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setDocStatus(docStatuses[0] || 'Đủ hồ sơ');
       setPaymentCode('');
       setSubscriberCode('');
-      setTaxId('');
-      setCustomerName('');
+      setTaxId(prefillCustomer?.taxId || '');
+      setCustomerName(prefillCustomer?.customerName || '');
       setCycleMonths('12');
       setPackageName('');
       setFeePreTax('');
@@ -151,10 +170,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setUnitSalaryPct('10');
       setCommissionPct('0');
       setNote('');
-      setAttachments([]);
-      setHistoryBadgeCount(null);
+      setAttachments(
+        prefillCustomer?.savedAttachments ? [...prefillCustomer.savedAttachments] : []
+      );
+      setHistoryBadgeCount(prefillCustomer ? prefillCustomer.contractCount : null);
     }
-  }, [open, editingRecord, docStatuses, customerDirectory]);
+  }, [open, editingRecord, prefillCustomer, docStatuses, customerDirectory]);
 
   useEffect(() => {
     if (!open) return;
@@ -191,10 +212,19 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const handleSelectDirectoryItem = (item: CustomerDirectoryItem) => {
     if (item.taxId) setTaxId(item.taxId);
     if (item.customerName) setCustomerName(item.customerName);
+    const linkedCount = item.savedAttachments?.length || 0;
+    if (attachments.length === 0 && linkedCount > 0 && item.savedAttachments) {
+      setAttachments([...item.savedAttachments]);
+    }
     setCustDirSearch(`${item.taxId ? `${item.taxId} - ` : ''}${item.customerName}`);
     setCustDirOpen(false);
     setHistoryBadgeCount(item.contractCount);
-    showToast(`Đã điền thông tin khách hàng "${item.customerName}".`, 'success');
+    showToast(
+      attachments.length === 0 && linkedCount > 0
+        ? `Đã điền thông tin "${item.customerName}" và gắn ${linkedCount} ảnh minh chứng.`
+        : `Đã điền thông tin khách hàng "${item.customerName}".`,
+      'success'
+    );
   };
 
   const handleTaxIdLookup = (rawTax: string, notifyOnMatch: boolean) => {
@@ -478,9 +508,16 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             )}
                           </div>
                         </div>
-                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold shrink-0">
-                          {c.contractCount} HĐ
-                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {c.savedAttachments && c.savedAttachments.length > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                              {c.savedAttachments.length} ảnh
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                            {c.contractCount > 0 ? `${c.contractCount} HĐ` : 'Danh mục'}
+                          </span>
+                        </div>
                       </button>
                     ))
                   )}
@@ -940,6 +977,25 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             attachments={attachments}
             allRecords={allRecords}
             currentRecordId={editingRecord?.id}
+            defaultCustomerName={customerName}
+            defaultTaxId={taxId}
+            onExtractedCustomer={(info) => {
+              if (info.customerName) setCustomerName(info.customerName);
+              if (info.taxId) setTaxId(info.taxId);
+            }}
+            onLinkCustomer={
+              onLinkCustomer
+                ? async (payload) => {
+                    if (!customerName.trim() && payload.customerName) {
+                      setCustomerName(payload.customerName);
+                    }
+                    if (!taxId.trim() && payload.taxId) {
+                      setTaxId(payload.taxId);
+                    }
+                    await onLinkCustomer(payload);
+                  }
+                : undefined
+            }
             onChange={setAttachments}
             showToast={showToast}
           />

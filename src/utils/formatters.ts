@@ -4,6 +4,7 @@ import {
   CustomerDirectoryItem,
   RecordMetrics,
   RenewalInfo,
+  SavedCustomerEntry,
   UserProfile,
 } from '../types';
 
@@ -337,8 +338,48 @@ export function isRecordLocked(
   );
 }
 
-export function buildCustomerDirectory(records: ContractRecord[]): CustomerDirectoryItem[] {
+export function buildCustomerDirectory(
+  records: ContractRecord[],
+  savedCustomers: SavedCustomerEntry[] = []
+): CustomerDirectoryItem[] {
   const map = new Map<string, CustomerDirectoryItem>();
+
+  savedCustomers.forEach((sc) => {
+    const taxId = String(sc.taxId || '').trim();
+    const customerName = String(sc.customerName || '').trim();
+    if (!taxId && !customerName) return;
+
+    const key = taxId ? `tax:${taxId.toLowerCase()}` : `name:${customerName.toLowerCase()}`;
+    const existing = map.get(key);
+    const scAttachments = Array.isArray(sc.attachments) ? sc.attachments : [];
+    const lastDate = (sc.updatedAt || sc.createdAt || '').slice(0, 10);
+
+    if (!existing) {
+      map.set(key, {
+        id: sc.id,
+        taxId,
+        customerName,
+        contractCount: 0,
+        lastDate,
+        lastServices: [],
+        savedAttachments: scAttachments,
+        fromSavedDirectory: true,
+      });
+    } else {
+      if (sc.id && !existing.id) existing.id = sc.id;
+      if (taxId && !existing.taxId) existing.taxId = taxId;
+      if (customerName && !existing.customerName) existing.customerName = customerName;
+      if (scAttachments.length > 0) {
+        const merged = [...(existing.savedAttachments || [])];
+        scAttachments.forEach((att) => {
+          if (!merged.some((m) => m.id === att.id)) merged.push(att);
+        });
+        existing.savedAttachments = merged;
+      }
+      existing.fromSavedDirectory = true;
+    }
+  });
+
   records.forEach((r) => {
     const taxId = String(r.taxId || '').trim();
     const customerName = String(r.customerName || '').trim();

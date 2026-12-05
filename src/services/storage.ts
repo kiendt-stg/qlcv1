@@ -27,7 +27,12 @@ import {
   TRASH_RECORD_TTL_MS,
   createSampleRecords,
 } from '../constants';
-import { ContractRecord, TrashedContractRecord, UserAccountData } from '../types';
+import {
+  ContractRecord,
+  SavedCustomerEntry,
+  TrashedContractRecord,
+  UserAccountData,
+} from '../types';
 import {
   compareRecordsByContractDateAsc,
   createDefaultProfile,
@@ -113,6 +118,8 @@ export type WorkspaceMutation =
   | { type: 'renameDocStatus'; oldValue: string; newValue: string }
   | { type: 'deleteDocStatus'; value: string }
   | { type: 'toggleLockPeriod'; period: string; locked: boolean }
+  | { type: 'upsertSavedCustomer'; customer: SavedCustomerEntry }
+  | { type: 'deleteSavedCustomer'; customerId: string }
   | { type: 'updateFields'; fields: Partial<UserAccountData> };
 
 export function getLocalUsersStore(): Record<string, UserAccountData> {
@@ -230,6 +237,7 @@ function normalizeUserAccount(uname: string, raw?: Partial<UserAccountData> | nu
       .slice()
       .sort(compareRecordsByContractDateAsc),
     trashedRecords: pruneExpiredTrashList(data.trashedRecords),
+    savedCustomers: Array.isArray(data.savedCustomers) ? data.savedCustomers : [],
     services:
       Array.isArray(data.services) && data.services.length
         ? [...data.services]
@@ -266,6 +274,7 @@ function applySingleMutation(
     base.lockedPeriods && typeof base.lockedPeriods === 'object'
       ? { ...base.lockedPeriods }
       : {};
+  const currentSavedCustomers = Array.isArray(base.savedCustomers) ? base.savedCustomers : [];
 
   switch (mutation.type) {
     case 'upsertRecord': {
@@ -531,6 +540,60 @@ function applySingleMutation(
         next: { ...base, ...changedFields, updatedAt: nowIso },
         changedFields,
         hasChanges: true,
+      };
+    }
+
+    case 'upsertSavedCustomer': {
+      const incoming = {
+        ...mutation.customer,
+        updatedAt: mutation.customer.updatedAt || nowIso,
+      };
+      const cleanTax = incoming.taxId.trim().toLowerCase();
+      const cleanName = incoming.customerName.trim().toLowerCase();
+      const existingIdx = currentSavedCustomers.findIndex(
+        (c) =>
+          c.id === incoming.id ||
+          (cleanTax && c.taxId.trim().toLowerCase() === cleanTax) ||
+          (!cleanTax && cleanName && c.customerName.trim().toLowerCase() === cleanName)
+      );
+
+      let nextSaved: SavedCustomerEntry[];
+      if (existingIdx >= 0) {
+        const prev = currentSavedCustomers[existingIdx];
+        const prevAtts = Array.isArray(prev.attachments) ? prev.attachments : [];
+        const newAtts = Array.isArray(incoming.attachments) ? incoming.attachments : [];
+        const mergedAtts = [...prevAtts];
+        newAtts.forEach((a) => {
+          if (!mergedAtts.some((m) => m.id === a.id)) mergedAtts.push(a);
+        });
+        const merged: SavedCustomerEntry = {
+          ...prev,
+          customerName: incoming.customerName.trim() || prev.customerName,
+          taxId: incoming.taxId.trim() || prev.taxId,
+          note: incoming.note !== undefined ? incoming.note : prev.note,
+          attachments: mergedAtts.slice(0, 6),
+          updatedAt: nowIso,
+        };
+        nextSaved = currentSavedCustomers.map((c, idx) => (idx === existingIdx ? merged : c));
+      } else {
+        nextSaved = [incoming, ...currentSavedCustomers];
+      }
+
+      const changedFields: Partial<UserAccountData> = { savedCustomers: nextSaved };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'deleteSavedCustomer': {
+      const nextSaved = currentSavedCustomers.filter((c) => c.id !== mutation.customerId);
+      const changedFields: Partial<UserAccountData> = { savedCustomers: nextSaved };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: nextSaved.length !== currentSavedCustomers.length,
       };
     }
 
