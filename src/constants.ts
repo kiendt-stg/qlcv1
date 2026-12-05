@@ -8,6 +8,7 @@ export const THEME_STORAGE_KEY = 'vnpt_theme_mode_v1';
 export const DISPLAY_MODE_STORAGE_KEY = 'vnpt_display_mode_v1';
 export const KPI_VISIBLE_STORAGE_KEY = 'vnpt_kpi_visible_v1';
 export const KPI_COLLAPSED_STORAGE_KEY = 'vnpt_kpi_collapsed_v1';
+export const PENDING_SYNC_QUEUE_KEY = 'vnpt_pending_cloud_sync_v1';
 
 export const MAX_REGULAR_USERS = 10;
 export const DELETED_USER_TTL_MS = 12 * 60 * 60 * 1000;

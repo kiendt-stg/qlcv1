@@ -2,13 +2,19 @@ import { initializeApp, FirebaseApp } from 'firebase/app';
 import { getAuth, signInAnonymously, Auth } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
+  getDocFromServer,
   setDoc,
   deleteDoc,
   collection,
   getDocs,
+  getDocsFromServer,
   onSnapshot,
+  runTransaction,
+  DocumentReference,
+  CollectionReference,
   Firestore,
 } from 'firebase/firestore';
 import {
@@ -17,10 +23,17 @@ import {
   DEFAULT_UNIT_HEADER,
   DELETED_USER_TTL_MS,
   LOCAL_USERS_DB_KEY,
+  PENDING_SYNC_QUEUE_KEY,
+  TRASH_RECORD_TTL_MS,
   createSampleRecords,
 } from '../constants';
-import { UserAccountData } from '../types';
-import { compareRecordsByContractDateAsc, createDefaultProfile } from '../utils/formatters';
+import { ContractRecord, TrashedContractRecord, UserAccountData } from '../types';
+import {
+  compareRecordsByContractDateAsc,
+  createDefaultProfile,
+  isRecordLocked,
+  parseRecordServices,
+} from '../utils/formatters';
 
 const memoryStorageFallback: Record<string, string> = {};
 
@@ -67,10 +80,39 @@ let auth: Auth | null = null;
 try {
   firebaseApp = initializeApp(MANUAL_FIREBASE_CONFIG);
   auth = getAuth(firebaseApp);
-  db = getFirestore(firebaseApp);
+  try {
+    db = initializeFirestore(firebaseApp, {
+      experimentalAutoDetectLongPolling: true,
+    });
+  } catch {
+    db = getFirestore(firebaseApp);
+  }
 } catch (err) {
   console.warn('Firebase init fallback to localStorage:', err);
 }
+
+export type WorkspaceMutation =
+  | { type: 'upsertRecord'; record: ContractRecord }
+  | { type: 'bulkAddRecords'; records: ContractRecord[] }
+  | {
+      type: 'moveRecordToTrash';
+      recordId: string;
+      fallbackRecord: ContractRecord;
+      deletedAt: string;
+    }
+  | { type: 'restoreTrashRecord'; recordId: string }
+  | { type: 'restoreAllTrash'; lockedPeriods: Record<string, boolean> }
+  | { type: 'deleteTrashRecord'; recordId: string }
+  | { type: 'emptyTrash' }
+  | { type: 'pruneExpiredTrash' }
+  | { type: 'addService'; value: string }
+  | { type: 'renameService'; oldValue: string; newValue: string }
+  | { type: 'deleteService'; value: string }
+  | { type: 'addDocStatus'; value: string }
+  | { type: 'renameDocStatus'; oldValue: string; newValue: string }
+  | { type: 'deleteDocStatus'; value: string }
+  | { type: 'toggleLockPeriod'; period: string; locked: boolean }
+  | { type: 'updateFields'; fields: Partial<UserAccountData> };
 
 export function getLocalUsersStore(): Record<string, UserAccountData> {
   try {
@@ -84,18 +126,622 @@ export function setLocalUsersStore(store: Record<string, UserAccountData>): void
   safeStorage.setItem(LOCAL_USERS_DB_KEY, JSON.stringify(store));
 }
 
+function getPendingQueueStore(): Record<string, WorkspaceMutation[]> {
+  try {
+    const parsed = JSON.parse(safeStorage.getItem(PENDING_SYNC_QUEUE_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function setPendingQueueStore(queue: Record<string, WorkspaceMutation[]>): void {
+  safeStorage.setItem(PENDING_SYNC_QUEUE_KEY, JSON.stringify(queue));
+}
+
+export function hasPendingWorkspaceMutations(username: string): boolean {
+  const uname = username.trim().toLowerCase();
+  if (!uname) return false;
+  const q = getPendingQueueStore();
+  return Array.isArray(q[uname]) && q[uname].length > 0;
+}
+
 function getUserDocRef(username: string) {
   if (!db) throw new Error('Firestore not initialized');
   return doc(db, 'artifacts', appId, 'public', 'data', 'users', username);
 }
 
-export async function ensureAuthSignedIn(): Promise<void> {
-  if (auth && !auth.currentUser) {
+let authInFlightPromise: Promise<boolean> | null = null;
+
+export async function ensureAuthSignedIn(): Promise<boolean> {
+  if (!auth) return false;
+  if (auth.currentUser) return true;
+  if (authInFlightPromise) return authInFlightPromise;
+
+  authInFlightPromise = (async () => {
     try {
+      const maybeReady = (auth as Auth & { authStateReady?: () => Promise<void> }).authStateReady;
+      if (typeof maybeReady === 'function') {
+        await maybeReady.call(auth);
+      }
+      if (auth.currentUser) return true;
       await signInAnonymously(auth);
-    } catch {
-      // Ignore anonymous auth failure and continue with local fallback
+      return Boolean(auth.currentUser);
+    } catch (err) {
+      console.warn('Firebase anonymous auth warning:', err);
+      return false;
+    } finally {
+      authInFlightPromise = null;
     }
+  })();
+
+  return authInFlightPromise;
+}
+
+async function getDocFresh(docRef: DocumentReference) {
+  try {
+    return await getDocFromServer(docRef);
+  } catch {
+    return await getDoc(docRef);
+  }
+}
+
+async function getDocsFresh(colRef: CollectionReference) {
+  try {
+    return await getDocsFromServer(colRef);
+  } catch {
+    return await getDocs(colRef);
+  }
+}
+
+function pruneExpiredTrashList(
+  items: TrashedContractRecord[] | undefined,
+  nowMs = Date.now()
+): TrashedContractRecord[] {
+  if (!Array.isArray(items)) return [];
+  return items.filter((item) => {
+    if (!item || !item.record || !item.deletedAt) return false;
+    const ms = new Date(item.deletedAt).getTime();
+    return Number.isFinite(ms) && nowMs - ms < TRASH_RECORD_TTL_MS;
+  });
+}
+
+function normalizeUserAccount(uname: string, raw?: Partial<UserAccountData> | null): UserAccountData {
+  const data = raw || {};
+  const defaults = createDefaultProfile({
+    displayName: data.displayName || uname,
+    employeeCode: data.employeeCode || '',
+    jobTitle: data.jobTitle || '',
+    workplace: data.workplace || '',
+    unitHeader: data.unitHeader || DEFAULT_UNIT_HEADER,
+    approverTitle: data.approverTitle || 'Xác nhận của Quản lý / Kế toán',
+    approverJobTitle: data.approverJobTitle || '',
+    approverName: data.approverName || '',
+  });
+
+  return {
+    ...data,
+    ...defaults,
+    username: uname,
+    displayName: data.displayName || uname,
+    role: uname === 'admin' ? 'admin' : data.role || 'member',
+    records: (Array.isArray(data.records) ? data.records : [])
+      .slice()
+      .sort(compareRecordsByContractDateAsc),
+    trashedRecords: pruneExpiredTrashList(data.trashedRecords),
+    services:
+      Array.isArray(data.services) && data.services.length
+        ? [...data.services]
+        : [...DEFAULT_SERVICES],
+    docStatuses:
+      Array.isArray(data.docStatuses) && data.docStatuses.length
+        ? [...data.docStatuses]
+        : [...DEFAULT_DOC_STATUSES],
+    lockedPeriods:
+      data.lockedPeriods && typeof data.lockedPeriods === 'object'
+        ? { ...data.lockedPeriods }
+        : {},
+    googleClientId: data.googleClientId || '',
+  };
+}
+
+function applySingleMutation(
+  base: UserAccountData,
+  mutation: WorkspaceMutation,
+  nowIso: string
+): { next: UserAccountData; changedFields: Partial<UserAccountData>; hasChanges: boolean } {
+  const currentRecords = Array.isArray(base.records) ? base.records : [];
+  const rawTrash = Array.isArray(base.trashedRecords) ? base.trashedRecords : [];
+  const currentTrash = pruneExpiredTrashList(rawTrash);
+  const currentServices =
+    Array.isArray(base.services) && base.services.length
+      ? base.services
+      : [...DEFAULT_SERVICES];
+  const currentDocStatuses =
+    Array.isArray(base.docStatuses) && base.docStatuses.length
+      ? base.docStatuses
+      : [...DEFAULT_DOC_STATUSES];
+  const currentLocked =
+    base.lockedPeriods && typeof base.lockedPeriods === 'object'
+      ? { ...base.lockedPeriods }
+      : {};
+
+  switch (mutation.type) {
+    case 'upsertRecord': {
+      const stamped: ContractRecord = {
+        ...mutation.record,
+        updatedAt: mutation.record.updatedAt || nowIso,
+      };
+      const exists = currentRecords.some((r) => r.id === stamped.id);
+      const nextRecords = (
+        exists
+          ? currentRecords.map((r) => (r.id === stamped.id ? stamped : r))
+          : [...currentRecords, stamped]
+      ).sort(compareRecordsByContractDateAsc);
+
+      const nextTrash = currentTrash.filter((t) => t.record.id !== stamped.id);
+      const changedFields: Partial<UserAccountData> = {
+        records: nextRecords,
+        ...(nextTrash.length !== rawTrash.length ? { trashedRecords: nextTrash } : {}),
+      };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'bulkAddRecords': {
+      const existingIds = new Set(currentRecords.map((r) => r.id));
+      const additions = mutation.records
+        .filter((r) => !existingIds.has(r.id))
+        .map((r) => ({ ...r, updatedAt: r.updatedAt || nowIso }));
+      if (additions.length === 0) {
+        return { next: base, changedFields: {}, hasChanges: false };
+      }
+      const nextRecords = [...currentRecords, ...additions].sort(compareRecordsByContractDateAsc);
+      const changedFields: Partial<UserAccountData> = { records: nextRecords };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'moveRecordToTrash': {
+      const found = currentRecords.find((r) => r.id === mutation.recordId);
+      const targetRec = found || mutation.fallbackRecord;
+      const nextRecords = currentRecords.filter((r) => r.id !== mutation.recordId);
+      const dedupedTrash = currentTrash.filter((t) => t.record.id !== mutation.recordId);
+      const nextTrash: TrashedContractRecord[] = [
+        { record: targetRec, deletedAt: mutation.deletedAt },
+        ...dedupedTrash,
+      ];
+      const changedFields: Partial<UserAccountData> = {
+        records: nextRecords,
+        trashedRecords: nextTrash,
+      };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'restoreTrashRecord': {
+      const targetItem = currentTrash.find((t) => t.record.id === mutation.recordId);
+      if (!targetItem) {
+        const trashChanged = currentTrash.length !== rawTrash.length;
+        return {
+          next: trashChanged ? { ...base, trashedRecords: currentTrash, updatedAt: nowIso } : base,
+          changedFields: trashChanged ? { trashedRecords: currentTrash } : {},
+          hasChanges: trashChanged,
+        };
+      }
+      const exists = currentRecords.some((r) => r.id === targetItem.record.id);
+      const nextRecords = (
+        exists ? currentRecords : [...currentRecords, { ...targetItem.record, updatedAt: nowIso }]
+      ).sort(compareRecordsByContractDateAsc);
+      const nextTrash = currentTrash.filter((t) => t.record.id !== mutation.recordId);
+      const changedFields: Partial<UserAccountData> = {
+        records: nextRecords,
+        trashedRecords: nextTrash,
+      };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'restoreAllTrash': {
+      if (currentTrash.length === 0) {
+        const trashChanged = rawTrash.length > 0;
+        return {
+          next: trashChanged ? { ...base, trashedRecords: [], updatedAt: nowIso } : base,
+          changedFields: trashChanged ? { trashedRecords: [] } : {},
+          hasChanges: trashChanged,
+        };
+      }
+      const mergedLocked = { ...mutation.lockedPeriods, ...currentLocked };
+      const existingIds = new Set(currentRecords.map((r) => r.id));
+      const toRestore: ContractRecord[] = [];
+      const lockedRemaining: TrashedContractRecord[] = [];
+      currentTrash.forEach((item) => {
+        if (isRecordLocked(item.record, mergedLocked)) {
+          lockedRemaining.push(item);
+        } else if (!existingIds.has(item.record.id)) {
+          existingIds.add(item.record.id);
+          toRestore.push({ ...item.record, updatedAt: nowIso });
+        }
+      });
+      const nextRecords = [...currentRecords, ...toRestore].sort(compareRecordsByContractDateAsc);
+      const changedFields: Partial<UserAccountData> = {
+        records: nextRecords,
+        trashedRecords: lockedRemaining,
+      };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'deleteTrashRecord': {
+      const nextTrash = currentTrash.filter((t) => t.record.id !== mutation.recordId);
+      const changedFields: Partial<UserAccountData> = { trashedRecords: nextTrash };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: nextTrash.length !== rawTrash.length,
+      };
+    }
+
+    case 'emptyTrash': {
+      const changedFields: Partial<UserAccountData> = { trashedRecords: [] };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: rawTrash.length > 0,
+      };
+    }
+
+    case 'pruneExpiredTrash': {
+      const hasExpired = currentTrash.length !== rawTrash.length;
+      if (!hasExpired) {
+        return { next: base, changedFields: {}, hasChanges: false };
+      }
+      const changedFields: Partial<UserAccountData> = { trashedRecords: currentTrash };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'addService': {
+      const val = mutation.value.trim();
+      if (!val || currentServices.some((s) => s.toLowerCase() === val.toLowerCase())) {
+        return { next: base, changedFields: {}, hasChanges: false };
+      }
+      const nextServices = [...currentServices, val];
+      const changedFields: Partial<UserAccountData> = { services: nextServices };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'renameService': {
+      const oldVal = mutation.oldValue;
+      const newVal = mutation.newValue.trim();
+      if (!oldVal || !newVal) {
+        return { next: base, changedFields: {}, hasChanges: false };
+      }
+      const nextServices = currentServices.map((s) => (s === oldVal ? newVal : s));
+      const renameRec = (r: ContractRecord): ContractRecord => {
+        const svcs = parseRecordServices(r);
+        if (!svcs.includes(oldVal)) return r;
+        const updated = svcs.map((s) => (s === oldVal ? newVal : s));
+        return { ...r, services: updated, service: updated.join(', '), updatedAt: nowIso };
+      };
+      const nextRecords = currentRecords.map(renameRec);
+      const nextTrash = currentTrash.map((t) => ({ ...t, record: renameRec(t.record) }));
+      const changedFields: Partial<UserAccountData> = {
+        services: nextServices,
+        records: nextRecords,
+        trashedRecords: nextTrash,
+      };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'deleteService': {
+      if (currentServices.length <= 1) {
+        return { next: base, changedFields: {}, hasChanges: false };
+      }
+      const nextServices = currentServices.filter((s) => s !== mutation.value);
+      const changedFields: Partial<UserAccountData> = { services: nextServices };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: nextServices.length !== currentServices.length,
+      };
+    }
+
+    case 'addDocStatus': {
+      const val = mutation.value.trim();
+      if (!val || currentDocStatuses.some((st) => st.toLowerCase() === val.toLowerCase())) {
+        return { next: base, changedFields: {}, hasChanges: false };
+      }
+      const nextDocs = [...currentDocStatuses, val];
+      const changedFields: Partial<UserAccountData> = { docStatuses: nextDocs };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'renameDocStatus': {
+      const oldVal = mutation.oldValue;
+      const newVal = mutation.newValue.trim();
+      if (!oldVal || !newVal) {
+        return { next: base, changedFields: {}, hasChanges: false };
+      }
+      const nextDocs = currentDocStatuses.map((s) => (s === oldVal ? newVal : s));
+      const renameRec = (r: ContractRecord): ContractRecord =>
+        r.docStatus === oldVal ? { ...r, docStatus: newVal, updatedAt: nowIso } : r;
+      const nextRecords = currentRecords.map(renameRec);
+      const nextTrash = currentTrash.map((t) => ({ ...t, record: renameRec(t.record) }));
+      const changedFields: Partial<UserAccountData> = {
+        docStatuses: nextDocs,
+        records: nextRecords,
+        trashedRecords: nextTrash,
+      };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'deleteDocStatus': {
+      if (currentDocStatuses.length <= 1) {
+        return { next: base, changedFields: {}, hasChanges: false };
+      }
+      const nextDocs = currentDocStatuses.filter((s) => s !== mutation.value);
+      const changedFields: Partial<UserAccountData> = { docStatuses: nextDocs };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: nextDocs.length !== currentDocStatuses.length,
+      };
+    }
+
+    case 'toggleLockPeriod': {
+      const nextLocked = { ...currentLocked, [mutation.period]: mutation.locked };
+      const changedFields: Partial<UserAccountData> = { lockedPeriods: nextLocked };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+
+    case 'updateFields': {
+      const changedFields: Partial<UserAccountData> = { ...mutation.fields };
+      return {
+        next: { ...base, ...changedFields, updatedAt: nowIso },
+        changedFields,
+        hasChanges: true,
+      };
+    }
+  }
+}
+
+function applyMutationBatch(
+  base: UserAccountData,
+  mutations: WorkspaceMutation[],
+  nowIso: string
+): { next: UserAccountData; changedFields: Partial<UserAccountData>; hasChanges: boolean } {
+  let acc = base;
+  let mergedFields: Partial<UserAccountData> = {};
+  let anyChanged = false;
+
+  for (const m of mutations) {
+    const res = applySingleMutation(acc, m, nowIso);
+    acc = res.next;
+    if (res.hasChanges) {
+      anyChanged = true;
+      mergedFields = { ...mergedFields, ...res.changedFields };
+    }
+  }
+
+  return { next: acc, changedFields: mergedFields, hasChanges: anyChanged };
+}
+
+export interface MutateWorkspaceResult {
+  localSaved: boolean;
+  cloudSynced: boolean;
+  data?: UserAccountData;
+  error?: string;
+}
+
+export async function mutateUserWorkspace(
+  username: string,
+  mutation: WorkspaceMutation,
+  fallbackDisplayName?: string
+): Promise<MutateWorkspaceResult> {
+  const uname = username.trim().toLowerCase();
+  if (!uname) return { localSaved: false, cloudSynced: false };
+
+  const nowIso = new Date().toISOString();
+  const store = getLocalUsersStore();
+  const localBase = normalizeUserAccount(uname, {
+    ...(store[uname] || {}),
+    displayName: store[uname]?.displayName || fallbackDisplayName || uname,
+  });
+
+  const localRes = applySingleMutation(localBase, mutation, nowIso);
+  store[uname] = localRes.next;
+  setLocalUsersStore(store);
+
+  const queueStore = getPendingQueueStore();
+  const existingQueue = Array.isArray(queueStore[uname]) ? queueStore[uname] : [];
+  const batchToSync = [...existingQueue, mutation];
+
+  if (!db) {
+    queueStore[uname] = batchToSync;
+    setPendingQueueStore(queueStore);
+    return {
+      localSaved: true,
+      cloudSynced: false,
+      data: localRes.next,
+      error: 'Firestore chưa được khởi tạo.',
+    };
+  }
+
+  try {
+    await ensureAuthSignedIn();
+    const docRef = getUserDocRef(uname);
+
+    const txResult = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      const serverBase = snap.exists()
+        ? normalizeUserAccount(uname, snap.data() as Partial<UserAccountData>)
+        : localBase;
+
+      const applied = applyMutationBatch(serverBase, batchToSync, nowIso);
+      if (applied.hasChanges) {
+        tx.set(
+          docRef,
+          {
+            ...applied.changedFields,
+            username: uname,
+            ...(snap.exists() ? {} : { displayName: serverBase.displayName }),
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      }
+      return applied.next;
+    });
+
+    // Clear pending queue & update local cache with merged server state
+    const latestQueue = getPendingQueueStore();
+    if (latestQueue[uname]) {
+      delete latestQueue[uname];
+      setPendingQueueStore(latestQueue);
+    }
+
+    const freshLocalStore = getLocalUsersStore();
+    freshLocalStore[uname] = txResult;
+    setLocalUsersStore(freshLocalStore);
+
+    return { localSaved: true, cloudSynced: true, data: txResult };
+  } catch (err) {
+    console.warn('Firestore atomic sync queued offline:', err);
+    const latestQueue = getPendingQueueStore();
+    latestQueue[uname] = [...(Array.isArray(latestQueue[uname]) ? latestQueue[uname] : []), mutation];
+    setPendingQueueStore(latestQueue);
+
+    return {
+      localSaved: true,
+      cloudSynced: false,
+      data: localRes.next,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export async function flushPendingWorkspaceMutations(
+  username: string
+): Promise<{ flushed: boolean; cloudSynced: boolean; data?: UserAccountData }> {
+  const uname = username.trim().toLowerCase();
+  if (!uname || !db) return { flushed: false, cloudSynced: Boolean(db) };
+
+  const queueStore = getPendingQueueStore();
+  const pending = Array.isArray(queueStore[uname]) ? queueStore[uname] : [];
+  if (pending.length === 0) return { flushed: false, cloudSynced: true };
+
+  const nowIso = new Date().toISOString();
+  try {
+    await ensureAuthSignedIn();
+    const docRef = getUserDocRef(uname);
+    const localStore = getLocalUsersStore();
+    const localFallback = normalizeUserAccount(uname, localStore[uname]);
+
+    const txResult = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      const serverBase = snap.exists()
+        ? normalizeUserAccount(uname, snap.data() as Partial<UserAccountData>)
+        : localFallback;
+
+      const applied = applyMutationBatch(serverBase, pending, nowIso);
+      if (applied.hasChanges) {
+        tx.set(
+          docRef,
+          {
+            ...applied.changedFields,
+            username: uname,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      }
+      return applied.next;
+    });
+
+    const latestQueue = getPendingQueueStore();
+    delete latestQueue[uname];
+    setPendingQueueStore(latestQueue);
+
+    const updatedLocalStore = getLocalUsersStore();
+    updatedLocalStore[uname] = txResult;
+    setLocalUsersStore(updatedLocalStore);
+
+    return { flushed: true, cloudSynced: true, data: txResult };
+  } catch (err) {
+    console.warn('Pending queue flush retry failed:', err);
+    return { flushed: false, cloudSynced: false };
+  }
+}
+
+export async function fetchLatestUserFromServer(
+  username: string
+): Promise<UserAccountData | null> {
+  const uname = username.trim().toLowerCase();
+  if (!uname || !db) return null;
+
+  try {
+    await ensureAuthSignedIn();
+    if (hasPendingWorkspaceMutations(uname)) {
+      const flushed = await flushPendingWorkspaceMutations(uname);
+      if (flushed.cloudSynced && flushed.data) {
+        return flushed.data;
+      }
+    }
+
+    const snap = await getDocFresh(getUserDocRef(uname));
+    if (!snap.exists()) return null;
+
+    const remoteData = normalizeUserAccount(uname, snap.data() as Partial<UserAccountData>);
+    const store = getLocalUsersStore();
+    store[uname] = {
+      ...(store[uname] || {}),
+      ...remoteData,
+      username: uname,
+    };
+    setLocalUsersStore(store);
+    return remoteData;
+  } catch (err) {
+    console.warn('Fetch latest user from server warning:', err);
+    return null;
   }
 }
 
@@ -110,7 +756,7 @@ export async function ensureDefaultAdminAccount(): Promise<void> {
     try {
       await ensureAuthSignedIn();
       const adminRef = getUserDocRef('admin');
-      const snap = await getDoc(adminRef);
+      const snap = await getDocFresh(adminRef);
       if (!snap.exists()) {
         await setDoc(adminRef, {
           username: 'admin',
@@ -154,14 +800,28 @@ export async function ensureDefaultAdminAccount(): Promise<void> {
 
 export async function fetchUserByUsername(username: string): Promise<UserAccountData | null> {
   const uname = username.trim().toLowerCase();
+  if (!uname) return null;
   let userData: UserAccountData | null = null;
 
   if (db) {
     try {
       await ensureAuthSignedIn();
-      const snap = await getDoc(getUserDocRef(uname));
+      if (hasPendingWorkspaceMutations(uname)) {
+        const flushed = await flushPendingWorkspaceMutations(uname);
+        if (flushed.cloudSynced && flushed.data) {
+          return flushed.data;
+        }
+      }
+      const snap = await getDocFresh(getUserDocRef(uname));
       if (snap.exists()) {
         userData = snap.data() as UserAccountData;
+        const store = getLocalUsersStore();
+        store[uname] = {
+          ...(store[uname] || {}),
+          ...userData,
+          username: uname,
+        };
+        setLocalUsersStore(store);
       }
     } catch (err) {
       console.warn('Firestore login lookup fallback:', err);
@@ -236,21 +896,57 @@ export function subscribeUserAccount(
   if (!db || !uname) return () => {};
 
   let unsubFirestore: (() => void) | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryAttempt = 0;
   let cancelled = false;
 
-  void ensureAuthSignedIn().finally(() => {
+  const cleanupSnapshot = () => {
+    if (unsubFirestore) {
+      unsubFirestore();
+      unsubFirestore = null;
+    }
+  };
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (cancelled) return;
+    clearRetryTimer();
+    const delay = Math.min(20000, 2000 * Math.pow(2, retryAttempt));
+    retryAttempt = Math.min(retryAttempt + 1, 4);
+    retryTimer = setTimeout(() => {
+      if (!cancelled) {
+        void attachListener();
+      }
+    }, delay);
+  };
+
+  const attachListener = async () => {
     if (cancelled || !db) return;
+    cleanupSnapshot();
+    clearRetryTimer();
+
+    await ensureAuthSignedIn();
+    if (cancelled || !db) return;
+
     try {
       unsubFirestore = onSnapshot(
         getUserDocRef(uname),
         (snap) => {
           if (cancelled || !snap.exists()) return;
+          retryAttempt = 0;
+
           const remoteData = {
             ...(snap.data() as UserAccountData),
             username: uname,
           };
 
-          if (!snap.metadata.hasPendingWrites) {
+          if (!snap.metadata.hasPendingWrites && !hasPendingWorkspaceMutations(uname)) {
             const store = getLocalUsersStore();
             store[uname] = {
               ...(store[uname] || {}),
@@ -266,21 +962,39 @@ export function subscribeUserAccount(
           });
         },
         (err) => {
-          console.warn('Firestore realtime subscription warning:', err);
+          console.warn('Firestore realtime subscription warning, reconnecting:', err);
+          cleanupSnapshot();
           if (onError) onError(err);
+          scheduleReconnect();
         }
       );
     } catch (err) {
-      console.warn('Firestore realtime setup warning:', err);
+      console.warn('Firestore realtime setup warning, reconnecting:', err);
       if (onError) onError(err);
+      scheduleReconnect();
     }
-  });
+  };
+
+  const handleOnline = () => {
+    if (cancelled) return;
+    retryAttempt = 0;
+    if (!unsubFirestore) {
+      void attachListener();
+    }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+  }
+
+  void attachListener();
 
   return () => {
     cancelled = true;
-    if (unsubFirestore) {
-      unsubFirestore();
-      unsubFirestore = null;
+    clearRetryTimer();
+    cleanupSnapshot();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
     }
   };
 }
@@ -293,7 +1007,7 @@ export async function countActiveRegularUsers(): Promise<number> {
     try {
       await ensureAuthSignedIn();
       const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'users');
-      const snap = await getDocs(colRef);
+      const snap = await getDocsFresh(colRef);
       snap.forEach((d) => {
         const data = (d.data() || {}) as Partial<UserAccountData>;
         const uname = (data.username || d.id || '').toLowerCase();
@@ -325,7 +1039,7 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
     try {
       await ensureAuthSignedIn();
       const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'users');
-      const snap = await getDocs(colRef);
+      const snap = await getDocsFresh(colRef);
       for (const d of snap.docs) {
         const data = (d.data() || {}) as Partial<UserAccountData>;
         const uname = (data.username || d.id || '').toLowerCase();
@@ -421,7 +1135,7 @@ export async function getOrCreateDemoAccount(): Promise<UserAccountData> {
   if (db) {
     try {
       const userDocRef = getUserDocRef(demoUser);
-      const snap = await getDoc(userDocRef);
+      const snap = await getDocFresh(userDocRef);
       if (snap.exists()) {
         return snap.data() as UserAccountData;
       }

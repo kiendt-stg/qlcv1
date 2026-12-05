@@ -19,6 +19,7 @@ export interface ContractRecord {
   unitSalaryPct: number;
   commissionPct: number;
   note: string;
+  updatedAt?: string;
 }
 
 export interface TrashedContractRecord {

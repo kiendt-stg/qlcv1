@@ -66,12 +66,17 @@ import {
 import {
   ensureAuthSignedIn,
   ensureDefaultAdminAccount,
+  fetchLatestUserFromServer,
   fetchUserByUsername,
+  flushPendingWorkspaceMutations,
   getLocalUsersStore,
+  hasPendingWorkspaceMutations,
+  mutateUserWorkspace,
   safeStorage,
   saveFullUserData,
   setLocalUsersStore,
   subscribeUserAccount,
+  WorkspaceMutation,
 } from './services/storage';
 import {
   ContractRecord,
@@ -310,17 +315,21 @@ export default function App() {
   const filterWrapperRef = useRef<HTMLDivElement>(null);
   const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
   const excelImportInputRef = useRef<HTMLInputElement>(null);
-  const isCloudWriteInFlightRef = useRef(false);
+  const cloudWriteCountRef = useRef(0);
+  const missedRemoteSnapshotRef = useRef(false);
   const lastCloudWarnAtRef = useRef(0);
+  const lastRemoteSyncToastAtRef = useRef(0);
   const lastSttTapRef = useRef<{ id: string; time: number } | null>(null);
 
   // Latest state ref for unload & persistence
   const latestWorkspaceRef = useRef({
     activeUsername,
     activeProfileName,
+    activeUserProfile,
     isAdminUser,
     viewedMemberUsername,
     viewedMemberDisplayName,
+    viewedMemberProfile,
     records,
     trashedRecords,
     services,
@@ -333,9 +342,11 @@ export default function App() {
     latestWorkspaceRef.current = {
       activeUsername,
       activeProfileName,
+      activeUserProfile,
       isAdminUser,
       viewedMemberUsername,
       viewedMemberDisplayName,
+      viewedMemberProfile,
       records,
       trashedRecords,
       services,
@@ -346,9 +357,11 @@ export default function App() {
   }, [
     activeUsername,
     activeProfileName,
+    activeUserProfile,
     isAdminUser,
     viewedMemberUsername,
     viewedMemberDisplayName,
+    viewedMemberProfile,
     records,
     trashedRecords,
     services,
@@ -448,17 +461,168 @@ export default function App() {
     };
   }, [persistLocalSnapshot]);
 
-  const persistWorkspaceData = useCallback(
-    async (
-      nextOverrides: Partial<{
-        records: ContractRecord[];
-        trashedRecords: TrashedContractRecord[];
-        services: string[];
-        docStatuses: string[];
-        lockedPeriods: Record<string, boolean>;
-        googleClientId: string;
-      }> = {}
+  const handleLogout = useCallback(() => {
+    setUserMenuOpen(false);
+    setTrashModalOpen(false);
+    setActiveUsername('');
+    setActiveProfileName('');
+    setActiveUserProfile(createDefaultProfile());
+    setViewedMemberUsername('');
+    setViewedMemberDisplayName('');
+    setViewedMemberProfile(createDefaultProfile());
+    setTrashedRecords([]);
+    setIsAdminUser(false);
+    setCurrentSessionStartedAt(null);
+    safeStorage.removeItem(SESSION_STORAGE_KEY);
+  }, []);
+
+  const applyRemoteUserData = useCallback(
+    (
+      remoteData: UserAccountData,
+      expectedUsername: string,
+      options: { notifyOnChange?: boolean } = {}
     ) => {
+      const cur = latestWorkspaceRef.current;
+      const currentlyViewingMember = Boolean(cur.isAdminUser && cur.viewedMemberUsername);
+      const currentTarget = currentlyViewingMember
+        ? cur.viewedMemberUsername
+        : cur.activeUsername;
+      if (!currentTarget || currentTarget !== expectedUsername) return;
+
+      if (!currentlyViewingMember && remoteData.deletedAt) {
+        showToast('Tài khoản này đã bị xóa trên hệ thống.', 'error');
+        handleLogout();
+        return;
+      }
+
+      const nextRecords = (Array.isArray(remoteData.records) ? remoteData.records : [])
+        .slice()
+        .sort(compareRecordsByContractDateAsc);
+      const nextTrashedRecords = pruneExpiredTrashItems(remoteData.trashedRecords);
+      const nextServices =
+        Array.isArray(remoteData.services) && remoteData.services.length
+          ? [...remoteData.services]
+          : [...DEFAULT_SERVICES];
+      const nextDocStatuses =
+        Array.isArray(remoteData.docStatuses) && remoteData.docStatuses.length
+          ? [...remoteData.docStatuses]
+          : [...DEFAULT_DOC_STATUSES];
+      const nextLockedPeriods =
+        remoteData.lockedPeriods && typeof remoteData.lockedPeriods === 'object'
+          ? { ...remoteData.lockedPeriods }
+          : {};
+      const nextGoogleClientId = remoteData.googleClientId || '';
+
+      const nextProfileName = remoteData.displayName || expectedUsername;
+      const nextProfile = createDefaultProfile({
+        displayName: nextProfileName,
+        employeeCode: remoteData.employeeCode || '',
+        jobTitle: remoteData.jobTitle || '',
+        workplace: remoteData.workplace || '',
+        unitHeader: remoteData.unitHeader || DEFAULT_UNIT_HEADER,
+        approverTitle: remoteData.approverTitle || 'Xác nhận của Quản lý / Kế toán',
+        approverJobTitle: remoteData.approverJobTitle || '',
+        approverName: remoteData.approverName || '',
+      });
+
+      const curProfileName = currentlyViewingMember
+        ? cur.viewedMemberDisplayName || expectedUsername
+        : cur.activeProfileName || expectedUsername;
+      const curProfile = currentlyViewingMember
+        ? cur.viewedMemberProfile
+        : cur.activeUserProfile;
+
+      const curSnapshot = JSON.stringify({
+        records: cur.records,
+        trashedRecords: cur.trashedRecords,
+        services: cur.services,
+        docStatuses: cur.docStatuses,
+        lockedPeriods: cur.lockedPeriods,
+        googleClientId: cur.googleClientId,
+        profileName: curProfileName,
+        profile: {
+          employeeCode: curProfile.employeeCode,
+          jobTitle: curProfile.jobTitle,
+          workplace: curProfile.workplace,
+          unitHeader: curProfile.unitHeader,
+          approverTitle: curProfile.approverTitle,
+          approverJobTitle: curProfile.approverJobTitle,
+          approverName: curProfile.approverName,
+        },
+      });
+      const nextSnapshot = JSON.stringify({
+        records: nextRecords,
+        trashedRecords: nextTrashedRecords,
+        services: nextServices,
+        docStatuses: nextDocStatuses,
+        lockedPeriods: nextLockedPeriods,
+        googleClientId: nextGoogleClientId,
+        profileName: nextProfileName,
+        profile: {
+          employeeCode: nextProfile.employeeCode,
+          jobTitle: nextProfile.jobTitle,
+          workplace: nextProfile.workplace,
+          unitHeader: nextProfile.unitHeader,
+          approverTitle: nextProfile.approverTitle,
+          approverJobTitle: nextProfile.approverJobTitle,
+          approverName: nextProfile.approverName,
+        },
+      });
+
+      const hasChanged = curSnapshot !== nextSnapshot;
+      if (hasChanged) {
+        setRecords(nextRecords);
+        setTrashedRecords(nextTrashedRecords);
+        setServices(nextServices);
+        setDocStatuses(nextDocStatuses);
+        setLockedPeriods(nextLockedPeriods);
+        setGoogleClientId(nextGoogleClientId);
+
+        if (currentlyViewingMember) {
+          setViewedMemberDisplayName(nextProfileName);
+          setViewedMemberProfile(nextProfile);
+        } else {
+          setActiveProfileName(nextProfileName);
+          setActiveUserProfile(nextProfile);
+        }
+
+        if (options.notifyOnChange) {
+          const now = Date.now();
+          if (now - lastRemoteSyncToastAtRef.current > 2500) {
+            lastRemoteSyncToastAtRef.current = now;
+            showToast('Đã tự động đồng bộ dữ liệu mới nhất.', 'info');
+          }
+        }
+      }
+
+      if (!hasPendingWorkspaceMutations(expectedUsername)) {
+        setAutoSaveStatus('saved');
+      }
+    },
+    [handleLogout, showToast]
+  );
+
+  const syncTargetFromCloud = useCallback(
+    async (usernameToSync: string, notifyOnChange = true) => {
+      if (!usernameToSync || cloudWriteCountRef.current > 0) return;
+      if (hasPendingWorkspaceMutations(usernameToSync)) {
+        const flushed = await flushPendingWorkspaceMutations(usernameToSync);
+        if (flushed.cloudSynced && flushed.data) {
+          applyRemoteUserData(flushed.data, usernameToSync, { notifyOnChange });
+          setAutoSaveStatus('saved');
+          return;
+        }
+      }
+      const remoteData = await fetchLatestUserFromServer(usernameToSync);
+      if (remoteData) {
+        applyRemoteUserData(remoteData, usernameToSync, { notifyOnChange });
+      }
+    },
+    [applyRemoteUserData]
+  );
+
+  const executeCloudMutation = useCallback(
+    async (mutation: WorkspaceMutation) => {
       const cur = latestWorkspaceRef.current;
       const targetUser =
         cur.isAdminUser && cur.viewedMemberUsername
@@ -466,32 +630,19 @@ export default function App() {
           : cur.activeUsername;
       if (!targetUser) return;
 
-      const sortedRecords = (nextOverrides.records ?? cur.records)
-        .slice()
-        .sort(compareRecordsByContractDateAsc);
-      const validTrash = pruneExpiredTrashItems(
-        nextOverrides.trashedRecords ?? cur.trashedRecords
-      );
-
-      const payload: Partial<UserAccountData> = {
-        username: targetUser,
-        displayName:
-          cur.isAdminUser && cur.viewedMemberUsername
-            ? cur.viewedMemberDisplayName
-            : cur.activeProfileName || targetUser,
-        records: sortedRecords,
-        trashedRecords: validTrash,
-        services: nextOverrides.services ?? cur.services,
-        docStatuses: nextOverrides.docStatuses ?? cur.docStatuses,
-        lockedPeriods: nextOverrides.lockedPeriods ?? cur.lockedPeriods,
-        googleClientId: nextOverrides.googleClientId ?? cur.googleClientId,
-      };
+      const fallbackName =
+        cur.isAdminUser && cur.viewedMemberUsername
+          ? cur.viewedMemberDisplayName
+          : cur.activeProfileName || targetUser;
 
       setAutoSaveStatus('saving');
-      isCloudWriteInFlightRef.current = true;
+      cloudWriteCountRef.current += 1;
       try {
-        const res = await saveFullUserData(targetUser, payload);
+        const res = await mutateUserWorkspace(targetUser, mutation, fallbackName);
         if (res.cloudSynced) {
+          if (res.data) {
+            applyRemoteUserData(res.data, targetUser, { notifyOnChange: false });
+          }
           setAutoSaveStatus('saved');
         } else {
           setAutoSaveStatus('local-only');
@@ -499,16 +650,20 @@ export default function App() {
           if (now - lastCloudWarnAtRef.current > 15000) {
             lastCloudWarnAtRef.current = now;
             showToast(
-              'Chưa đồng bộ được lên Firebase (tạm lưu trên máy). Kiểm tra mạng hoặc tên miền Authorized domains trên Firebase.',
+              'Chưa đồng bộ được lên Firebase (tạm lưu trên máy). Hệ thống sẽ tự đồng bộ lại khi có mạng.',
               'warning'
             );
           }
         }
       } finally {
-        isCloudWriteInFlightRef.current = false;
+        cloudWriteCountRef.current = Math.max(0, cloudWriteCountRef.current - 1);
+        if (cloudWriteCountRef.current === 0 && missedRemoteSnapshotRef.current) {
+          missedRemoteSnapshotRef.current = false;
+          void syncTargetFromCloud(targetUser, true);
+        }
       }
     },
-    [showToast]
+    [applyRemoteUserData, showToast, syncTargetFromCloud]
   );
 
   // Presence heartbeat every 45 seconds
@@ -589,6 +744,22 @@ export default function App() {
         JSON.stringify({ username: uname, displayName: userData.displayName || uname })
       );
 
+      if (hasPendingWorkspaceMutations(uname)) {
+        const flushed = await flushPendingWorkspaceMutations(uname);
+        if (flushed.cloudSynced) {
+          setAutoSaveStatus('saved');
+          if (flushed.data) {
+            const flushedRecs = (Array.isArray(flushed.data.records) ? flushed.data.records : [])
+              .slice()
+              .sort(compareRecordsByContractDateAsc);
+            setRecords(flushedRecs);
+            setTrashedRecords(pruneExpiredTrashItems(flushed.data.trashedRecords));
+          }
+        } else {
+          setAutoSaveStatus('local-only');
+        }
+      }
+
       await saveFullUserData(uname, {
         lastActiveAt: nowIso,
         sessionStartedAt: nowIso,
@@ -628,21 +799,6 @@ export default function App() {
     restoreSession();
   }, [enterWorkspace]);
 
-  const handleLogout = useCallback(() => {
-    setUserMenuOpen(false);
-    setTrashModalOpen(false);
-    setActiveUsername('');
-    setActiveProfileName('');
-    setActiveUserProfile(createDefaultProfile());
-    setViewedMemberUsername('');
-    setViewedMemberDisplayName('');
-    setViewedMemberProfile(createDefaultProfile());
-    setTrashedRecords([]);
-    setIsAdminUser(false);
-    setCurrentSessionStartedAt(null);
-    safeStorage.removeItem(SESSION_STORAGE_KEY);
-  }, []);
-
   // Current target user/profile (either self or inspected member by Admin)
   const isViewingMember = Boolean(isAdminUser && viewedMemberUsername);
   const targetUsername = isViewingMember ? viewedMemberUsername : activeUsername;
@@ -650,7 +806,7 @@ export default function App() {
     ? { ...viewedMemberProfile, displayName: viewedMemberDisplayName || viewedMemberUsername }
     : { ...activeUserProfile, displayName: activeProfileName || activeUsername };
 
-  // Real-time Firestore listener so updates from other web/tabs sync automatically
+  // Real-time Firestore listener + focus/visibility/online re-sync & offline queue retry
   useEffect(() => {
     if (!targetUsername) return;
     let active = true;
@@ -658,90 +814,49 @@ export default function App() {
     const unsubscribe = subscribeUserAccount(
       targetUsername,
       (remoteData, meta) => {
-        if (!active || meta.hasPendingWrites || isCloudWriteInFlightRef.current) return;
-
-        const cur = latestWorkspaceRef.current;
-        const currentlyViewingMember = Boolean(cur.isAdminUser && cur.viewedMemberUsername);
-        if (!currentlyViewingMember && remoteData.deletedAt) {
-          showToast('Tài khoản này đã bị xóa trên hệ thống.', 'error');
-          handleLogout();
+        if (!active || meta.hasPendingWrites) return;
+        if (cloudWriteCountRef.current > 0) {
+          missedRemoteSnapshotRef.current = true;
           return;
         }
-
-        const nextRecords = (Array.isArray(remoteData.records) ? remoteData.records : [])
-          .slice()
-          .sort(compareRecordsByContractDateAsc);
-        const nextTrashedRecords = pruneExpiredTrashItems(remoteData.trashedRecords);
-        const nextServices =
-          Array.isArray(remoteData.services) && remoteData.services.length
-            ? [...remoteData.services]
-            : [...DEFAULT_SERVICES];
-        const nextDocStatuses =
-          Array.isArray(remoteData.docStatuses) && remoteData.docStatuses.length
-            ? [...remoteData.docStatuses]
-            : [...DEFAULT_DOC_STATUSES];
-        const nextLockedPeriods =
-          remoteData.lockedPeriods && typeof remoteData.lockedPeriods === 'object'
-            ? { ...remoteData.lockedPeriods }
-            : {};
-        const nextGoogleClientId = remoteData.googleClientId || '';
-
-        const curSnapshot = JSON.stringify({
-          records: cur.records,
-          trashedRecords: cur.trashedRecords,
-          services: cur.services,
-          docStatuses: cur.docStatuses,
-          lockedPeriods: cur.lockedPeriods,
-          googleClientId: cur.googleClientId,
-        });
-        const nextSnapshot = JSON.stringify({
-          records: nextRecords,
-          trashedRecords: nextTrashedRecords,
-          services: nextServices,
-          docStatuses: nextDocStatuses,
-          lockedPeriods: nextLockedPeriods,
-          googleClientId: nextGoogleClientId,
-        });
-
-        if (curSnapshot !== nextSnapshot) {
-          setRecords(nextRecords);
-          setTrashedRecords(nextTrashedRecords);
-          setServices(nextServices);
-          setDocStatuses(nextDocStatuses);
-          setLockedPeriods(nextLockedPeriods);
-          setGoogleClientId(nextGoogleClientId);
-          setAutoSaveStatus('saved');
-        }
-
-        const nextProfile = createDefaultProfile({
-          displayName: remoteData.displayName || targetUsername,
-          employeeCode: remoteData.employeeCode || '',
-          jobTitle: remoteData.jobTitle || '',
-          workplace: remoteData.workplace || '',
-          unitHeader: remoteData.unitHeader || DEFAULT_UNIT_HEADER,
-          approverTitle: remoteData.approverTitle || 'Xác nhận của Quản lý / Kế toán',
-          approverJobTitle: remoteData.approverJobTitle || '',
-          approverName: remoteData.approverName || '',
-        });
-
-        if (currentlyViewingMember) {
-          setViewedMemberDisplayName(remoteData.displayName || targetUsername);
-          setViewedMemberProfile(nextProfile);
-        } else {
-          setActiveProfileName(remoteData.displayName || targetUsername);
-          setActiveUserProfile(nextProfile);
-        }
+        applyRemoteUserData(remoteData, targetUsername, { notifyOnChange: !meta.fromCache });
       },
       () => {
-        setAutoSaveStatus('local-only');
+        if (active) setAutoSaveStatus('local-only');
       }
     );
+
+    const handleWakeSync = () => {
+      if (!active) return;
+      void syncTargetFromCloud(targetUsername, true);
+    };
+
+    const handleVisibilityWake = () => {
+      if (document.visibilityState === 'visible') {
+        handleWakeSync();
+      }
+    };
+
+    window.addEventListener('focus', handleWakeSync);
+    window.addEventListener('online', handleWakeSync);
+    document.addEventListener('visibilitychange', handleVisibilityWake);
+
+    const retryTimer = setInterval(() => {
+      if (!active) return;
+      if (hasPendingWorkspaceMutations(targetUsername)) {
+        void syncTargetFromCloud(targetUsername, true);
+      }
+    }, 12000);
 
     return () => {
       active = false;
       unsubscribe();
+      window.removeEventListener('focus', handleWakeSync);
+      window.removeEventListener('online', handleWakeSync);
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
+      clearInterval(retryTimer);
     };
-  }, [targetUsername, handleLogout, showToast]);
+  }, [targetUsername, applyRemoteUserData, syncTargetFromCloud]);
 
   // Available payroll periods
   const availablePeriods = useMemo(() => {
@@ -887,20 +1002,24 @@ export default function App() {
 
   // Actions: Records CRUD
   const handleSaveRecord = async (payload: ContractRecord, isEdit: boolean) => {
+    const stampedPayload: ContractRecord = {
+      ...payload,
+      updatedAt: new Date().toISOString(),
+    };
     const nextRecords = (
       isEdit
-        ? records.map((r) => (r.id === payload.id ? payload : r))
-        : [...records, payload]
+        ? records.map((r) => (r.id === stampedPayload.id ? stampedPayload : r))
+        : [...records, stampedPayload]
     ).sort(compareRecordsByContractDateAsc);
 
     setRecords(nextRecords);
     setRecordModalOpen(false);
     setEditingRecord(null);
     showToast(
-      isEdit ? 'Đã cập nhật hợp đồng & tự động lưu.' : 'Đã thêm hợp đồng mới & tự động lưu.',
+      isEdit ? 'Đã cập nhật hợp đồng & tự động đồng bộ.' : 'Đã thêm hợp đồng mới & tự động đồng bộ.',
       'success'
     );
-    await persistWorkspaceData({ records: nextRecords });
+    await executeCloudMutation({ type: 'upsertRecord', record: stampedPayload });
   };
 
   const handleInlineFieldUpdate = async (
@@ -966,11 +1085,12 @@ export default function App() {
       updated[field] = rawValue.trim();
     }
 
+    updated.updatedAt = new Date().toISOString();
     const nextRecords = records
       .map((r) => (r.id === recordId ? updated : r))
       .sort(compareRecordsByContractDateAsc);
     setRecords(nextRecords);
-    await persistWorkspaceData({ records: nextRecords });
+    await executeCloudMutation({ type: 'upsertRecord', record: updated });
   };
 
   const handleOpenEditModal = (rec: ContractRecord) => {
@@ -1033,20 +1153,25 @@ export default function App() {
       showToast('Đã chuyển trạng thái về Chưa TT và xóa ngày thanh toán.', 'info');
     }
 
+    const updatedRecord: ContractRecord = {
+      ...rec,
+      paymentDate: nextPayDate,
+      updatedAt: new Date().toISOString(),
+    };
     const nextRecords = records
-      .map((r) => (r.id === recordId ? { ...r, paymentDate: nextPayDate } : r))
+      .map((r) => (r.id === recordId ? updatedRecord : r))
       .sort(compareRecordsByContractDateAsc);
     setRecords(nextRecords);
-    await persistWorkspaceData({ records: nextRecords });
+    await executeCloudMutation({ type: 'upsertRecord', record: updatedRecord });
   };
 
   const handlePruneExpiredTrash = useCallback(async () => {
     const validTrash = pruneExpiredTrashItems(latestWorkspaceRef.current.trashedRecords);
     if (validTrash.length !== latestWorkspaceRef.current.trashedRecords.length) {
       setTrashedRecords(validTrash);
-      await persistWorkspaceData({ trashedRecords: validTrash });
+      await executeCloudMutation({ type: 'pruneExpiredTrash' });
     }
-  }, [persistWorkspaceData]);
+  }, [executeCloudMutation]);
 
   // Periodically auto-purge expired (>24h) trash items while workspace is open
   useEffect(() => {
@@ -1077,7 +1202,12 @@ export default function App() {
         ];
         setRecords(nextRecords);
         setTrashedRecords(nextTrash);
-        await persistWorkspaceData({ records: nextRecords, trashedRecords: nextTrash });
+        await executeCloudMutation({
+          type: 'moveRecordToTrash',
+          recordId: rec.id,
+          fallbackRecord: rec,
+          deletedAt: nowIso,
+        });
         showToast('Đã chuyển vào Thùng rác (lưu giữ 24 giờ để khôi phục).', 'info');
       }
     );
@@ -1090,7 +1220,7 @@ export default function App() {
 
     if (!targetItem) {
       setTrashedRecords(validTrash);
-      await persistWorkspaceData({ trashedRecords: validTrash });
+      await executeCloudMutation({ type: 'pruneExpiredTrash' });
       showToast('Hợp đồng đã quá hạn 24 giờ hoặc không còn trong Thùng rác.', 'warning');
       return;
     }
@@ -1111,7 +1241,7 @@ export default function App() {
 
     setRecords(nextRecords);
     setTrashedRecords(nextTrash);
-    await persistWorkspaceData({ records: nextRecords, trashedRecords: nextTrash });
+    await executeCloudMutation({ type: 'restoreTrashRecord', recordId });
     showToast(`Đã khôi phục hợp đồng "${targetItem.record.customerName}".`, 'success');
   };
 
@@ -1120,7 +1250,7 @@ export default function App() {
     const validTrash = pruneExpiredTrashItems(trashedRecords, nowMs);
     if (validTrash.length === 0) {
       setTrashedRecords([]);
-      await persistWorkspaceData({ trashedRecords: [] });
+      await executeCloudMutation({ type: 'pruneExpiredTrash' });
       showToast('Không có hợp đồng hợp lệ để khôi phục.', 'info');
       return;
     }
@@ -1141,7 +1271,7 @@ export default function App() {
     const nextRecords = [...records, ...toRestore].sort(compareRecordsByContractDateAsc);
     setRecords(nextRecords);
     setTrashedRecords(lockedRemaining);
-    await persistWorkspaceData({ records: nextRecords, trashedRecords: lockedRemaining });
+    await executeCloudMutation({ type: 'restoreAllTrash', lockedPeriods });
 
     if (lockedRemaining.length > 0) {
       showToast(
@@ -1164,7 +1294,7 @@ export default function App() {
           (t) => t.record.id !== recordId
         );
         setTrashedRecords(nextTrash);
-        await persistWorkspaceData({ trashedRecords: nextTrash });
+        await executeCloudMutation({ type: 'deleteTrashRecord', recordId });
         showToast('Đã xóa vĩnh viễn hợp đồng khỏi Thùng rác.', 'info');
       }
     );
@@ -1178,7 +1308,7 @@ export default function App() {
       `Xóa vĩnh viễn toàn bộ ${validTrash.length} hợp đồng trong Thùng rác? Sau khi xóa sẽ không thể khôi phục.`,
       async () => {
         setTrashedRecords([]);
-        await persistWorkspaceData({ trashedRecords: [] });
+        await executeCloudMutation({ type: 'emptyTrash' });
         showToast('Đã dọn sạch toàn bộ Thùng rác.', 'info');
       }
     );
@@ -1190,7 +1320,7 @@ export default function App() {
     if (existing) return existing;
     const nextServices = [...services, serviceName];
     setServices(nextServices);
-    await persistWorkspaceData({ services: nextServices });
+    await executeCloudMutation({ type: 'addService', value: serviceName });
     return serviceName;
   };
 
@@ -1200,7 +1330,7 @@ export default function App() {
       if (!exists) {
         const nextServices = [...services, val];
         setServices(nextServices);
-        await persistWorkspaceData({ services: nextServices });
+        await executeCloudMutation({ type: 'addService', value: val });
       }
       showToast(`Đã thêm dịch vụ "${val}" vào danh sách.`, 'success');
     } else if (customOptionModalType === 'docStatus') {
@@ -1208,7 +1338,7 @@ export default function App() {
       if (!exists) {
         const nextDocs = [...docStatuses, val];
         setDocStatuses(nextDocs);
-        await persistWorkspaceData({ docStatuses: nextDocs });
+        await executeCloudMutation({ type: 'addDocStatus', value: val });
       }
       showToast(`Đã thêm trạng thái "${val}" vào danh sách.`, 'success');
     }
@@ -1240,7 +1370,7 @@ export default function App() {
       });
       setServices(nextServices);
       setRecords(nextRecords);
-      await persistWorkspaceData({ services: nextServices, records: nextRecords });
+      await executeCloudMutation({ type: 'renameService', oldValue: oldVal, newValue: newVal });
       showToast(`Đã đổi "${oldVal}" thành "${newVal}".`, 'success');
       return true;
     }
@@ -1259,7 +1389,7 @@ export default function App() {
       );
       setDocStatuses(nextDocs);
       setRecords(nextRecords);
-      await persistWorkspaceData({ docStatuses: nextDocs, records: nextRecords });
+      await executeCloudMutation({ type: 'renameDocStatus', oldValue: oldVal, newValue: newVal });
       showToast(`Đã đổi "${oldVal}" thành "${newVal}".`, 'success');
       return true;
     }
@@ -1276,7 +1406,7 @@ export default function App() {
       const removed = services[index];
       const nextServices = services.filter((_, idx) => idx !== index);
       setServices(nextServices);
-      await persistWorkspaceData({ services: nextServices });
+      await executeCloudMutation({ type: 'deleteService', value: removed });
       showToast(`Đã xóa mục "${removed}" khỏi danh sách.`, 'info');
     } else if (customOptionModalType === 'docStatus') {
       if (docStatuses.length <= 1) {
@@ -1286,7 +1416,7 @@ export default function App() {
       const removed = docStatuses[index];
       const nextDocs = docStatuses.filter((_, idx) => idx !== index);
       setDocStatuses(nextDocs);
-      await persistWorkspaceData({ docStatuses: nextDocs });
+      await executeCloudMutation({ type: 'deleteDocStatus', value: removed });
       showToast(`Đã xóa mục "${removed}" khỏi danh sách.`, 'info');
     }
   };
@@ -1331,7 +1461,11 @@ export default function App() {
     const currentlyLocked = isPeriodLocked(ym, lockedPeriods);
     const nextLocked = { ...lockedPeriods, [ym]: !currentlyLocked };
     setLockedPeriods(nextLocked);
-    await persistWorkspaceData({ lockedPeriods: nextLocked });
+    await executeCloudMutation({
+      type: 'toggleLockPeriod',
+      period: ym,
+      locked: !currentlyLocked,
+    });
     showToast(
       !currentlyLocked
         ? `Đã Chốt sổ kỳ tháng ${formatPeriodLabel(ym)}!`
@@ -1347,7 +1481,7 @@ export default function App() {
     } else {
       setActiveUserProfile((prev) => ({ ...prev, unitHeader: clean }));
     }
-    await saveFullUserData(targetUsername, { unitHeader: clean });
+    await executeCloudMutation({ type: 'updateFields', fields: { unitHeader: clean } });
     showToast('Đã cập nhật tên đơn vị trên phiếu lương!', 'success');
   };
 
@@ -1367,15 +1501,18 @@ export default function App() {
       );
     }
 
-    await saveFullUserData(targetUsername, {
-      displayName,
-      employeeCode: cleanProfile.employeeCode,
-      jobTitle: cleanProfile.jobTitle,
-      workplace: cleanProfile.workplace,
-      unitHeader: cleanProfile.unitHeader,
-      approverTitle: cleanProfile.approverTitle,
-      approverJobTitle: cleanProfile.approverJobTitle,
-      approverName: cleanProfile.approverName,
+    await executeCloudMutation({
+      type: 'updateFields',
+      fields: {
+        displayName,
+        employeeCode: cleanProfile.employeeCode,
+        jobTitle: cleanProfile.jobTitle,
+        workplace: cleanProfile.workplace,
+        unitHeader: cleanProfile.unitHeader,
+        approverTitle: cleanProfile.approverTitle,
+        approverJobTitle: cleanProfile.approverJobTitle,
+        approverName: cleanProfile.approverName,
+      },
     });
 
     setProfileModalState({ open: false, focus: 'personal' });
@@ -1579,7 +1716,7 @@ export default function App() {
         if (importedCount > 0) {
           const nextRecords = [...records, ...additions].sort(compareRecordsByContractDateAsc);
           setRecords(nextRecords);
-          await persistWorkspaceData({ records: nextRecords });
+          await executeCloudMutation({ type: 'bulkAddRecords', records: additions });
           showToast(`Đã nhập thành công ${importedCount} hợp đồng từ Excel!`, 'success');
         } else {
           showToast(
@@ -1633,7 +1770,7 @@ export default function App() {
 
   const handleSaveGoogleClientId = async (clientId: string) => {
     setGoogleClientId(clientId);
-    await persistWorkspaceData({ googleClientId: clientId });
+    await executeCloudMutation({ type: 'updateFields', fields: { googleClientId: clientId } });
     showToast('Đã lưu cấu hình Google Client ID.', 'success');
   };
 
