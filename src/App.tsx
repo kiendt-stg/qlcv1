@@ -4,6 +4,7 @@ import {
   Calculator,
   CalendarCheck,
   CalendarRange,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -3648,7 +3649,7 @@ export default function App() {
                       )}
 
                       {/* Compact Bottom Actions Row */}
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
                         <button
                           type="button"
                           disabled={locked || (!m.isPaid && !m.hasInvoiceDate)}
@@ -3660,7 +3661,7 @@ export default function App() {
                                 ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
                                 : undefined
                           }
-                          className={`min-h-[38px] px-3 rounded-xl text-[11px] font-bold shadow-2xs transition ${
+                          className={`min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold shadow-2xs transition ${
                             locked || (!m.isPaid && !m.hasInvoiceDate)
                               ? 'bg-slate-200/70 text-slate-500 border border-dashed border-slate-300 opacity-65 cursor-not-allowed'
                               : m.isPaid
@@ -3668,14 +3669,31 @@ export default function App() {
                                 : 'bg-white/90 text-slate-900 border border-slate-300 cursor-pointer'
                           }`}
                         >
-                          {m.isPaid ? '✓ Đã TT' : 'Xác nhận đã TT'}
+                          {m.isPaid ? '✓ Đã TT' : 'Xác nhận TT'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setAttachmentRecord(rec)}
+                          className={`min-h-[38px] inline-flex items-center gap-1 px-2.5 rounded-xl border text-[11px] font-bold transition cursor-pointer ${
+                            (rec.attachments?.length || 0) > 0
+                              ? 'bg-blue-50/90 text-blue-700 border-blue-200/90'
+                              : 'bg-emerald-50/90 text-emerald-800 border-emerald-200/90'
+                          }`}
+                        >
+                          <Camera className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {(rec.attachments?.length || 0) > 0
+                              ? `Minh chứng (${rec.attachments?.length})`
+                              : 'Chụp / File'}
+                          </span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => toggleMobileCard(rec.id)}
                           aria-expanded={isExpanded}
-                          className="min-h-[38px] inline-flex items-center gap-1 px-3 rounded-xl bg-white/85 hover:bg-slate-100 text-slate-700 border border-slate-200/90 text-[11px] font-bold transition cursor-pointer"
+                          className="min-h-[38px] inline-flex items-center gap-1 px-2.5 rounded-xl bg-white/85 hover:bg-slate-100 text-slate-700 border border-slate-200/90 text-[11px] font-bold transition cursor-pointer"
                         >
                           <span>{isExpanded ? 'Thu gọn' : 'Chi tiết'}</span>
                           {isExpanded ? (
@@ -3707,6 +3725,14 @@ export default function App() {
             </div>
           </section>
         )}
+
+        <footer className="bg-white rounded-2xl sm:rounded-xl border border-slate-200/80 px-4 py-2.5 text-center shrink-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
+            Toàn bộ ý tưởng và quy trình được phát triển bởi{' '}
+            <span className="font-bold text-slate-800">Đoàn Trung Kiên( Kiendt.stg)</span>{' '}
+            Viễn Thông Cần Thơ - VNPT Ngã Năm
+          </p>
+        </footer>
       </main>
 
       {/* MOBILE THUMB-ZONE STICKY BOTTOM ACTION BAR */}

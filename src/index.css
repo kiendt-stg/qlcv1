@@ -539,6 +539,7 @@ body.dark-theme {
 
 /* Inputs & Form Controls */
 .dark-theme input[type="text"],
+.dark-theme input[type="email"],
 .dark-theme input[type="password"],
 .dark-theme input[type="number"],
 .dark-theme input[type="date"],
@@ -549,6 +550,7 @@ body.dark-theme {
   color: #f1f5f9 !important;
 }
 .dark-theme input[type="text"]:focus,
+.dark-theme input[type="email"]:focus,
 .dark-theme input[type="password"]:focus,
 .dark-theme input[type="number"]:focus,
 .dark-theme input[type="date"]:focus,

@@ -124,3 +124,38 @@ export async function compressImageToAttachment(
     URL.revokeObjectURL(imageUrl);
   }
 }
+
+export const MAX_RAW_FILE_BYTES = 140 * 1024; // Keep non-image proof files lightweight for Cloud sync
+
+export async function fileToAttachment(
+  file: File,
+  category: ContractAttachment['category'] = 'UNC'
+): Promise<ContractAttachment> {
+  if (file.type.startsWith('image/')) {
+    return compressImageToAttachment(file, category);
+  }
+
+  if (file.size > MAX_RAW_FILE_BYTES) {
+    throw new Error(
+      `File "${file.name}" (${formatBytesCompact(file.size)}) vượt quá 140 KB. Vui lòng chụp ảnh hoặc dùng "Gắn Link" Google Drive.`
+    );
+  }
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Không thể đọc tệp đính kèm.'));
+    reader.readAsDataURL(file);
+  });
+
+  return {
+    id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    kind: 'file',
+    name: file.name || 'ChungTu',
+    url: dataUrl,
+    mimeType: file.type || 'application/octet-stream',
+    category,
+    sizeBytes: file.size,
+    addedAt: new Date().toISOString(),
+  };
+}

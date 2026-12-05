@@ -42,8 +42,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
 
   const [regUsername, setRegUsername] = useState('');
   const [regDisplayName, setRegDisplayName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regLoading, setRegLoading] = useState(false);
+  const [domainPopupOpen, setDomainPopupOpen] = useState(false);
 
   const [demoLoading, setDemoLoading] = useState(false);
 
@@ -100,10 +102,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
     setErrorMsg('');
     const uname = regUsername.trim().toLowerCase();
     const dname = regDisplayName.trim();
+    const email = regEmail.trim().toLowerCase();
     const pwd = regPassword;
 
-    if (!uname || !dname || pwd.length < 4) {
-      setErrorMsg('Vui lòng nhập Username hợp lệ, Họ tên và Mật khẩu tối thiểu 4 ký tự.');
+    if (!uname || !dname || !email || pwd.length < 4) {
+      setErrorMsg('Vui lòng nhập Username hợp lệ, Họ tên, Email và Mật khẩu tối thiểu 4 ký tự.');
+      return;
+    }
+
+    if (!/^[^\s@]+@vnpt\.vn$/.test(email)) {
+      setDomainPopupOpen(true);
       return;
     }
 
@@ -127,6 +135,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
       const newUser: UserAccountData = {
         username: uname,
         displayName: dname,
+        email,
         password: pwd,
         role: 'member',
         ...defaultProf,
@@ -357,6 +366,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                  Email nhân viên <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={regEmail}
+                  onChange={(e) => setRegEmail(e.target.value)}
+                  placeholder="Nhập email nhân viên"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                   Mật khẩu (Tối thiểu 4 ký tự) <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -399,7 +422,54 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             <span>{demoLoading ? 'Đang tải tài khoản mẫu...' : 'Vào nhanh tài khoản mẫu (kinhdoanh_vnpt)'}</span>
           </button>
         </div>
+
+        <div className="lg:col-span-12 border-t border-slate-200/80 bg-slate-50/80 px-5 sm:px-8 py-3 text-center">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
+            Toàn bộ ý tưởng và quy trình được phát triển bởi{' '}
+            <span className="font-bold text-slate-800">Đoàn Trung Kiên( Kiendt.stg)</span>{' '}
+            Viễn Thông Cần Thơ - VNPT Ngã Năm
+          </p>
+        </div>
       </div>
+
+      {domainPopupOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[120] flex items-center justify-center p-4"
+          onClick={() => setDomainPopupOpen(false)}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="vnpt-email-error-title"
+            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
+              <h3 id="vnpt-email-error-title" className="text-base font-bold text-slate-900">
+                Thông báo đăng ký
+              </h3>
+            </div>
+            <p className="text-sm font-semibold text-red-700 mb-1.5">
+              Bạn không phải là nhân viên VNPT
+            </p>
+            <p className="text-xs text-slate-600 mb-5 leading-relaxed">
+              Bạn phải nhập mail VNPT mới được xác thực.
+            </p>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setDomainPopupOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

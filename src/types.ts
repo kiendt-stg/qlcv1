@@ -1,9 +1,10 @@
 export interface ContractAttachment {
   id: string;
-  kind: 'image' | 'link';
+  kind: 'image' | 'file' | 'link';
   name: string;
   url: string;
   category?: 'UNC' | 'Hồ sơ / ĐKKD' | 'Khác';
+  mimeType?: string;
   sizeBytes?: number;
   addedAt: string;
 }
@@ -52,6 +53,7 @@ export interface UserProfile {
 export interface UserAccountData extends UserProfile {
   username: string;
   displayName: string;
+  email?: string;
   password?: string;
   role?: 'admin' | 'member' | string;
   mustChangePassword?: boolean;

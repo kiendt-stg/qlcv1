@@ -1,8 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Camera,
   Download,
   ExternalLink,
+  FileText,
   ImagePlus,
   Link2,
   Paperclip,
@@ -13,8 +14,8 @@ import {
 import { ContractAttachment, ContractRecord, ToastType } from '../types';
 import {
   ACCOUNT_SYNC_SOFT_LIMIT_BYTES,
-  compressImageToAttachment,
   estimateRecordsPayloadBytes,
+  fileToAttachment,
   formatBytesCompact,
   MAX_ATTACHMENTS_PER_RECORD,
   sanitizeExternalUrl,
@@ -50,15 +51,17 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
   const [compressing, setCompressing] = useState(false);
   const [previewItem, setPreviewItem] = useState<ContractAttachment | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-
   const remainingSlots = Math.max(0, MAX_ATTACHMENTS_PER_RECORD - attachments.length);
+  const uploadDisabled = compressing || remainingSlots <= 0;
 
-  const handleFilesSelected = async (files: FileList | null) => {
+  const handleFilesSelected = async (
+    files: FileList | null,
+    inputEl?: HTMLInputElement | null
+  ) => {
     if (!files || files.length === 0 || readOnly) return;
     if (remainingSlots <= 0) {
       showToast(`Mỗi hợp đồng tối đa ${MAX_ATTACHMENTS_PER_RECORD} chứng từ.`, 'warning');
+      if (inputEl) inputEl.value = '';
       return;
     }
 
@@ -67,7 +70,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
     try {
       const added: ContractAttachment[] = [];
       for (const file of picked) {
-        const att = await compressImageToAttachment(file, category);
+        const att = await fileToAttachment(file, category);
         added.push(att);
       }
 
@@ -78,20 +81,19 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
 
       if (estimateRecordsPayloadBytes(simulatedRecords) > ACCOUNT_SYNC_SOFT_LIMIT_BYTES) {
         showToast(
-          'Dung lượng ảnh lưu trên tài khoản sắp chạm giới hạn đồng bộ. Nên dùng Link Drive cho các chứng từ bổ sung.',
+          'Dung lượng chứng từ sắp chạm giới hạn đồng bộ. Nên dùng Gắn Link Drive cho tệp bổ sung.',
           'warning'
         );
       } else {
-        showToast(`Đã nén và gắn ${added.length} ảnh chứng từ.`, 'success');
+        showToast(`Đã thêm ${added.length} minh chứng vào hợp đồng.`, 'success');
       }
 
       onChange(nextList);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Không thể xử lý ảnh chứng từ.', 'error');
+      showToast(err instanceof Error ? err.message : 'Không thể xử lý tệp minh chứng.', 'error');
     } finally {
       setCompressing(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      if (cameraInputRef.current) cameraInputRef.current.value = '';
+      if (inputEl) inputEl.value = '';
     }
   };
 
@@ -129,34 +131,52 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
     onChange(attachments.filter((item) => item.id !== id));
   };
 
-  const handleDownloadImage = (att: ContractAttachment) => {
+  const handleDownloadAttachment = (att: ContractAttachment) => {
     const link = document.createElement('a');
     link.href = att.url;
-    link.download = att.name || 'ChungTu.webp';
+    link.download = att.name || 'ChungTu';
     link.click();
   };
 
   return (
     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <Paperclip className="w-4 h-4 text-blue-600 shrink-0" />
-          <span className="text-xs font-bold text-slate-800">
-            Chứng từ / Ảnh chuyển khoản (UNC)
-          </span>
-          <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold tabular-nums">
-            {attachments.length}/{MAX_ATTACHMENTS_PER_RECORD}
-          </span>
-        </div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <Paperclip className="w-4 h-4 text-blue-600 shrink-0" />
+            <span className="text-xs font-bold text-slate-800">
+              Chứng từ / Ảnh chuyển khoản (UNC)
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold tabular-nums">
+              {attachments.length}/{MAX_ATTACHMENTS_PER_RECORD}
+            </span>
+          </div>
 
-        {!readOnly && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          {!readOnly && (
             <select
               value={category}
               onChange={(e) =>
                 setCategory(e.target.value as NonNullable<ContractAttachment['category']>)
               }
-              className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
+              className="sm:hidden h-8 px-2 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
+            >
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {!readOnly && (
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
+            <select
+              value={category}
+              onChange={(e) =>
+                setCategory(e.target.value as NonNullable<ContractAttachment['category']>)
+              }
+              className="hidden sm:block h-8 px-2 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
             >
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -165,50 +185,47 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
               ))}
             </select>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => void handleFilesSelected(e.target.files)}
-            />
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="hidden"
-              onChange={(e) => void handleFilesSelected(e.target.files)}
-            />
-
-            <button
-              type="button"
-              disabled={compressing || remainingSlots <= 0}
-              onClick={() => cameraInputRef.current?.click()}
-              className="h-8 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+            <label
+              className={`min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition select-none ${
+                uploadDisabled ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+              }`}
             >
-              <Camera className="w-3.5 h-3.5" />
+              <Camera className="w-3.5 h-3.5 shrink-0" />
               <span>Chụp ảnh</span>
-            </button>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                disabled={uploadDisabled}
+                className="sr-only"
+                onChange={(e) => void handleFilesSelected(e.target.files, e.currentTarget)}
+              />
+            </label>
 
-            <button
-              type="button"
-              disabled={compressing || remainingSlots <= 0}
-              onClick={() => fileInputRef.current?.click()}
-              className="h-8 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+            <label
+              className={`min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition select-none ${
+                uploadDisabled ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+              }`}
             >
-              <ImagePlus className="w-3.5 h-3.5" />
-              <span>{compressing ? 'Đang nén...' : 'Tải ảnh'}</span>
-            </button>
+              <ImagePlus className="w-3.5 h-3.5 shrink-0" />
+              <span>{compressing ? 'Đang tải...' : 'Thêm file'}</span>
+              <input
+                type="file"
+                accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
+                multiple
+                disabled={uploadDisabled}
+                className="sr-only"
+                onChange={(e) => void handleFilesSelected(e.target.files, e.currentTarget)}
+              />
+            </label>
 
             <button
               type="button"
               disabled={remainingSlots <= 0}
               onClick={() => setShowLinkForm((v) => !v)}
-              className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+              className="min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition cursor-pointer disabled:opacity-50"
             >
-              <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+              <Link2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
               <span>Gắn Link</span>
             </button>
           </div>
@@ -252,7 +269,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
 
       {attachments.length === 0 ? (
         <div className="text-[11px] text-slate-500 italic">
-          Chưa có chứng từ đính kèm. Ảnh chụp chuyển khoản hoặc hồ sơ sẽ được tự động nén gọn để đồng bộ nhanh giữa máy tính và điện thoại.
+          Chưa có chứng từ đính kèm. Chụp ảnh trực tiếp, chọn ảnh/file (PDF, văn bản ≤ 140 KB) hoặc gắn Link Drive để lưu minh chứng.
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -277,6 +294,15 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
                     <ZoomIn className="w-4 h-4" />
                   </span>
                 </button>
+              ) : att.kind === 'file' ? (
+                <button
+                  type="button"
+                  onClick={() => handleDownloadAttachment(att)}
+                  className="w-14 h-14 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 flex items-center justify-center shrink-0 hover:bg-blue-100 transition cursor-pointer"
+                  title="Tải xuống tệp minh chứng"
+                >
+                  <FileText className="w-5 h-5" />
+                </button>
               ) : (
                 <a
                   href={att.url}
@@ -295,7 +321,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
                     {att.category || 'UNC'}
                   </span>
                   <span className="text-[10px] text-slate-400 tabular-nums">
-                    {att.kind === 'image' ? formatBytesCompact(att.sizeBytes) : 'Link'}
+                    {att.kind === 'link' ? 'Link' : formatBytesCompact(att.sizeBytes)}
                   </span>
                 </div>
                 <div className="text-xs font-semibold text-slate-800 truncate mt-0.5">
@@ -313,13 +339,22 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDownloadImage(att)}
+                        onClick={() => handleDownloadAttachment(att)}
                         className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-0.5 cursor-pointer"
                       >
                         <Download className="w-3 h-3" />
                         <span>Tải về</span>
                       </button>
                     </>
+                  ) : att.kind === 'file' ? (
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadAttachment(att)}
+                      className="text-[11px] font-bold text-blue-600 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Tải file về</span>
+                    </button>
                   ) : (
                     <a
                       href={att.url}
@@ -370,7 +405,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleDownloadImage(previewItem)}
+                  onClick={() => handleDownloadAttachment(previewItem)}
                   className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
