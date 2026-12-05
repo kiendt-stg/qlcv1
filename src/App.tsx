@@ -4,6 +4,7 @@ import {
   Calculator,
   CalendarCheck,
   CalendarRange,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
@@ -306,8 +307,9 @@ export default function App() {
     open: boolean;
     title: string;
     message: string;
+    mode?: 'confirm' | 'info';
     onConfirm: (() => Promise<void> | void) | null;
-  }>({ open: false, title: '', message: '', onConfirm: null });
+  }>({ open: false, title: '', message: '', mode: 'confirm', onConfirm: null });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   // Refs for outside click & file input
@@ -383,7 +385,7 @@ export default function App() {
 
   const requestConfirm = useCallback(
     (title: string, message: string, onOk: () => Promise<void> | void) => {
-      setConfirmState({ open: true, title, message, onConfirm: onOk });
+      setConfirmState({ open: true, title, message, mode: 'confirm', onConfirm: onOk });
     },
     []
   );
@@ -1106,6 +1108,21 @@ export default function App() {
     }
     setEditingRecord(rec);
     setRecordModalOpen(true);
+  };
+
+  const handlePaymentCodeClick = (rec: ContractRecord) => {
+    const isPaid = Boolean(rec.paymentDate && rec.paymentDate.trim());
+    if (isPaid) {
+      setConfirmState({
+        open: true,
+        title: 'Thông báo thanh toán',
+        message: 'Khách đã thanh toán, không cần tạo mã',
+        mode: 'info',
+        onConfirm: null,
+      });
+      return;
+    }
+    setQrRecord(rec);
   };
 
   const handleSttTouchEnd = (e: React.TouchEvent, rec: ContractRecord) => {
@@ -1882,12 +1899,13 @@ export default function App() {
         open={confirmState.open}
         title={confirmState.title}
         message={confirmState.message}
+        mode={confirmState.mode || 'confirm'}
         onCancel={() =>
-          setConfirmState({ open: false, title: '', message: '', onConfirm: null })
+          setConfirmState({ open: false, title: '', message: '', mode: 'confirm', onConfirm: null })
         }
         onConfirm={async () => {
           const cb = confirmState.onConfirm;
-          setConfirmState({ open: false, title: '', message: '', onConfirm: null });
+          setConfirmState({ open: false, title: '', message: '', mode: 'confirm', onConfirm: null });
           if (cb) await cb();
         }}
       />
@@ -2970,12 +2988,24 @@ export default function App() {
                             {canShowPaymentQr ? (
                               <button
                                 type="button"
-                                onClick={() => setQrRecord(rec)}
-                                title={`Nhấn để tạo mã QR thanh toán SHB (Số HĐ: ${rec.invoiceNo})`}
-                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-blue-50/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 font-semibold transition cursor-pointer"
+                                onClick={() => handlePaymentCodeClick(rec)}
+                                title={
+                                  m.isPaid
+                                    ? 'Khách đã thanh toán, không cần tạo mã'
+                                    : `Nhấn để tạo mã QR thanh toán SHB (Số HĐ: ${rec.invoiceNo})`
+                                }
+                                className={
+                                  m.isPaid
+                                    ? 'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-50/90 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 font-semibold transition cursor-pointer'
+                                    : 'inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-blue-50/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 font-semibold transition cursor-pointer'
+                                }
                               >
                                 <span>{rec.paymentCode}</span>
-                                <QrCode className="w-3.5 h-3.5 shrink-0" />
+                                {m.isPaid ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                                ) : (
+                                  <QrCode className="w-3.5 h-3.5 shrink-0" />
+                                )}
                               </button>
                             ) : (
                               rec.paymentCode || '-'
@@ -3247,12 +3277,28 @@ export default function App() {
                               {canShowPaymentQr ? (
                                 <button
                                   type="button"
-                                  onClick={() => setQrRecord(rec)}
-                                  title={`Nhấn để mở mã QR SHB (Số HĐ: ${rec.invoiceNo})`}
-                                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 text-[11px] font-bold transition cursor-pointer"
+                                  onClick={() => handlePaymentCodeClick(rec)}
+                                  title={
+                                    m.isPaid
+                                      ? 'Khách đã thanh toán, không cần tạo mã'
+                                      : `Nhấn để mở mã QR SHB (Số HĐ: ${rec.invoiceNo})`
+                                  }
+                                  className={
+                                    m.isPaid
+                                      ? 'min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50/90 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 text-[11px] font-bold transition cursor-pointer'
+                                      : 'min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 text-[11px] font-bold transition cursor-pointer'
+                                  }
                                 >
-                                  <QrCode className="w-3.5 h-3.5 shrink-0" />
-                                  <span>QR Mã TT: {rec.paymentCode}</span>
+                                  {m.isPaid ? (
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                                  ) : (
+                                    <QrCode className="w-3.5 h-3.5 shrink-0" />
+                                  )}
+                                  <span>
+                                    {m.isPaid
+                                      ? `Mã TT: ${rec.paymentCode} (Đã TT)`
+                                      : `QR Mã TT: ${rec.paymentCode}`}
+                                  </span>
                                 </button>
                               ) : (
                                 <span className="text-[11px] font-medium opacity-80">

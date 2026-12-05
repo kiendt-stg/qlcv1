@@ -48,18 +48,20 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
     return val > 0 ? val : 0;
   }, [amountInput]);
 
+  const isPaidRecord = Boolean(record?.paymentDate && record.paymentDate.trim());
+
   const qrPayload = useMemo(() => {
-    if (!open || !record) return '';
+    if (!open || !record || isPaidRecord) return '';
     return buildVietQrPayload({
       bankBin: SHB_BANK_QR_CONFIG.bankBin,
       accountNo: SHB_BANK_QR_CONFIG.accountNo,
       amount: numericAmount,
       addInfo: noteInput,
     });
-  }, [open, record, numericAmount, noteInput]);
+  }, [open, record, isPaidRecord, numericAmount, noteInput]);
 
   useEffect(() => {
-    if (!open || !qrPayload) {
+    if (!open || !qrPayload || isPaidRecord) {
       setQrDataUrl('');
       return;
     }
@@ -83,9 +85,9 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
     return () => {
       active = false;
     };
-  }, [open, qrPayload]);
+  }, [open, qrPayload, isPaidRecord]);
 
-  if (!open || !record || !metrics) return null;
+  if (!open || !record || !metrics || isPaidRecord) return null;
 
   const copyText = async (text: string, field: 'acc' | 'note' | 'zalo', successMsg: string) => {
     try {
