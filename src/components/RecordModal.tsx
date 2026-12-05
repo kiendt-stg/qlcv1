@@ -10,7 +10,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { ContractRecord, CustomerDirectoryItem, ToastType } from '../types';
+import { ContractAttachment, ContractRecord, CustomerDirectoryItem, ToastType } from '../types';
 import {
   buildCustomerDirectory,
   formatDateVN,
@@ -21,6 +21,7 @@ import {
   parseRecordServices,
   parseVNDateInputToISO,
 } from '../utils/formatters';
+import { AttachmentsEditor } from './AttachmentsEditor';
 
 interface RecordModalProps {
   open: boolean;
@@ -69,6 +70,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [unitSalaryPct, setUnitSalaryPct] = useState('10');
   const [commissionPct, setCommissionPct] = useState('0');
   const [note, setNote] = useState('');
+  const [attachments, setAttachments] = useState<ContractAttachment[]>([]);
 
   // Directory lookup state
   const [custDirSearch, setCustDirSearch] = useState('');
@@ -121,6 +123,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setUnitSalaryPct(String(Number(editingRecord.unitSalaryPct) || 0));
       setCommissionPct(String(Number(editingRecord.commissionPct) || 0));
       setNote(editingRecord.note || '');
+      setAttachments(Array.isArray(editingRecord.attachments) ? editingRecord.attachments : []);
 
       const cleanTax = String(editingRecord.taxId || '').trim().toLowerCase();
       const found = cleanTax
@@ -148,6 +151,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setUnitSalaryPct('10');
       setCommissionPct('0');
       setNote('');
+      setAttachments([]);
       setHistoryBadgeCount(null);
     }
   }, [open, editingRecord, docStatuses, customerDirectory]);
@@ -367,6 +371,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       unitSalaryPct: Math.max(0, Number(unitSalaryPct) || 0),
       commissionPct: Math.max(0, Number(commissionPct) || 0),
       note: note.trim(),
+      ...(attachments.length > 0 ? { attachments } : {}),
     };
 
     await onSave(payload, Boolean(editingRecord));
@@ -930,6 +935,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
               />
             </div>
           </div>
+
+          <AttachmentsEditor
+            attachments={attachments}
+            allRecords={allRecords}
+            currentRecordId={editingRecord?.id}
+            onChange={setAttachments}
+            showToast={showToast}
+          />
 
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
             <button

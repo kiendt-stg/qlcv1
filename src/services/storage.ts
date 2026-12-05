@@ -83,6 +83,7 @@ try {
   try {
     db = initializeFirestore(firebaseApp, {
       experimentalAutoDetectLongPolling: true,
+      ignoreUndefinedProperties: true,
     });
   } catch {
     db = getFirestore(firebaseApp);

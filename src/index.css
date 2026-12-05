@@ -52,10 +52,11 @@ section.bg-white,
 }
 
 .bg-white.shadow-2xl {
-  background-color: rgba(255, 255, 255, 0.9) !important;
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  border-color: rgba(203, 213, 225, 0.75) !important;
+  background-color: rgba(255, 255, 255, 0.84) !important;
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  border-color: rgba(255, 255, 255, 0.92) !important;
+  box-shadow: 0 24px 60px -16px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
 }
 
 .mobile-bottom-bar {
@@ -118,62 +119,74 @@ table {
 }
 
 tr.row-unbilled-unpaid {
-  background-color: #e0f2fe !important;
-  color: #b91c1c !important;
+  background-color: rgba(240, 249, 255, 0.88) !important;
+  color: #0f172a !important;
 }
 tr.row-unbilled-paid {
-  background-color: #ccfbf1 !important;
-  color: #b91c1c !important;
+  background-color: rgba(240, 253, 250, 0.9) !important;
+  color: #0f172a !important;
 }
 tr.row-billed-unpaid {
-  background-color: #f5ebe0 !important;
+  background-color: rgba(255, 251, 235, 0.92) !important;
   color: #0f172a !important;
 }
 tr.row-billed-paid {
-  background-color: #dcfce7 !important;
+  background-color: rgba(240, 253, 244, 0.92) !important;
   color: #0f172a !important;
 }
 
-tr.row-unbilled-unpaid td.sticky-col-stt { background-color: #bae6fd !important; }
-tr.row-unbilled-paid td.sticky-col-stt { background-color: #99f6e4 !important; }
-tr.row-billed-unpaid td.sticky-col-stt { background-color: #ebd9c8 !important; }
-tr.row-billed-paid td.sticky-col-stt { background-color: #bbf7d0 !important; }
+tr.row-unbilled-unpaid td.sticky-col-stt {
+  background-color: #e0f2fe !important;
+  box-shadow: inset 4px 0 0 #e11d48, 2px 0 6px -2px rgba(15, 23, 42, 0.14);
+}
+tr.row-unbilled-paid td.sticky-col-stt {
+  background-color: #ccfbf1 !important;
+  box-shadow: inset 4px 0 0 #0d9488, 2px 0 6px -2px rgba(15, 23, 42, 0.14);
+}
+tr.row-billed-unpaid td.sticky-col-stt {
+  background-color: #fef3c7 !important;
+  box-shadow: inset 4px 0 0 #d97706, 2px 0 6px -2px rgba(15, 23, 42, 0.14);
+}
+tr.row-billed-paid td.sticky-col-stt {
+  background-color: #dcfce7 !important;
+  box-shadow: inset 4px 0 0 #16a34a, 2px 0 6px -2px rgba(15, 23, 42, 0.14);
+}
 
 tr.data-row:hover {
-  filter: brightness(0.97);
+  filter: brightness(0.975);
 }
 
 .card-unbilled-unpaid {
-  background-color: rgba(224, 242, 254, 0.76);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #b91c1c;
-  border-color: rgba(125, 211, 252, 0.65);
-  box-shadow: 0 6px 20px -10px rgba(14, 165, 233, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  background-color: rgba(248, 250, 252, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #0f172a;
+  border-color: rgba(148, 163, 184, 0.35);
+  box-shadow: inset 4px 0 0 #e11d48, 0 8px 22px -12px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 .card-unbilled-paid {
-  background-color: rgba(204, 251, 241, 0.76);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #b91c1c;
-  border-color: rgba(94, 234, 212, 0.65);
-  box-shadow: 0 6px 20px -10px rgba(20, 184, 166, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  background-color: rgba(240, 253, 250, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #0f172a;
+  border-color: rgba(94, 234, 212, 0.55);
+  box-shadow: inset 4px 0 0 #0d9488, 0 8px 22px -12px rgba(20, 184, 166, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 .card-billed-unpaid {
-  background-color: rgba(245, 235, 224, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background-color: rgba(255, 251, 235, 0.84);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   color: #0f172a;
-  border-color: rgba(217, 179, 140, 0.55);
-  box-shadow: 0 6px 20px -10px rgba(180, 83, 9, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  border-color: rgba(251, 191, 36, 0.45);
+  box-shadow: inset 4px 0 0 #d97706, 0 8px 22px -12px rgba(217, 119, 6, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 .card-billed-paid {
-  background-color: rgba(220, 252, 231, 0.76);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background-color: rgba(240, 253, 244, 0.84);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   color: #0f172a;
-  border-color: rgba(134, 239, 172, 0.65);
-  box-shadow: 0 6px 20px -10px rgba(16, 185, 129, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  border-color: rgba(134, 239, 172, 0.55);
+  box-shadow: inset 4px 0 0 #16a34a, 0 8px 22px -12px rgba(16, 185, 129, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 
 .cell-input {
@@ -346,12 +359,12 @@ body.dark-theme {
 .dark-theme #userProfileDropdown,
 .dark-theme #modalMultiServiceDropdown,
 .dark-theme #customerDirectoryDropdown {
-  background-color: rgba(16, 24, 42, 0.84) !important;
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  background-color: rgba(13, 21, 39, 0.78) !important;
+  backdrop-filter: blur(28px) saturate(170%);
+  -webkit-backdrop-filter: blur(28px) saturate(170%);
   color: #f1f5f9 !important;
-  border-color: rgba(255, 255, 255, 0.16) !important;
-  box-shadow: 0 24px 52px -12px rgba(2, 6, 23, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  border-color: rgba(255, 255, 255, 0.17) !important;
+  box-shadow: 0 28px 64px -16px rgba(2, 6, 23, 0.92), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
 }
 
 .dark-theme .bg-white\/90,
@@ -457,6 +470,10 @@ body.dark-theme {
 .dark-theme .text-rose-700 {
   color: #fda4af !important;
 }
+.dark-theme .text-teal-700,
+.dark-theme .text-teal-800 {
+  color: #5eead4 !important;
+}
 
 /* Silky Soft Tinted Cards & Badges */
 .dark-theme .bg-blue-50,
@@ -480,6 +497,10 @@ body.dark-theme {
 .dark-theme .bg-emerald-100 {
   background-color: rgba(16, 185, 129, 0.13) !important;
   border-color: rgba(52, 211, 153, 0.28) !important;
+}
+.dark-theme .bg-teal-50 {
+  background-color: rgba(20, 184, 166, 0.14) !important;
+  border-color: rgba(45, 212, 191, 0.3) !important;
 }
 .dark-theme .bg-amber-50,
 .dark-theme .bg-amber-50\/70,
@@ -593,28 +614,40 @@ body.dark-theme {
   border-color: #3b82f6 !important;
 }
 
-/* Calibrated, Low-Glare Row Status Colors */
+/* Calibrated, Eye-Friendly Row Status Colors with Left Accent Stripes */
 .dark-theme tr.row-unbilled-unpaid {
-  background-color: #111d35 !important;
-  color: #fda4af !important;
+  background-color: rgba(17, 29, 53, 0.86) !important;
+  color: #f1f5f9 !important;
 }
 .dark-theme tr.row-unbilled-paid {
-  background-color: #0e252c !important;
-  color: #fecdd3 !important;
+  background-color: rgba(13, 37, 44, 0.86) !important;
+  color: #f1f5f9 !important;
 }
 .dark-theme tr.row-billed-unpaid {
-  background-color: #211c17 !important;
-  color: #fde68a !important;
+  background-color: rgba(34, 28, 20, 0.86) !important;
+  color: #f1f5f9 !important;
 }
 .dark-theme tr.row-billed-paid {
-  background-color: #0f251e !important;
-  color: #d1fae5 !important;
+  background-color: rgba(14, 37, 29, 0.86) !important;
+  color: #f1f5f9 !important;
 }
 
-.dark-theme tr.row-unbilled-unpaid td.sticky-col-stt { background-color: #152442 !important; }
-.dark-theme tr.row-unbilled-paid td.sticky-col-stt { background-color: #122f38 !important; }
-.dark-theme tr.row-billed-unpaid td.sticky-col-stt { background-color: #2a231c !important; }
-.dark-theme tr.row-billed-paid td.sticky-col-stt { background-color: #132f26 !important; }
+.dark-theme tr.row-unbilled-unpaid td.sticky-col-stt {
+  background-color: #152442 !important;
+  box-shadow: inset 4px 0 0 #fb7185, 2px 0 6px -2px rgba(2, 6, 23, 0.55);
+}
+.dark-theme tr.row-unbilled-paid td.sticky-col-stt {
+  background-color: #122f38 !important;
+  box-shadow: inset 4px 0 0 #2dd4bf, 2px 0 6px -2px rgba(2, 6, 23, 0.55);
+}
+.dark-theme tr.row-billed-unpaid td.sticky-col-stt {
+  background-color: #2a231c !important;
+  box-shadow: inset 4px 0 0 #fbbf24, 2px 0 6px -2px rgba(2, 6, 23, 0.55);
+}
+.dark-theme tr.row-billed-paid td.sticky-col-stt {
+  background-color: #132f26 !important;
+  box-shadow: inset 4px 0 0 #34d399, 2px 0 6px -2px rgba(2, 6, 23, 0.55);
+}
 
 .dark-theme tr.data-row:hover {
   filter: brightness(1.09);
@@ -622,32 +655,36 @@ body.dark-theme {
 
 /* Calibrated, Low-Glare Glass Mobile Card Status Colors */
 .dark-theme .card-unbilled-unpaid {
-  background-color: rgba(17, 29, 53, 0.68) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #fda4af !important;
-  border-color: rgba(96, 165, 250, 0.28) !important;
+  background-color: rgba(15, 26, 48, 0.72) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #f1f5f9 !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+  box-shadow: inset 4px 0 0 #fb7185, 0 10px 26px -12px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 .dark-theme .card-unbilled-paid {
-  background-color: rgba(14, 37, 44, 0.68) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #fecdd3 !important;
-  border-color: rgba(45, 212, 191, 0.28) !important;
+  background-color: rgba(13, 35, 42, 0.72) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #f1f5f9 !important;
+  border-color: rgba(45, 212, 191, 0.24) !important;
+  box-shadow: inset 4px 0 0 #2dd4bf, 0 10px 26px -12px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 .dark-theme .card-billed-unpaid {
-  background-color: rgba(33, 28, 23, 0.68) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #fde68a !important;
-  border-color: rgba(251, 191, 36, 0.25) !important;
+  background-color: rgba(31, 26, 20, 0.72) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #f1f5f9 !important;
+  border-color: rgba(251, 191, 36, 0.22) !important;
+  box-shadow: inset 4px 0 0 #fbbf24, 0 10px 26px -12px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 .dark-theme .card-billed-paid {
-  background-color: rgba(15, 37, 30, 0.68) !important;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #d1fae5 !important;
-  border-color: rgba(52, 211, 153, 0.28) !important;
+  background-color: rgba(14, 35, 28, 0.72) !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #f1f5f9 !important;
+  border-color: rgba(52, 211, 153, 0.24) !important;
+  box-shadow: inset 4px 0 0 #34d399, 0 10px 26px -12px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 
 /* Sleek Dark Scrollbar */

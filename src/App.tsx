@@ -22,6 +22,7 @@ import {
   LogOut,
   Moon,
   MoreHorizontal,
+  Paperclip,
   Pencil,
   PieChart,
   PlusCircle,
@@ -34,6 +35,7 @@ import {
   Sun,
   Table as TableIcon,
   Trash2,
+  Trophy,
   Upload,
   UserCog,
   X,
@@ -51,6 +53,7 @@ import { PaymentQrModal } from './components/PaymentQrModal';
 import { PayslipModal } from './components/PayslipModal';
 import { ProfileInfoModal } from './components/ProfileInfoModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { RecordAttachmentsModal } from './components/RecordAttachmentsModal';
 import { RecordModal } from './components/RecordModal';
 import { RenewalCenterModal } from './components/RenewalCenterModal';
 import { ToastContainer } from './components/ToastContainer';
@@ -84,6 +87,7 @@ import {
   WorkspaceMutation,
 } from './services/storage';
 import {
+  ContractAttachment,
   ContractRecord,
   DisplayMode,
   KpiMetricId,
@@ -265,6 +269,7 @@ export default function App() {
   const [isKpiCollapsed, setIsKpiCollapsed] = useState<boolean>(
     () => safeStorage.getItem(KPI_COLLAPSED_STORAGE_KEY) === 'true'
   );
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
 
   // Filters
   const [selectedPeriod, setSelectedPeriod] = useState('ALL');
@@ -299,10 +304,14 @@ export default function App() {
     open: boolean;
     forced: boolean;
   }>({ open: false, forced: false });
-  const [adminMembersModalOpen, setAdminMembersModalOpen] = useState(false);
+  const [adminMembersModalState, setAdminMembersModalState] = useState<{
+    open: boolean;
+    tab: 'active' | 'teamStats';
+  }>({ open: false, tab: 'active' });
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [qrRecord, setQrRecord] = useState<ContractRecord | null>(null);
+  const [attachmentRecord, setAttachmentRecord] = useState<ContractRecord | null>(null);
 
   // Confirm Dialog & Toasts
   const [confirmState, setConfirmState] = useState<{
@@ -1127,6 +1136,38 @@ export default function App() {
     setQrRecord(rec);
   };
 
+  const handleSaveAttachments = async (
+    recordId: string,
+    attachments: ContractAttachment[]
+  ) => {
+    const target = records.find((r) => r.id === recordId);
+    if (!target) return;
+
+    if (isRecordLocked(target, lockedPeriods)) {
+      showToast('Kỳ lương của hợp đồng này đã Chốt sổ, không thể thay đổi chứng từ.', 'warning');
+      return;
+    }
+
+    const { attachments: _removedAttachments, ...baseTarget } = target;
+    const updated: ContractRecord = {
+      ...baseTarget,
+      ...(attachments.length > 0 ? { attachments } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    const nextRecords = records
+      .map((r) => (r.id === recordId ? updated : r))
+      .sort(compareRecordsByContractDateAsc);
+
+    setRecords(nextRecords);
+    await executeCloudMutation({ type: 'upsertRecord', record: updated });
+    showToast(
+      attachments.length > 0
+        ? `Đã lưu ${attachments.length} chứng từ cho hợp đồng.`
+        : 'Đã xóa toàn bộ chứng từ của hợp đồng.',
+      'success'
+    );
+  };
+
   const handleSttTouchEnd = (e: React.TouchEvent, rec: ContractRecord) => {
     const now = Date.now();
     const prev = lastSttTapRef.current;
@@ -1819,6 +1860,44 @@ export default function App() {
     showToast('Đã tạo file sao lưu dữ liệu thành công!', 'success');
   };
 
+  const toggleMobileCard = useCallback((id: string) => {
+    setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const allMobileCardsExpanded =
+    filteredRecords.length > 0 && filteredRecords.every((r) => Boolean(expandedCardIds[r.id]));
+
+  const toggleAllMobileCards = useCallback(() => {
+    if (filteredRecords.length === 0) return;
+    if (allMobileCardsExpanded) {
+      setExpandedCardIds({});
+    } else {
+      const next: Record<string, boolean> = {};
+      filteredRecords.forEach((r) => {
+        next[r.id] = true;
+      });
+      setExpandedCardIds(next);
+    }
+  }, [filteredRecords, allMobileCardsExpanded]);
+
+  const PRIMARY_KPI_IDS = useMemo(
+    () => new Set<KpiMetricId>(['netSalaryTotal', 'totalFeeAfterTax', 'unpaidAmount']),
+    []
+  );
+
+  const getRecordStatusBadgeClass = (hasInvoiceDate: boolean, isPaid: boolean) => {
+    if (!hasInvoiceDate && !isPaid) {
+      return 'bg-rose-50 text-rose-700 border-rose-200/90';
+    }
+    if (!hasInvoiceDate && isPaid) {
+      return 'bg-teal-50 text-teal-700 border-teal-200/90';
+    }
+    if (hasInvoiceDate && !isPaid) {
+      return 'bg-amber-50 text-amber-800 border-amber-200/90';
+    }
+    return 'bg-emerald-50 text-emerald-700 border-emerald-200/90';
+  };
+
   // KPI formatting helpers
   const kpiValueFormatters: Record<KpiMetricId, () => string> = {
     totalFeePreTax: () => formatVND(totals.totalFeePreTax),
@@ -1962,17 +2041,30 @@ export default function App() {
                   </div>
 
                   {isAdminUser && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        setAdminMembersModalOpen(true);
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 transition cursor-pointer"
-                    >
-                      <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                      <span>Quản lý thành viên (Admin)</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          setAdminMembersModalState({ open: true, tab: 'active' });
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 transition cursor-pointer"
+                      >
+                        <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                        <span>Quản lý thành viên (Admin)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          setAdminMembersModalState({ open: true, tab: 'teamStats' });
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-blue-700 bg-blue-50/70 hover:bg-blue-100 transition cursor-pointer"
+                      >
+                        <Trophy className="w-4 h-4 text-blue-600" />
+                        <span>Tổng hợp & Xếp hạng đội</span>
+                      </button>
+                    </>
                   )}
 
                   <button
@@ -2274,6 +2366,18 @@ export default function App() {
             </button>
 
             <PWAInstallButton />
+
+            {isAdminUser && (
+              <button
+                type="button"
+                onClick={() => setAdminMembersModalState({ open: true, tab: 'teamStats' })}
+                title="Bảng tổng hợp & xếp hạng doanh số toàn đội"
+                className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Trophy className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Tổng hợp đội</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -2296,7 +2400,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setAdminMembersModalOpen(true)}
+                onClick={() => setAdminMembersModalState({ open: true, tab: 'active' })}
                 className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 font-semibold transition cursor-pointer"
               >
                 Chọn thành viên khác
@@ -2414,12 +2518,40 @@ export default function App() {
             <div className={`p-2 sm:p-2.5 grid ${kpiColsClass} gap-2 sm:gap-2.5`}>
               {visibleKpiConfigs.map((cfg) => {
                 const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
+                const isPrimary = PRIMARY_KPI_IDS.has(cfg.id);
                 return (
-                  <div key={cfg.id} className={`px-2.5 py-2 sm:px-3.5 sm:py-2.5 rounded-xl sm:rounded-lg border ${st.card} transition`}>
-                    <div className={`text-[10px] sm:text-[11px] font-semibold leading-tight line-clamp-1 ${st.title}`}>
-                      {cfg.label}
+                  <div
+                    key={cfg.id}
+                    className={`px-2.5 py-2 sm:px-3.5 sm:py-2.5 rounded-xl sm:rounded-lg border ${st.card} transition ${
+                      isPrimary
+                        ? 'shadow-sm ring-1 ring-inset ring-white/75'
+                        : 'opacity-95'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div
+                        className={`leading-tight line-clamp-1 ${st.title} ${
+                          isPrimary
+                            ? 'text-[10px] sm:text-[11px] font-bold uppercase tracking-wide'
+                            : 'text-[10px] sm:text-[11px] font-semibold'
+                        }`}
+                      >
+                        {cfg.label}
+                      </div>
+                      {isPrimary && (
+                        <span
+                          aria-hidden="true"
+                          className="w-1.5 h-1.5 rounded-full bg-current opacity-70 shrink-0"
+                        />
+                      )}
                     </div>
-                    <div className={`text-sm sm:text-lg font-extrabold tabular-nums tracking-tight ${st.val} mt-0.5 truncate`}>
+                    <div
+                      className={`tabular-nums tracking-tight ${st.val} mt-0.5 truncate ${
+                        isPrimary
+                          ? 'text-[15px] sm:text-xl font-black'
+                          : 'text-sm sm:text-base font-extrabold'
+                      }`}
+                    >
                       {kpiValueFormatters[cfg.id]()}
                     </div>
                   </div>
@@ -2959,17 +3091,25 @@ export default function App() {
                           </td>
                           <td className="px-3 py-2.5 whitespace-nowrap border-r border-slate-300/70 font-medium">
                             <div>{formatDateVN(rec.contractDate)}</div>
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[10px] font-bold mt-0.5 ${getRecordStatusBadgeClass(
+                                m.hasInvoiceDate,
+                                m.isPaid
+                              )}`}
+                            >
+                              {m.statusLabel}
+                            </span>
                             {selectedPeriod !== 'ALL' &&
                               m.hasInvoiceDate &&
                               m.invoiceMonth === selectedPeriod &&
                               m.contractMonth !== selectedPeriod && (
-                                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[10px] font-bold">
+                                <span className="block w-fit mt-0.5 px-1.5 py-0.5 rounded bg-indigo-700 text-white text-[10px] font-bold">
                                   Xuất HĐ kỳ {formatPeriodLabel(m.invoiceMonth)}
                                 </span>
                               )}
                             {selectedPeriod !== 'ALL' &&
                               m.periodRole === 'PRIOR_MONTH_PAID_NOW' && (
-                                <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-purple-700 text-white text-[10px] font-bold">
+                                <span className="block w-fit mt-0.5 px-1.5 py-0.5 rounded bg-purple-700 text-white text-[10px] font-bold">
                                   TT từ kỳ {formatPeriodLabel(m.invoiceMonth || m.contractMonth)}
                                 </span>
                               )}
@@ -3172,15 +3312,38 @@ export default function App() {
                             {formatVND(m.commissionAmount)}
                           </td>
                           <td className="px-2 py-2 text-center whitespace-nowrap">
-                            <button
-                              type="button"
-                              disabled={locked}
-                              onClick={() => handleDeleteRecord(rec)}
-                              className="p-1.5 rounded-lg bg-white/80 hover:bg-red-600 text-red-600 hover:text-white transition cursor-pointer"
-                              title="Xóa hợp đồng"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setAttachmentRecord(rec)}
+                                title={
+                                  (rec.attachments?.length || 0) > 0
+                                    ? `Xem / quản lý ${rec.attachments?.length} chứng từ (UNC)`
+                                    : 'Đính kèm ảnh chuyển khoản (UNC) / chứng từ'
+                                }
+                                className={`relative p-1.5 rounded-lg transition cursor-pointer ${
+                                  (rec.attachments?.length || 0) > 0
+                                    ? 'bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80'
+                                    : 'bg-white/80 hover:bg-slate-200 text-slate-600'
+                                }`}
+                              >
+                                <Paperclip className="w-3.5 h-3.5" />
+                                {(rec.attachments?.length || 0) > 0 && (
+                                  <span className="ml-0.5 text-[10px] font-extrabold tabular-nums">
+                                    {rec.attachments?.length}
+                                  </span>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={locked}
+                                onClick={() => handleDeleteRecord(rec)}
+                                className="p-1.5 rounded-lg bg-white/80 hover:bg-red-600 text-red-600 hover:text-white transition cursor-pointer"
+                                title="Xóa hợp đồng"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -3231,6 +3394,31 @@ export default function App() {
         ) : (
           /* 3B. MOBILE CARD VIEW SECTION */
           <section className="flex-1 flex flex-col gap-2.5">
+            {filteredRecords.length > 0 && (
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Hiển thị <strong className="text-slate-800">{filteredRecords.length}</strong> hợp đồng
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleAllMobileCards}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/85 hover:bg-slate-100 border border-slate-200/90 text-[11px] font-bold text-slate-700 transition cursor-pointer"
+                >
+                  {allMobileCardsExpanded ? (
+                    <>
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span>Thu gọn tất cả</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                      <span>Mở rộng tất cả</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
               {filteredRecords.length === 0 ? (
                 <div className="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400">
@@ -3246,14 +3434,20 @@ export default function App() {
                   const rInfo = computeRenewalInfo(rec);
                   const hasInvoiceNo = Boolean(rec.invoiceNo && rec.invoiceNo.trim());
                   const canShowPaymentQr = hasInvoiceNo && Boolean(rec.paymentCode && rec.paymentCode.trim());
+                  const isExpanded = Boolean(expandedCardIds[rec.id]);
+                  const serviceSummary =
+                    recServices.length > 1
+                      ? `${recServices[0]} +${recServices.length - 1}`
+                      : recServices[0] || 'Chưa chọn dịch vụ';
 
                   return (
                     <div
                       key={rec.id}
                       className={`p-3.5 sm:p-4 rounded-2xl border space-y-2.5 ${m.cardClass}`}
                     >
+                      {/* Compact Top Row */}
                       <div className="flex items-start justify-between gap-2 font-sans tabular-nums">
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
                             <button
                               type="button"
@@ -3266,18 +3460,26 @@ export default function App() {
                             <span className="font-semibold">
                               {formatDateVN(rec.contractDate)}
                             </span>
-                            <span aria-hidden="true" className="opacity-50">·</span>
-                            <span className="font-semibold opacity-90">
-                              {rec.docStatus || 'Đủ hồ sơ'}
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[10px] font-bold ${getRecordStatusBadgeClass(
+                                m.hasInvoiceDate,
+                                m.isPaid
+                              )}`}
+                            >
+                              {m.statusLabel}
                             </span>
                             {locked && <Lock className="w-3 h-3 opacity-70" />}
                           </div>
-                          <h4 className="text-[13px] font-bold mt-1 leading-snug">
+
+                          <h4 className="text-[13.5px] font-bold mt-1.5 leading-snug">
                             {rec.customerName}
                           </h4>
+
                           <div className="text-[11px] font-medium opacity-80 mt-0.5 truncate">
-                            MST: {rec.taxId || '-'} · Mã TB: {rec.subscriberCode}
+                            {serviceSummary}
+                            {rec.packageName ? ` · Gói ${rec.packageName}` : ''}
                           </div>
+
                           {rec.paymentCode && (
                             <div className="mt-1.5">
                               {canShowPaymentQr ? (
@@ -3291,8 +3493,8 @@ export default function App() {
                                   }
                                   className={
                                     m.isPaid
-                                      ? 'min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50/90 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 text-[11px] font-bold transition cursor-pointer'
-                                      : 'min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 text-[11px] font-bold transition cursor-pointer'
+                                      ? 'min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50/90 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 text-[11px] font-bold transition cursor-pointer'
+                                      : 'min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50/90 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 text-[11px] font-bold transition cursor-pointer'
                                   }
                                 >
                                   {m.isPaid ? (
@@ -3307,19 +3509,41 @@ export default function App() {
                                   </span>
                                 </button>
                               ) : (
-                                <span className="text-[11px] font-medium opacity-80">
+                                <span className="text-[11px] font-medium opacity-75">
                                   Mã TT: {rec.paymentCode}
                                 </span>
                               )}
                             </div>
                           )}
                         </div>
+
                         <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setAttachmentRecord(rec)}
+                            title={
+                              (rec.attachments?.length || 0) > 0
+                                ? `Xem ${rec.attachments?.length} chứng từ (UNC)`
+                                : 'Đính kèm ảnh chuyển khoản (UNC)'
+                            }
+                            className={`relative min-h-[38px] min-w-[38px] px-2 inline-flex items-center justify-center gap-1 rounded-xl border cursor-pointer ${
+                              (rec.attachments?.length || 0) > 0
+                                ? 'bg-blue-50/90 text-blue-700 border-blue-200/80'
+                                : 'bg-white/85 text-slate-600 border-slate-200/80'
+                            }`}
+                          >
+                            <Paperclip className="w-4 h-4" />
+                            {(rec.attachments?.length || 0) > 0 && (
+                              <span className="text-[11px] font-extrabold tabular-nums">
+                                {rec.attachments?.length}
+                              </span>
+                            )}
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleOpenEditModal(rec)}
                             title="Chỉnh sửa hợp đồng"
-                            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-white/85 text-blue-700 border border-blue-200/80 cursor-pointer"
+                            className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl bg-white/85 text-blue-700 border border-blue-200/80 cursor-pointer"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
@@ -3328,7 +3552,7 @@ export default function App() {
                               type="button"
                               onClick={() => handleDeleteRecord(rec)}
                               title="Chuyển vào thùng rác"
-                              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl bg-white/85 text-red-600 border border-red-200/80 cursor-pointer"
+                              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl bg-white/85 text-red-600 border border-red-200/80 cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -3336,51 +3560,95 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="font-medium opacity-90">
-                          {recServices.join(', ') || 'Chưa chọn dịch vụ'}
-                        </span>
-                        {rec.packageName && (
-                          <>
-                            <span aria-hidden="true" className="opacity-50">·</span>
-                            <span className="font-semibold">Gói {rec.packageName}</span>
-                          </>
-                        )}
-                      </div>
-
+                      {/* Compact 2-Column Financial Row */}
                       <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-white/55 border border-black/10 text-[11px] tabular-nums">
                         <div>
                           <div className="text-[10px] opacity-75">Phí DV trước thuế</div>
-                          <div className="font-bold">{formatVND(m.feePreTax)}</div>
+                          <div className="font-bold text-xs">{formatVND(m.feePreTax)}</div>
                         </div>
                         <div>
                           <div className="text-[10px] opacity-75">Lương ĐG + Hoa hồng</div>
-                          <div className="font-bold text-emerald-700">
+                          <div className="font-bold text-xs text-emerald-700">
                             {formatVND(m.netIncomeAmount)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] opacity-75">Hóa đơn</div>
-                          <div className="font-semibold">
-                            {m.hasInvoiceDate
-                              ? `${formatDateVN(rec.invoiceDate)} (${rec.invoiceNo || 'Chưa số'})`
-                              : 'Chưa xuất HĐ'}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] opacity-75">Hết hạn</div>
-                          <div className="font-semibold">
-                            {rInfo.hasCycle ? rInfo.expiryVN : 'Không thời hạn'}
                           </div>
                         </div>
                       </div>
 
+                      {/* Expandable Full Details Panel */}
+                      {isExpanded && (
+                        <div className="p-2.5 rounded-xl bg-white/60 border border-black/10 text-[11px] tabular-nums space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <div className="text-[10px] opacity-70">MST / CCCD</div>
+                              <div className="font-semibold">{rec.taxId || '-'}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] opacity-70">Mã thuê bao</div>
+                              <div className="font-semibold">{rec.subscriberCode || '-'}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] opacity-70">Trạng thái hồ sơ</div>
+                              <div className="font-semibold">{rec.docStatus || 'Đủ hồ sơ'}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] opacity-70">Thanh toán</div>
+                              <div className="font-semibold">
+                                {m.isPaid
+                                  ? `Đã TT: ${formatDateVN(rec.paymentDate)}`
+                                  : 'Chưa thanh toán'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] opacity-70">Hóa đơn</div>
+                              <div className="font-semibold">
+                                {m.hasInvoiceDate
+                                  ? `${formatDateVN(rec.invoiceDate)} (${rec.invoiceNo || 'Chưa số'})`
+                                  : 'Chưa xuất HĐ'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] opacity-70">Chu kỳ / Hết hạn</div>
+                              <div className="font-semibold">
+                                {rInfo.hasCycle
+                                  ? `${rec.cycleMonths}T • ${rInfo.expiryVN}`
+                                  : 'Không thời hạn'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] opacity-70">Thiết bị ({m.equipQty} TB)</div>
+                              <div className="font-semibold">{formatVND(m.equipFeePreTax)}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] opacity-70">Tỷ lệ % ĐG / % HH</div>
+                              <div className="font-semibold">
+                                {Number(rec.unitSalaryPct) || 0}% / {Number(rec.commissionPct) || 0}%
+                              </div>
+                            </div>
+                          </div>
+
+                          {recServices.length > 0 && (
+                            <div className="pt-1 border-t border-black/10 flex flex-wrap gap-1">
+                              {recServices.map((s) => (
+                                <span
+                                  key={s}
+                                  className="px-1.5 py-0.5 rounded bg-white/85 border border-black/10 text-[10px] font-semibold"
+                                >
+                                  {s}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {rec.note && (
+                            <div className="pt-1 border-t border-black/10 text-[11px] italic opacity-85">
+                              Ghi chú: {rec.note}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Compact Bottom Actions Row */}
                       <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <span className="text-[11px] font-bold">
-                          {m.isPaid
-                            ? `Đã TT: ${formatDateVN(rec.paymentDate)}`
-                            : 'Chưa thanh toán'}
-                        </span>
                         <button
                           type="button"
                           disabled={locked || (!m.isPaid && !m.hasInvoiceDate)}
@@ -3392,7 +3660,7 @@ export default function App() {
                                 ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
                                 : undefined
                           }
-                          className={`min-h-[40px] px-3.5 rounded-xl text-[11px] font-bold shadow-2xs transition ${
+                          className={`min-h-[38px] px-3 rounded-xl text-[11px] font-bold shadow-2xs transition ${
                             locked || (!m.isPaid && !m.hasInvoiceDate)
                               ? 'bg-slate-200/70 text-slate-500 border border-dashed border-slate-300 opacity-65 cursor-not-allowed'
                               : m.isPaid
@@ -3400,7 +3668,21 @@ export default function App() {
                                 : 'bg-white/90 text-slate-900 border border-slate-300 cursor-pointer'
                           }`}
                         >
-                          {m.isPaid ? '✓ Đã thanh toán' : 'Xác nhận đã TT'}
+                          {m.isPaid ? '✓ Đã TT' : 'Xác nhận đã TT'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => toggleMobileCard(rec.id)}
+                          aria-expanded={isExpanded}
+                          className="min-h-[38px] inline-flex items-center gap-1 px-3 rounded-xl bg-white/85 hover:bg-slate-100 text-slate-700 border border-slate-200/90 text-[11px] font-bold transition cursor-pointer"
+                        >
+                          <span>{isExpanded ? 'Thu gọn' : 'Chi tiết'}</span>
+                          {isExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
                         </button>
                       </div>
                     </div>
@@ -3576,10 +3858,11 @@ export default function App() {
       />
 
       <AdminMembersModal
-        open={adminMembersModalOpen}
+        open={adminMembersModalState.open}
+        initialTab={adminMembersModalState.tab}
         viewedMemberUsername={viewedMemberUsername}
         currentSessionStartedAt={currentSessionStartedAt}
-        onClose={() => setAdminMembersModalOpen(false)}
+        onClose={() => setAdminMembersModalState((prev) => ({ ...prev, open: false }))}
         onInspectMember={handleInspectMember}
         onExitMemberView={handleExitMemberView}
         onRequestConfirm={requestConfirm}
@@ -3610,6 +3893,16 @@ export default function App() {
         open={Boolean(qrRecord)}
         record={qrRecord}
         onClose={() => setQrRecord(null)}
+        showToast={showToast}
+      />
+
+      <RecordAttachmentsModal
+        open={Boolean(attachmentRecord)}
+        record={attachmentRecord}
+        allRecords={records}
+        isLocked={isRecordLocked(attachmentRecord, lockedPeriods)}
+        onClose={() => setAttachmentRecord(null)}
+        onSaveAttachments={handleSaveAttachments}
         showToast={showToast}
       />
     </div>

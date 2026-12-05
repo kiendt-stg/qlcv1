@@ -1,3 +1,13 @@
+export interface ContractAttachment {
+  id: string;
+  kind: 'image' | 'link';
+  name: string;
+  url: string;
+  category?: 'UNC' | 'Hồ sơ / ĐKKD' | 'Khác';
+  sizeBytes?: number;
+  addedAt: string;
+}
+
 export interface ContractRecord {
   id: string;
   contractDate: string;
@@ -19,6 +29,7 @@ export interface ContractRecord {
   unitSalaryPct: number;
   commissionPct: number;
   note: string;
+  attachments?: ContractAttachment[];
   updatedAt?: string;
 }
 

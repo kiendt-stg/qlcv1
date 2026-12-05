@@ -1,30 +1,39 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BarChart3,
   Clock,
+  FileSpreadsheet,
   RefreshCw,
   RotateCcw,
   Search,
   Trash2,
+  Trophy,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import {
   DEFAULT_DOC_STATUSES,
   DEFAULT_SERVICES,
   ONLINE_ACTIVE_WINDOW_MS,
 } from '../constants';
 import { listAllAdminMembers, saveFullUserData } from '../services/storage';
-import { ToastType, UserAccountData } from '../types';
+import { ContractRecord, ToastType, UserAccountData } from '../types';
 import {
+  computeRecordMetrics,
   createDefaultProfile,
+  formatDateVN,
   formatOnlineDuration,
+  formatPeriodLabel,
   formatRemainingRestoreTime,
   formatVND,
+  parseRecordServices,
 } from '../utils/formatters';
 
 interface AdminMembersModalProps {
   open: boolean;
+  initialTab?: 'active' | 'teamStats' | 'deleted';
   viewedMemberUsername: string;
   currentSessionStartedAt: string | null;
   onClose: () => void;
@@ -36,6 +45,7 @@ interface AdminMembersModalProps {
 
 export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
   open,
+  initialTab = 'active',
   viewedMemberUsername,
   currentSessionStartedAt,
   onClose,
@@ -45,7 +55,8 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
   showToast,
 }) => {
   const [members, setMembers] = useState<UserAccountData[]>([]);
-  const [viewMode, setViewMode] = useState<'active' | 'deleted'>('active');
+  const [viewMode, setViewMode] = useState<'active' | 'teamStats' | 'deleted'>('active');
+  const [teamPeriod, setTeamPeriod] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -72,10 +83,10 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
 
   useEffect(() => {
     if (open) {
-      setViewMode('active');
+      setViewMode(initialTab);
       loadMembers();
     }
-  }, [open, loadMembers]);
+  }, [open, initialTab, loadMembers]);
 
   const { activeMembers, deletedMembers } = useMemo(() => {
     const kw = search.trim().toLowerCase();
@@ -96,6 +107,159 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
     () => members.filter((m) => Boolean(m.deletedAt)).length,
     [members]
   );
+
+  const availableTeamPeriods = useMemo(() => {
+    const set = new Set<string>();
+    members.forEach((m) => {
+      if (m.deletedAt) return;
+      (m.records || []).forEach((rec) => {
+        const c = (rec.contractDate || '').slice(0, 7);
+        const i = (rec.invoiceDate || '').slice(0, 7);
+        const p = (rec.paymentDate || '').slice(0, 7);
+        if (/^\d{4}-\d{2}$/.test(c)) set.add(c);
+        if (/^\d{4}-\d{2}$/.test(i)) set.add(i);
+        if (/^\d{4}-\d{2}$/.test(p)) set.add(p);
+      });
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [members]);
+
+  const { teamLeaderboard, teamTotals, teamServiceBreakdown, teamDetailRows } = useMemo(() => {
+    const filterByPeriod = (rec: ContractRecord) => {
+      if (teamPeriod === 'ALL') return true;
+      const m = computeRecordMetrics(rec, teamPeriod);
+      const matchContract = m.contractMonth === teamPeriod;
+      const matchInvoice = m.hasInvoiceDate && m.invoiceMonth === teamPeriod;
+      const matchPaid = m.isPaid && m.paymentMonth === teamPeriod;
+      return matchContract || matchInvoice || matchPaid;
+    };
+
+    const serviceAggMap = new Map<string, { service: string; count: number; revenuePreTax: number }>();
+    const detailRows: Array<{
+      member: UserAccountData;
+      rec: ContractRecord;
+      metrics: ReturnType<typeof computeRecordMetrics>;
+      services: string[];
+    }> = [];
+
+    const rows = activeMembers.map((member) => {
+      const periodRecords = (member.records || []).filter(filterByPeriod);
+      let feePreTax = 0;
+      let equipFeePreTax = 0;
+      let feeAfterTax = 0;
+      let paidAmount = 0;
+      let unpaidAmount = 0;
+      let unbilledCount = 0;
+      let unitSalaryTotal = 0;
+      let commissionTotal = 0;
+      let netSalaryTotal = 0;
+      const memberServiceCounts = new Map<string, number>();
+
+      periodRecords.forEach((rec) => {
+        const m = computeRecordMetrics(rec, teamPeriod);
+        const svcs = parseRecordServices(rec);
+
+        feePreTax += m.feePreTax;
+        equipFeePreTax += m.equipFeePreTax;
+        feeAfterTax += m.feeAfterTax;
+        if (!m.hasInvoiceDate) unbilledCount += 1;
+        if (m.isPaid) paidAmount += m.feeAfterTax;
+        else unpaidAmount += m.feeAfterTax;
+        unitSalaryTotal += m.unitSalaryAmount;
+        commissionTotal += m.commissionAmount;
+        netSalaryTotal += m.netIncomeAmount;
+
+        detailRows.push({ member, rec, metrics: m, services: svcs });
+
+        const splitShare = svcs.length > 0 ? m.feePreTax / svcs.length : 0;
+        svcs.forEach((svc) => {
+          memberServiceCounts.set(svc, (memberServiceCounts.get(svc) || 0) + 1);
+          const prev = serviceAggMap.get(svc) || { service: svc, count: 0, revenuePreTax: 0 };
+          prev.count += 1;
+          prev.revenuePreTax += splitShare;
+          serviceAggMap.set(svc, prev);
+        });
+      });
+
+      const topServices = Array.from(memberServiceCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([name, count]) => ({ name, count }));
+
+      const collectionRatePct = feeAfterTax > 0 ? Math.round((paidAmount / feeAfterTax) * 100) : 0;
+
+      return {
+        member,
+        contractCount: periodRecords.length,
+        feePreTax,
+        equipFeePreTax,
+        feeAfterTax,
+        paidAmount,
+        unpaidAmount,
+        unbilledCount,
+        unitSalaryTotal,
+        commissionTotal,
+        netSalaryTotal,
+        collectionRatePct,
+        topServices,
+      };
+    });
+
+    rows.sort((a, b) => {
+      if (b.feePreTax !== a.feePreTax) return b.feePreTax - a.feePreTax;
+      if (b.paidAmount !== a.paidAmount) return b.paidAmount - a.paidAmount;
+      if (b.contractCount !== a.contractCount) return b.contractCount - a.contractCount;
+      return (a.member.displayName || a.member.username).localeCompare(
+        b.member.displayName || b.member.username,
+        'vi'
+      );
+    });
+
+    const totals = rows.reduce(
+      (acc, r) => {
+        acc.contractCount += r.contractCount;
+        acc.feePreTax += r.feePreTax;
+        acc.equipFeePreTax += r.equipFeePreTax;
+        acc.feeAfterTax += r.feeAfterTax;
+        acc.paidAmount += r.paidAmount;
+        acc.unpaidAmount += r.unpaidAmount;
+        acc.unbilledCount += r.unbilledCount;
+        acc.unitSalaryTotal += r.unitSalaryTotal;
+        acc.commissionTotal += r.commissionTotal;
+        acc.netSalaryTotal += r.netSalaryTotal;
+        return acc;
+      },
+      {
+        memberCount: rows.length,
+        contractCount: 0,
+        feePreTax: 0,
+        equipFeePreTax: 0,
+        feeAfterTax: 0,
+        paidAmount: 0,
+        unpaidAmount: 0,
+        unbilledCount: 0,
+        unitSalaryTotal: 0,
+        commissionTotal: 0,
+        netSalaryTotal: 0,
+      }
+    );
+
+    const servicesList = Array.from(serviceAggMap.values())
+      .map((item) => ({
+        ...item,
+        revenuePreTax: Math.round(item.revenuePreTax),
+        sharePct:
+          totals.feePreTax > 0 ? Math.round((item.revenuePreTax / totals.feePreTax) * 1000) / 10 : 0,
+      }))
+      .sort((a, b) => b.revenuePreTax - a.revenuePreTax);
+
+    return {
+      teamLeaderboard: rows,
+      teamTotals: totals,
+      teamServiceBreakdown: servicesList,
+      teamDetailRows: detailRows,
+    };
+  }, [activeMembers, teamPeriod]);
 
   if (!open) return null;
 
@@ -174,12 +338,104 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
     await loadMembers();
   };
 
+  const handleExportTeamExcel = () => {
+    if (teamLeaderboard.length === 0) {
+      showToast('Không có dữ liệu đội nhóm để xuất Excel.', 'warning');
+      return;
+    }
+
+    const rankingData = teamLeaderboard.map((row, idx) => ({
+      'Hạng': idx + 1,
+      'Nhân viên': row.member.displayName || row.member.username,
+      'Username': `@${row.member.username}`,
+      'Số HĐ': row.contractCount,
+      'Doanh thu DV trước thuế': row.feePreTax,
+      'Phí thiết bị': row.equipFeePreTax,
+      'Doanh thu sau thuế': row.feeAfterTax,
+      'Đã thu tiền': row.paidAmount,
+      'Công nợ chưa thu': row.unpaidAmount,
+      'Tỷ lệ thu (%)': row.collectionRatePct,
+      'Lương ĐG': row.unitSalaryTotal,
+      'Hoa hồng': row.commissionTotal,
+      'Tổng Lương + HH': row.netSalaryTotal,
+      'Dịch vụ chủ lực': row.topServices.map((s) => `${s.name} (${s.count})`).join(', '),
+    }));
+
+    rankingData.push({
+      'Hạng': 0,
+      'Nhân viên': `TỔNG TOÀN ĐỘI (${teamTotals.memberCount} NV)`,
+      'Username': teamPeriod === 'ALL' ? 'Tất cả các kỳ' : `Tháng ${formatPeriodLabel(teamPeriod)}`,
+      'Số HĐ': teamTotals.contractCount,
+      'Doanh thu DV trước thuế': teamTotals.feePreTax,
+      'Phí thiết bị': teamTotals.equipFeePreTax,
+      'Doanh thu sau thuế': teamTotals.feeAfterTax,
+      'Đã thu tiền': teamTotals.paidAmount,
+      'Công nợ chưa thu': teamTotals.unpaidAmount,
+      'Tỷ lệ thu (%)':
+        teamTotals.feeAfterTax > 0
+          ? Math.round((teamTotals.paidAmount / teamTotals.feeAfterTax) * 100)
+          : 0,
+      'Lương ĐG': teamTotals.unitSalaryTotal,
+      'Hoa hồng': teamTotals.commissionTotal,
+      'Tổng Lương + HH': teamTotals.netSalaryTotal,
+      'Dịch vụ chủ lực': '',
+    });
+
+    const serviceData = teamServiceBreakdown.map((item, idx) => ({
+      'STT': idx + 1,
+      'Loại dịch vụ': item.service,
+      'Số lượt HĐ': item.count,
+      'Doanh thu trước thuế': item.revenuePreTax,
+      'Tỷ trọng (%)': item.sharePct,
+    }));
+
+    const detailData = teamDetailRows.map((d, idx) => ({
+      'STT': idx + 1,
+      'Nhân viên': d.member.displayName || d.member.username,
+      'Username': `@${d.member.username}`,
+      'Ngày HĐ': formatDateVN(d.rec.contractDate),
+      'Trạng thái hồ sơ': d.rec.docStatus || '',
+      'Mã thanh toán': d.rec.paymentCode || '',
+      'Mã thuê bao': d.rec.subscriberCode || '',
+      'Dịch vụ': d.services.join(', '),
+      'MST / CCCD': d.rec.taxId || '',
+      'Khách hàng': d.rec.customerName || '',
+      'Gói cước': d.rec.packageName || '',
+      'Phí DV trước thuế': d.metrics.feePreTax,
+      'Phí thiết bị': d.metrics.equipFeePreTax,
+      'Tổng sau thuế': d.metrics.feeAfterTax,
+      'Ngày xuất HĐ': formatDateVN(d.rec.invoiceDate),
+      'Số hóa đơn': d.rec.invoiceNo || '',
+      'Ngày thanh toán': formatDateVN(d.rec.paymentDate),
+      'Trạng thái TT': d.metrics.isPaid ? 'Đã thanh toán' : 'Chưa thanh toán',
+      'Lương ĐG': d.metrics.unitSalaryAmount,
+      'Hoa hồng': d.metrics.commissionAmount,
+    }));
+
+    const wb = XLSX.utils.book_new();
+    const wsRank = XLSX.utils.json_to_sheet(rankingData);
+    const wsService = XLSX.utils.json_to_sheet(
+      serviceData.length > 0 ? serviceData : [{ 'Thông báo': 'Chưa có dữ liệu dịch vụ' }]
+    );
+    const wsDetails = XLSX.utils.json_to_sheet(
+      detailData.length > 0 ? detailData : [{ 'Thông báo': 'Chưa có hợp đồng nào' }]
+    );
+
+    XLSX.utils.book_append_sheet(wb, wsRank, 'Xep_Hang_Nhan_Vien');
+    XLSX.utils.book_append_sheet(wb, wsService, 'San_Luong_Dich_Vu');
+    XLSX.utils.book_append_sheet(wb, wsDetails, 'Chi_Tiet_Hop_Dong');
+
+    const suffix = teamPeriod === 'ALL' ? 'TatCaKy' : teamPeriod;
+    XLSX.writeFile(wb, `Tong_Hop_Doanh_So_Doi_${suffix}.xlsx`);
+    showToast('Đã xuất file Excel tổng hợp doanh số toàn đội!', 'success');
+  };
+
   const now = Date.now();
 
   return (
     <>
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[92] flex items-center justify-center p-4 overflow-y-auto">
-        <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full p-6 border border-slate-200 my-auto">
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[92] flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div className="bg-white rounded-2xl shadow-2xl max-w-6xl w-full p-5 sm:p-6 border border-slate-200 my-auto">
           <div className="flex items-center justify-between pb-3.5 border-b border-slate-100">
             <div className="flex items-center gap-2.5">
               <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
@@ -284,6 +540,18 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setViewMode('teamStats')}
+                className={`h-9 px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  viewMode === 'teamStats'
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200'
+                }`}
+              >
+                <Trophy className="w-3.5 h-3.5 shrink-0" />
+                <span>Tổng hợp & Xếp hạng đội</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setViewMode('deleted')}
                 className={`h-9 px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                   viewMode === 'deleted'
@@ -308,7 +576,259 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
             </div>
           </div>
 
-          {viewMode === 'active' ? (
+          {viewMode === 'teamStats' ? (
+            <div className="mt-3 space-y-3.5">
+              {/* Filter Bar & Team Excel Export */}
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <BarChart3 className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span className="text-xs font-bold text-slate-800">Kỳ tổng hợp toàn đội:</span>
+                  <select
+                    value={teamPeriod}
+                    onChange={(e) => setTeamPeriod(e.target.value)}
+                    className="h-9 px-3 rounded-xl border border-slate-300 bg-white text-xs font-bold text-blue-700"
+                  >
+                    <option value="ALL">Tất cả các kỳ</option>
+                    {availableTeamPeriods.map((p) => (
+                      <option key={p} value={p}>
+                        Tháng {formatPeriodLabel(p)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleExportTeamExcel}
+                  className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  <span>Xuất Excel Toàn Đội (3 sheet)</span>
+                </button>
+              </div>
+
+              {/* Team KPI Overview Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 tabular-nums">
+                <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-200">
+                  <div className="text-[11px] font-semibold text-blue-800">
+                    Doanh thu DV trước thuế
+                  </div>
+                  <div className="text-base font-extrabold text-blue-900 mt-0.5">
+                    {formatVND(teamTotals.feePreTax)}
+                  </div>
+                  <div className="text-[11px] text-blue-700 mt-0.5">
+                    {teamTotals.contractCount} HĐ · {teamTotals.memberCount} nhân viên
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-emerald-50/80 border border-emerald-200">
+                  <div className="text-[11px] font-semibold text-emerald-800">
+                    Đã thu tiền (Sau thuế)
+                  </div>
+                  <div className="text-base font-extrabold text-emerald-800 mt-0.5">
+                    {formatVND(teamTotals.paidAmount)}
+                  </div>
+                  <div className="text-[11px] text-emerald-700 mt-0.5">
+                    Tỷ lệ thu:{' '}
+                    {teamTotals.feeAfterTax > 0
+                      ? `${Math.round((teamTotals.paidAmount / teamTotals.feeAfterTax) * 100)}%`
+                      : '0%'}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200">
+                  <div className="text-[11px] font-semibold text-amber-800">
+                    Công nợ chưa thu
+                  </div>
+                  <div className="text-base font-extrabold text-amber-900 mt-0.5">
+                    {formatVND(teamTotals.unpaidAmount)}
+                  </div>
+                  <div className="text-[11px] text-amber-700 mt-0.5">
+                    Chưa xuất HĐ: {teamTotals.unbilledCount} HĐ
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-indigo-50/80 border border-indigo-200">
+                  <div className="text-[11px] font-semibold text-indigo-800">
+                    Tổng Lương ĐG + Hoa hồng
+                  </div>
+                  <div className="text-base font-extrabold text-indigo-900 mt-0.5">
+                    {formatVND(teamTotals.netSalaryTotal)}
+                  </div>
+                  <div className="text-[11px] text-indigo-700 mt-0.5">
+                    Thiết bị: {formatVND(teamTotals.equipFeePreTax)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Employee Leaderboard Table */}
+              <div className="rounded-2xl border border-slate-200 overflow-x-auto max-h-[36vh] overflow-y-auto">
+                <table className="w-full text-left border-collapse text-xs tabular-nums">
+                  <thead className="bg-slate-800 text-white sticky top-0 z-10">
+                    <tr>
+                      <th className="px-3 py-2.5 font-bold text-center whitespace-nowrap">Hạng</th>
+                      <th className="px-3 py-2.5 font-bold min-w-[165px] whitespace-nowrap">
+                        Nhân viên
+                      </th>
+                      <th className="px-3 py-2.5 font-bold text-center whitespace-nowrap">Số HĐ</th>
+                      <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap">
+                        DT DV trước thuế
+                      </th>
+                      <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap">
+                        Đã thu (Sau thuế)
+                      </th>
+                      <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap">
+                        Công nợ
+                      </th>
+                      <th className="px-3 py-2.5 font-bold text-center whitespace-nowrap">
+                        Tỷ lệ thu
+                      </th>
+                      <th className="px-3 py-2.5 font-bold text-right whitespace-nowrap">
+                        Lương ĐG + HH
+                      </th>
+                      <th className="px-3 py-2.5 font-bold min-w-[170px] whitespace-nowrap">
+                        Dịch vụ chủ lực
+                      </th>
+                      <th className="px-3 py-2.5 font-bold text-center whitespace-nowrap">
+                        Chi tiết
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    {teamLeaderboard.length === 0 ? (
+                      <tr>
+                        <td colSpan={10} className="py-8 text-center text-slate-400">
+                          Chưa có dữ liệu nhân viên phù hợp.
+                        </td>
+                      </tr>
+                    ) : (
+                      teamLeaderboard.map((row, idx) => {
+                        const isSelfAdmin = row.member.username === 'admin';
+                        const rankBadge =
+                          idx === 0
+                            ? 'bg-amber-400 text-slate-950'
+                            : idx === 1
+                              ? 'bg-slate-300 text-slate-900'
+                              : idx === 2
+                                ? 'bg-orange-300 text-slate-950'
+                                : 'bg-slate-100 text-slate-600';
+
+                        return (
+                          <tr key={row.member.username} className="hover:bg-blue-50/40 transition">
+                            <td className="px-3 py-2.5 text-center">
+                              <span
+                                className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-extrabold ${rankBadge}`}
+                              >
+                                {idx + 1}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="font-bold text-slate-900">
+                                {row.member.displayName || row.member.username}
+                              </div>
+                              <div className="text-[10px] font-mono text-blue-700">
+                                @{row.member.username}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-bold text-slate-800">
+                              {row.contractCount}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-extrabold text-blue-700 whitespace-nowrap">
+                              {formatVND(row.feePreTax)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-emerald-700 whitespace-nowrap">
+                              {formatVND(row.paidAmount)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-amber-700 whitespace-nowrap">
+                              {formatVND(row.unpaidAmount)}
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                  row.collectionRatePct >= 80
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : row.collectionRatePct >= 40
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {row.collectionRatePct}%
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-indigo-700 whitespace-nowrap">
+                              {formatVND(row.netSalaryTotal)}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {row.topServices.length === 0 ? (
+                                <span className="text-[11px] text-slate-400">—</span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1">
+                                  {row.topServices.map((s) => (
+                                    <span
+                                      key={s.name}
+                                      className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold"
+                                    >
+                                      {s.name} ({s.count})
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (isSelfAdmin) {
+                                    await onExitMemberView();
+                                    onClose();
+                                  } else {
+                                    await onInspectMember(row.member);
+                                    onClose();
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white text-[11px] font-bold transition cursor-pointer"
+                              >
+                                Xem bảng
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Team Service Breakdown */}
+              {teamServiceBreakdown.length > 0 && (
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="text-xs font-extrabold text-slate-800">
+                    Sản lượng & Doanh thu theo từng loại dịch vụ (Toàn đội)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 tabular-nums">
+                    {teamServiceBreakdown.map((item) => (
+                      <div
+                        key={item.service}
+                        className="px-3 py-2 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {item.service}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {item.count} lượt HĐ · {item.sharePct}% doanh thu
+                          </div>
+                        </div>
+                        <div className="text-xs font-extrabold text-blue-700 whitespace-nowrap shrink-0">
+                          {formatVND(item.revenuePreTax)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : viewMode === 'active' ? (
             <div className="mt-3 rounded-2xl border border-slate-200 overflow-x-auto max-h-[50vh] overflow-y-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-slate-800 text-white sticky top-0 z-10">
