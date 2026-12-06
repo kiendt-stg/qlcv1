@@ -35,9 +35,16 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
 
   const personalInputRef = useRef<HTMLInputElement>(null);
   const approverInputRef = useRef<HTMLInputElement>(null);
+  const initializedForUserRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedForUserRef.current = null;
+      return;
+    }
+    if (initializedForUserRef.current === targetUsername) return;
+    initializedForUserRef.current = targetUsername;
+
     setDisplayName(targetProfile.displayName || targetUsername);
     setEmployeeCode(targetProfile.employeeCode || '');
     setJobTitle(targetProfile.jobTitle || '');

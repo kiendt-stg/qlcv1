@@ -120,6 +120,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const invoiceDateRef = useRef<HTMLInputElement>(null);
   const paymentDateRef = useRef<HTMLInputElement>(null);
   const invoiceFileInputRef = useRef<HTMLInputElement>(null);
+  const initializedSessionKeyRef = useRef<string | null>(null);
 
   const customerDirectory = useMemo(
     () => buildCustomerDirectory(allRecords, savedCustomers),
@@ -127,7 +128,24 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedSessionKeyRef.current = null;
+      return;
+    }
+
+    const sessionKey = editingRecord
+      ? `edit:${editingRecord.id}`
+      : prefillInvoice
+        ? `inv:${prefillInvoice.fileName || ''}:${prefillInvoice.invoiceNo || ''}:${prefillInvoice.taxId || ''}`
+        : prefillCustomer
+          ? `cust:${prefillCustomer.taxId || ''}:${prefillCustomer.customerName || ''}`
+          : 'new';
+
+    if (initializedSessionKeyRef.current === sessionKey) {
+      return;
+    }
+    initializedSessionKeyRef.current = sessionKey;
+
     setCustDirSearch('');
     setCustDirOpen(false);
     setSvcDropdownOpen(false);
@@ -236,7 +254,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setAppliedInvoiceInfo(null);
       setInvoiceParsing(false);
     }
-  }, [open, editingRecord, prefillCustomer, prefillInvoice, docStatuses, services, customerDirectory]);
+    // Intentionally exclude customerDirectory, services, and docStatuses so background syncs or quick-adding a service never wipe in-progress typing
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editingRecord, prefillCustomer, prefillInvoice]);
 
   useEffect(() => {
     if (!open) return;

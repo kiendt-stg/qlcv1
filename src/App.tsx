@@ -63,6 +63,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
 import {
+  AUTO_SYNC_INTERVAL_MS,
   DEFAULT_DOC_STATUSES,
   DEFAULT_SERVICES,
   DEFAULT_UNIT_HEADER,
@@ -152,12 +153,16 @@ const InlineTextCell: React.FC<InlineTextCellProps> = ({
   onCommit,
 }) => {
   const [draft, setDraft] = useState(value);
+  const isFocusedRef = useRef(false);
 
   useEffect(() => {
-    setDraft(value);
+    if (!isFocusedRef.current) {
+      setDraft(value);
+    }
   }, [value]);
 
   const handleBlur = () => {
+    isFocusedRef.current = false;
     if (draft !== value) {
       onCommit(draft);
     }
@@ -170,6 +175,9 @@ const InlineTextCell: React.FC<InlineTextCellProps> = ({
       placeholder={placeholder}
       maxLength={maxLength}
       disabled={disabled}
+      onFocus={() => {
+        isFocusedRef.current = true;
+      }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={handleBlur}
       onKeyDown={(e) => {
@@ -197,9 +205,12 @@ const InlineNumberCell: React.FC<InlineNumberCellProps> = ({
   onCommit,
 }) => {
   const [draft, setDraft] = useState(String(value));
+  const isFocusedRef = useRef(false);
 
   useEffect(() => {
-    setDraft(String(value));
+    if (!isFocusedRef.current) {
+      setDraft(String(value));
+    }
   }, [value]);
 
   return (
@@ -210,8 +221,12 @@ const InlineNumberCell: React.FC<InlineNumberCellProps> = ({
       max={100}
       value={draft}
       disabled={disabled}
+      onFocus={() => {
+        isFocusedRef.current = true;
+      }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {
+        isFocusedRef.current = false;
         if (draft !== String(value)) {
           onCommit(draft);
         }
@@ -349,7 +364,31 @@ export default function App() {
   const missedRemoteSnapshotRef = useRef(false);
   const lastCloudWarnAtRef = useRef(0);
   const lastRemoteSyncToastAtRef = useRef(0);
+  const lastAutoSyncAtRef = useRef(0);
   const lastSttTapRef = useRef<{ id: string; time: number } | null>(null);
+  const isEditingModalOpen =
+    recordModalOpen ||
+    profileModalState.open ||
+    customOptionModalType !== null ||
+    customerDirModalOpen ||
+    changePwdModalState.open ||
+    attachmentRecord !== null ||
+    driveModalOpen;
+  const isEditingModalOpenRef = useRef(isEditingModalOpen);
+
+  useEffect(() => {
+    isEditingModalOpenRef.current = isEditingModalOpen;
+  }, [isEditingModalOpen]);
+
+  const isUserEditingInProgress = useCallback(() => {
+    if (isEditingModalOpenRef.current) return true;
+    if (typeof document === 'undefined') return false;
+    const activeEl = document.activeElement;
+    if (!activeEl) return false;
+    const tag = activeEl.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return (activeEl as HTMLElement).isContentEditable === true;
+  }, []);
 
   // Latest state ref for unload & persistence
   const latestWorkspaceRef = useRef({
@@ -648,9 +687,18 @@ export default function App() {
   const syncTargetFromCloud = useCallback(
     async (usernameToSync: string, notifyOnChange = true) => {
       if (!usernameToSync || cloudWriteCountRef.current > 0) return;
+      if (isUserEditingInProgress()) {
+        missedRemoteSnapshotRef.current = true;
+        return;
+      }
+      lastAutoSyncAtRef.current = Date.now();
       if (hasPendingWorkspaceMutations(usernameToSync)) {
         const flushed = await flushPendingWorkspaceMutations(usernameToSync);
         if (flushed.cloudSynced && flushed.data) {
+          if (isUserEditingInProgress()) {
+            missedRemoteSnapshotRef.current = true;
+            return;
+          }
           applyRemoteUserData(flushed.data, usernameToSync, { notifyOnChange });
           setAutoSaveStatus('saved');
           return;
@@ -658,10 +706,14 @@ export default function App() {
       }
       const remoteData = await fetchLatestUserFromServer(usernameToSync);
       if (remoteData) {
+        if (isUserEditingInProgress()) {
+          missedRemoteSnapshotRef.current = true;
+          return;
+        }
         applyRemoteUserData(remoteData, usernameToSync, { notifyOnChange });
       }
     },
-    [applyRemoteUserData]
+    [applyRemoteUserData, isUserEditingInProgress]
   );
 
   const executeCloudMutation = useCallback(
@@ -853,16 +905,17 @@ export default function App() {
     ? { ...viewedMemberProfile, displayName: viewedMemberDisplayName || viewedMemberUsername }
     : { ...activeUserProfile, displayName: activeProfileName || activeUsername };
 
-  // Real-time Firestore listener + focus/visibility/online re-sync & offline queue retry
+  // Real-time Firestore listener + focus/visibility/online re-sync & 10-minute periodic auto-sync
   useEffect(() => {
     if (!targetUsername) return;
     let active = true;
+    lastAutoSyncAtRef.current = Date.now();
 
     const unsubscribe = subscribeUserAccount(
       targetUsername,
       (remoteData, meta) => {
         if (!active || meta.hasPendingWrites) return;
-        if (cloudWriteCountRef.current > 0) {
+        if (cloudWriteCountRef.current > 0 || isUserEditingInProgress()) {
           missedRemoteSnapshotRef.current = true;
           return;
         }
@@ -874,8 +927,23 @@ export default function App() {
     );
 
     const handleWakeSync = () => {
-      if (!active) return;
+      if (!active || isUserEditingInProgress()) return;
+      if (Date.now() - lastAutoSyncAtRef.current < AUTO_SYNC_INTERVAL_MS) return;
       void syncTargetFromCloud(targetUsername, true);
+    };
+
+    const handleOnlineSync = () => {
+      if (!active) return;
+      if (isUserEditingInProgress()) {
+        missedRemoteSnapshotRef.current = true;
+        return;
+      }
+      if (
+        hasPendingWorkspaceMutations(targetUsername) ||
+        Date.now() - lastAutoSyncAtRef.current >= AUTO_SYNC_INTERVAL_MS
+      ) {
+        void syncTargetFromCloud(targetUsername, true);
+      }
     };
 
     const handleVisibilityWake = () => {
@@ -885,25 +953,40 @@ export default function App() {
     };
 
     window.addEventListener('focus', handleWakeSync);
-    window.addEventListener('online', handleWakeSync);
+    window.addEventListener('online', handleOnlineSync);
     document.addEventListener('visibilitychange', handleVisibilityWake);
 
-    const retryTimer = setInterval(() => {
+    const autoSyncTimer = setInterval(() => {
       if (!active) return;
-      if (hasPendingWorkspaceMutations(targetUsername)) {
-        void syncTargetFromCloud(targetUsername, true);
+      if (isUserEditingInProgress()) {
+        missedRemoteSnapshotRef.current = true;
+        return;
       }
-    }, 12000);
+      void syncTargetFromCloud(targetUsername, true);
+    }, AUTO_SYNC_INTERVAL_MS);
 
     return () => {
       active = false;
       unsubscribe();
       window.removeEventListener('focus', handleWakeSync);
-      window.removeEventListener('online', handleWakeSync);
+      window.removeEventListener('online', handleOnlineSync);
       document.removeEventListener('visibilitychange', handleVisibilityWake);
-      clearInterval(retryTimer);
+      clearInterval(autoSyncTimer);
     };
-  }, [targetUsername, applyRemoteUserData, syncTargetFromCloud]);
+  }, [targetUsername, applyRemoteUserData, syncTargetFromCloud, isUserEditingInProgress]);
+
+  // Apply deferred remote sync cleanly once user finishes editing & closes form modals
+  useEffect(() => {
+    if (!targetUsername || isEditingModalOpen) return;
+    if (!missedRemoteSnapshotRef.current) return;
+    const timer = setTimeout(() => {
+      if (missedRemoteSnapshotRef.current && !isUserEditingInProgress()) {
+        missedRemoteSnapshotRef.current = false;
+        void syncTargetFromCloud(targetUsername, false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [targetUsername, isEditingModalOpen, isUserEditingInProgress, syncTargetFromCloud]);
 
   // Available payroll periods
   const availablePeriods = useMemo(() => {

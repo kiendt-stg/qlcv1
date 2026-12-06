@@ -14,6 +14,7 @@ export const MAX_REGULAR_USERS = 10;
 export const DELETED_USER_TTL_MS = 12 * 60 * 60 * 1000;
 export const TRASH_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
 export const ONLINE_ACTIVE_WINDOW_MS = 2 * 60 * 1000;
+export const AUTO_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
 export const DEFAULT_SERVICES: string[] = [
   'VNPT-CA (Chữ ký số)',
