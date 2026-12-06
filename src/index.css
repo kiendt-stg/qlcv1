@@ -525,9 +525,11 @@ body.dark-theme {
   border-color: #1b5257 !important;
 }
 .dark-theme .bg-amber-50,
+.dark-theme .bg-amber-50\/50,
 .dark-theme .bg-amber-50\/70,
 .dark-theme .bg-amber-50\/80,
-.dark-theme .bg-amber-50\/90 {
+.dark-theme .bg-amber-50\/90,
+.dark-theme .bg-amber-100 {
   background-color: #2b200e !important;
   border-color: #614719 !important;
 }
@@ -552,7 +554,10 @@ body.dark-theme {
 .dark-theme .border-blue-200,
 .dark-theme .border-blue-200\/80,
 .dark-theme .border-blue-200\/90,
+.dark-theme .border-emerald-200,
+.dark-theme .border-rose-200,
 .dark-theme .border-indigo-200,
+.dark-theme .border-amber-200,
 .dark-theme .border-amber-200\/90,
 .dark-theme .border-amber-300,
 .dark-theme .divide-slate-100 > * + *,
@@ -631,6 +636,7 @@ body.dark-theme {
   background-color: #143d2f !important;
 }
 .dark-theme .hover\:bg-amber-50:hover,
+.dark-theme .hover\:bg-amber-50\/40:hover,
 .dark-theme .hover\:bg-amber-100:hover {
   background-color: #3d2d14 !important;
 }
@@ -642,7 +648,8 @@ body.dark-theme {
   color: #ffffff !important;
   border-color: #f59e0b !important;
 }
-.dark-theme .hover\:bg-red-600:hover {
+.dark-theme .hover\:bg-red-600:hover,
+.dark-theme .hover\:bg-rose-600:hover {
   background-color: #dc2626 !important;
   color: #ffffff !important;
   border-color: #ef4444 !important;

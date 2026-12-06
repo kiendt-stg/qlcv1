@@ -40,11 +40,11 @@ import {
   Sun,
   Table as TableIcon,
   Trash2,
-  Trophy,
   Upload,
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { AdminDashboard } from './components/AdminDashboard';
 import { AdminMembersModal } from './components/AdminMembersModal';
 import { AuthScreen } from './components/AuthScreen';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
@@ -373,6 +373,7 @@ export default function App() {
   const lastRemoteSyncToastAtRef = useRef(0);
   const lastAutoSyncAtRef = useRef(0);
   const lastSttTapRef = useRef<{ id: string; time: number } | null>(null);
+  const lastContractDateHeaderTapRef = useRef(0);
   const isEditingModalOpen =
     recordModalOpen ||
     profileModalState.open ||
@@ -907,6 +908,7 @@ export default function App() {
 
   // Current target user/profile (either self or inspected member by Admin)
   const isViewingMember = Boolean(isAdminUser && viewedMemberUsername);
+  const isAdminPortalMode = Boolean(activeUsername && isAdminUser && !isViewingMember);
   const targetUsername = isViewingMember ? viewedMemberUsername : activeUsername;
   const targetProfile: UserProfile = isViewingMember
     ? { ...viewedMemberProfile, displayName: viewedMemberDisplayName || viewedMemberUsername }
@@ -1366,6 +1368,17 @@ export default function App() {
       handleOpenEditModal(rec);
     } else {
       lastSttTapRef.current = { id: rec.id, time: now };
+    }
+  };
+
+  const handleContractDateHeaderTouchEnd = (e: React.TouchEvent) => {
+    const now = Date.now();
+    if (now - lastContractDateHeaderTapRef.current < 350) {
+      lastContractDateHeaderTapRef.current = 0;
+      e.preventDefault();
+      toggleContractDateSort();
+    } else {
+      lastContractDateHeaderTapRef.current = now;
     }
   };
 
@@ -1833,40 +1846,14 @@ export default function App() {
     setViewedMemberUsername('');
     setViewedMemberDisplayName('');
     setViewedMemberProfile(createDefaultProfile());
-    const adminData = await fetchUserByUsername('admin');
-    if (adminData) {
-      setRecords(
-        (Array.isArray(adminData.records) ? adminData.records : [])
-          .slice()
-          .sort(compareRecordsByContractDateAsc)
-      );
-      setTrashedRecords(pruneExpiredTrashItems(adminData.trashedRecords));
-      setSavedCustomers(Array.isArray(adminData.savedCustomers) ? adminData.savedCustomers : []);
-      setServices(
-        Array.isArray(adminData.services) && adminData.services.length
-          ? [...adminData.services]
-          : [...DEFAULT_SERVICES]
-      );
-      setDocStatuses(
-        Array.isArray(adminData.docStatuses) && adminData.docStatuses.length
-          ? [...adminData.docStatuses]
-          : [...DEFAULT_DOC_STATUSES]
-      );
-      setLockedPeriods(
-        adminData.lockedPeriods && typeof adminData.lockedPeriods === 'object'
-          ? { ...adminData.lockedPeriods }
-          : {}
-      );
-    } else {
-      setRecords([]);
-      setTrashedRecords([]);
-      setSavedCustomers([]);
-      setServices([...DEFAULT_SERVICES]);
-      setDocStatuses([...DEFAULT_DOC_STATUSES]);
-      setLockedPeriods({});
-    }
+    setRecords([]);
+    setTrashedRecords([]);
+    setSavedCustomers([]);
+    setServices([...DEFAULT_SERVICES]);
+    setDocStatuses([...DEFAULT_DOC_STATUSES]);
+    setLockedPeriods({});
     setSelectedPeriod('ALL');
-    showToast('Đã quay về bảng số liệu của Admin.', 'info');
+    showToast('Đã quay về Cổng Điều Hành Quản Trị.', 'info');
   };
 
   // Excel Template, Import & Export
@@ -2277,8 +2264,19 @@ export default function App() {
                     )}
                   </div>
 
-                  {isAdminUser && (
+                  {isViewingMember && (
                     <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          void handleExitMemberView();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-[#005aab] bg-blue-50/70 hover:bg-blue-100 transition cursor-pointer"
+                      >
+                        <LayoutDashboard className="w-4 h-4 text-[#005aab]" />
+                        <span>Quay về Cổng Quản Trị</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -2288,18 +2286,7 @@ export default function App() {
                         className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 transition cursor-pointer"
                       >
                         <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                        <span>Quản lý thành viên (Admin)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          setAdminMembersModalState({ open: true, tab: 'teamStats' });
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-blue-700 bg-blue-50/70 hover:bg-blue-100 transition cursor-pointer"
-                      >
-                        <Trophy className="w-4 h-4 text-blue-600" />
-                        <span>Tổng hợp & Xếp hạng đội</span>
+                        <span>Chọn tài khoản thành viên khác</span>
                       </button>
                     </>
                   )}
@@ -2351,21 +2338,25 @@ export default function App() {
                   {activeProfileName || activeUsername || 'Tài khoản'}
                 </span>
                 <span className="text-sky-300" aria-hidden="true">·</span>
-                <span
-                  className={
-                    autoSaveStatus === 'saving'
-                      ? 'text-amber-300 font-semibold'
+                {isAdminPortalMode ? (
+                  <span className="text-amber-300 font-semibold">Quản trị hệ thống</span>
+                ) : (
+                  <span
+                    className={
+                      autoSaveStatus === 'saving'
+                        ? 'text-amber-300 font-semibold'
+                        : autoSaveStatus === 'local-only'
+                          ? 'text-rose-300 font-semibold'
+                          : 'text-emerald-300 font-semibold'
+                    }
+                  >
+                    {autoSaveStatus === 'saving'
+                      ? 'Đang lưu...'
                       : autoSaveStatus === 'local-only'
-                        ? 'text-rose-300 font-semibold'
-                        : 'text-emerald-300 font-semibold'
-                  }
-                >
-                  {autoSaveStatus === 'saving'
-                    ? 'Đang lưu...'
-                    : autoSaveStatus === 'local-only'
-                      ? 'Lưu máy'
-                      : 'Đã đồng bộ'}
-                </span>
+                        ? 'Lưu máy'
+                        : 'Đã đồng bộ'}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -2373,23 +2364,25 @@ export default function App() {
           {/* Mobile Compact Header Actions (1-row strictly <= 15% sticky height) */}
           <div className="flex sm:hidden items-center gap-1.5 shrink-0">
             <PWAInstallButton compact />
-            <button
-              type="button"
-              onClick={() => setRenewalModalOpen(true)}
-              title="Nhắc gia hạn"
-              className={`h-9 min-w-[42px] px-2.5 inline-flex items-center justify-center gap-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                renewalNeedActionCount > 0
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-400'
-                  : 'header-action-btn'
-              }`}
-            >
-              <BellRing
-                className={`w-4 h-4 ${
-                  renewalNeedActionCount > 0 ? 'text-white' : 'text-sky-200'
+            {!isAdminPortalMode && (
+              <button
+                type="button"
+                onClick={() => setRenewalModalOpen(true)}
+                title="Nhắc gia hạn"
+                className={`h-9 min-w-[42px] px-2.5 inline-flex items-center justify-center gap-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                  renewalNeedActionCount > 0
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-400'
+                    : 'header-action-btn'
                 }`}
-              />
-              <span className="tabular-nums">{renewalNeedActionCount}</span>
-            </button>
+              >
+                <BellRing
+                  className={`w-4 h-4 ${
+                    renewalNeedActionCount > 0 ? 'text-white' : 'text-sky-200'
+                  }`}
+                />
+                <span className="tabular-nums">{renewalNeedActionCount}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2404,15 +2397,16 @@ export default function App() {
               )}
             </button>
 
-            <div className="relative" ref={mobileMoreWrapperRef}>
-              <button
-                type="button"
-                onClick={() => setMobileMoreMenuOpen((v) => !v)}
-                title="Tiện ích Excel & Drive"
-                className="h-9 w-9 inline-flex items-center justify-center rounded-md header-action-btn transition cursor-pointer"
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </button>
+            {!isAdminPortalMode && (
+              <div className="relative" ref={mobileMoreWrapperRef}>
+                <button
+                  type="button"
+                  onClick={() => setMobileMoreMenuOpen((v) => !v)}
+                  title="Tiện ích Excel & Drive"
+                  className="h-9 w-9 inline-flex items-center justify-center rounded-md header-action-btn transition cursor-pointer"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
 
               {mobileMoreMenuOpen && (
                 <div className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
@@ -2484,126 +2478,131 @@ export default function App() {
                   </button>
                 </div>
               )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Desktop / Tablet Full Header Actions */}
           <div className="hidden sm:flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setRenewalModalOpen(true)}
-              className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
-                renewalNeedActionCount > 0
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-400 font-semibold'
-                  : 'header-action-btn'
-              }`}
-            >
-              <BellRing
-                className={`w-3.5 h-3.5 ${
-                  renewalNeedActionCount > 0 ? 'text-white' : 'text-sky-200'
-                }`}
-              />
-              <span>Nhắc gia hạn</span>
-              <span
-                className={`font-semibold tabular-nums ${
-                  renewalNeedActionCount > 0 ? 'text-rose-100' : 'text-sky-200'
-                }`}
-              >
-                ({renewalNeedActionCount})
-              </span>
-            </button>
+            {!isAdminPortalMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setRenewalModalOpen(true)}
+                  className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    renewalNeedActionCount > 0
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-400 font-semibold'
+                      : 'header-action-btn'
+                  }`}
+                >
+                  <BellRing
+                    className={`w-3.5 h-3.5 ${
+                      renewalNeedActionCount > 0 ? 'text-white' : 'text-sky-200'
+                    }`}
+                  />
+                  <span>Nhắc gia hạn</span>
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      renewalNeedActionCount > 0 ? 'text-rose-100' : 'text-sky-200'
+                    }`}
+                  >
+                    ({renewalNeedActionCount})
+                  </span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setDebtModalOpen(true)}
-              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <PieChart className="w-3.5 h-3.5 text-amber-300" />
-              <span>Công nợ</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setDebtModalOpen(true)}
+                  className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <PieChart className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Công nợ</span>
+                </button>
 
-            <div className="relative" ref={excelImportWrapperRef}>
-              <button
-                type="button"
-                onClick={() => setExcelImportMenuOpen((v) => !v)}
-                className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
-                <span>Nhập Excel</span>
-                <ChevronDown className="w-3 h-3 text-sky-200" />
-              </button>
-              <input
-                ref={excelImportInputRef}
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                className="hidden"
-                onChange={handleExcelImport}
-              />
-
-              {excelImportMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
-                  <div className="px-3 py-1.5 border-b border-slate-100">
-                    <div className="text-[11px] font-bold text-slate-800">
-                      Nhập dữ liệu từ Excel
-                    </div>
-                    <div className="text-[10px] text-slate-500">
-                      Tải file mẫu chuẩn cột trước khi upload
-                    </div>
-                  </div>
+                <div className="relative" ref={excelImportWrapperRef}>
                   <button
                     type="button"
-                    onClick={downloadExcelTemplate}
-                    className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
+                    onClick={() => setExcelImportMenuOpen((v) => !v)}
+                    className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
                   >
-                    <FileDown className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-xs font-semibold text-slate-900">
-                        Tải file mẫu Excel (.xlsx)
-                      </div>
-                      <div className="text-[10px] text-slate-500">
-                        Gồm 18 cột chuẩn dễ nhập liệu
-                      </div>
-                    </div>
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Nhập Excel</span>
+                    <ChevronDown className="w-3 h-3 text-sky-200" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setExcelImportMenuOpen(false);
-                      excelImportInputRef.current?.click();
-                    }}
-                    className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4 text-[#005aab] shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-xs font-semibold text-slate-900">
-                        Upload file Excel từ máy
+                  <input
+                    ref={excelImportInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    className="hidden"
+                    onChange={handleExcelImport}
+                  />
+
+                  {excelImportMenuOpen && (
+                    <div className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
+                      <div className="px-3 py-1.5 border-b border-slate-100">
+                        <div className="text-[11px] font-bold text-slate-800">
+                          Nhập dữ liệu từ Excel
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          Tải file mẫu chuẩn cột trước khi upload
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-500">
-                        Chọn file .xlsx, .xls hoặc .csv
-                      </div>
+                      <button
+                        type="button"
+                        onClick={downloadExcelTemplate}
+                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
+                      >
+                        <FileDown className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900">
+                            Tải file mẫu Excel (.xlsx)
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Gồm 18 cột chuẩn dễ nhập liệu
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExcelImportMenuOpen(false);
+                          excelImportInputRef.current?.click();
+                        }}
+                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4 text-[#005aab] shrink-0 mt-0.5" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900">
+                            Upload file Excel từ máy
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Chọn file .xlsx, .xls hoặc .csv
+                          </div>
+                        </div>
+                      </button>
                     </div>
-                  </button>
+                  )}
                 </div>
-              )}
-            </div>
 
-            <button
-              type="button"
-              onClick={handleExportToExcel}
-              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5 text-sky-200" />
-              <span>Xuất Excel</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={handleExportToExcel}
+                  className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 text-sky-200" />
+                  <span>Xuất Excel</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setDriveModalOpen(true)}
-              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <HardDrive className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Drive</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setDriveModalOpen(true)}
+                  className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <HardDrive className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Drive</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -2626,15 +2625,15 @@ export default function App() {
 
             <PWAInstallButton />
 
-            {isAdminUser && (
+            {isViewingMember && (
               <button
                 type="button"
-                onClick={() => setAdminMembersModalState({ open: true, tab: 'teamStats' })}
-                title="Bảng tổng hợp & xếp hạng doanh số toàn đội"
+                onClick={handleExitMemberView}
+                title="Quay về Cổng Điều Hành Quản Trị"
                 className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Trophy className="w-3.5 h-3.5 text-slate-900" />
-                <span>Tổng hợp đội</span>
+                <ShieldCheck className="w-3.5 h-3.5 text-slate-900" />
+                <span>Cổng Quản Trị</span>
               </button>
             )}
           </div>
@@ -2647,10 +2646,10 @@ export default function App() {
           <div className="max-w-[1600px] mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 font-extrabold text-[11px]">
-                CHẾ ĐỘ ADMIN
+                CHẾ ĐỘ GIÁM SÁT
               </span>
               <span>
-                Đang xem bảng số liệu của thành viên:{' '}
+                Đang xem bảng số liệu tài khoản thành viên:{' '}
                 <strong className="text-amber-300">
                   {viewedMemberDisplayName} (@{viewedMemberUsername})
                 </strong>
@@ -2662,14 +2661,14 @@ export default function App() {
                 onClick={() => setAdminMembersModalState({ open: true, tab: 'active' })}
                 className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 font-semibold transition cursor-pointer"
               >
-                Chọn thành viên khác
+                Chọn tài khoản khác
               </button>
               <button
                 type="button"
                 onClick={handleExitMemberView}
                 className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold transition cursor-pointer"
               >
-                Quay về bảng của Admin
+                Quay về Cổng Quản Trị
               </button>
             </div>
           </div>
@@ -2677,7 +2676,21 @@ export default function App() {
       )}
 
       {/* MAIN DASHBOARD & TABLE CONTENT */}
-      <main className="flex-1 flex flex-col max-w-[1600px] w-full mx-auto px-3 sm:px-5 pt-3 sm:py-3.5 pb-24 sm:pb-4 gap-3">
+      <main
+        className={`flex-1 flex flex-col max-w-[1600px] w-full mx-auto px-3 sm:px-5 pt-3 sm:py-3.5 ${
+          isAdminPortalMode ? 'pb-4' : 'pb-24 sm:pb-4'
+        } gap-3`}
+      >
+        {isAdminPortalMode ? (
+          <AdminDashboard
+            adminDisplayName={activeProfileName || activeUsername}
+            adminUsername={activeUsername}
+            onInspectMember={handleInspectMember}
+            onRequestConfirm={requestConfirm}
+            showToast={showToast}
+          />
+        ) : (
+          <>
         {/* 1. KPI SUMMARY LEDGER STRIP */}
         <section className="bg-white rounded-lg border border-slate-200 shrink-0 overflow-hidden shadow-xs">
           <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -3280,32 +3293,17 @@ export default function App() {
                     <th className="sticky-col-stt px-2 py-2.5 font-semibold text-center border-r border-slate-700 min-w-[48px]">
                       STT
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={toggleContractDateSort}
-                        title={
-                          contractDateSortOrder === 'asc'
-                            ? 'Đang sắp xếp từ A-Z (Cũ đến mới). Nhấn để đổi Z-A'
-                            : 'Đang sắp xếp từ Z-A (Mới đến cũ). Nhấn để đổi A-Z'
-                        }
-                        className="inline-flex items-center gap-1.5 text-left font-semibold text-white hover:text-sky-300 transition cursor-pointer select-none"
-                      >
-                        <span>Ngày tạo HĐ</span>
-                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-700/80 text-[10px] font-bold text-sky-300">
-                          {contractDateSortOrder === 'asc' ? (
-                            <>
-                              <ArrowUp className="w-3 h-3" />
-                              <span>A-Z</span>
-                            </>
-                          ) : (
-                            <>
-                              <ArrowDown className="w-3 h-3" />
-                              <span>Z-A</span>
-                            </>
-                          )}
-                        </span>
-                      </button>
+                    <th
+                      onDoubleClick={toggleContractDateSort}
+                      onTouchEnd={handleContractDateHeaderTouchEnd}
+                      title={
+                        contractDateSortOrder === 'asc'
+                          ? 'Đang sắp xếp A-Z (Cũ đến mới) • Nhấn 2 lần để đảo Z-A'
+                          : 'Đang sắp xếp Z-A (Mới đến cũ) • Nhấn 2 lần để đảo A-Z'
+                      }
+                      className="px-3 py-2.5 font-semibold border-r border-slate-700 cursor-pointer select-none hover:text-sky-200 transition-colors"
+                    >
+                      Ngày tạo HĐ
                     </th>
                     <th className="px-3 py-2.5 font-semibold border-r border-slate-700">
                       Trạng thái hồ sơ
@@ -4044,6 +4042,8 @@ export default function App() {
             </div>
           </section>
         )}
+          </>
+        )}
 
         <footer className="bg-white rounded-lg border border-slate-200 px-4 py-2.5 text-center shrink-0">
           <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
@@ -4054,73 +4054,75 @@ export default function App() {
         </footer>
       </main>
 
-      {/* MOBILE THUMB-ZONE STICKY BOTTOM ACTION BAR */}
-      <nav
-        aria-label="Thanh tác vụ nhanh trên điện thoại"
-        className="sm:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
-      >
-        <div className="grid grid-cols-5 items-center h-14 px-1">
-          <button
-            type="button"
-            onClick={() => setDebtModalOpen(true)}
-            className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-          >
-            <PieChart className="w-5 h-5 text-amber-600" />
-            <span>Công nợ</span>
-          </button>
+      {/* MOBILE THUMB-ZONE STICKY BOTTOM ACTION BAR (Employees / Member Inspection Only) */}
+      {Boolean(activeUsername && !isAdminPortalMode) && (
+        <nav
+          aria-label="Thanh tác vụ nhanh trên điện thoại"
+          className="sm:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
+        >
+          <div className="grid grid-cols-5 items-center h-14 px-1">
+            <button
+              type="button"
+              onClick={() => setDebtModalOpen(true)}
+              className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
+            >
+              <PieChart className="w-5 h-5 text-amber-600" />
+              <span>Công nợ</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setPayslipModalOpen(true)}
-            className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-          >
-            <FileCheck2 className="w-5 h-5 text-emerald-600" />
-            <span>Phiếu lương</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setPayslipModalOpen(true)}
+              className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
+            >
+              <FileCheck2 className="w-5 h-5 text-emerald-600" />
+              <span>Phiếu lương</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEditingRecord(null);
-              setRecordModalOpen(true);
-            }}
-            className="flex flex-col items-center justify-center cursor-pointer"
-          >
-            <span className="w-10 h-10 rounded-lg btn-primary-vnpt flex items-center justify-center transition">
-              <PlusCircle className="w-5 h-5" />
-            </span>
-          </button>
-
-          <button
-            ref={mobileFilterTriggerRef}
-            type="button"
-            onClick={() => setFilterPopoverOpen((v) => !v)}
-            className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-          >
-            <SlidersHorizontal className="w-5 h-5 text-[#005aab]" />
-            <span>Bộ lọc</span>
-            {activeFilterCount > 0 && (
-              <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                {activeFilterCount}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingRecord(null);
+                setRecordModalOpen(true);
+              }}
+              className="flex flex-col items-center justify-center cursor-pointer"
+            >
+              <span className="w-10 h-10 rounded-lg btn-primary-vnpt flex items-center justify-center transition">
+                <PlusCircle className="w-5 h-5" />
               </span>
-            )}
-          </button>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setTrashModalOpen(true)}
-            className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-rose-600 text-[10px] font-semibold cursor-pointer"
-          >
-            <Trash2 className="w-5 h-5 text-rose-600" />
-            <span>Thùng rác</span>
-            {activeTrashCount > 0 && (
-              <span className="absolute top-1.5 right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                {activeTrashCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </nav>
+            <button
+              ref={mobileFilterTriggerRef}
+              type="button"
+              onClick={() => setFilterPopoverOpen((v) => !v)}
+              className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
+            >
+              <SlidersHorizontal className="w-5 h-5 text-[#005aab]" />
+              <span>Bộ lọc</span>
+              {activeFilterCount > 0 && (
+                <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTrashModalOpen(true)}
+              className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-rose-600 text-[10px] font-semibold cursor-pointer"
+            >
+              <Trash2 className="w-5 h-5 text-rose-600" />
+              <span>Thùng rác</span>
+              {activeTrashCount > 0 && (
+                <span className="absolute top-1.5 right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {activeTrashCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </nav>
+      )}
 
       {/* MODALS */}
       <RecordModal

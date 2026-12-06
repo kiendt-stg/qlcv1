@@ -90,12 +90,13 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
 
   const { activeMembers, deletedMembers } = useMemo(() => {
     const kw = search.trim().toLowerCase();
-    const active = members.filter(
+    const subAccounts = members.filter((m) => m.username !== 'admin' && m.role !== 'admin');
+    const active = subAccounts.filter(
       (m) =>
         !m.deletedAt &&
         (!kw || m.username.includes(kw) || (m.displayName || '').toLowerCase().includes(kw))
     );
-    const deleted = members.filter(
+    const deleted = subAccounts.filter(
       (m) =>
         Boolean(m.deletedAt) &&
         (!kw || m.username.includes(kw) || (m.displayName || '').toLowerCase().includes(kw))
@@ -104,14 +105,17 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
   }, [members, search]);
 
   const totalDeletedCount = useMemo(
-    () => members.filter((m) => Boolean(m.deletedAt)).length,
+    () =>
+      members.filter(
+        (m) => m.username !== 'admin' && m.role !== 'admin' && Boolean(m.deletedAt)
+      ).length,
     [members]
   );
 
   const availableTeamPeriods = useMemo(() => {
     const set = new Set<string>();
     members.forEach((m) => {
-      if (m.deletedAt) return;
+      if (m.username === 'admin' || m.role === 'admin' || m.deletedAt) return;
       (m.records || []).forEach((rec) => {
         const c = (rec.contractDate || '').slice(0, 7);
         const i = (rec.invoiceDate || '').slice(0, 7);
