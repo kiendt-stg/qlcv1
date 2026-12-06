@@ -264,7 +264,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="fixed inset-0 auth-backdrop z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-xl max-w-4xl w-full border border-slate-300/80 my-auto overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+      <div className="bg-white rounded-xl shadow-xl max-w-4xl 2xl:max-w-5xl w-full border border-slate-300/80 my-auto overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         {/* Left Corporate Identity & Feature Showcase Column */}
         <div className="lg:col-span-5 bg-[#004280] text-white p-6 sm:p-8 flex flex-col justify-between">
           <div>

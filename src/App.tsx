@@ -385,6 +385,7 @@ export default function App() {
   const lastActivityAtRef = useRef(Date.now());
   const lastSttTapRef = useRef<{ id: string; time: number } | null>(null);
   const lastContractDateHeaderTapRef = useRef(0);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
   const isEditingModalOpen =
     recordModalOpen ||
     profileModalState.open ||
@@ -2361,7 +2362,11 @@ export default function App() {
       ? 'grid-cols-2'
       : visibleKpiConfigs.length === 3
       ? 'grid-cols-2 sm:grid-cols-3'
-      : 'grid-cols-2 lg:grid-cols-4';
+      : visibleKpiConfigs.length === 4
+      ? 'grid-cols-2 lg:grid-cols-4'
+      : visibleKpiConfigs.length === 5
+      ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-5'
+      : 'grid-cols-2 md:grid-cols-3 xl:grid-cols-5 2xl:grid-cols-6';
 
   const userMetaText = [activeUserProfile.employeeCode, activeUserProfile.jobTitle]
     .filter(Boolean)
@@ -2373,6 +2378,26 @@ export default function App() {
     () => pruneExpiredTrashItems(trashedRecords).length,
     [trashedRecords]
   );
+  useEffect(() => {
+    if (displayMode !== 'table' || isAdminPortalMode || !activeUsername) return;
+    const containerEl = tableScrollRef.current;
+    if (!containerEl) return;
+
+    const handleShiftWheel = (e: WheelEvent) => {
+      if (!e.shiftKey) return;
+      if (containerEl.scrollWidth <= containerEl.clientWidth + 2) return;
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (delta !== 0) {
+        e.preventDefault();
+        containerEl.scrollLeft += delta;
+      }
+    };
+    containerEl.addEventListener('wheel', handleShiftWheel, { passive: false });
+
+    return () => {
+      containerEl.removeEventListener('wheel', handleShiftWheel);
+    };
+  }, [displayMode, isAdminPortalMode, activeUsername]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -2404,7 +2429,7 @@ export default function App() {
 
       {/* MAIN WORKSPACE HEADER */}
       <header className="workspace-header sticky top-0 z-30">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-5 h-14 flex items-center justify-between gap-2 sm:gap-4">
+        <div className="max-w-[2400px] mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <div className="relative shrink-0" ref={userMenuWrapperRef}>
               <button
@@ -2855,7 +2880,7 @@ export default function App() {
       {/* ADMIN VIEWING MEMBER BANNER */}
       {isViewingMember && (
         <div className="bg-indigo-900 text-white border-b border-indigo-700">
-          <div className="max-w-[1600px] mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="max-w-[2400px] mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 font-extrabold text-[11px]">
                 CHẾ ĐỘ GIÁM SÁT
@@ -2889,7 +2914,7 @@ export default function App() {
 
       {/* MAIN DASHBOARD & TABLE CONTENT */}
       <main
-        className={`flex-1 flex flex-col max-w-[1600px] w-full mx-auto px-3 sm:px-5 pt-3 sm:py-3.5 ${
+        className={`flex-1 flex flex-col max-w-[2400px] w-full mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 pt-3 sm:py-3.5 ${
           isAdminPortalMode ? 'pb-4' : 'pb-24 sm:pb-4'
         } gap-3`}
       >
@@ -3066,8 +3091,8 @@ export default function App() {
         </section>
 
         {/* 2. COMPACT ACTION BAR & DIRECT SEARCH */}
-        <section className="bg-white px-3.5 py-2.5 rounded-lg border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 sm:gap-2.5 shrink-0">
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+        <section className="bg-white px-3.5 py-2.5 rounded-lg border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:flex-1 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -3113,14 +3138,14 @@ export default function App() {
               )}
             </button>
 
-            <div className="relative flex items-center w-full sm:w-auto">
+            <div className="relative flex items-center w-full sm:w-64 md:w-72 lg:flex-1 lg:min-w-[230px] lg:max-w-[380px] 2xl:max-w-[460px]">
               <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 sm:left-2.5 pointer-events-none" />
               <input
                 type="text"
                 value={filterKeyword}
                 onChange={(e) => setFilterKeyword(e.target.value)}
                 placeholder="Tìm khách hàng, MST, mã TB..."
-                className="h-10 sm:h-8 w-full sm:w-56 pl-9 sm:pl-8 pr-8 sm:pr-7 rounded-md border border-slate-300 bg-slate-50 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#005aab]"
+                className="h-10 sm:h-8 w-full pl-9 sm:pl-8 pr-8 sm:pr-7 rounded-md border border-slate-300 bg-slate-50 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#005aab]"
               />
               {filterKeyword && (
                 <button
@@ -3436,7 +3461,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="hidden sm:flex flex-wrap items-center gap-2.5 text-[11px] font-medium">
+          <div className="hidden sm:flex flex-wrap items-center justify-between lg:justify-end gap-2.5 text-[11px] font-medium shrink-0">
             <div
               className="h-8 inline-flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200"
               role="group"
@@ -3534,7 +3559,12 @@ export default function App() {
         {/* 3A. DESKTOP MAIN DATA TABLE */}
         {displayMode === 'table' ? (
           <section className="flex-1 flex flex-col bg-white rounded-lg border border-slate-300/80 shadow-xs overflow-hidden min-h-[420px]">
-            <div className="table-scroll-container flex-1 overflow-auto max-h-[calc(100vh-225px)] min-h-[380px]">
+            <div
+              ref={tableScrollRef}
+              className={`table-scroll-container flex-1 overflow-auto min-h-[380px] ${
+                isKpiCollapsed ? 'max-h-[calc(100vh-155px)]' : 'max-h-[calc(100vh-225px)]'
+              }`}
+            >
               <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
                 <thead className="sticky-thead text-[11px]">
                   <tr>
@@ -3549,58 +3579,58 @@ export default function App() {
                           ? 'Đang sắp xếp A-Z (Cũ đến mới) • Nhấn 2 lần để đảo Z-A'
                           : 'Đang sắp xếp Z-A (Mới đến cũ) • Nhấn 2 lần để đảo A-Z'
                       }
-                      className="px-3 py-2.5 font-semibold border-r border-slate-700 cursor-pointer select-none hover:text-sky-200 transition-colors"
+                      className="px-2.5 py-2.5 font-semibold border-r border-slate-700 cursor-pointer select-none hover:text-sky-200 transition-colors"
                     >
                       Ngày tạo HĐ
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700">
                       Trạng thái hồ sơ
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700">Mã thanh toán</th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700">Mã thuê bao</th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 min-w-[180px]">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700">Mã thanh toán</th>
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700">Mã thuê bao</th>
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 min-w-[130px] max-w-[185px]">
                       Loại dịch vụ
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700">MST / CCCD</th>
-                    <th className="sticky-col-customer px-3 py-2.5 font-semibold border-r border-slate-700 min-w-[200px]">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700">MST / CCCD</th>
+                    <th className="sticky-col-customer px-2.5 py-2.5 font-semibold border-r border-slate-700 min-w-[175px] max-w-[250px]">
                       Tên khách hàng
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 min-w-[130px]">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 min-w-[110px] max-w-[155px]">
                       Gói cước
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-right">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right">
                       Phí DV trước thuế
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-right">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right">
                       Phí thiết bị
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2 py-2.5 font-semibold border-r border-slate-700 text-center">
                       SL TB
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700">Ngày xuất HĐ</th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700">Số hóa đơn</th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700">Ngày xuất HĐ</th>
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700">Số hóa đơn</th>
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700">
                       Ngày thanh toán
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-center">
                       Xác nhận TT
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-center">
                       Chu kỳ / Hết hạn
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2 py-2.5 font-semibold border-r border-slate-700 text-center">
                       % Lương ĐG
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-right">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right">
                       Lương đơn giá
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2 py-2.5 font-semibold border-r border-slate-700 text-center">
                       % Hoa hồng
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 text-right">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right">
                       Hoa hồng
                     </th>
-                    <th className="px-3 py-2.5 font-semibold text-center">Thao tác</th>
+                    <th className="px-2 py-2.5 font-semibold text-center">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -3692,7 +3722,7 @@ export default function App() {
                               )}
                             </div>
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 whitespace-nowrap border-r border-slate-200">
                             <div className="font-medium text-slate-900">{formatDateVN(rec.contractDate)}</div>
                             <div
                               className={`text-[10px] font-semibold mt-0.5 ${getRecordStatusTextClass(
@@ -3717,14 +3747,14 @@ export default function App() {
                                 </div>
                               )}
                           </td>
-                          <td className="px-2.5 py-2 border-r border-slate-200">
+                          <td className="px-2 py-2 border-r border-slate-200">
                             <select
                               value={rec.docStatus || 'Đủ hồ sơ'}
                               disabled={locked}
                               onChange={(e) =>
                                 handleInlineFieldUpdate(rec.id, 'docStatus', e.target.value)
                               }
-                              className="cell-input font-medium min-w-[116px]"
+                              className="cell-input font-medium min-w-[110px]"
                             >
                               {docStatuses.map((st) => (
                                 <option key={st} value={st}>
@@ -3733,7 +3763,7 @@ export default function App() {
                               ))}
                             </select>
                           </td>
-                          <td className="px-2.5 py-2 font-medium whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 font-medium whitespace-nowrap border-r border-slate-200">
                             {canShowPaymentQr ? (
                               <button
                                 type="button"
@@ -3762,16 +3792,16 @@ export default function App() {
                               </span>
                             )}
                           </td>
-                          <td className="px-2.5 py-2 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200">
                             {rec.subscriberCode}
                           </td>
-                          <td className="px-2.5 py-2 border-r border-slate-200 text-slate-700 font-medium">
+                          <td className="px-2 py-2 2xl:px-2.5 border-r border-slate-200 text-slate-700 font-medium min-w-[130px] max-w-[185px] leading-snug">
                             {recServices.length > 0 ? recServices.join(', ') : '-'}
                           </td>
-                          <td className="px-2.5 py-2 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200 text-slate-700">
+                          <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200 text-slate-700">
                             {rec.taxId || '-'}
                           </td>
-                          <td className="sticky-col-customer px-2.5 py-2 font-semibold border-r border-slate-200 text-slate-900">
+                          <td className="sticky-col-customer px-2 py-2 2xl:px-2.5 font-semibold border-r border-slate-200 text-slate-900 min-w-[175px] max-w-[250px] leading-snug">
                             <div>{rec.customerName}</div>
                             {rec.note && (
                               <div className="text-[10px] font-normal text-slate-500 mt-0.5">
@@ -3779,19 +3809,19 @@ export default function App() {
                               </div>
                             )}
                           </td>
-                          <td className="px-2.5 py-2 font-medium border-r border-slate-200 text-slate-700">
+                          <td className="px-2 py-2 2xl:px-2.5 font-medium border-r border-slate-200 text-slate-700 min-w-[110px] max-w-[155px] leading-snug">
                             {rec.packageName || '-'}
                           </td>
-                          <td className="px-2.5 py-2 text-right font-semibold whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
                             {formatVND(m.feePreTax)}
                           </td>
-                          <td className="px-2.5 py-2 text-right font-medium whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200">
                             {formatVND(m.equipFeePreTax)}
                           </td>
-                          <td className="px-2.5 py-2 text-center font-medium border-r border-slate-200">
+                          <td className="px-2 py-2 text-center font-medium border-r border-slate-200">
                             {m.equipQty}
                           </td>
-                          <td className="px-2 py-2 whitespace-nowrap border-r border-slate-200">
+                          <td className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200">
                             <InlineTextCell
                               value={rec.invoiceDate ? formatDateVN(rec.invoiceDate) : ''}
                               placeholder="dd/mm/yyyy"
@@ -3800,19 +3830,19 @@ export default function App() {
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'invoiceDate', val)
                               }
-                              className="cell-input w-[88px] text-center"
+                              className="cell-input w-[82px] 2xl:w-[86px] text-center"
                             />
                           </td>
-                          <td className="px-2 py-2 whitespace-nowrap border-r border-slate-200">
+                          <td className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200">
                             <InlineTextCell
                               value={rec.invoiceNo || ''}
                               placeholder={m.hasInvoiceDate ? 'Số HĐ' : 'Khóa'}
                               disabled={!m.hasInvoiceDate || locked}
                               onCommit={(val) => handleInlineFieldUpdate(rec.id, 'invoiceNo', val)}
-                              className="cell-input w-[88px]"
+                              className="cell-input w-[82px] 2xl:w-[86px]"
                             />
                           </td>
-                          <td className="px-2 py-2 whitespace-nowrap border-r border-slate-200">
+                          <td className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200">
                             <InlineTextCell
                               value={rec.paymentDate ? formatDateVN(rec.paymentDate) : ''}
                               placeholder="dd/mm/yyyy"
@@ -3821,7 +3851,7 @@ export default function App() {
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'paymentDate', val)
                               }
-                              className="cell-input w-[88px] text-center"
+                              className="cell-input w-[82px] 2xl:w-[86px] text-center"
                             />
                           </td>
                           <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-200">
@@ -3881,30 +3911,30 @@ export default function App() {
                               </div>
                             )}
                           </td>
-                          <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-200">
+                          <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
                             <InlineNumberCell
                               value={Number(rec.unitSalaryPct) || 0}
                               disabled={locked}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'unitSalaryPct', val)
                               }
-                              className="cell-input w-[48px] text-center font-semibold"
+                              className="cell-input w-[44px] text-center font-semibold"
                             />
                           </td>
-                          <td className="px-2.5 py-2 text-right font-semibold whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
                             {formatVND(m.unitSalaryAmount)}
                           </td>
-                          <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-200">
+                          <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
                             <InlineNumberCell
                               value={Number(rec.commissionPct) || 0}
                               disabled={locked}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'commissionPct', val)
                               }
-                              className="cell-input w-[48px] text-center font-semibold"
+                              className="cell-input w-[44px] text-center font-semibold"
                             />
                           </td>
-                          <td className="px-2.5 py-2 text-right font-semibold whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
                             {formatVND(m.commissionAmount)}
                           </td>
                           <td className="px-2 py-2 text-center whitespace-nowrap">
@@ -3948,38 +3978,38 @@ export default function App() {
                 </tbody>
                 <tfoot className="bg-slate-900 text-white font-semibold text-[11px] tabular-nums sticky bottom-0 z-20">
                   <tr>
-                    <td className="sticky-col-stt px-3 py-2.5 text-center bg-slate-950 border-r border-slate-700">
-                      {totals.count} HĐ
+                    <td className="sticky-col-stt px-2 py-2.5 text-center bg-slate-950 border-r border-slate-700 whitespace-nowrap">
+                      {totals.count}
                     </td>
                     <td
                       colSpan={8}
-                      className="px-3 py-2.5 text-right text-slate-300 border-r border-slate-700"
+                      className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
                     >
                       Tổng cộng ({totals.count} hợp đồng hiển thị):
                     </td>
-                    <td className="px-3 py-2.5 text-right text-amber-300 whitespace-nowrap border-r border-slate-700">
+                    <td className="px-2.5 py-2.5 text-right text-amber-300 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.totalFeePreTax)}
                     </td>
-                    <td className="px-3 py-2.5 text-right text-slate-200 whitespace-nowrap border-r border-slate-700">
+                    <td className="px-2.5 py-2.5 text-right text-slate-200 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.totalEquipFeePreTax)}
                     </td>
-                    <td className="px-3 py-2.5 text-center text-sky-300 border-r border-slate-700">
+                    <td className="px-2 py-2.5 text-center text-sky-300 border-r border-slate-700">
                       {totals.totalEquipQty}
                     </td>
                     <td
                       colSpan={6}
-                      className="px-3 py-2.5 text-right text-slate-300 border-r border-slate-700"
+                      className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
                     >
                       Tổng lương ĐG + Hoa hồng:
                     </td>
-                    <td className="px-3 py-2.5 text-right text-indigo-300 whitespace-nowrap border-r border-slate-700">
+                    <td className="px-2.5 py-2.5 text-right text-indigo-300 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.unitSalaryTotal)}
                     </td>
-                    <td className="px-3 py-2.5 border-r border-slate-700" />
-                    <td className="px-3 py-2.5 text-right text-emerald-300 whitespace-nowrap border-r border-slate-700">
+                    <td className="px-2 py-2.5 border-r border-slate-700" />
+                    <td className="px-2.5 py-2.5 text-right text-emerald-300 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.commissionTotal)}
                     </td>
-                    <td className="px-3 py-2.5 text-center text-emerald-300 font-bold whitespace-nowrap">
+                    <td className="px-2.5 py-2.5 text-center text-emerald-300 font-bold whitespace-nowrap">
                       {formatVND(totals.netSalaryTotal)}
                     </td>
                   </tr>
@@ -4029,7 +4059,7 @@ export default function App() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-3">
               {filteredRecords.length === 0 ? (
                 <div className="col-span-full bg-white rounded-lg border border-slate-200 p-8 text-center flex flex-col items-center gap-2.5">
                   <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">

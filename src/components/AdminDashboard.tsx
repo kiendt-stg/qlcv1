@@ -953,7 +953,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <div className="font-bold text-slate-900">
                               {m.displayName || m.username}
                             </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[260px]">
+                            <div className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[260px] 2xl:max-w-[400px]">
                               {[m.employeeCode, m.jobTitle || 'Nhân viên KD', m.workplace]
                                 .filter(Boolean)
                                 .join(' · ')}
@@ -1153,7 +1153,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {row.topServices.length === 0 ? (
                               <span className="text-slate-400">—</span>
                             ) : (
-                              <div className="text-[11px] text-slate-700 truncate max-w-[230px]">
+                              <div className="text-[11px] text-slate-700 truncate max-w-[230px] 2xl:max-w-[380px]">
                                 {row.topServices.map((s) => `${s.name} (${s.count})`).join(' · ')}
                               </div>
                             )}
@@ -1181,7 +1181,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <BarChart3 className="w-4 h-4 text-[#005aab]" />
                   <span>Cơ cấu sản lượng &amp; doanh thu theo loại dịch vụ</span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 tabular-nums">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2 tabular-nums">
                   {teamServiceBreakdown.map((item) => (
                     <div
                       key={item.service}

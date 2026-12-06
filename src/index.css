@@ -76,7 +76,7 @@ table {
 }
 
 .table-scroll-container::-webkit-scrollbar {
-  height: 10px;
+  height: 11px;
   width: 10px;
 }
 .table-scroll-container::-webkit-scrollbar-track {
