@@ -285,6 +285,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <p className="text-xs sm:text-[13px] text-sky-100/90 mt-4 leading-relaxed">
               Quản lý hợp đồng dịch vụ số, công nợ và đối soát thu nhập theo kỳ dành cho đội ngũ VNPT.
             </p>
+            <p className="text-[11px] font-medium text-sky-200 mt-2.5">
+              Tác giả: <span className="font-semibold text-white">Đoàn Trung Kiên (Kiendt.stg)</span> · VNPT Ngã Năm
+            </p>
 
             <div className="hidden lg:block mt-6 border-t border-white/15 divide-y divide-white/15">
               <div className="py-3 flex items-start gap-3">
@@ -544,8 +547,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
         <div className="lg:col-span-12 border-t border-slate-200 bg-slate-50 px-5 sm:px-8 py-3 text-center">
           <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
-            Ý tưởng được phát triển bởi{' '}
-            <span className="font-bold text-slate-800">Đoàn Trung Kiên( Kiendt.stg)</span>{' '}
+            © 2026 · Ý tưởng &amp; phát triển bởi{' '}
+            <span className="font-bold text-slate-800">Đoàn Trung Kiên (Kiendt.stg)</span> ·{' '}
             Viễn Thông Cần Thơ - VNPT Ngã Năm
           </p>
         </div>

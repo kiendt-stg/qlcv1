@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  Award,
   BellRing,
   CalendarCheck,
   CalendarRange,
@@ -46,6 +47,7 @@ import {
 import * as XLSX from 'xlsx';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AdminMembersModal } from './components/AdminMembersModal';
+import { AuthorInfoModal } from './components/AuthorInfoModal';
 import { AuthScreen } from './components/AuthScreen';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -349,6 +351,7 @@ export default function App() {
   const [qrRecord, setQrRecord] = useState<ContractRecord | null>(null);
   const [attachmentRecord, setAttachmentRecord] = useState<ContractRecord | null>(null);
   const [customerDirModalOpen, setCustomerDirModalOpen] = useState(false);
+  const [authorModalOpen, setAuthorModalOpen] = useState(false);
   const [prefillCustomerForModal, setPrefillCustomerForModal] =
     useState<CustomerDirectoryItem | null>(null);
   const [prefillInvoiceForModal, setPrefillInvoiceForModal] =
@@ -2493,6 +2496,18 @@ export default function App() {
                     <span>Đổi mật khẩu</span>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setAuthorModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                  >
+                    <Award className="w-4 h-4 text-[#005aab]" />
+                    <span>Thông tin tác giả &amp; Bản quyền</span>
+                  </button>
+
                   <div className="border-t border-slate-100 my-1" />
 
                   <button
@@ -4356,9 +4371,16 @@ export default function App() {
 
         <footer className="py-1.5 text-center shrink-0">
           <p className="text-[11px] text-slate-500">
-            Phát triển bởi{' '}
-            <span className="font-semibold text-slate-700">Đoàn Trung Kiên (Kiendt.stg)</span> ·
-            Viễn Thông Cần Thơ - VNPT Ngã Năm
+            © 2026 · Phát triển bởi{' '}
+            <button
+              type="button"
+              onClick={() => setAuthorModalOpen(true)}
+              className="font-semibold text-slate-700 hover:text-[#005aab] hover:underline transition cursor-pointer"
+              title="Xem thông tin tác giả & bản quyền"
+            >
+              Đoàn Trung Kiên (Kiendt.stg)
+            </button>{' '}
+            · Viễn Thông Cần Thơ - VNPT Ngã Năm
           </p>
         </footer>
       </main>
@@ -4579,6 +4601,8 @@ export default function App() {
         onCreateContractFromCustomer={handleCreateContractFromCustomer}
         showToast={showToast}
       />
+
+      <AuthorInfoModal open={authorModalOpen} onClose={() => setAuthorModalOpen(false)} />
     </div>
   );
 }
