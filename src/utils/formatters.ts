@@ -125,6 +125,31 @@ export function compareRecordsByContractDateAsc(a: ContractRecord, b: ContractRe
   return idA.localeCompare(idB, 'vi', { numeric: true, sensitivity: 'base' });
 }
 
+export function compareRecordsByContractDateDesc(a: ContractRecord, b: ContractRecord): number {
+  const keyA = getContractDateSortKey(a);
+  const keyB = getContractDateSortKey(b);
+  const isMissingA = keyA === '9999-99-99';
+  const isMissingB = keyB === '9999-99-99';
+  if (isMissingA !== isMissingB) return isMissingA ? 1 : -1;
+
+  const dateCmp = keyB.localeCompare(keyA, 'vi', { numeric: true, sensitivity: 'base' });
+  if (dateCmp !== 0) return dateCmp;
+
+  const codeA = String(a?.paymentCode || '').trim();
+  const codeB = String(b?.paymentCode || '').trim();
+  const codeCmp = codeB.localeCompare(codeA, 'vi', { numeric: true, sensitivity: 'base' });
+  if (codeCmp !== 0) return codeCmp;
+
+  const nameA = String(a?.customerName || '').trim();
+  const nameB = String(b?.customerName || '').trim();
+  const nameCmp = nameB.localeCompare(nameA, 'vi', { numeric: true, sensitivity: 'base' });
+  if (nameCmp !== 0) return nameCmp;
+
+  const idA = String(a?.id || '').trim();
+  const idB = String(b?.id || '').trim();
+  return idB.localeCompare(idA, 'vi', { numeric: true, sensitivity: 'base' });
+}
+
 export function getYearMonth(isoDate?: string | null): string {
   const key = getContractDateSortKey({ contractDate: isoDate || '' });
   if (!key || key === '9999-99-99' || key.length < 7) return '';

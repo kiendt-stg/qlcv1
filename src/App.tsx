@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   BellRing,
   CalendarCheck,
   CalendarRange,
@@ -64,6 +66,7 @@ import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
 import {
   AUTO_SYNC_INTERVAL_MS,
+  CONTRACT_DATE_SORT_STORAGE_KEY,
   DEFAULT_DOC_STATUSES,
   DEFAULT_SERVICES,
   DEFAULT_UNIT_HEADER,
@@ -107,6 +110,7 @@ import {
 } from './types';
 import {
   compareRecordsByContractDateAsc,
+  compareRecordsByContractDateDesc,
   computeRecordMetrics,
   computeRenewalInfo,
   createDefaultProfile,
@@ -279,6 +283,9 @@ export default function App() {
     if (saved === 'card' || saved === 'table') return saved;
     return typeof window !== 'undefined' && window.innerWidth < 768 ? 'card' : 'table';
   });
+  const [contractDateSortOrder, setContractDateSortOrder] = useState<'asc' | 'desc'>(() =>
+    safeStorage.getItem(CONTRACT_DATE_SORT_STORAGE_KEY) === 'desc' ? 'desc' : 'asc'
+  );
   const [kpiVisibleIds, setKpiVisibleIds] = useState<KpiMetricId[]>(() => {
     try {
       const raw = JSON.parse(safeStorage.getItem(KPI_VISIBLE_STORAGE_KEY) || 'null');
@@ -1055,7 +1062,11 @@ export default function App() {
 
         return true;
       })
-      .sort(compareRecordsByContractDateAsc);
+      .sort(
+        contractDateSortOrder === 'desc'
+          ? compareRecordsByContractDateDesc
+          : compareRecordsByContractDateAsc
+      );
   }, [
     records,
     selectedPeriod,
@@ -1065,6 +1076,7 @@ export default function App() {
     filterInvoiceStatus,
     filterPaymentStatus,
     filterRenewalStatus,
+    contractDateSortOrder,
   ]);
 
   const totals: KpiTotals = useMemo(() => {
@@ -1694,6 +1706,20 @@ export default function App() {
     setFilterRenewalStatus('ALL');
     setSelectedPeriod('ALL');
     showToast('Đã đặt lại toàn bộ bộ lọc về mặc định.', 'info');
+  };
+
+  const toggleContractDateSort = () => {
+    setContractDateSortOrder((prev) => {
+      const next = prev === 'asc' ? 'desc' : 'asc';
+      safeStorage.setItem(CONTRACT_DATE_SORT_STORAGE_KEY, next);
+      showToast(
+        next === 'asc'
+          ? 'Đã sắp xếp Ngày tạo HĐ: A-Z (Cũ đến mới).'
+          : 'Đã sắp xếp Ngày tạo HĐ: Z-A (Mới đến cũ).',
+        'info'
+      );
+      return next;
+    });
   };
 
   // Payslip Lock / Inline Unit Header / Profile Save
@@ -3254,8 +3280,32 @@ export default function App() {
                     <th className="sticky-col-stt px-2 py-2.5 font-semibold text-center border-r border-slate-700 min-w-[48px]">
                       STT
                     </th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700">
-                      Ngày tạo HĐ
+                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={toggleContractDateSort}
+                        title={
+                          contractDateSortOrder === 'asc'
+                            ? 'Đang sắp xếp từ A-Z (Cũ đến mới). Nhấn để đổi Z-A'
+                            : 'Đang sắp xếp từ Z-A (Mới đến cũ). Nhấn để đổi A-Z'
+                        }
+                        className="inline-flex items-center gap-1.5 text-left font-semibold text-white hover:text-sky-300 transition cursor-pointer select-none"
+                      >
+                        <span>Ngày tạo HĐ</span>
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-700/80 text-[10px] font-bold text-sky-300">
+                          {contractDateSortOrder === 'asc' ? (
+                            <>
+                              <ArrowUp className="w-3 h-3" />
+                              <span>A-Z</span>
+                            </>
+                          ) : (
+                            <>
+                              <ArrowDown className="w-3 h-3" />
+                              <span>Z-A</span>
+                            </>
+                          )}
+                        </span>
+                      </button>
                     </th>
                     <th className="px-3 py-2.5 font-semibold border-r border-slate-700">
                       Trạng thái hồ sơ
@@ -3653,27 +3703,41 @@ export default function App() {
           /* 3B. MOBILE CARD VIEW SECTION */
           <section className="flex-1 flex flex-col gap-2.5">
             {filteredRecords.length > 0 && (
-              <div className="flex items-center justify-between px-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <span className="text-[11px] font-medium text-slate-500">
                   Hiển thị <strong className="text-slate-800">{filteredRecords.length}</strong> hợp đồng
                 </span>
-                <button
-                  type="button"
-                  onClick={toggleAllMobileCards}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 transition cursor-pointer"
-                >
-                  {allMobileCardsExpanded ? (
-                    <>
-                      <ChevronUp className="w-3.5 h-3.5" />
-                      <span>Thu gọn tất cả</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-3.5 h-3.5" />
-                      <span>Mở rộng tất cả</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={toggleContractDateSort}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 transition cursor-pointer"
+                  >
+                    {contractDateSortOrder === 'asc' ? (
+                      <ArrowUp className="w-3.5 h-3.5 text-[#005aab]" />
+                    ) : (
+                      <ArrowDown className="w-3.5 h-3.5 text-[#005aab]" />
+                    )}
+                    <span>Ngày HĐ: {contractDateSortOrder === 'asc' ? 'A-Z' : 'Z-A'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleAllMobileCards}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-700 transition cursor-pointer"
+                  >
+                    {allMobileCardsExpanded ? (
+                      <>
+                        <ChevronUp className="w-3.5 h-3.5" />
+                        <span>Thu gọn tất cả</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="w-3.5 h-3.5" />
+                        <span>Mở rộng tất cả</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             )}
 
