@@ -51,7 +51,7 @@ function parseDataUrl(
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: "10mb" }));
+  app.use(express.json({ limit: "15mb" }));
 
   app.post("/api/ocr/customer", async (req, res) => {
     try {
@@ -230,6 +230,174 @@ async function startServer() {
       }
       res.status(500).json({
         error: `Không thể đọc thông tin từ ảnh: ${message}`,
+      });
+    }
+  });
+
+  app.post("/api/ocr/invoice", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để đọc hóa đơn PDF. Bạn vẫn có thể chọn file .XML để đọc trực tiếp.",
+        });
+        return;
+      }
+
+      const { dataUrl, mimeType } = (req.body || {}) as {
+        dataUrl?: string;
+        mimeType?: string;
+      };
+
+      const parsed = parseDataUrl(dataUrl || "", mimeType || "application/pdf");
+      if (!parsed || !parsed.base64Data) {
+        res.status(400).json({ error: "Thiếu dữ liệu hóa đơn để trích xuất." });
+        return;
+      }
+
+      const allowedMimes = new Set([
+        "application/pdf",
+        "image/jpeg",
+        "image/jpg",
+        "image/png",
+        "image/webp",
+        "image/gif",
+        "image/heic",
+        "image/heif",
+      ]);
+      const normalizedMime =
+        parsed.mimeType === "image/jpg" ? "image/jpeg" : parsed.mimeType;
+      if (!allowedMimes.has(normalizedMime)) {
+        res.status(400).json({
+          error: `Định dạng "${normalizedMime}" chưa hỗ trợ cho API đọc hóa đơn. Vui lòng dùng .XML, .PDF hoặc ảnh hóa đơn.`,
+        });
+        return;
+      }
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: normalizedMime,
+                data: parsed.base64Data,
+              },
+            },
+            {
+              text: "Hãy trích xuất chính xác thông tin từ Hóa đơn điện tử Việt Nam (VNPT-Invoice / Thông tư 78): Số hóa đơn, Ký hiệu, Ngày xuất hóa đơn (YYYY-MM-DD), Tên khách hàng / Đơn vị mua hàng, Mã số thuế người mua, Tiền trước thuế (Cộng tiền hàng / Tổng tiền chưa có thuế GTGT), Tổng tiền sau thuế, Mã khách hàng / Mã thanh toán (nếu có) và Tên hàng hóa / dịch vụ chính.",
+            },
+          ],
+        },
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction:
+            "Bạn là chuyên gia trích xuất dữ liệu Hóa đơn điện tử (VNPT-Invoice / Nghị định 123 / Thông tư 78) tại Việt Nam.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. invoiceNo: Chỉ lấy phần Số hóa đơn (ví dụ '0001245' hoặc '1245'), bỏ chữ 'Số:' hoặc 'No:'.\n" +
+            "2. invoiceDate: Chuyển ngày lập/xuất hóa đơn sang đúng định dạng 'YYYY-MM-DD' (ví dụ 'Ngày 05 tháng 12 năm 2026' -> '2026-12-05').\n" +
+            "3. customerName & taxId: PHẢI lấy thông tin của BÊN MUA ('Đơn vị mua hàng', 'Tên đơn vị', 'Họ tên người mua hàng' và 'Mã số thuế' bên mua). TUYỆT ĐỐI KHÔNG lấy tên hoặc MST của Đơn vị bán hàng (như Tập đoàn Bưu chính Viễn thông Việt Nam, VNPT, Viễn thông Cần Thơ, Viễn thông Sóc Trăng...).\n" +
+            "4. feePreTax: PHẢI là số tiền TRƯỚC THUẾ ('Cộng tiền hàng', 'Tổng tiền chưa có thuế GTGT', 'Thành tiền' trước VAT), kiểu số nguyên VNĐ (ví dụ 2100000). Không cộng thuế GTGT vào feePreTax.\n" +
+            "5. totalAfterTax: Số tiền tổng cộng thanh toán sau thuế ('Tổng cộng tiền thanh toán').\n" +
+            "6. serviceDescription: Tóm tắt ngắn gọn tên hàng hóa / dịch vụ chính trên bảng kê (ví dụ 'Dịch vụ chữ ký số VNPT-CA 3 năm').\n" +
+            "7. customerCode: Mã khách hàng / Mã thanh toán của người mua nếu có ghi trên hóa đơn.\n" +
+            "8. Nếu không tìm thấy trường chuỗi trả về \"\", trường số trả về 0.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              invoiceNo: {
+                type: Type.STRING,
+                description: "Số hóa đơn (ví dụ 0001245).",
+              },
+              invoiceDate: {
+                type: Type.STRING,
+                description: "Ngày xuất hóa đơn chuẩn YYYY-MM-DD.",
+              },
+              serialNo: {
+                type: Type.STRING,
+                description: "Ký hiệu hóa đơn (ví dụ 1C26TVN).",
+              },
+              customerName: {
+                type: Type.STRING,
+                description: "Tên đơn vị mua hàng / Họ tên người mua hàng.",
+              },
+              taxId: {
+                type: Type.STRING,
+                description: "Mã số thuế hoặc CCCD của người mua hàng.",
+              },
+              feePreTax: {
+                type: Type.NUMBER,
+                description: "Tổng tiền hàng hóa dịch vụ chưa có thuế GTGT (VNĐ).",
+              },
+              totalAfterTax: {
+                type: Type.NUMBER,
+                description: "Tổng cộng tiền thanh toán đã gồm thuế GTGT (VNĐ).",
+              },
+              serviceDescription: {
+                type: Type.STRING,
+                description: "Tên hàng hóa, dịch vụ chính trên hóa đơn.",
+              },
+              customerCode: {
+                type: Type.STRING,
+                description: "Mã khách hàng / Mã thanh toán nếu có.",
+              },
+            },
+            required: ["invoiceNo", "invoiceDate", "customerName", "taxId", "feePreTax"],
+          },
+        },
+      });
+
+      const rawText = (response.text || "{}").trim();
+      let extracted: {
+        invoiceNo?: string;
+        invoiceDate?: string;
+        serialNo?: string;
+        customerName?: string;
+        taxId?: string;
+        feePreTax?: number;
+        totalAfterTax?: number;
+        serviceDescription?: string;
+        customerCode?: string;
+      } = {};
+      try {
+        extracted = JSON.parse(rawText) as typeof extracted;
+      } catch {
+        extracted = {};
+      }
+
+      res.json({
+        invoiceNo: String(extracted.invoiceNo || "").replace(/^số[:\s]*/i, "").trim(),
+        invoiceDate: String(extracted.invoiceDate || "").trim(),
+        serialNo: String(extracted.serialNo || "").trim(),
+        customerName: String(extracted.customerName || "").trim(),
+        taxId: String(extracted.taxId || "").replace(/^mst[:\s]*/i, "").trim(),
+        feePreTax: Math.max(0, Math.round(Number(extracted.feePreTax) || 0)),
+        totalAfterTax: Math.max(0, Math.round(Number(extracted.totalAfterTax) || 0)),
+        serviceDescription: String(extracted.serviceDescription || "").trim(),
+        customerCode: String(extracted.customerCode || "").trim(),
+      });
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Lỗi máy chủ khi đọc hóa đơn PDF.";
+      const lower = message.toLowerCase();
+      if (lower.includes("api_key_invalid") || lower.includes("permission_denied")) {
+        res.status(403).json({
+          error:
+            "Khóa Gemini API chưa hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra trong Settings > Secrets.",
+        });
+        return;
+      }
+      if (lower.includes("resource_exhausted") || lower.includes("429")) {
+        res.status(429).json({
+          error:
+            "Hệ thống đọc hóa đơn PDF đang quá tải tạm thời. Vui lòng thử lại sau vài giây.",
+        });
+        return;
+      }
+      res.status(500).json({
+        error: `Không thể đọc hóa đơn PDF: ${message}`,
       });
     }
   });

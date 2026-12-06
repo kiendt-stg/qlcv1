@@ -11,6 +11,7 @@ import {
   Download,
   Edit3,
   FileCheck2,
+  FileCode2,
   FileDown,
   FileSpreadsheet,
   HardDrive,
@@ -19,6 +20,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
+  Loader2,
   Lock,
   LogOut,
   Moon,
@@ -118,6 +120,7 @@ import {
   parseRecordServices,
   parseVNDateInputToISO,
 } from './utils/formatters';
+import { ParsedEInvoiceData, parseEInvoiceFile } from './utils/invoiceParser';
 
 function pruneExpiredTrashItems(
   items: TrashedContractRecord[] | undefined,
@@ -319,6 +322,9 @@ export default function App() {
   const [customerDirModalOpen, setCustomerDirModalOpen] = useState(false);
   const [prefillCustomerForModal, setPrefillCustomerForModal] =
     useState<CustomerDirectoryItem | null>(null);
+  const [prefillInvoiceForModal, setPrefillInvoiceForModal] =
+    useState<ParsedEInvoiceData | null>(null);
+  const [quickInvoiceParsing, setQuickInvoiceParsing] = useState(false);
 
   // Confirm Dialog & Toasts
   const [confirmState, setConfirmState] = useState<{
@@ -338,6 +344,7 @@ export default function App() {
   const filterWrapperRef = useRef<HTMLDivElement>(null);
   const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
   const excelImportInputRef = useRef<HTMLInputElement>(null);
+  const quickInvoiceInputRef = useRef<HTMLInputElement>(null);
   const cloudWriteCountRef = useRef(0);
   const missedRemoteSnapshotRef = useRef(false);
   const lastCloudWarnAtRef = useRef(0);
@@ -1055,6 +1062,8 @@ export default function App() {
     setRecords(nextRecords);
     setRecordModalOpen(false);
     setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
     showToast(
       isEdit ? 'Đã cập nhật hợp đồng & tự động đồng bộ.' : 'Đã thêm hợp đồng mới & tự động đồng bộ.',
       'success'
@@ -1883,6 +1892,33 @@ export default function App() {
     reader.readAsArrayBuffer(file);
   };
 
+  const handleQuickInvoiceFileImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setQuickInvoiceParsing(true);
+    try {
+      const parsed = await parseEInvoiceFile(file);
+      setEditingRecord(null);
+      setPrefillCustomerForModal(null);
+      setPrefillInvoiceForModal(parsed);
+      setRecordModalOpen(true);
+      showToast(
+        `Đã đọc hóa đơn ${parsed.sourceType === 'xml' ? 'XML' : 'PDF'}${
+          parsed.invoiceNo ? ` số ${parsed.invoiceNo}` : ''
+        }. Vui lòng kiểm tra & lưu hợp đồng.`,
+        'success'
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể đọc file hóa đơn điện tử.';
+      showToast(msg, 'error');
+    } finally {
+      setQuickInvoiceParsing(false);
+    }
+  };
+
   const handleExportToExcel = () => {
     const rows = filteredRecords.map((rec, i) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
@@ -2286,6 +2322,17 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setMobileMoreMenuOpen(false);
+                      quickInvoiceInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-[#005aab] hover:bg-blue-50 cursor-pointer"
+                  >
+                    <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span>Đọc Hóa đơn XML / PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreMenuOpen(false);
                       downloadExcelTemplate();
                     }}
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 cursor-pointer"
@@ -2655,12 +2702,45 @@ export default function App() {
               type="button"
               onClick={() => {
                 setEditingRecord(null);
+                setPrefillCustomerForModal(null);
+                setPrefillInvoiceForModal(null);
                 setRecordModalOpen(true);
               }}
               className="hidden sm:inline-flex h-8 items-center gap-1.5 px-3 rounded-md btn-primary-vnpt text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
             >
               <PlusCircle className="w-3.5 h-3.5" />
               <span>Thêm Công Việc</span>
+            </button>
+
+            <input
+              ref={quickInvoiceInputRef}
+              type="file"
+              accept=".xml,text/xml,application/xml,.pdf,application/pdf,image/*"
+              onChange={handleQuickInvoiceFileImport}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={quickInvoiceParsing}
+              onClick={() => quickInvoiceInputRef.current?.click()}
+              title="Đọc nhanh Hóa đơn điện tử VNPT-Invoice (.XML / .PDF) để tạo hợp đồng"
+              className={`hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md border text-xs font-medium transition whitespace-nowrap shrink-0 ${
+                quickInvoiceParsing
+                  ? 'bg-slate-100 text-slate-400 border-slate-300 cursor-wait'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
+              }`}
+            >
+              {quickInvoiceParsing ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#005aab]" />
+                  <span>Đang đọc HĐ...</span>
+                </>
+              ) : (
+                <>
+                  <FileCode2 className="w-3.5 h-3.5 text-[#005aab]" />
+                  <span>Đọc HĐ XML/PDF</span>
+                </>
+              )}
             </button>
 
             <div className="relative flex items-center w-full sm:w-auto">
@@ -3902,6 +3982,7 @@ export default function App() {
         allRecords={records}
         savedCustomers={savedCustomers}
         prefillCustomer={prefillCustomerForModal}
+        prefillInvoice={prefillInvoiceForModal}
         services={services}
         docStatuses={docStatuses}
         lockedPeriods={lockedPeriods}
@@ -3909,6 +3990,7 @@ export default function App() {
           setRecordModalOpen(false);
           setEditingRecord(null);
           setPrefillCustomerForModal(null);
+          setPrefillInvoiceForModal(null);
         }}
         onSave={handleSaveRecord}
         onOpenCustomOption={(t) => setCustomOptionModalType(t)}

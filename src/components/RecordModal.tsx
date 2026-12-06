@@ -3,11 +3,14 @@ import {
   Calendar,
   ChevronDown,
   Contact,
+  FileCode2,
   FilePlus2,
+  Loader2,
   Plus,
   PlusCircle,
   Save,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -21,12 +24,19 @@ import {
   buildCustomerDirectory,
   formatDateVN,
   formatPeriodLabel,
+  formatVND,
   getTodayISODate,
   getYearMonth,
   isPeriodLocked,
   parseRecordServices,
   parseVNDateInputToISO,
 } from '../utils/formatters';
+import {
+  ParsedEInvoiceData,
+  inferCycleMonthsFromDescription,
+  matchVnptServicesFromDescription,
+  parseEInvoiceFile,
+} from '../utils/invoiceParser';
 import { AttachmentsEditor } from './AttachmentsEditor';
 
 interface RecordModalProps {
@@ -35,6 +45,7 @@ interface RecordModalProps {
   allRecords: ContractRecord[];
   savedCustomers?: SavedCustomerEntry[];
   prefillCustomer?: CustomerDirectoryItem | null;
+  prefillInvoice?: ParsedEInvoiceData | null;
   services: string[];
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
@@ -56,6 +67,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   allRecords,
   savedCustomers = [],
   prefillCustomer = null,
+  prefillInvoice = null,
   services,
   docStatuses,
   lockedPeriods,
@@ -97,12 +109,17 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [svcDropdownOpen, setSvcDropdownOpen] = useState(false);
   const [svcSearch, setSvcSearch] = useState('');
 
+  // E-Invoice XML / PDF import state
+  const [invoiceParsing, setInvoiceParsing] = useState(false);
+  const [appliedInvoiceInfo, setAppliedInvoiceInfo] = useState<ParsedEInvoiceData | null>(null);
+
   const custDirWrapperRef = useRef<HTMLDivElement>(null);
   const multiSvcWrapperRef = useRef<HTMLDivElement>(null);
   const svcSearchInputRef = useRef<HTMLInputElement>(null);
   const feePreTaxRef = useRef<HTMLInputElement>(null);
   const invoiceDateRef = useRef<HTMLInputElement>(null);
   const paymentDateRef = useRef<HTMLInputElement>(null);
+  const invoiceFileInputRef = useRef<HTMLInputElement>(null);
 
   const customerDirectory = useMemo(
     () => buildCustomerDirectory(allRecords, savedCustomers),
@@ -149,6 +166,48 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         ? customerDirectory.find((c) => c.taxId && c.taxId.toLowerCase() === cleanTax)
         : null;
       setHistoryBadgeCount(found ? found.contractCount : null);
+      setAppliedInvoiceInfo(null);
+      setInvoiceParsing(false);
+    } else if (prefillInvoice) {
+      const invIso = prefillInvoice.invoiceDate || '';
+      const matchedSvcs = matchVnptServicesFromDescription(
+        prefillInvoice.serviceDescription,
+        services
+      );
+      const inferredCycle = inferCycleMonthsFromDescription(
+        prefillInvoice.serviceDescription
+      );
+      const cleanTax = String(prefillInvoice.taxId || '').trim().toLowerCase();
+      const found = cleanTax
+        ? customerDirectory.find((c) => c.taxId && c.taxId.toLowerCase() === cleanTax)
+        : null;
+
+      setContractDate(invIso || getTodayISODate());
+      setSelectedServices(matchedSvcs);
+      setDocStatus(docStatuses[0] || 'Đủ hồ sơ');
+      setPaymentCode(prefillInvoice.customerCode || '');
+      setSubscriberCode('');
+      setTaxId(prefillInvoice.taxId || '');
+      setCustomerName(prefillInvoice.customerName || found?.customerName || '');
+      setCycleMonths(String(inferredCycle ?? 12));
+      setPackageName(prefillInvoice.serviceDescription || '');
+      setFeePreTax(prefillInvoice.feePreTax > 0 ? String(prefillInvoice.feePreTax) : '');
+      setEquipmentFee('0');
+      setEquipmentQty('0');
+      setInvoiceDateISO(invIso);
+      setInvoiceDateText(invIso ? formatDateVN(invIso) : '');
+      setInvoiceNo(prefillInvoice.invoiceNo || '');
+      setPaymentDateText('');
+      setPaymentDateISO('');
+      setUnitSalaryPct('10');
+      setCommissionPct('0');
+      setNote('');
+      setAttachments(
+        found?.savedAttachments ? [...found.savedAttachments] : []
+      );
+      setHistoryBadgeCount(found ? found.contractCount : null);
+      setAppliedInvoiceInfo(prefillInvoice);
+      setInvoiceParsing(false);
     } else {
       setContractDate(getTodayISODate());
       setSelectedServices([]);
@@ -174,8 +233,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         prefillCustomer?.savedAttachments ? [...prefillCustomer.savedAttachments] : []
       );
       setHistoryBadgeCount(prefillCustomer ? prefillCustomer.contractCount : null);
+      setAppliedInvoiceInfo(null);
+      setInvoiceParsing(false);
     }
-  }, [open, editingRecord, prefillCustomer, docStatuses, customerDirectory]);
+  }, [open, editingRecord, prefillCustomer, prefillInvoice, docStatuses, services, customerDirectory]);
 
   useEffect(() => {
     if (!open) return;
@@ -244,6 +305,82 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       }
     } else {
       setHistoryBadgeCount(null);
+    }
+  };
+
+  const applyInvoiceUploadResult = (data: ParsedEInvoiceData) => {
+    const isCreateMode = !editingRecord;
+
+    if (data.invoiceDate) {
+      setInvoiceDateISO(data.invoiceDate);
+      setInvoiceDateText(formatDateVN(data.invoiceDate));
+      if (isCreateMode && contractDate === getTodayISODate()) {
+        setContractDate(data.invoiceDate);
+      }
+    }
+    if (data.invoiceNo) {
+      setInvoiceNo(data.invoiceNo);
+    }
+    if (data.taxId && (isCreateMode || !taxId.trim())) {
+      setTaxId(data.taxId);
+      handleTaxIdLookup(data.taxId, false);
+    } else if (data.taxId) {
+      handleTaxIdLookup(data.taxId, false);
+    }
+    if (data.customerName && (isCreateMode || !customerName.trim())) {
+      setCustomerName(data.customerName);
+    }
+    if (data.feePreTax > 0 && (isCreateMode || !(Number(feePreTax) > 0))) {
+      setFeePreTax(String(data.feePreTax));
+    }
+    if (data.serviceDescription && (isCreateMode || !packageName.trim())) {
+      setPackageName(data.serviceDescription);
+    }
+    if (data.customerCode && !paymentCode.trim()) {
+      setPaymentCode(data.customerCode);
+    }
+    if (selectedServices.length === 0 && data.serviceDescription) {
+      const matched = matchVnptServicesFromDescription(data.serviceDescription, services);
+      if (matched.length > 0) {
+        setSelectedServices(matched);
+      }
+    }
+    if (isCreateMode && data.serviceDescription) {
+      const inferred = inferCycleMonthsFromDescription(data.serviceDescription);
+      if (inferred !== null) {
+        setCycleMonths(String(inferred));
+      }
+    }
+
+    setAppliedInvoiceInfo(data);
+    const summaryParts = [
+      data.invoiceNo ? `Số HĐ ${data.invoiceNo}` : '',
+      data.invoiceDate ? `Ngày ${formatDateVN(data.invoiceDate)}` : '',
+      data.feePreTax > 0 ? formatVND(data.feePreTax) : '',
+    ].filter(Boolean);
+    showToast(
+      `Đã đọc hóa đơn ${data.sourceType === 'xml' ? 'XML' : 'PDF'}${
+        summaryParts.length > 0 ? `: ${summaryParts.join(' · ')}` : '!'
+      }`,
+      'success'
+    );
+  };
+
+  const handleInvoiceFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setInvoiceParsing(true);
+    try {
+      const parsed = await parseEInvoiceFile(file);
+      applyInvoiceUploadResult(parsed);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể đọc tệp hóa đơn điện tử.';
+      showToast(msg, 'error');
+    } finally {
+      setInvoiceParsing(false);
     }
   };
 
@@ -437,6 +574,90 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {/* VNPT-Invoice XML / PDF Quick Reader */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                  <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
+                  <span>Đọc nhanh từ Hóa đơn điện tử VNPT-Invoice (XML / PDF)</span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Tự động điền Số hóa đơn, Ngày xuất HĐ, MST, Tên khách hàng và Tiền trước thuế
+                </p>
+              </div>
+              <div className="shrink-0">
+                <input
+                  ref={invoiceFileInputRef}
+                  type="file"
+                  accept=".xml,text/xml,application/xml,.pdf,application/pdf,image/*"
+                  onChange={handleInvoiceFileSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={invoiceParsing}
+                  onClick={() => invoiceFileInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+                    invoiceParsing
+                      ? 'bg-slate-200 text-slate-500 border-slate-300 cursor-wait'
+                      : 'bg-white hover:bg-blue-50 text-[#005aab] border-blue-200 cursor-pointer'
+                  }`}
+                >
+                  {invoiceParsing ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Đang đọc hóa đơn...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Chọn file .XML / .PDF</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {appliedInvoiceInfo && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px]">
+                <div className="text-emerald-900 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium">
+                  <span className="font-bold text-emerald-700">
+                    {appliedInvoiceInfo.sourceType === 'xml' ? 'XML chuẩn' : 'PDF trích xuất'}:
+                  </span>
+                  {appliedInvoiceInfo.invoiceNo && (
+                    <span className="tabular-nums">
+                      Số HĐ <strong>{appliedInvoiceInfo.invoiceNo}</strong>
+                    </span>
+                  )}
+                  {appliedInvoiceInfo.invoiceDate && (
+                    <span className="tabular-nums">
+                      · Ngày <strong>{formatDateVN(appliedInvoiceInfo.invoiceDate)}</strong>
+                    </span>
+                  )}
+                  {appliedInvoiceInfo.taxId && (
+                    <span className="tabular-nums">
+                      · MST <strong>{appliedInvoiceInfo.taxId}</strong>
+                    </span>
+                  )}
+                  {appliedInvoiceInfo.feePreTax > 0 && (
+                    <span className="tabular-nums">
+                      · Trước thuế <strong>{formatVND(appliedInvoiceInfo.feePreTax)}</strong>
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAppliedInvoiceInfo(null)}
+                  title="Ẩn thông báo hóa đơn"
+                  className="text-emerald-700 hover:text-emerald-900 p-0.5 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Customer Directory Lookup */}
           <div
             ref={custDirWrapperRef}
