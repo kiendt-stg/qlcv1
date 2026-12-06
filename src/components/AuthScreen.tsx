@@ -1,12 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
-  Calculator,
+  ArrowRight,
   LogIn,
-  QrCode,
   ShieldAlert,
-  ShieldCheck,
-  Sparkles,
   UserPlus,
 } from 'lucide-react';
 import {
@@ -79,11 +76,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
 
       const userData = await fetchUserByUsername(uname);
       if (!userData) {
-        setErrorMsg(`Tài khoản "${uname}" chưa tồn tại. Vui lòng chuyển sang tab "Đăng ký tài khoản" để tạo mới.`);
+        setErrorMsg(
+          `Tài khoản "${uname}" chưa tồn tại. Vui lòng chuyển sang tab "Đăng ký tài khoản" để tạo mới.`
+        );
         return;
       }
       if (userData.deletedAt) {
-        setErrorMsg('Tài khoản này đã bị xóa tạm thời. Vui lòng liên hệ Admin để được khôi phục trong vòng 12 giờ.');
+        setErrorMsg(
+          'Tài khoản này đã bị xóa tạm thời. Vui lòng liên hệ Admin để được khôi phục trong vòng 12 giờ.'
+        );
         return;
       }
       if (String(userData.password || '') !== String(pwd)) {
@@ -106,7 +107,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
     const pwd = regPassword;
 
     if (!uname || !dname || !email || pwd.length < 4) {
-      setErrorMsg('Vui lòng nhập Username hợp lệ, Họ tên, Email và Mật khẩu tối thiểu 4 ký tự.');
+      setErrorMsg(
+        'Vui lòng nhập Username hợp lệ, Họ tên, Email và Mật khẩu tối thiểu 4 ký tự.'
+      );
       return;
     }
 
@@ -120,14 +123,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
       const activeCount = await countActiveRegularUsers();
       if (activeCount >= MAX_REGULAR_USERS) {
         setRegisterLimitReached(true);
-        setErrorMsg('Số lượng user đã đủ, vui lòng liên hệ Admin Kiendtstg( 0886307040) để được cấp tài khoản');
+        setErrorMsg(
+          'Số lượng user đã đủ, vui lòng liên hệ Admin Kiendtstg( 0886307040) để được cấp tài khoản'
+        );
         return;
       }
 
       await ensureAuthSignedIn();
       const existing = await fetchUserByUsername(uname);
       if (existing) {
-        setErrorMsg(`Tên đăng nhập "${uname}" đã được sử dụng. Vui lòng chọn tên khác hoặc đăng nhập.`);
+        setErrorMsg(
+          `Tên đăng nhập "${uname}" đã được sử dụng. Vui lòng chọn tên khác hoặc đăng nhập.`
+        );
         return;
       }
 
@@ -167,102 +174,86 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full border border-slate-200/90 my-auto overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Brand Showcase Column */}
-        <div className="lg:col-span-5 relative overflow-hidden bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 text-white p-5 sm:p-7 lg:p-8 flex flex-col justify-between">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-20 -right-16 w-60 h-60 rounded-full bg-sky-400/20 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-20 -left-16 w-56 h-56 rounded-full bg-indigo-500/20 blur-3xl"
-          />
-
-          <div className="relative z-10">
+    <div className="fixed inset-0 auth-backdrop z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+      <div className="bg-white rounded-xl shadow-xl max-w-4xl w-full border border-slate-300/80 my-auto overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Corporate Identity Column */}
+        <div className="lg:col-span-5 bg-[#004687] text-white p-6 sm:p-8 flex flex-col justify-between">
+          <div>
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white border border-white/80 flex items-center justify-center shadow-lg p-1.5 shrink-0">
+              <div className="w-11 h-11 rounded-lg bg-white flex items-center justify-center p-1.5 shrink-0">
                 <VnptLogo />
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-widest text-sky-300">
-                  VNPT Business Ops
+                <div className="text-[11px] font-medium text-sky-200">
+                  Viễn Thông Cần Thơ
                 </div>
-                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-white leading-tight mt-0.5">
+                <h1 className="text-lg font-bold tracking-tight text-white leading-snug">
                   Quản Lý Công Việc VNPT
                 </h1>
               </div>
             </div>
 
-            <p className="text-xs sm:text-[13px] text-white/80 mt-3 leading-relaxed">
-              Không gian làm việc hợp đồng dịch vụ, đối soát công nợ & tính lương/hoa hồng tự động cho đội ngũ kinh doanh.
+            <p className="text-xs sm:text-[13px] text-slate-200 mt-4 leading-relaxed">
+              Hệ thống theo dõi hợp đồng dịch vụ, đối soát công nợ, nhắc gia hạn và tính lương đơn giá theo kỳ.
             </p>
 
-            <div className="hidden lg:flex flex-col gap-3 mt-7">
-              <div className="flex items-start gap-3 p-3 rounded-2xl bg-white/10 border border-white/15 backdrop-blur-sm">
-                <div className="w-8 h-8 rounded-xl bg-sky-400/20 border border-sky-300/30 flex items-center justify-center shrink-0 mt-0.5">
-                  <Calculator className="w-4 h-4 text-sky-300" />
+            <div className="hidden lg:block mt-8 border-t border-white/15 divide-y divide-white/15">
+              <div className="py-3.5">
+                <div className="text-xs font-semibold text-white">
+                  01. Tính lương ĐG &amp; hoa hồng tự động
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-white">Tính lương ĐG & Hoa hồng theo kỳ</div>
-                  <div className="text-[11px] text-white/70 mt-0.5">
-                    Tự động đối chiếu ngày xuất hóa đơn, thanh toán và in phiếu lương A4.
-                  </div>
+                <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                  Đối soát ngày xuất hóa đơn, ngày thanh toán, chốt sổ kỳ lương và xuất phiếu lương A4.
                 </div>
               </div>
 
-              <div className="flex items-start gap-3 p-3 rounded-2xl bg-white/10 border border-white/15 backdrop-blur-sm">
-                <div className="w-8 h-8 rounded-xl bg-emerald-400/20 border border-emerald-300/30 flex items-center justify-center shrink-0 mt-0.5">
-                  <QrCode className="w-4 h-4 text-emerald-300" />
+              <div className="py-3.5">
+                <div className="text-xs font-semibold text-white">
+                  02. VietQR SHB &amp; danh mục khách hàng
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-white">VietQR SHB & Chứng từ UNC</div>
-                  <div className="text-[11px] text-white/70 mt-0.5">
-                    Tạo mã QR thanh toán nhanh khi có số HĐ và đính kèm ảnh chuyển khoản.
-                  </div>
+                <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                  Tạo mã QR thanh toán nhanh, lưu chứng từ UNC và tự động trích xuất tên, MST từ ảnh chụp.
                 </div>
               </div>
 
-              <div className="flex items-start gap-3 p-3 rounded-2xl bg-white/10 border border-white/15 backdrop-blur-sm">
-                <div className="w-8 h-8 rounded-xl bg-indigo-400/20 border border-indigo-300/30 flex items-center justify-center shrink-0 mt-0.5">
-                  <ShieldCheck className="w-4 h-4 text-indigo-300" />
+              <div className="py-3.5">
+                <div className="text-xs font-semibold text-white">
+                  03. Đồng bộ dữ liệu tách biệt theo tài khoản
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-white">Đồng bộ Cloud & Phân quyền Admin</div>
-                  <div className="text-[11px] text-white/70 mt-0.5">
-                    Dữ liệu lưu tách biệt từng nhân viên, hỗ trợ báo cáo xếp hạng nhóm.
-                  </div>
+                <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                  Phân quyền theo nhân viên, hỗ trợ quản lý nhóm và xuất nhập bảng tính Excel.
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="hidden lg:flex items-center justify-between pt-5 mt-6 border-t border-white/15 text-[11px] text-white/70 relative z-10">
-            <span>Dữ liệu riêng tư theo tài khoản</span>
-            <span className="font-semibold text-sky-300">Cloud Sync</span>
+          <div className="hidden lg:flex items-center justify-between pt-5 mt-6 border-t border-white/15 text-[11px] text-slate-300">
+            <span>Hệ thống quản trị kinh doanh</span>
+            <span className="font-semibold text-white">VNPT Ngã Năm</span>
           </div>
         </div>
 
         {/* Right Authentication Form Column */}
-        <div className="lg:col-span-7 p-5 sm:p-8 flex flex-col justify-center">
-          <div className="mb-4">
-            <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
+        <div className="lg:col-span-7 bg-white p-6 sm:p-8 flex flex-col justify-center">
+          <div className="mb-5">
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
               {tab === 'login' ? 'Đăng nhập hệ thống' : 'Tạo tài khoản làm việc'}
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 mt-1">
               {tab === 'login'
                 ? 'Nhập thông tin tài khoản VNPT của bạn để truy cập dữ liệu công việc.'
                 : 'Khởi tạo hồ sơ riêng để theo dõi hợp đồng và doanh thu cá nhân.'}
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1.5 rounded-xl mb-5 border border-slate-200">
+          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg mb-5 border border-slate-200">
             <button
               type="button"
               onClick={() => switchTab('login')}
-              className={`py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'login' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              className={`py-2 px-3 rounded-md text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'login'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <LogIn className="w-4 h-4" />
@@ -271,8 +262,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             <button
               type="button"
               onClick={() => switchTab('register')}
-              className={`py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'register' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              className={`py-2 px-3 rounded-md text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                tab === 'register'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <UserPlus className="w-4 h-4" />
@@ -281,7 +274,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           </div>
 
           {errorMsg && (
-            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
+            <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMsg}</span>
             </div>
@@ -290,7 +283,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           {tab === 'login' ? (
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Tên đăng nhập (Username)
                 </label>
                 <input
@@ -300,11 +293,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                   value={loginUsername}
                   onChange={(e) => setLoginUsername(e.target.value)}
                   placeholder="Nhập tên đăng nhập (VD: nguyenvana)"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Mật khẩu
                 </label>
                 <input
@@ -314,14 +307,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
                   placeholder="Nhập mật khẩu của bạn"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={loginLoading}
-                className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-70"
+                className="w-full h-10 px-4 bg-[#005aab] hover:bg-[#004a8f] text-white font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-70"
               >
                 <LogIn className="w-4 h-4" />
                 <span>{loginLoading ? 'Đang kiểm tra...' : 'Đăng Nhập & Vào Làm Việc'}</span>
@@ -330,30 +323,34 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           ) : (
             <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
               {registerLimitReached && (
-                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-start gap-2">
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-start gap-2">
                   <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>Số lượng user đã đủ, vui lòng liên hệ Admin Kiendtstg( 0886307040) để được cấp tài khoản</span>
+                  <span>
+                    Số lượng user đã đủ, vui lòng liên hệ Admin Kiendtstg( 0886307040) để được cấp tài khoản
+                  </span>
                 </div>
               )}
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Tên đăng nhập (Viết liền không dấu) <span className="text-red-500">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tên đăng nhập (viết liền không dấu) <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={regUsername}
-                  onChange={(e) => setRegUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))}
+                  onChange={(e) =>
+                    setRegUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))
+                  }
                   placeholder="VD: nguyenvana"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                 />
-                <p className="text-[11px] text-slate-400 mt-1">
+                <p className="text-[11px] text-slate-500 mt-1">
                   Dùng để phân biệt dữ liệu làm việc riêng của từng nhân viên.
                 </p>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Tên hiển thị (Họ & Tên) <span className="text-red-500">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Tên hiển thị (Họ &amp; Tên) <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -361,11 +358,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                   value={regDisplayName}
                   onChange={(e) => setRegDisplayName(e.target.value)}
                   placeholder="VD: Nguyễn Văn A"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Email nhân viên <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -375,12 +372,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                   value={regEmail}
                   onChange={(e) => setRegEmail(e.target.value)}
                   placeholder="Nhập email nhân viên"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Mật khẩu (Tối thiểu 4 ký tự) <span className="text-red-500">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Mật khẩu (tối thiểu 4 ký tự) <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="password"
@@ -389,14 +386,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                   value={regPassword}
                   onChange={(e) => setRegPassword(e.target.value)}
                   placeholder="Nhập mật khẩu tự chọn"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={regLoading}
-                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2 text-sm mt-2 cursor-pointer disabled:opacity-70"
+                className="w-full h-10 px-4 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm mt-1 cursor-pointer disabled:opacity-70"
               >
                 <UserPlus className="w-4 h-4" />
                 <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo Tài Khoản Ngay'}</span>
@@ -406,7 +403,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
 
           <div className="flex items-center gap-3 my-5">
             <div className="h-px flex-1 bg-slate-200" />
-            <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400 whitespace-nowrap">
+            <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
               Hoặc trải nghiệm nhanh
             </span>
             <div className="h-px flex-1 bg-slate-200" />
@@ -416,14 +413,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             type="button"
             disabled={demoLoading}
             onClick={handleDemoLogin}
-            className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl transition flex items-center justify-center gap-2 text-xs cursor-pointer disabled:opacity-70"
+            className="w-full h-10 px-4 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-lg transition flex items-center justify-center gap-2 text-xs cursor-pointer disabled:opacity-70"
           >
-            <Sparkles className="w-4 h-4 text-amber-500" />
-            <span>{demoLoading ? 'Đang tải tài khoản mẫu...' : 'Vào nhanh tài khoản mẫu (kinhdoanh_vnpt)'}</span>
+            <span>
+              {demoLoading ? 'Đang tải tài khoản mẫu...' : 'Vào nhanh tài khoản mẫu (kinhdoanh_vnpt)'}
+            </span>
+            <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
           </button>
         </div>
 
-        <div className="lg:col-span-12 border-t border-slate-200/80 bg-slate-50/80 px-5 sm:px-8 py-3 text-center">
+        <div className="lg:col-span-12 border-t border-slate-200 bg-slate-50 px-5 sm:px-8 py-3 text-center">
           <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
             Toàn bộ ý tưởng và quy trình được phát triển bởi{' '}
             <span className="font-bold text-slate-800">Đoàn Trung Kiên( Kiendt.stg)</span>{' '}
@@ -434,18 +433,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
 
       {domainPopupOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[120] flex items-center justify-center p-4"
+          className="fixed inset-0 bg-slate-900/60 z-[120] flex items-center justify-center p-4"
           onClick={() => setDomainPopupOpen(false)}
         >
           <div
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="vnpt-email-error-title"
-            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 border border-slate-200"
+            className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6 border border-slate-200"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-lg bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
                 <ShieldAlert className="w-5 h-5" />
               </div>
               <h3 id="vnpt-email-error-title" className="text-base font-bold text-slate-900">
@@ -462,7 +461,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
               <button
                 type="button"
                 onClick={() => setDomainPopupOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition cursor-pointer"
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#005aab] hover:bg-[#004a8f] text-white transition cursor-pointer"
               >
                 Đóng
               </button>

@@ -6,7 +6,7 @@ export const SESSION_STORAGE_KEY = 'vnpt_worklog_active_session_v1';
 export const LOCAL_USERS_DB_KEY = 'vnpt_worklog_users_db_v1';
 export const THEME_STORAGE_KEY = 'vnpt_theme_mode_v1';
 export const DISPLAY_MODE_STORAGE_KEY = 'vnpt_display_mode_v1';
-export const KPI_VISIBLE_STORAGE_KEY = 'vnpt_kpi_visible_v1';
+export const KPI_VISIBLE_STORAGE_KEY = 'vnpt_kpi_visible_v2';
 export const KPI_COLLAPSED_STORAGE_KEY = 'vnpt_kpi_collapsed_v1';
 export const PENDING_SYNC_QUEUE_KEY = 'vnpt_pending_cloud_sync_v1';
 
@@ -36,8 +36,8 @@ export const DEFAULT_DOC_STATUSES: string[] = [
 ];
 
 export const KPI_METRICS_CONFIG: KpiMetricConfig[] = [
-  { id: 'totalFeePreTax', label: 'Doanh thu DV (Trước thuế)', badgeColor: 'blue', defaultVisible: true },
-  { id: 'totalFeeAfterTax', label: 'Doanh thu DV (Sau thuế 8%)', badgeColor: 'indigo', defaultVisible: true },
+  { id: 'totalFeePreTax', label: 'Doanh thu dịch vụ (Trước thuế)', badgeColor: 'blue', defaultVisible: true },
+  { id: 'totalFeeAfterTax', label: 'Doanh thu dịch vụ (Sau thuế 8%)', badgeColor: 'indigo', defaultVisible: false },
   { id: 'unbilledAmount', label: 'Chưa xuất hóa đơn (Sau thuế)', badgeColor: 'red', defaultVisible: true },
   { id: 'unpaidAmount', label: 'Công nợ chưa thu (Sau thuế)', badgeColor: 'amber', defaultVisible: true },
   { id: 'paidAmount', label: 'Đã thanh toán (Sau thuế)', badgeColor: 'emerald', defaultVisible: false },
@@ -45,7 +45,7 @@ export const KPI_METRICS_CONFIG: KpiMetricConfig[] = [
   { id: 'totalEquipQty', label: 'Số lượng thiết bị', badgeColor: 'slate', defaultVisible: false },
   { id: 'unitSalaryTotal', label: 'Tổng lương đơn giá', badgeColor: 'indigo', defaultVisible: false },
   { id: 'commissionTotal', label: 'Tổng hoa hồng', badgeColor: 'emerald', defaultVisible: false },
-  { id: 'netSalaryTotal', label: 'Tổng thu nhập thực nhận', badgeColor: 'emerald', defaultVisible: false },
+  { id: 'netSalaryTotal', label: 'Tổng thu nhập thực nhận', badgeColor: 'emerald', defaultVisible: true },
 ];
 
 export const DEFAULT_ZALO_TEMPLATE =
