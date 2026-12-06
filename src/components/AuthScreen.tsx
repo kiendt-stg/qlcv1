@@ -176,11 +176,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
   return (
     <div className="fixed inset-0 auth-backdrop z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
       <div className="bg-white rounded-xl shadow-xl max-w-4xl w-full border border-slate-300/80 my-auto overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Corporate Identity Column */}
-        <div className="lg:col-span-5 bg-[#004687] text-white p-6 sm:p-8 flex flex-col justify-between">
+        {/* Left Corporate Identity & Feature Showcase Column */}
+        <div className="lg:col-span-5 bg-[#004280] text-white p-6 sm:p-8 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-lg bg-white flex items-center justify-center p-1.5 shrink-0">
+              <div className="w-11 h-11 rounded-lg bg-white flex items-center justify-center p-1.5 shrink-0 shadow-xs">
                 <VnptLogo />
               </div>
               <div className="min-w-0">
@@ -193,84 +193,73 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
               </div>
             </div>
 
-            <p className="text-xs sm:text-[13px] text-slate-200 mt-4 leading-relaxed">
-              Hệ thống theo dõi hợp đồng dịch vụ, đối soát công nợ, nhắc gia hạn và tính lương đơn giá theo kỳ.
+            <p className="text-xs sm:text-[13px] text-sky-100/90 mt-4 leading-relaxed">
+              Nền tảng quản trị nghiệp vụ kinh doanh dịch vụ số, kiểm soát tiến độ xuất hóa đơn, theo dõi công nợ và đối soát thu nhập theo kỳ dành cho đội ngũ VNPT.
             </p>
 
-            <div className="hidden lg:block mt-8 border-t border-white/15 divide-y divide-white/15">
-              <div className="py-3.5">
-                <div className="text-xs font-semibold text-white">
-                  01. Tính lương ĐG &amp; hoa hồng tự động
-                </div>
-                <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                  Đối soát ngày xuất hóa đơn, ngày thanh toán, chốt sổ kỳ lương và xuất phiếu lương A4.
-                </div>
-              </div>
-
-              <div className="py-3.5">
-                <div className="text-xs font-semibold text-white">
-                  02. VietQR SHB &amp; danh mục khách hàng
-                </div>
-                <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                  Tạo mã QR thanh toán nhanh, lưu chứng từ UNC và tự động trích xuất tên, MST từ ảnh chụp.
+            <div className="hidden lg:block mt-7 border-t border-white/15 divide-y divide-white/15">
+              <div className="py-3.5 flex items-start gap-3">
+                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
+                  01
+                </span>
+                <div>
+                  <div className="text-[12.5px] font-semibold text-white leading-snug">
+                    Đối soát doanh thu &amp; tính lương tự động
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                    Hạch toán chính xác lương đơn giá theo kỳ xuất hóa đơn và hoa hồng theo ngày thu cước; hỗ trợ chốt sổ và in phiếu lương chuẩn A4.
+                  </div>
                 </div>
               </div>
 
-              <div className="py-3.5">
-                <div className="text-xs font-semibold text-white">
-                  03. Đồng bộ dữ liệu tách biệt theo tài khoản
+              <div className="py-3.5 flex items-start gap-3">
+                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
+                  02
+                </span>
+                <div>
+                  <div className="text-[12.5px] font-semibold text-white leading-snug">
+                    Thanh toán VietQR &amp; số hóa chứng từ
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                    Khởi tạo mã QR thanh toán SHB theo từng hóa đơn, lưu trữ danh mục khách hàng và tự động trích xuất tên đơn vị, mã số thuế từ ảnh chứng từ.
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                  Phân quyền theo nhân viên, hỗ trợ quản lý nhóm và xuất nhập bảng tính Excel.
+              </div>
+
+              <div className="py-3.5 flex items-start gap-3">
+                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
+                  03
+                </span>
+                <div>
+                  <div className="text-[12.5px] font-semibold text-white leading-snug">
+                    Quản trị tập trung &amp; phân quyền bảo mật
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
+                    Đồng bộ dữ liệu tách biệt theo từng nhân viên, cảnh báo hợp đồng sắp hết hạn và tổng hợp báo cáo Excel toàn đơn vị.
+                  </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="hidden lg:flex items-center justify-between pt-5 mt-6 border-t border-white/15 text-[11px] text-slate-300">
-            <span>Hệ thống quản trị kinh doanh</span>
-            <span className="font-semibold text-white">VNPT Ngã Năm</span>
+          <div className="hidden lg:block pt-4 mt-6 border-t border-white/15 text-[11px] text-sky-200/90">
+            <p className="leading-relaxed">
+              Toàn bộ dữ liệu sẽ được bảo mật bởi hạ tầng Google Cloud (Firebase).
+            </p>
           </div>
         </div>
 
-        {/* Right Authentication Form Column */}
+        {/* Right Compact Single Authentication Form Column */}
         <div className="lg:col-span-7 bg-white p-6 sm:p-8 flex flex-col justify-center">
           <div className="mb-5">
             <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-              {tab === 'login' ? 'Đăng nhập hệ thống' : 'Tạo tài khoản làm việc'}
+              {tab === 'login' ? 'Đăng nhập hệ thống' : 'Đăng ký tài khoản mới'}
             </h2>
             <p className="text-xs text-slate-500 mt-1">
               {tab === 'login'
                 ? 'Nhập thông tin tài khoản VNPT của bạn để truy cập dữ liệu công việc.'
-                : 'Khởi tạo hồ sơ riêng để theo dõi hợp đồng và doanh thu cá nhân.'}
+                : 'Điền thông tin bên dưới để tạo tài khoản nhân viên VNPT.'}
             </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-lg mb-5 border border-slate-200">
-            <button
-              type="button"
-              onClick={() => switchTab('login')}
-              className={`py-2 px-3 rounded-md text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'login'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <LogIn className="w-4 h-4" />
-              <span>Đăng nhập</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => switchTab('register')}
-              className={`py-2 px-3 rounded-md text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                tab === 'register'
-                  ? 'bg-white text-slate-900 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Đăng ký tài khoản</span>
-            </button>
           </div>
 
           {errorMsg && (
@@ -281,150 +270,173 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           )}
 
           {tab === 'login' ? (
-            <form onSubmit={handleLoginSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Tên đăng nhập (Username)
-                </label>
-                <input
-                  type="text"
-                  required
-                  autoComplete="username"
-                  value={loginUsername}
-                  onChange={(e) => setLoginUsername(e.target.value)}
-                  placeholder="Nhập tên đăng nhập (VD: nguyenvana)"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Mật khẩu
-                </label>
-                <input
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="Nhập mật khẩu của bạn"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={loginLoading}
-                className="w-full h-10 px-4 bg-[#005aab] hover:bg-[#004a8f] text-white font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-70"
-              >
-                <LogIn className="w-4 h-4" />
-                <span>{loginLoading ? 'Đang kiểm tra...' : 'Đăng Nhập & Vào Làm Việc'}</span>
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
-              {registerLimitReached && (
-                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    Số lượng user đã đủ, vui lòng liên hệ Admin Kiendtstg( 0886307040) để được cấp tài khoản
-                  </span>
+            <>
+              <form onSubmit={handleLoginSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Tên đăng nhập (Username)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    placeholder="Nhập tên đăng nhập (VD: nguyenvana)"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                  />
                 </div>
-              )}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Tên đăng nhập (viết liền không dấu) <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={regUsername}
-                  onChange={(e) =>
-                    setRegUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))
-                  }
-                  placeholder="VD: nguyenvana"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Dùng để phân biệt dữ liệu làm việc riêng của từng nhân viên.
-                </p>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Mật khẩu
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu của bạn"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loginLoading}
+                  className="w-full h-10 px-4 btn-primary-vnpt font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-70"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>{loginLoading ? 'Đang kiểm tra...' : 'Đăng Nhập & Vào Làm Việc'}</span>
+                </button>
+              </form>
+
+              <div className="mt-4 text-center text-xs text-slate-600">
+                <span>Chưa có tài khoản? </span>
+                <button
+                  type="button"
+                  onClick={() => switchTab('register')}
+                  className="font-semibold text-[#005aab] hover:underline cursor-pointer"
+                >
+                  Đăng ký ngay
+                </button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Tên hiển thị (Họ &amp; Tên) <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={regDisplayName}
-                  onChange={(e) => setRegDisplayName(e.target.value)}
-                  placeholder="VD: Nguyễn Văn A"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Email nhân viên <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  placeholder="Nhập email nhân viên"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Mật khẩu (tối thiểu 4 ký tự) <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={4}
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="Nhập mật khẩu tự chọn"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
-                />
+
+              <div className="flex items-center gap-3 my-4">
+                <div className="h-px flex-1 bg-slate-200" />
+                <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
+                  Hoặc trải nghiệm nhanh
+                </span>
+                <div className="h-px flex-1 bg-slate-200" />
               </div>
 
               <button
-                type="submit"
-                disabled={regLoading}
-                className="w-full h-10 px-4 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm mt-1 cursor-pointer disabled:opacity-70"
+                type="button"
+                disabled={demoLoading}
+                onClick={handleDemoLogin}
+                className="w-full h-9 px-3 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-lg transition flex items-center justify-center gap-2 text-xs cursor-pointer disabled:opacity-70"
               >
-                <UserPlus className="w-4 h-4" />
-                <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo Tài Khoản Ngay'}</span>
+                <span>
+                  {demoLoading ? 'Đang tải tài khoản mẫu...' : 'Vào nhanh tài khoản mẫu (kinhdoanh_vnpt)'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
               </button>
-            </form>
+            </>
+          ) : (
+            <>
+              <form onSubmit={handleRegisterSubmit} className="space-y-3">
+                {registerLimitReached && (
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-start gap-2">
+                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      Số lượng user đã đủ, vui lòng liên hệ Admin Kiendtstg( 0886307040) để được cấp tài khoản
+                    </span>
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Tên đăng nhập (viết liền không dấu) <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={regUsername}
+                    onChange={(e) =>
+                      setRegUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))
+                    }
+                    placeholder="VD: nguyenvana"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Tên hiển thị (Họ &amp; Tên) <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={regDisplayName}
+                    onChange={(e) => setRegDisplayName(e.target.value)}
+                    placeholder="VD: Nguyễn Văn A"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email nhân viên <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={regEmail}
+                    onChange={(e) => setRegEmail(e.target.value)}
+                    placeholder="Nhập email nhân viên"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Mật khẩu (tối thiểu 4 ký tự) <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={4}
+                    value={regPassword}
+                    onChange={(e) => setRegPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu tự chọn"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={regLoading}
+                  className="w-full h-10 px-4 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm mt-1 cursor-pointer disabled:opacity-70"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo Tài Khoản Ngay'}</span>
+                </button>
+              </form>
+
+              <div className="mt-4 text-center text-xs text-slate-600">
+                <span>Đã có tài khoản? </span>
+                <button
+                  type="button"
+                  onClick={() => switchTab('login')}
+                  className="font-semibold text-[#005aab] hover:underline cursor-pointer"
+                >
+                  Quay lại đăng nhập
+                </button>
+              </div>
+            </>
           )}
-
-          <div className="flex items-center gap-3 my-5">
-            <div className="h-px flex-1 bg-slate-200" />
-            <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-              Hoặc trải nghiệm nhanh
-            </span>
-            <div className="h-px flex-1 bg-slate-200" />
-          </div>
-
-          <button
-            type="button"
-            disabled={demoLoading}
-            onClick={handleDemoLogin}
-            className="w-full h-10 px-4 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-lg transition flex items-center justify-center gap-2 text-xs cursor-pointer disabled:opacity-70"
-          >
-            <span>
-              {demoLoading ? 'Đang tải tài khoản mẫu...' : 'Vào nhanh tài khoản mẫu (kinhdoanh_vnpt)'}
-            </span>
-            <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
-          </button>
         </div>
 
         <div className="lg:col-span-12 border-t border-slate-200 bg-slate-50 px-5 sm:px-8 py-3 text-center">
           <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
-            Toàn bộ ý tưởng và quy trình được phát triển bởi{' '}
+            Ý tưởng được phát triển bởi{' '}
             <span className="font-bold text-slate-800">Đoàn Trung Kiên( Kiendt.stg)</span>{' '}
             Viễn Thông Cần Thơ - VNPT Ngã Năm
           </p>

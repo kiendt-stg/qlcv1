@@ -3820,7 +3820,7 @@ export default function App() {
 
         <footer className="bg-white rounded-lg border border-slate-200 px-4 py-2.5 text-center shrink-0">
           <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
-            Toàn bộ ý tưởng và quy trình được phát triển bởi{' '}
+            Ý tưởng được phát triển bởi{' '}
             <span className="font-semibold text-slate-900">Đoàn Trung Kiên( Kiendt.stg)</span>{' '}
             Viễn Thông Cần Thơ - VNPT Ngã Năm
           </p>
