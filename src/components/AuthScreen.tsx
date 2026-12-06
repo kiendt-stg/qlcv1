@@ -2,14 +2,20 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Clock,
+  Lock,
   LogIn,
+  Phone,
   ShieldAlert,
   UserPlus,
+  X,
 } from 'lucide-react';
 import {
+  ADMIN_SUPPORT_PHONE,
   DEFAULT_DOC_STATUSES,
   DEFAULT_SERVICES,
   DEFAULT_UNIT_HEADER,
+  MAX_FAILED_LOGIN_ATTEMPTS,
   MAX_REGULAR_USERS,
 } from '../constants';
 import {
@@ -26,9 +32,15 @@ import { VnptLogo } from './VnptLogo';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserAccountData) => Promise<void> | void;
+  idleLogoutMessage?: string;
+  onClearIdleLogoutMessage?: () => void;
 }
 
-export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
+export const AuthScreen: React.FC<AuthScreenProps> = ({
+  onLoginSuccess,
+  idleLogoutMessage = '',
+  onClearIdleLogoutMessage,
+}) => {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [errorMsg, setErrorMsg] = useState('');
   const [registerLimitReached, setRegisterLimitReached] = useState(false);
@@ -43,6 +55,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
   const [regPassword, setRegPassword] = useState('');
   const [regLoading, setRegLoading] = useState(false);
   const [domainPopupOpen, setDomainPopupOpen] = useState(false);
+  const [lockedPopupOpen, setLockedPopupOpen] = useState(false);
+  const [lockedPopupUsername, setLockedPopupUsername] = useState('');
 
   const [demoLoading, setDemoLoading] = useState(false);
 
@@ -56,12 +70,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
 
   const switchTab = (next: 'login' | 'register') => {
     setErrorMsg('');
+    onClearIdleLogoutMessage?.();
     setTab(next);
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    onClearIdleLogoutMessage?.();
     const uname = loginUsername.trim().toLowerCase();
     const pwd = loginPassword;
     if (!uname || !pwd) {
@@ -87,12 +103,85 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
         );
         return;
       }
-      if (String(userData.password || '') !== String(pwd)) {
-        setErrorMsg('Mật khẩu không chính xác. Vui lòng kiểm tra lại.');
+
+      const nowMs = Date.now();
+      const adminCooldownUntilMs =
+        uname === 'admin' && userData.lockedUntil ? new Date(userData.lockedUntil).getTime() : 0;
+      const adminCooldownExpired =
+        uname === 'admin' &&
+        Boolean(userData.isLocked) &&
+        Number.isFinite(adminCooldownUntilMs) &&
+        adminCooldownUntilMs > 0 &&
+        nowMs >= adminCooldownUntilMs;
+
+      if (userData.isLocked && !adminCooldownExpired) {
+        setLockedPopupUsername(uname);
+        setLockedPopupOpen(true);
+        setErrorMsg(
+          `Tài khoản "${uname}" đã bị tạm khóa. Liên hệ quản trị viên (${ADMIN_SUPPORT_PHONE}) để reset mật khẩu.`
+        );
         return;
       }
 
-      await onLoginSuccess(userData);
+      if (String(userData.password || '') !== String(pwd)) {
+        const currentAttempts = adminCooldownExpired
+          ? 0
+          : Math.max(0, Number(userData.failedLoginAttempts) || 0);
+        const nextAttempts = currentAttempts + 1;
+
+        if (nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS) {
+          const nowIso = new Date().toISOString();
+          const adminCooldownIso =
+            uname === 'admin' ? new Date(Date.now() + 5 * 60 * 1000).toISOString() : '';
+
+          await saveFullUserData(uname, {
+            failedLoginAttempts: nextAttempts,
+            isLocked: true,
+            lockedAt: nowIso,
+            lockedUntil: adminCooldownIso,
+          });
+          setLockedPopupUsername(uname);
+          setLockedPopupOpen(true);
+          setErrorMsg(
+            `Tài khoản "${uname}" đã bị tạm khóa do nhập sai mật khẩu ${MAX_FAILED_LOGIN_ATTEMPTS} lần.`
+          );
+        } else {
+          await saveFullUserData(uname, {
+            failedLoginAttempts: nextAttempts,
+            ...(adminCooldownExpired ? { isLocked: false, lockedAt: '', lockedUntil: '' } : {}),
+          });
+          const remaining = MAX_FAILED_LOGIN_ATTEMPTS - nextAttempts;
+          setErrorMsg(
+            `Mật khẩu không chính xác. Bạn còn ${remaining} lần thử trước khi tài khoản bị tạm khóa.`
+          );
+        }
+        return;
+      }
+
+      let authenticatedUser = userData;
+      if (
+        (Number(userData.failedLoginAttempts) || 0) > 0 ||
+        userData.isLocked ||
+        userData.lockedAt ||
+        userData.lockedUntil
+      ) {
+        const updatedUser = await saveFullUserData(uname, {
+          failedLoginAttempts: 0,
+          isLocked: false,
+          lockedAt: '',
+          lockedUntil: '',
+        });
+        authenticatedUser = {
+          ...userData,
+          ...(updatedUser || {}),
+          failedLoginAttempts: 0,
+          isLocked: false,
+          lockedAt: '',
+          lockedUntil: '',
+        };
+      }
+
+      await onLoginSuccess(authenticatedUser);
     } finally {
       setLoginLoading(false);
     }
@@ -261,6 +350,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
                 : 'Điền thông tin bên dưới để tạo tài khoản nhân viên VNPT.'}
             </p>
           </div>
+
+          {idleLogoutMessage && (
+            <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{idleLogoutMessage}</span>
+              </div>
+              {onClearIdleLogoutMessage && (
+                <button
+                  type="button"
+                  onClick={onClearIdleLogoutMessage}
+                  className="text-amber-700 hover:text-amber-900 p-0.5 shrink-0 cursor-pointer"
+                  aria-label="Đóng thông báo"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {errorMsg && (
             <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
@@ -442,6 +550,68 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           </p>
         </div>
       </div>
+
+      {lockedPopupOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[130] flex items-center justify-center p-4"
+          onClick={() => setLockedPopupOpen(false)}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="account-locked-title"
+            className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 border border-rose-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 mb-3">
+              <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 id="account-locked-title" className="text-base font-bold text-slate-900">
+                  Tài khoản đã bị tạm khóa
+                </h3>
+                {lockedPopupUsername && (
+                  <p className="text-xs font-mono font-semibold text-rose-700">
+                    @{lockedPopupUsername}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-600 mb-3 leading-relaxed">
+              Bạn đã nhập sai mật khẩu quá {MAX_FAILED_LOGIN_ATTEMPTS} lần liên tiếp. Để đảm bảo an toàn dữ liệu, hệ thống đã tạm khóa tài khoản này.
+            </p>
+
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm font-bold text-center mb-4">
+              Liên hệ quản trị viên ({ADMIN_SUPPORT_PHONE}) để reset mật khẩu
+            </div>
+
+            {lockedPopupUsername === 'admin' && (
+              <p className="text-[11px] text-slate-500 mb-4 leading-relaxed">
+                Lưu ý: Tài khoản quản trị viên sẽ tự mở khóa tạm sau 5 phút nếu cần thử đăng nhập lại.
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <a
+                href={`tel:${ADMIN_SUPPORT_PHONE}`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>Gọi {ADMIN_SUPPORT_PHONE}</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setLockedPopupOpen(false)}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#005aab] hover:bg-[#004a8f] text-white transition cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {domainPopupOpen && (
         <div

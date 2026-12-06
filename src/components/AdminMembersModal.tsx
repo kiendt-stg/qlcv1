@@ -3,6 +3,7 @@ import {
   BarChart3,
   Clock,
   FileSpreadsheet,
+  Lock,
   RefreshCw,
   RotateCcw,
   Search,
@@ -66,9 +67,11 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
   const [newPassword, setNewPassword] = useState('');
 
   // Reset Password sub-modal
-  const [resetTarget, setResetTarget] = useState<{ username: string; displayName: string } | null>(
-    null
-  );
+  const [resetTarget, setResetTarget] = useState<{
+    username: string;
+    displayName: string;
+    isLocked?: boolean;
+  } | null>(null);
   const [resetNewPwd, setResetNewPwd] = useState('');
 
   const loadMembers = useCallback(async () => {
@@ -311,10 +314,17 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
       showToast('Mật khẩu mới tối thiểu 4 ký tự.', 'error');
       return;
     }
-    await saveFullUserData(resetTarget.username, { password: resetNewPwd });
-    showToast(`Đã cập nhật mật khẩu mới cho @${resetTarget.username}.`, 'success');
+    await saveFullUserData(resetTarget.username, {
+      password: resetNewPwd,
+      isLocked: false,
+      failedLoginAttempts: 0,
+      lockedAt: '',
+      lockedUntil: '',
+    });
+    showToast(`Đã cập nhật mật khẩu mới và mở khóa cho @${resetTarget.username}.`, 'success');
     setResetTarget(null);
     setResetNewPwd('');
+    await loadMembers();
   };
 
   const handleSoftDelete = (m: UserAccountData) => {
@@ -903,7 +913,12 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
                             @{m.username}
                           </td>
                           <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                            {isOnline ? (
+                            {m.isLocked ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">
+                                <Lock className="w-3 h-3" />
+                                Tạm khóa
+                              </span>
+                            ) : isOnline ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
                                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
                                 Online
@@ -955,12 +970,17 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
                                   setResetTarget({
                                     username: m.username,
                                     displayName: m.displayName,
+                                    isLocked: Boolean(m.isLocked),
                                   });
                                   setResetNewPwd('');
                                 }}
-                                className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white text-[11px] font-bold transition whitespace-nowrap cursor-pointer"
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap cursor-pointer ${
+                                  m.isLocked
+                                    ? 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200'
+                                    : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white'
+                                }`}
                               >
-                                Cấp lại MK
+                                {m.isLocked ? 'Mở khóa & MK' : 'Cấp lại MK'}
                               </button>
                               {!isSelfAdmin && (
                                 <button
@@ -1087,7 +1107,7 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
                 <strong className="text-slate-900">
                   {resetTarget.displayName} (@{resetTarget.username})
                 </strong>
-                :
+                {resetTarget.isLocked ? ' (tự động mở khóa sau khi cập nhật)' : ''}:
               </p>
               <input
                 type="text"

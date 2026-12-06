@@ -5,6 +5,7 @@ import {
   Eye,
   FileSpreadsheet,
   KeyRound,
+  Lock,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -66,9 +67,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [creating, setCreating] = useState(false);
 
   // Reset Password sub-modal
-  const [resetTarget, setResetTarget] = useState<{ username: string; displayName: string } | null>(
-    null
-  );
+  const [resetTarget, setResetTarget] = useState<{
+    username: string;
+    displayName: string;
+    isLocked?: boolean;
+  } | null>(null);
   const [resetNewPwd, setResetNewPwd] = useState('');
 
   const loadMembers = useCallback(async (silent = false) => {
@@ -121,6 +124,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       (m) => m.lastActiveAt && nowMs - new Date(m.lastActiveAt).getTime() <= ONLINE_ACTIVE_WINDOW_MS
     ).length;
   }, [activeSubAccounts]);
+
+  const lockedSubCount = useMemo(
+    () => activeSubAccounts.filter((m) => Boolean(m.isLocked)).length,
+    [activeSubAccounts]
+  );
 
   const availableTeamPeriods = useMemo(() => {
     const set = new Set<string>();
@@ -328,10 +336,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showToast('Mật khẩu mới tối thiểu 4 ký tự.', 'error');
       return;
     }
-    await saveFullUserData(resetTarget.username, { password: resetNewPwd });
-    showToast(`Đã cấp lại mật khẩu cho @${resetTarget.username}.`, 'success');
+    await saveFullUserData(resetTarget.username, {
+      password: resetNewPwd,
+      isLocked: false,
+      failedLoginAttempts: 0,
+      lockedAt: '',
+      lockedUntil: '',
+    });
+    showToast(
+      `Đã cấp lại mật khẩu và mở khóa tài khoản @${resetTarget.username}.`,
+      'success'
+    );
     setResetTarget(null);
     setResetNewPwd('');
+    await loadMembers(true);
   };
 
   const handleSoftDelete = (m: UserAccountData) => {
@@ -539,6 +557,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
             <div className="text-[11px] text-emerald-700 font-medium mt-0.5">
               {onlineSubCount} đang Online · {deletedSubAccounts.length} chờ khôi phục
+              {lockedSubCount > 0 && (
+                <span className="text-rose-700 font-semibold"> · {lockedSubCount} đang khóa</span>
+              )}
             </div>
           </div>
 
@@ -776,13 +797,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {m.jobTitle ? ` · ${m.jobTitle}` : ''}
                           </div>
                         </div>
-                        <span
-                          className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                            isOnline ? 'text-emerald-700' : 'text-slate-500'
-                          }`}
-                        >
-                          {isOnline ? `Online (${onlineDuration || 'vừa xong'})` : 'Offline'}
-                        </span>
+                        {m.isLocked ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 whitespace-nowrap shrink-0">
+                            <Lock className="w-3 h-3" />
+                            <span>Tạm khóa</span>
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${
+                              isOnline ? 'text-emerald-700' : 'text-slate-500'
+                            }`}
+                          >
+                            {isOnline ? `Online (${onlineDuration || 'vừa xong'})` : 'Offline'}
+                          </span>
+                        )}
                       </div>
 
                       <div className="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 rounded-md px-2.5 py-2 border border-slate-200">
@@ -819,13 +847,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setResetTarget({
                               username: m.username,
                               displayName: m.displayName || m.username,
+                              isLocked: Boolean(m.isLocked),
                             });
                             setResetNewPwd('');
                           }}
-                          className="h-8 px-2.5 rounded-md bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border border-amber-200 text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          className={`h-8 px-2.5 rounded-md border text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                            m.isLocked
+                              ? 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border-rose-200'
+                              : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border-amber-200'
+                          }`}
                         >
                           <KeyRound className="w-3 h-3" />
-                          <span>Cấp MK</span>
+                          <span>{m.isLocked ? 'Mở khóa & MK' : 'Cấp MK'}</span>
                         </button>
                         <button
                           type="button"
@@ -930,7 +963,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             @{m.username}
                           </td>
                           <td className="px-3 py-3 text-center border-r border-slate-100 whitespace-nowrap">
-                            {isOnline ? (
+                            {m.isLocked ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700">
+                                <Lock className="w-3 h-3" />
+                                <span>Tạm khóa</span>
+                              </span>
+                            ) : isOnline ? (
                               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
                                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
                                 Online
@@ -973,14 +1011,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   setResetTarget({
                                     username: m.username,
                                     displayName: m.displayName || m.username,
+                                    isLocked: Boolean(m.isLocked),
                                   });
                                   setResetNewPwd('');
                                 }}
-                                title="Cấp lại mật khẩu cho tài khoản này"
-                                className="h-7 px-2.5 rounded-md bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border border-amber-200 text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                title={
+                                  m.isLocked
+                                    ? 'Mở khóa và cấp lại mật khẩu mới'
+                                    : 'Cấp lại mật khẩu cho tài khoản này'
+                                }
+                                className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                                  m.isLocked
+                                    ? 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border-rose-200'
+                                    : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border-amber-200'
+                                }`}
                               >
                                 <KeyRound className="w-3 h-3" />
-                                <span>Cấp MK</span>
+                                <span>{m.isLocked ? 'Mở khóa & MK' : 'Cấp MK'}</span>
                               </button>
                               <button
                                 type="button"
@@ -1260,7 +1307,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <strong className="text-slate-900">
                   {resetTarget.displayName} (@{resetTarget.username})
                 </strong>
-                :
+                {resetTarget.isLocked ? ' (sẽ tự động mở khóa tài khoản sau khi lưu)' : ''}:
               </p>
               <input
                 type="text"

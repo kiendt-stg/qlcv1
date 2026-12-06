@@ -65,15 +65,18 @@ import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
 import {
+  ADMIN_SUPPORT_PHONE,
   AUTO_SYNC_INTERVAL_MS,
   CONTRACT_DATE_SORT_STORAGE_KEY,
   DEFAULT_DOC_STATUSES,
   DEFAULT_SERVICES,
   DEFAULT_UNIT_HEADER,
   DISPLAY_MODE_STORAGE_KEY,
+  IDLE_LOGOUT_TIMEOUT_MS,
   KPI_COLLAPSED_STORAGE_KEY,
   KPI_METRICS_CONFIG,
   KPI_VISIBLE_STORAGE_KEY,
+  LAST_ACTIVITY_STORAGE_KEY,
   SESSION_STORAGE_KEY,
   THEME_STORAGE_KEY,
   TRASH_RECORD_TTL_MS,
@@ -256,6 +259,7 @@ export default function App() {
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [currentSessionStartedAt, setCurrentSessionStartedAt] = useState<string | null>(null);
+  const [idleLogoutNotice, setIdleLogoutNotice] = useState('');
 
   // Admin Member Inspection State
   const [viewedMemberUsername, setViewedMemberUsername] = useState('');
@@ -372,6 +376,7 @@ export default function App() {
   const lastCloudWarnAtRef = useRef(0);
   const lastRemoteSyncToastAtRef = useRef(0);
   const lastAutoSyncAtRef = useRef(0);
+  const lastActivityAtRef = useRef(Date.now());
   const lastSttTapRef = useRef<{ id: string; time: number } | null>(null);
   const lastContractDateHeaderTapRef = useRef(0);
   const isEditingModalOpen =
@@ -542,23 +547,46 @@ export default function App() {
     };
   }, [persistLocalSnapshot]);
 
-  const handleLogout = useCallback(() => {
+  const performLogout = useCallback((notice?: string) => {
     setUserMenuOpen(false);
+    setMobileMoreMenuOpen(false);
+    setRecordModalOpen(false);
+    setEditingRecord(null);
+    setRenewalModalOpen(false);
+    setDebtModalOpen(false);
+    setPayslipModalOpen(false);
+    setProfileModalState({ open: false, focus: 'personal' });
+    setChangePwdModalState({ open: false, forced: false });
+    setAdminMembersModalState({ open: false, tab: 'active' });
+    setDriveModalOpen(false);
     setTrashModalOpen(false);
+    setQrRecord(null);
+    setAttachmentRecord(null);
     setCustomerDirModalOpen(false);
     setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
     setActiveUsername('');
     setActiveProfileName('');
     setActiveUserProfile(createDefaultProfile());
     setViewedMemberUsername('');
     setViewedMemberDisplayName('');
     setViewedMemberProfile(createDefaultProfile());
+    setRecords([]);
     setTrashedRecords([]);
     setSavedCustomers([]);
     setIsAdminUser(false);
     setCurrentSessionStartedAt(null);
     safeStorage.removeItem(SESSION_STORAGE_KEY);
+    safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+    if (notice) {
+      setIdleLogoutNotice(notice);
+    }
   }, []);
+
+  const handleLogout = useCallback(() => {
+    setIdleLogoutNotice('');
+    performLogout();
+  }, [performLogout]);
 
   const applyRemoteUserData = useCallback(
     (
@@ -575,7 +603,19 @@ export default function App() {
 
       if (!currentlyViewingMember && remoteData.deletedAt) {
         showToast('Tài khoản này đã bị xóa trên hệ thống.', 'error');
-        handleLogout();
+        performLogout();
+        return;
+      }
+
+      const adminCooldownValid =
+        expectedUsername === 'admin' &&
+        Boolean(remoteData.lockedUntil) &&
+        Date.now() >= new Date(remoteData.lockedUntil!).getTime();
+      if (!currentlyViewingMember && remoteData.isLocked && !adminCooldownValid) {
+        showToast('Tài khoản này đã bị tạm khóa.', 'error');
+        performLogout(
+          `Tài khoản đã bị tạm khóa. Liên hệ quản trị viên (${ADMIN_SUPPORT_PHONE}) để reset mật khẩu.`
+        );
         return;
       }
 
@@ -689,7 +729,7 @@ export default function App() {
         setAutoSaveStatus('saved');
       }
     },
-    [handleLogout, showToast]
+    [performLogout, showToast]
   );
 
   const syncTargetFromCloud = useCallback(
@@ -786,6 +826,100 @@ export default function App() {
     return () => clearInterval(timer);
   }, [activeUsername, currentSessionStartedAt]);
 
+  // Auto-logout after 1 hour of web inactivity (real user events only; synced across tabs)
+  useEffect(() => {
+    if (!activeUsername) return;
+
+    const IDLE_MSG =
+      'Phiên làm việc đã tự động đăng xuất do không thao tác trong 1 giờ. Vui lòng đăng nhập lại.';
+
+    const getEffectiveLastActivity = () => {
+      const storedRaw = safeStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+      const storedMs = storedRaw ? Number(storedRaw) : 0;
+      if (Number.isFinite(storedMs) && storedMs > lastActivityAtRef.current) {
+        lastActivityAtRef.current = storedMs;
+      }
+      return lastActivityAtRef.current;
+    };
+
+    const triggerIdleLogout = () => {
+      persistLocalSnapshot();
+      showToast('Đã tự động đăng xuất do không thao tác trong 1 giờ.', 'warning');
+      performLogout(IDLE_MSG);
+    };
+
+    const checkIdleTimeout = (): boolean => {
+      const elapsed = Date.now() - getEffectiveLastActivity();
+      if (elapsed >= IDLE_LOGOUT_TIMEOUT_MS) {
+        triggerIdleLogout();
+        return true;
+      }
+      return false;
+    };
+
+    const markUserActivity = () => {
+      if (checkIdleTimeout()) return;
+      const nowMs = Date.now();
+      if (nowMs - lastActivityAtRef.current < 5000) return;
+      lastActivityAtRef.current = nowMs;
+      safeStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(nowMs));
+    };
+
+    const initialStored = Number(safeStorage.getItem(LAST_ACTIVITY_STORAGE_KEY) || 0);
+    if (!Number.isFinite(initialStored) || initialStored <= 0) {
+      const nowMs = Date.now();
+      lastActivityAtRef.current = nowMs;
+      safeStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(nowMs));
+    } else {
+      lastActivityAtRef.current = initialStored;
+      if (checkIdleTimeout()) return;
+    }
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      checkIdleTimeout();
+    };
+
+    const handleStorageSync = (ev: StorageEvent) => {
+      if (ev.key === LAST_ACTIVITY_STORAGE_KEY && ev.newValue) {
+        const val = Number(ev.newValue);
+        if (Number.isFinite(val) && val > lastActivityAtRef.current) {
+          lastActivityAtRef.current = val;
+        }
+      } else if (ev.key === SESSION_STORAGE_KEY && !ev.newValue) {
+        performLogout();
+      }
+    };
+
+    const activityEvents: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'wheel',
+      'mousemove',
+    ];
+    activityEvents.forEach((evt) =>
+      window.addEventListener(evt, markUserActivity, { passive: true })
+    );
+    window.addEventListener('scroll', markUserActivity, { passive: true, capture: true });
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('storage', handleStorageSync);
+
+    const idleTimer = setInterval(() => {
+      checkIdleTimeout();
+    }, 15000);
+
+    return () => {
+      activityEvents.forEach((evt) => window.removeEventListener(evt, markUserActivity));
+      window.removeEventListener('scroll', markUserActivity, true);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('storage', handleStorageSync);
+      clearInterval(idleTimer);
+    };
+  }, [activeUsername, performLogout, persistLocalSnapshot, showToast]);
+
   const enterWorkspace = useCallback(
     async (userData: UserAccountData) => {
       const uname = userData.username.trim().toLowerCase();
@@ -842,7 +976,11 @@ export default function App() {
       );
       setGoogleClientId(userData.googleClientId || '');
       setSelectedPeriod('ALL');
+      setIdleLogoutNotice('');
 
+      const activityNowMs = Date.now();
+      lastActivityAtRef.current = activityNowMs;
+      safeStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(activityNowMs));
       safeStorage.setItem(
         SESSION_STORAGE_KEY,
         JSON.stringify({ username: uname, displayName: userData.displayName || uname })
@@ -887,6 +1025,20 @@ export default function App() {
       await ensureAuthSignedIn();
       const rawSession = safeStorage.getItem(SESSION_STORAGE_KEY);
       if (!rawSession) return;
+
+      const rawLastAct = safeStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+      if (rawLastAct) {
+        const lastActMs = Number(rawLastAct);
+        if (Number.isFinite(lastActMs) && Date.now() - lastActMs >= IDLE_LOGOUT_TIMEOUT_MS) {
+          safeStorage.removeItem(SESSION_STORAGE_KEY);
+          safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+          setIdleLogoutNotice(
+            'Phiên làm việc đã tự động đăng xuất do không thao tác trong 1 giờ. Vui lòng đăng nhập lại.'
+          );
+          return;
+        }
+      }
+
       try {
         const session = JSON.parse(rawSession) as { username?: string };
         const uname = String(session?.username || '')
@@ -894,13 +1046,26 @@ export default function App() {
           .toLowerCase();
         if (!uname) return;
         const userData = await fetchUserByUsername(uname);
-        if (userData && !userData.deletedAt) {
+        const adminCooldownExpired =
+          uname === 'admin' &&
+          Boolean(userData?.isLocked) &&
+          Boolean(userData?.lockedUntil) &&
+          Date.now() >= new Date(userData!.lockedUntil!).getTime();
+
+        if (userData && !userData.deletedAt && (!userData.isLocked || adminCooldownExpired)) {
           await enterWorkspace(userData);
         } else {
           safeStorage.removeItem(SESSION_STORAGE_KEY);
+          safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+          if (userData?.isLocked && !adminCooldownExpired) {
+            setIdleLogoutNotice(
+              `Tài khoản đã bị tạm khóa. Liên hệ quản trị viên (${ADMIN_SUPPORT_PHONE}) để reset mật khẩu.`
+            );
+          }
         }
       } catch {
         safeStorage.removeItem(SESSION_STORAGE_KEY);
+        safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
       }
     };
     restoreSession();
@@ -2219,7 +2384,13 @@ export default function App() {
         }}
       />
 
-      {!activeUsername && <AuthScreen onLoginSuccess={enterWorkspace} />}
+      {!activeUsername && (
+        <AuthScreen
+          onLoginSuccess={enterWorkspace}
+          idleLogoutMessage={idleLogoutNotice}
+          onClearIdleLogoutMessage={() => setIdleLogoutNotice('')}
+        />
+      )}
 
       {/* MAIN WORKSPACE HEADER */}
       <header className="workspace-header sticky top-0 z-30">

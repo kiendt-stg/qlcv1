@@ -233,6 +233,10 @@ function normalizeUserAccount(uname: string, raw?: Partial<UserAccountData> | nu
     username: uname,
     displayName: data.displayName || uname,
     role: uname === 'admin' ? 'admin' : data.role || 'member',
+    failedLoginAttempts: Number(data.failedLoginAttempts) || 0,
+    isLocked: Boolean(data.isLocked),
+    lockedAt: data.lockedAt || '',
+    lockedUntil: data.lockedUntil || '',
     records: (Array.isArray(data.records) ? data.records : [])
       .slice()
       .sort(compareRecordsByContractDateAsc),
@@ -828,6 +832,8 @@ export async function ensureDefaultAdminAccount(): Promise<void> {
           password: 'admin',
           role: 'admin',
           mustChangePassword: false,
+          failedLoginAttempts: 0,
+          isLocked: false,
           ...defaultAdminProfile,
           records: [],
           services: [...DEFAULT_SERVICES],
@@ -850,6 +856,8 @@ export async function ensureDefaultAdminAccount(): Promise<void> {
       password: 'admin',
       role: 'admin',
       mustChangePassword: false,
+      failedLoginAttempts: 0,
+      isLocked: false,
       ...defaultAdminProfile,
       records: [],
       services: [...DEFAULT_SERVICES],
@@ -1134,6 +1142,10 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
           approverName: data.approverName || '',
           lastActiveAt: data.lastActiveAt || '',
           sessionStartedAt: data.sessionStartedAt || '',
+          failedLoginAttempts: Number(data.failedLoginAttempts) || 0,
+          isLocked: Boolean(data.isLocked),
+          lockedAt: data.lockedAt || '',
+          lockedUntil: data.lockedUntil || '',
           deletedAt: data.deletedAt || null,
         });
       }
@@ -1172,6 +1184,10 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
         approverName: data.approverName || '',
         lastActiveAt: data.lastActiveAt || '',
         sessionStartedAt: data.sessionStartedAt || '',
+        failedLoginAttempts: Number(data.failedLoginAttempts) || 0,
+        isLocked: Boolean(data.isLocked),
+        lockedAt: data.lockedAt || '',
+        lockedUntil: data.lockedUntil || '',
         deletedAt: data.deletedAt || null,
       });
     }

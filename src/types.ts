@@ -57,6 +57,10 @@ export interface UserAccountData extends UserProfile {
   password?: string;
   role?: 'admin' | 'member' | string;
   mustChangePassword?: boolean;
+  failedLoginAttempts?: number;
+  isLocked?: boolean;
+  lockedAt?: string;
+  lockedUntil?: string;
   records: ContractRecord[];
   trashedRecords?: TrashedContractRecord[];
   savedCustomers?: SavedCustomerEntry[];
