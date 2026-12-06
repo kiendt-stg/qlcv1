@@ -260,6 +260,9 @@ export default function App() {
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [currentSessionStartedAt, setCurrentSessionStartedAt] = useState<string | null>(null);
   const [idleLogoutNotice, setIdleLogoutNotice] = useState('');
+  const [isRestoringSession, setIsRestoringSession] = useState(() =>
+    Boolean(safeStorage.getItem(SESSION_STORAGE_KEY))
+  );
 
   // Admin Member Inspection State
   const [viewedMemberUsername, setViewedMemberUsername] = useState('');
@@ -316,7 +319,7 @@ export default function App() {
   // Popovers & Dropdowns
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileMoreMenuOpen, setMobileMoreMenuOpen] = useState(false);
-  const [excelImportMenuOpen, setExcelImportMenuOpen] = useState(false);
+  const [dataUtilitiesMenuOpen, setDataUtilitiesMenuOpen] = useState(false);
   const [kpiCustomizeOpen, setKpiCustomizeOpen] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
 
@@ -365,7 +368,7 @@ export default function App() {
   // Refs for outside click & file input
   const userMenuWrapperRef = useRef<HTMLDivElement>(null);
   const mobileMoreWrapperRef = useRef<HTMLDivElement>(null);
-  const excelImportWrapperRef = useRef<HTMLDivElement>(null);
+  const dataUtilitiesWrapperRef = useRef<HTMLDivElement>(null);
   const kpiCustomizeWrapperRef = useRef<HTMLDivElement>(null);
   const filterWrapperRef = useRef<HTMLDivElement>(null);
   const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
@@ -488,8 +491,8 @@ export default function App() {
       if (mobileMoreWrapperRef.current && !mobileMoreWrapperRef.current.contains(target)) {
         setMobileMoreMenuOpen(false);
       }
-      if (excelImportWrapperRef.current && !excelImportWrapperRef.current.contains(target)) {
-        setExcelImportMenuOpen(false);
+      if (dataUtilitiesWrapperRef.current && !dataUtilitiesWrapperRef.current.contains(target)) {
+        setDataUtilitiesMenuOpen(false);
       }
       if (kpiCustomizeWrapperRef.current && !kpiCustomizeWrapperRef.current.contains(target)) {
         setKpiCustomizeOpen(false);
@@ -1021,51 +1024,55 @@ export default function App() {
   // Restore session on startup
   useEffect(() => {
     const restoreSession = async () => {
-      await ensureDefaultAdminAccount();
-      await ensureAuthSignedIn();
-      const rawSession = safeStorage.getItem(SESSION_STORAGE_KEY);
-      if (!rawSession) return;
-
-      const rawLastAct = safeStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
-      if (rawLastAct) {
-        const lastActMs = Number(rawLastAct);
-        if (Number.isFinite(lastActMs) && Date.now() - lastActMs >= IDLE_LOGOUT_TIMEOUT_MS) {
-          safeStorage.removeItem(SESSION_STORAGE_KEY);
-          safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
-          setIdleLogoutNotice(
-            'Phiên làm việc đã tự động đăng xuất do không thao tác trong 1 giờ. Vui lòng đăng nhập lại.'
-          );
-          return;
-        }
-      }
-
       try {
-        const session = JSON.parse(rawSession) as { username?: string };
-        const uname = String(session?.username || '')
-          .trim()
-          .toLowerCase();
-        if (!uname) return;
-        const userData = await fetchUserByUsername(uname);
-        const adminCooldownExpired =
-          uname === 'admin' &&
-          Boolean(userData?.isLocked) &&
-          Boolean(userData?.lockedUntil) &&
-          Date.now() >= new Date(userData!.lockedUntil!).getTime();
+        await ensureDefaultAdminAccount();
+        await ensureAuthSignedIn();
+        const rawSession = safeStorage.getItem(SESSION_STORAGE_KEY);
+        if (!rawSession) return;
 
-        if (userData && !userData.deletedAt && (!userData.isLocked || adminCooldownExpired)) {
-          await enterWorkspace(userData);
-        } else {
-          safeStorage.removeItem(SESSION_STORAGE_KEY);
-          safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
-          if (userData?.isLocked && !adminCooldownExpired) {
+        const rawLastAct = safeStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+        if (rawLastAct) {
+          const lastActMs = Number(rawLastAct);
+          if (Number.isFinite(lastActMs) && Date.now() - lastActMs >= IDLE_LOGOUT_TIMEOUT_MS) {
+            safeStorage.removeItem(SESSION_STORAGE_KEY);
+            safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
             setIdleLogoutNotice(
-              `Tài khoản đã bị tạm khóa. Liên hệ quản trị viên (${ADMIN_SUPPORT_PHONE}) để reset mật khẩu.`
+              'Phiên làm việc đã tự động đăng xuất do không thao tác trong 1 giờ. Vui lòng đăng nhập lại.'
             );
+            return;
           }
         }
-      } catch {
-        safeStorage.removeItem(SESSION_STORAGE_KEY);
-        safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+
+        try {
+          const session = JSON.parse(rawSession) as { username?: string };
+          const uname = String(session?.username || '')
+            .trim()
+            .toLowerCase();
+          if (!uname) return;
+          const userData = await fetchUserByUsername(uname);
+          const adminCooldownExpired =
+            uname === 'admin' &&
+            Boolean(userData?.isLocked) &&
+            Boolean(userData?.lockedUntil) &&
+            Date.now() >= new Date(userData!.lockedUntil!).getTime();
+
+          if (userData && !userData.deletedAt && (!userData.isLocked || adminCooldownExpired)) {
+            await enterWorkspace(userData);
+          } else {
+            safeStorage.removeItem(SESSION_STORAGE_KEY);
+            safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+            if (userData?.isLocked && !adminCooldownExpired) {
+              setIdleLogoutNotice(
+                `Tài khoản đã bị tạm khóa. Liên hệ quản trị viên (${ADMIN_SUPPORT_PHONE}) để reset mật khẩu.`
+              );
+            }
+          }
+        } catch {
+          safeStorage.removeItem(SESSION_STORAGE_KEY);
+          safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+        }
+      } finally {
+        setIsRestoringSession(false);
       }
     };
     restoreSession();
@@ -2023,7 +2030,7 @@ export default function App() {
 
   // Excel Template, Import & Export
   const downloadExcelTemplate = () => {
-    setExcelImportMenuOpen(false);
+    setDataUtilitiesMenuOpen(false);
     const sample = [
       {
         NgayTaoHD: formatDateVN(getTodayISODate()),
@@ -2384,7 +2391,7 @@ export default function App() {
         }}
       />
 
-      {!activeUsername && (
+      {!activeUsername && !isRestoringSession && (
         <AuthScreen
           onLoginSuccess={enterWorkspace}
           idleLogoutMessage={idleLogoutNotice}
@@ -2690,14 +2697,14 @@ export default function App() {
                   <span>Công nợ</span>
                 </button>
 
-                <div className="relative" ref={excelImportWrapperRef}>
+                <div className="relative" ref={dataUtilitiesWrapperRef}>
                   <button
                     type="button"
-                    onClick={() => setExcelImportMenuOpen((v) => !v)}
+                    onClick={() => setDataUtilitiesMenuOpen((v) => !v)}
                     className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
-                    <span>Nhập Excel</span>
+                    <span>Dữ liệu</span>
                     <ChevronDown className="w-3 h-3 text-sky-200" />
                   </button>
                   <input
@@ -2708,14 +2715,14 @@ export default function App() {
                     onChange={handleExcelImport}
                   />
 
-                  {excelImportMenuOpen && (
+                  {dataUtilitiesMenuOpen && (
                     <div className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
                       <div className="px-3 py-1.5 border-b border-slate-100">
                         <div className="text-[11px] font-bold text-slate-800">
-                          Nhập dữ liệu từ Excel
+                          Excel &amp; Sao lưu dữ liệu
                         </div>
                         <div className="text-[10px] text-slate-500">
-                          Tải file mẫu chuẩn cột trước khi upload
+                          Nhập liệu hàng loạt, xuất báo cáo &amp; Drive
                         </div>
                       </div>
                       <button
@@ -2736,7 +2743,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          setExcelImportMenuOpen(false);
+                          setDataUtilitiesMenuOpen(false);
                           excelImportInputRef.current?.click();
                         }}
                         className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
@@ -2744,34 +2751,53 @@ export default function App() {
                         <Upload className="w-4 h-4 text-[#005aab] shrink-0 mt-0.5" />
                         <div>
                           <div className="text-xs font-semibold text-slate-900">
-                            Upload file Excel từ máy
+                            Nhập dữ liệu từ Excel
                           </div>
                           <div className="text-[10px] text-slate-500">
                             Chọn file .xlsx, .xls hoặc .csv
                           </div>
                         </div>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDataUtilitiesMenuOpen(false);
+                          handleExportToExcel();
+                        }}
+                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900">
+                            Xuất danh sách Excel
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Xuất toàn bộ dữ liệu đang hiển thị
+                          </div>
+                        </div>
+                      </button>
+                      <div className="border-t border-slate-100 my-1" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDataUtilitiesMenuOpen(false);
+                          setDriveModalOpen(true);
+                        }}
+                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
+                      >
+                        <HardDrive className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="text-xs font-semibold text-slate-900">
+                            Sao lưu Google Drive
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Đồng bộ &amp; tải file sao lưu JSON
+                          </div>
+                        </div>
+                      </button>
                     </div>
                   )}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={handleExportToExcel}
-                  className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5 text-sky-200" />
-                  <span>Xuất Excel</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDriveModalOpen(true)}
-                  className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <HardDrive className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>Drive</span>
-                </button>
               </>
             )}
 
@@ -2852,7 +2878,43 @@ export default function App() {
           isAdminPortalMode ? 'pb-4' : 'pb-24 sm:pb-4'
         } gap-3`}
       >
-        {isAdminPortalMode ? (
+        {isRestoringSession && !activeUsername ? (
+          <div className="space-y-3 animate-pulse" aria-label="Đang khôi phục phiên làm việc">
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <div className="h-3.5 w-36 rounded bg-slate-200" />
+                <div className="h-6 w-28 rounded bg-slate-200" />
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-slate-200">
+                {[0, 1, 2, 3].map((k) => (
+                  <div key={k} className="p-4 space-y-2">
+                    <div className="h-3 w-28 rounded bg-slate-200" />
+                    <div className="h-6 w-32 rounded bg-slate-200" />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="bg-white rounded-lg border border-slate-200 p-3 flex items-center gap-2">
+              <div className="h-8 w-32 rounded bg-slate-200" />
+              <div className="h-8 w-48 rounded bg-slate-100" />
+              <div className="h-8 w-36 rounded bg-slate-100" />
+            </div>
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+              <div className="h-9 bg-slate-800/90" />
+              <div className="divide-y divide-slate-100">
+                {[0, 1, 2, 3, 4, 5].map((row) => (
+                  <div key={row} className="px-4 py-3 flex items-center gap-4">
+                    <div className="h-3.5 w-8 rounded bg-slate-200" />
+                    <div className="h-3.5 w-24 rounded bg-slate-200" />
+                    <div className="h-3.5 w-44 rounded bg-slate-200" />
+                    <div className="h-3.5 flex-1 rounded bg-slate-100" />
+                    <div className="h-3.5 w-24 rounded bg-slate-200" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : isAdminPortalMode ? (
           <AdminDashboard
             adminDisplayName={activeProfileName || activeUsername}
             adminUsername={activeUsername}
@@ -3399,15 +3461,15 @@ export default function App() {
 
             <div className="hidden xl:flex items-center gap-3 text-[11px] text-slate-600 whitespace-nowrap pl-1">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#ffe4e6] border border-rose-400 inline-block" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#ffe4e8] border border-rose-300 inline-block" />
                 <span>Chưa xuất HĐ</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#fef3c7] border border-amber-400 inline-block" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#fef0c7] border border-amber-300 inline-block" />
                 <span>Chưa TT</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-white border border-slate-400 inline-block" />
+                <span className="w-2.5 h-2.5 rounded-[2px] bg-white border border-slate-300 inline-block" />
                 <span>Đã TT</span>
               </span>
             </div>
@@ -3461,7 +3523,7 @@ export default function App() {
               <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
                 <thead className="sticky-thead text-[11px]">
                   <tr>
-                    <th className="sticky-col-stt px-2 py-2.5 font-semibold text-center border-r border-slate-700 min-w-[48px]">
+                    <th className="sticky-col-stt px-2 py-2.5 font-semibold text-center border-r border-slate-700 w-[48px] min-w-[48px]">
                       STT
                     </th>
                     <th
@@ -3485,7 +3547,7 @@ export default function App() {
                       Loại dịch vụ
                     </th>
                     <th className="px-3 py-2.5 font-semibold border-r border-slate-700">MST / CCCD</th>
-                    <th className="px-3 py-2.5 font-semibold border-r border-slate-700 min-w-[200px]">
+                    <th className="sticky-col-customer px-3 py-2.5 font-semibold border-r border-slate-700 min-w-[200px]">
                       Tên khách hàng
                     </th>
                     <th className="px-3 py-2.5 font-semibold border-r border-slate-700 min-w-[130px]">
@@ -3529,15 +3591,57 @@ export default function App() {
                 <tbody className="divide-y divide-slate-200">
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={22} className="py-12 text-center text-slate-400">
-                        <div className="flex flex-col items-center justify-center gap-2">
-                          <Inbox className="w-8 h-8 text-slate-300" />
-                          <p className="text-sm font-semibold text-slate-600">
-                            Không tìm thấy hợp đồng nào phù hợp với điều kiện lọc
+                      <td colSpan={22} className="py-14 text-center text-slate-400">
+                        <div className="flex flex-col items-center justify-center gap-2.5 max-w-md mx-auto px-4">
+                          <div className="w-11 h-11 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
+                            <Inbox className="w-5 h-5" />
+                          </div>
+                          <p className="text-sm font-semibold text-slate-700">
+                            {records.length === 0
+                              ? 'Chưa có hợp đồng nào được ghi nhận'
+                              : 'Không tìm thấy hợp đồng nào phù hợp với bộ lọc'}
                           </p>
-                          <p className="text-xs text-slate-400">
-                            Nhấn nút "Thêm Công Việc" hoặc điều chỉnh lại bộ lọc để xem dữ liệu.
+                          <p className="text-xs text-slate-500">
+                            {records.length === 0
+                              ? 'Bắt đầu thêm hợp đồng mới hoặc tải lên file hóa đơn điện tử XML/PDF để tự động trích xuất.'
+                              : 'Thử thay đổi từ khóa tìm kiếm, kỳ lương hoặc đặt lại toàn bộ bộ lọc hiện tại.'}
                           </p>
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            {records.length === 0 ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingRecord(null);
+                                    setPrefillCustomerForModal(null);
+                                    setPrefillInvoiceForModal(null);
+                                    setRecordModalOpen(true);
+                                  }}
+                                  className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-md btn-primary-vnpt text-xs font-semibold cursor-pointer"
+                                >
+                                  <PlusCircle className="w-3.5 h-3.5" />
+                                  <span>Thêm hợp đồng đầu tiên</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => quickInvoiceInputRef.current?.click()}
+                                  className="h-8 inline-flex items-center gap-1.5 px-3 rounded-md bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-medium cursor-pointer"
+                                >
+                                  <FileCode2 className="w-3.5 h-3.5 text-[#005aab]" />
+                                  <span>Đọc HĐ XML/PDF</span>
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={resetAllFilters}
+                                className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-md bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Đặt lại bộ lọc</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -3652,7 +3756,7 @@ export default function App() {
                           <td className="px-2.5 py-2 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200 text-slate-700">
                             {rec.taxId || '-'}
                           </td>
-                          <td className="px-2.5 py-2 font-semibold border-r border-slate-200 text-slate-900">
+                          <td className="sticky-col-customer px-2.5 py-2 font-semibold border-r border-slate-200 text-slate-900">
                             <div>{rec.customerName}</div>
                             {rec.note && (
                               <div className="text-[10px] font-normal text-slate-500 mt-0.5">
@@ -3912,10 +4016,44 @@ export default function App() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 sm:gap-3">
               {filteredRecords.length === 0 ? (
-                <div className="col-span-full bg-white rounded-lg border border-slate-200 p-8 text-center text-slate-400">
-                  <p className="text-sm font-semibold text-slate-600">
-                    Không tìm thấy hợp đồng nào phù hợp
+                <div className="col-span-full bg-white rounded-lg border border-slate-200 p-8 text-center flex flex-col items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
+                    <Inbox className="w-5 h-5" />
+                  </div>
+                  <p className="text-sm font-semibold text-slate-700">
+                    {records.length === 0
+                      ? 'Chưa có hợp đồng nào'
+                      : 'Không tìm thấy hợp đồng phù hợp'}
                   </p>
+                  <p className="text-xs text-slate-500 max-w-xs">
+                    {records.length === 0
+                      ? 'Nhấn nút thêm mới bên dưới để ghi nhận hợp đồng đầu tiên.'
+                      : 'Hãy thay đổi từ khóa tìm kiếm hoặc đặt lại bộ lọc.'}
+                  </p>
+                  {records.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingRecord(null);
+                        setPrefillCustomerForModal(null);
+                        setPrefillInvoiceForModal(null);
+                        setRecordModalOpen(true);
+                      }}
+                      className="h-9 inline-flex items-center gap-1.5 px-4 rounded-md btn-primary-vnpt text-xs font-semibold cursor-pointer mt-1"
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      <span>Thêm hợp đồng đầu tiên</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={resetAllFilters}
+                      className="h-9 inline-flex items-center gap-1.5 px-4 rounded-md bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-xs font-semibold cursor-pointer mt-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Đặt lại bộ lọc</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 filteredRecords.map((rec, index) => {
@@ -4216,10 +4354,10 @@ export default function App() {
           </>
         )}
 
-        <footer className="bg-white rounded-lg border border-slate-200 px-4 py-2.5 text-center shrink-0">
-          <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
-            Ý tưởng được phát triển bởi{' '}
-            <span className="font-semibold text-slate-900">Đoàn Trung Kiên( Kiendt.stg)</span>{' '}
+        <footer className="py-1.5 text-center shrink-0">
+          <p className="text-[11px] text-slate-500">
+            Phát triển bởi{' '}
+            <span className="font-semibold text-slate-700">Đoàn Trung Kiên (Kiendt.stg)</span> ·
             Viễn Thông Cần Thơ - VNPT Ngã Năm
           </p>
         </footer>

@@ -283,57 +283,57 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
 
             <p className="text-xs sm:text-[13px] text-sky-100/90 mt-4 leading-relaxed">
-              Nền tảng quản trị nghiệp vụ kinh doanh dịch vụ số, kiểm soát tiến độ xuất hóa đơn, theo dõi công nợ và đối soát thu nhập theo kỳ dành cho đội ngũ VNPT.
+              Quản lý hợp đồng dịch vụ số, công nợ và đối soát thu nhập theo kỳ dành cho đội ngũ VNPT.
             </p>
 
-            <div className="hidden lg:block mt-7 border-t border-white/15 divide-y divide-white/15">
-              <div className="py-3.5 flex items-start gap-3">
+            <div className="hidden lg:block mt-6 border-t border-white/15 divide-y divide-white/15">
+              <div className="py-3 flex items-start gap-3">
                 <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
                   01
                 </span>
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Đối soát doanh thu &amp; tính lương tự động
+                    Đối soát doanh thu &amp; phiếu lương A4
                   </div>
-                  <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                    Hạch toán chính xác lương đơn giá theo kỳ xuất hóa đơn và hoa hồng theo ngày thu cước; hỗ trợ chốt sổ và in phiếu lương chuẩn A4.
+                  <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                    Tự động tính lương đơn giá, hoa hồng theo kỳ và hỗ trợ chốt sổ.
                   </div>
                 </div>
               </div>
 
-              <div className="py-3.5 flex items-start gap-3">
+              <div className="py-3 flex items-start gap-3">
                 <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
                   02
                 </span>
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Thanh toán VietQR &amp; số hóa chứng từ
+                    VietQR SHB &amp; đọc hóa đơn XML/PDF
                   </div>
-                  <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                    Khởi tạo mã QR thanh toán SHB theo từng hóa đơn, lưu trữ danh mục khách hàng và tự động trích xuất tên đơn vị, mã số thuế từ ảnh chứng từ.
+                  <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                    Tạo QR thanh toán nhanh và trích xuất thông tin khách hàng từ chứng từ.
                   </div>
                 </div>
               </div>
 
-              <div className="py-3.5 flex items-start gap-3">
+              <div className="py-3 flex items-start gap-3">
                 <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
                   03
                 </span>
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Quản trị tập trung &amp; phân quyền bảo mật
+                    Đồng bộ đám mây &amp; bảo mật tài khoản
                   </div>
-                  <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                    Đồng bộ dữ liệu tách biệt theo từng nhân viên, cảnh báo hợp đồng sắp hết hạn và tổng hợp báo cáo Excel toàn đơn vị.
+                  <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                    Dữ liệu tách biệt theo nhân viên, nhắc gia hạn và xuất báo cáo Excel.
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="hidden lg:block pt-4 mt-6 border-t border-white/15 text-[11px] text-sky-200/90">
+          <div className="hidden lg:block pt-3.5 mt-5 border-t border-white/15 text-[11px] text-sky-200/90">
             <p className="leading-relaxed">
-              Toàn bộ dữ liệu sẽ được bảo mật bởi hạ tầng Google Cloud (Firebase).
+              Dữ liệu được lưu trữ và bảo mật trên hạ tầng đám mây Firebase.
             </p>
           </div>
         </div>
