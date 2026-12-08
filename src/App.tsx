@@ -3133,8 +3133,9 @@ export default function App() {
         </section>
 
         {/* 2. COMPACT ACTION BAR & DIRECT SEARCH */}
-        <section className="bg-white px-3.5 py-2.5 rounded-lg border border-slate-200 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 sm:gap-2.5 shrink-0">
-          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:flex-1 min-w-0">
+        <section className="bg-white px-3.5 py-2.5 rounded-lg border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0">
+          {/* Group 1: Primary Creation, Quick Import, Search & Period */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full xl:w-auto xl:flex-1 min-w-0">
             <button
               type="button"
               onClick={() => {
@@ -3175,12 +3176,12 @@ export default function App() {
               ) : (
                 <>
                   <FileCode2 className="w-3.5 h-3.5 text-[#005aab]" />
-                  <span>Đọc HĐ XML/PDF</span>
+                  <span>Đọc XML/PDF</span>
                 </>
               )}
             </button>
 
-            <div className="relative flex items-center w-full sm:w-64 md:w-72 lg:flex-1 lg:min-w-[230px] lg:max-w-[380px] 2xl:max-w-[460px]">
+            <div className="relative flex items-center w-full sm:w-auto sm:flex-1 min-w-[150px] xl:max-w-[300px] 2xl:max-w-[420px]">
               <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 sm:left-2.5 pointer-events-none" />
               <input
                 type="text"
@@ -3201,7 +3202,7 @@ export default function App() {
               )}
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
               <div
                 className={`h-10 sm:h-8 flex-1 sm:flex-initial flex items-center gap-1.5 border rounded-md px-2.5 sm:px-2 min-w-0 ${
                   selectedPeriod !== 'ALL'
@@ -3214,7 +3215,7 @@ export default function App() {
                     selectedPeriod !== 'ALL' ? 'text-[#005aab]' : 'text-slate-500'
                   }`}
                 />
-                <span className="text-xs font-medium text-slate-600 whitespace-nowrap hidden sm:inline">
+                <span className="text-xs font-medium text-slate-600 whitespace-nowrap hidden 2xl:inline">
                   Kỳ lương:
                 </span>
                 <select
@@ -3232,7 +3233,7 @@ export default function App() {
                 </select>
 
                 {selectedPeriod !== 'ALL' && (
-                  <div className="hidden md:flex items-center gap-1.5 pl-2 border-l border-blue-200 whitespace-nowrap">
+                  <div className="hidden 2xl:flex items-center gap-1.5 pl-2 border-l border-blue-200 whitespace-nowrap">
                     <span className="text-[11px] font-medium text-slate-600">Lương nhận:</span>
                     <span className="text-xs font-bold text-emerald-700 tabular-nums">
                       {formatVND(totals.netSalaryTotal)}
@@ -3279,39 +3280,44 @@ export default function App() {
                 </button>
               </div>
             </div>
+          </div>
 
-            <button
-              type="button"
-              onClick={() => setPayslipModalOpen(true)}
-              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Phiếu lương / Chốt sổ</span>
-              {isSelectedPeriodLocked && (
-                <span className="text-[11px] font-semibold text-emerald-700">
-                  · Đã chốt
-                </span>
-              )}
-            </button>
-
-            <div className="relative" ref={filterWrapperRef}>
+          {/* Group 2: Workspace Utilities & View Switcher */}
+          <div className="hidden sm:flex items-center justify-between xl:justify-end gap-2 shrink-0 pt-2 border-t border-slate-100 xl:pt-0 xl:border-t-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
-                onClick={() => setFilterPopoverOpen((v) => !v)}
-                className="hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-300 transition cursor-pointer whitespace-nowrap shrink-0"
+                onClick={() => setPayslipModalOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
               >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
-                <span>Bộ lọc</span>
-                {activeFilterCount > 0 && (
-                  <span className="font-semibold text-[#005aab] tabular-nums">
-                    ({activeFilterCount})
+                <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span className="2xl:hidden">Phiếu lương</span>
+                <span className="hidden 2xl:inline">Phiếu lương / Chốt sổ</span>
+                {isSelectedPeriodLocked && (
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    · Đã chốt
                   </span>
                 )}
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
               </button>
 
-              {filterPopoverOpen && (
-                <div className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:left-0 sm:top-auto sm:mt-2 w-auto sm:w-[440px] max-h-[75vh] overflow-y-auto bg-white rounded-xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3">
+              <div className="relative" ref={filterWrapperRef}>
+                <button
+                  type="button"
+                  onClick={() => setFilterPopoverOpen((v) => !v)}
+                  className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-300 transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
+                  <span>Bộ lọc</span>
+                  {activeFilterCount > 0 && (
+                    <span className="font-semibold text-[#005aab] tabular-nums">
+                      ({activeFilterCount})
+                    </span>
+                  )}
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                </button>
+
+                {filterPopoverOpen && (
+                  <div className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:left-0 xl:left-auto xl:right-0 sm:top-auto sm:mt-2 w-auto sm:w-[440px] max-h-[75vh] overflow-y-auto bg-white rounded-xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3">
                   <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                     <span className="text-xs font-bold text-slate-800">
                       Bộ lọc dữ liệu &amp; Kỳ lương
@@ -3475,37 +3481,36 @@ export default function App() {
                   </div>
                 </div>
               )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCustomerDirModalOpen(true)}
+                title="Danh mục khách hàng & ảnh minh chứng đã lưu"
+                className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Contact className="w-3.5 h-3.5 text-[#005aab]" />
+                <span>Danh mục KH</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTrashModalOpen(true)}
+                title="Hợp đồng đã xóa được giữ lại 24 giờ để khôi phục"
+                className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                <span>Thùng rác</span>
+                {activeTrashCount > 0 && (
+                  <span className="font-semibold text-rose-600 tabular-nums">
+                    ({activeTrashCount})
+                  </span>
+                )}
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setCustomerDirModalOpen(true)}
-              title="Danh mục khách hàng & ảnh minh chứng đã lưu"
-              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Contact className="w-3.5 h-3.5 text-[#005aab]" />
-              <span>Danh mục KH</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setTrashModalOpen(true)}
-              title="Hợp đồng đã xóa được giữ lại 24 giờ để khôi phục"
-              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-              <span>Thùng rác</span>
-              {activeTrashCount > 0 && (
-                <span className="font-semibold text-rose-600 tabular-nums">
-                  ({activeTrashCount})
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium shrink-0">
             <div
-              className="h-8 inline-flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200"
+              className="h-8 inline-flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200 shrink-0"
               role="group"
               aria-label="Chế độ hiển thị"
             >

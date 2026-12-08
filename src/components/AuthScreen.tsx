@@ -456,7 +456,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className="w-full h-10 px-4 btn-primary-vnpt font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-70"
                 >
                   <LogIn className="w-4 h-4" />
-                  <span>{loginLoading ? 'Đang kiểm tra...' : 'Đăng Nhập & Vào Làm Việc'}</span>
+                  <span>{loginLoading ? 'Đang kiểm tra...' : 'Đăng nhập'}</span>
                 </button>
               </form>
 
