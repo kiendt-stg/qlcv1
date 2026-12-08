@@ -29,6 +29,9 @@ import {
   formatPeriodLabel,
   formatRemainingRestoreTime,
   formatVND,
+  generateRandomNumericPassword,
+  isValidPhoneVN,
+  normalizePhoneVN,
   parseRecordServices,
 } from '../utils/formatters';
 
@@ -64,12 +67,14 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
   // Add Member Form
   const [newUsername, setNewUsername] = useState('');
   const [newDisplayName, setNewDisplayName] = useState('');
+  const [newPhoneNumber, setNewPhoneNumber] = useState('');
   const [newPassword, setNewPassword] = useState('');
 
   // Reset Password sub-modal
   const [resetTarget, setResetTarget] = useState<{
     username: string;
     displayName: string;
+    phoneNumber?: string;
     isLocked?: boolean;
   } | null>(null);
   const [resetNewPwd, setResetNewPwd] = useState('');
@@ -274,10 +279,15 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
     e.preventDefault();
     const uname = newUsername.trim().toLowerCase();
     const dname = newDisplayName.trim();
+    const phone = normalizePhoneVN(newPhoneNumber);
     const pwd = newPassword;
 
     if (!uname || !dname || pwd.length < 4) {
       showToast('Vui lòng nhập đầy đủ username, họ tên và mật khẩu (>= 4 ký tự).', 'error');
+      return;
+    }
+    if (phone && !isValidPhoneVN(phone)) {
+      showToast('Số điện thoại không hợp lệ (cần 10–11 chữ số, VD: 0912345678).', 'error');
       return;
     }
     if (members.some((m) => m.username === uname)) {
@@ -290,7 +300,7 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
       displayName: dname,
       password: pwd,
       role: 'member',
-      ...createDefaultProfile(),
+      ...createDefaultProfile({ phoneNumber: phone }),
       records: [],
       services: [...DEFAULT_SERVICES],
       docStatuses: [...DEFAULT_DOC_STATUSES],
@@ -308,10 +318,11 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
       targetDisplayName: dname,
       category: 'account',
       action: 'Cấp tài khoản thành viên mới',
-      summary: `Admin khởi tạo tài khoản @${uname} (${dname})`,
+      summary: `Admin khởi tạo tài khoản @${uname} (${dname})${phone ? ` · SĐT: ${phone}` : ''}`,
     });
     setNewUsername('');
     setNewDisplayName('');
+    setNewPhoneNumber('');
     setNewPassword('');
     showToast(`Đã thêm thành viên "${dname}" (@${uname}).`, 'success');
     await loadMembers();
@@ -323,8 +334,13 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
       showToast('Mật khẩu mới tối thiểu 4 ký tự.', 'error');
       return;
     }
+    const cleanPwd = resetNewPwd.trim();
+    const is8DigitTemp = /^\d{8}$/.test(cleanPwd);
     await saveFullUserData(resetTarget.username, {
-      password: resetNewPwd,
+      password: cleanPwd,
+      mustChangePassword: is8DigitTemp,
+      passwordResetReason: is8DigitTemp ? 'admin_reset' : '',
+      passwordResetAt: is8DigitTemp ? new Date().toISOString() : '',
       isLocked: false,
       failedLoginAttempts: 0,
       lockedAt: '',
@@ -337,7 +353,7 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
       targetDisplayName: resetTarget.displayName,
       category: 'security',
       action: resetTarget.isLocked ? 'Mở khóa & cấp lại mật khẩu' : 'Cấp lại mật khẩu',
-      summary: `Admin đặt lại mật khẩu cho @${resetTarget.username}`,
+      summary: `Admin đặt lại mật khẩu cho @${resetTarget.username}${is8DigitTemp ? ' (MK 8 số — bắt buộc đổi khi đăng nhập)' : ''}`,
     });
     showToast(`Đã cập nhật mật khẩu mới và mở khóa cho @${resetTarget.username}.`, 'success');
     setResetTarget(null);
@@ -511,7 +527,7 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
 
           <form
             onSubmit={handleAddMember}
-            className="mt-4 p-4 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end"
+            className="mt-4 p-4 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
           >
             <div>
               <label className="block text-[11px] font-bold text-slate-700 mb-1">
@@ -539,6 +555,18 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
                 onChange={(e) => setNewDisplayName(e.target.value)}
                 placeholder="VD: Nguyễn Văn B"
                 className="w-full h-9 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                Số điện thoại
+              </label>
+              <input
+                type="tel"
+                value={newPhoneNumber}
+                onChange={(e) => setNewPhoneNumber(e.target.value)}
+                placeholder="VD: 0912345678"
+                className="w-full h-9 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-mono"
               />
             </div>
             <div>
@@ -946,7 +974,10 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
                             )}
                           </td>
                           <td className="px-3 py-2.5 font-mono font-semibold text-blue-700 whitespace-nowrap">
-                            @{m.username}
+                            <div>@{m.username}</div>
+                            {m.phoneNumber && (
+                              <div className="text-[10px] font-medium text-slate-500">{m.phoneNumber}</div>
+                            )}
                           </td>
                           <td className="px-3 py-2.5 text-center whitespace-nowrap">
                             {m.isLocked ? (
@@ -1145,16 +1176,25 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
                 </strong>
                 {resetTarget.isLocked ? ' (tự động mở khóa sau khi cập nhật)' : ''}:
               </p>
-              <input
-                type="text"
-                required
-                minLength={4}
-                autoFocus
-                value={resetNewPwd}
-                onChange={(e) => setResetNewPwd(e.target.value)}
-                placeholder="Nhập mật khẩu mới (tối thiểu 4 ký tự)"
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  required
+                  minLength={4}
+                  autoFocus
+                  value={resetNewPwd}
+                  onChange={(e) => setResetNewPwd(e.target.value)}
+                  placeholder="Nhập mật khẩu mới hoặc tạo 8 số"
+                  className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => setResetNewPwd(generateRandomNumericPassword(8))}
+                  className="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold whitespace-nowrap cursor-pointer"
+                >
+                  8 số
+                </button>
+              </div>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"

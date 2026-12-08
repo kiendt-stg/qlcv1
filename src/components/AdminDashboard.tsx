@@ -1,20 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
+  Check,
   Clock,
+  Copy,
+  DatabaseBackup,
   Download,
   Eye,
   FileSpreadsheet,
   History,
   KeyRound,
   Lock,
+  MessageSquare,
+  Pencil,
+  Phone,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Trophy,
+  Unlock,
   UserCheck,
   UserPlus,
   Users,
@@ -41,6 +50,7 @@ import {
 } from '../types';
 import {
   computeRecordMetrics,
+  computeRenewalInfo,
   createDefaultProfile,
   formatDateTimeVN,
   formatDateVN,
@@ -48,8 +58,14 @@ import {
   formatPeriodLabel,
   formatRemainingRestoreTime,
   formatVND,
+  generateRandomNumericPassword,
+  getTodayISODate,
+  getYearMonth,
+  isValidPhoneVN,
+  normalizePhoneVN,
   parseRecordServices,
 } from '../utils/formatters';
+import { AdminPortalTab } from './LeftSidebarDrawer';
 
 const AUDIT_CATEGORY_META: Record<
   AuditActionCategory,
@@ -88,26 +104,51 @@ const AUDIT_CATEGORY_META: Record<
 interface AdminDashboardProps {
   adminDisplayName: string;
   adminUsername: string;
+  activeTab?: AdminPortalTab;
+  onTabChange?: (tab: AdminPortalTab) => void;
   onInspectMember: (member: UserAccountData) => Promise<void>;
   onRequestConfirm: (title: string, message: string, onOk: () => Promise<void> | void) => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
+type MemberQuickFilter = 'ALL' | 'ONLINE' | 'LOCKED' | 'HAS_DEBT' | 'NO_RECORDS';
+type MemberSortBy = 'REVENUE_DESC' | 'DEBT_DESC' | 'CONTRACTS_DESC' | 'NAME_ASC';
+type TeamAlertCategory = 'UNPAID' | 'UNBILLED' | 'RENEWAL' | 'DOCS';
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   adminDisplayName,
   adminUsername,
+  activeTab: controlledActiveTab,
+  onTabChange,
   onInspectMember,
   onRequestConfirm,
   showToast,
 }) => {
   const [members, setMembers] = useState<UserAccountData[]>([]);
-  const [activeTab, setActiveTab] = useState<'members' | 'teamStats' | 'deleted' | 'auditLogs'>(
-    'members'
+  const [internalActiveTab, setInternalActiveTab] = useState<AdminPortalTab>('members');
+  const activeTab = controlledActiveTab ?? internalActiveTab;
+  const setActiveTab = useCallback(
+    (tab: AdminPortalTab) => {
+      setInternalActiveTab(tab);
+      onTabChange?.(tab);
+    },
+    [onTabChange]
   );
   const [teamPeriod, setTeamPeriod] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showBulkTools, setShowBulkTools] = useState(false);
+  const [bulkPeriodInput, setBulkPeriodInput] = useState(() => getTodayISODate().slice(0, 7));
+  const [bulkProcessing, setBulkProcessing] = useState(false);
+
+  // Member Directory filters & sorting
+  const [memberStatusFilter, setMemberStatusFilter] = useState<MemberQuickFilter>('ALL');
+  const [memberSortBy, setMemberSortBy] = useState<MemberSortBy>('REVENUE_DESC');
+
+  // Team Alerts filters
+  const [alertCategory, setAlertCategory] = useState<TeamAlertCategory>('UNPAID');
+  const [alertMemberFilter, setAlertMemberFilter] = useState<string>('ALL');
 
   // Audit Log filters
   const [auditAccountFilter, setAuditAccountFilter] = useState<string>('ALL');
@@ -117,17 +158,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Add Sub-Account Form
   const [newUsername, setNewUsername] = useState('');
   const [newDisplayName, setNewDisplayName] = useState('');
+  const [newPhoneNumber, setNewPhoneNumber] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newJobTitle, setNewJobTitle] = useState('');
   const [creating, setCreating] = useState(false);
+
+  // Edit Member Profile sub-modal
+  const [editTarget, setEditTarget] = useState<{
+    username: string;
+    displayName: string;
+    employeeCode: string;
+    phoneNumber: string;
+    jobTitle: string;
+    workplace: string;
+  } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // Reset Password sub-modal
   const [resetTarget, setResetTarget] = useState<{
     username: string;
     displayName: string;
+    phoneNumber?: string;
     isLocked?: boolean;
   } | null>(null);
   const [resetNewPwd, setResetNewPwd] = useState('');
+  const [resetForceChange, setResetForceChange] = useState(true);
+  const [resetSubmitting, setResetSubmitting] = useState(false);
+  const [copiedResetPwd, setCopiedResetPwd] = useState(false);
 
   const loadMembers = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -157,21 +214,59 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const kw = search.trim().toLowerCase();
     const activeAll = subAccounts.filter((m) => !m.deletedAt);
     const deletedAll = subAccounts.filter((m) => Boolean(m.deletedAt));
+    const nowCheck = Date.now();
 
     const matchKw = (m: UserAccountData) =>
       !kw ||
       m.username.toLowerCase().includes(kw) ||
       (m.displayName || '').toLowerCase().includes(kw) ||
       (m.employeeCode || '').toLowerCase().includes(kw) ||
+      (m.phoneNumber || '').toLowerCase().includes(kw) ||
       (m.jobTitle || '').toLowerCase().includes(kw);
+
+    const calcQuickStats = (m: UserAccountData) => {
+      let feePreTax = 0;
+      let unpaid = 0;
+      const recs = m.records || [];
+      recs.forEach((rec) => {
+        const cm = computeRecordMetrics(rec, 'ALL');
+        feePreTax += cm.feePreTax;
+        if (!cm.isPaid) unpaid += cm.feeAfterTax;
+      });
+      return { feePreTax, unpaid, count: recs.length };
+    };
+
+    const filteredMembers = activeAll
+      .filter(matchKw)
+      .filter((m) => {
+        if (memberStatusFilter === 'ONLINE') {
+          return Boolean(
+            m.lastActiveAt && nowCheck - new Date(m.lastActiveAt).getTime() <= ONLINE_ACTIVE_WINDOW_MS
+          );
+        }
+        if (memberStatusFilter === 'LOCKED') return Boolean(m.isLocked);
+        if (memberStatusFilter === 'HAS_DEBT') return calcQuickStats(m).unpaid > 0;
+        if (memberStatusFilter === 'NO_RECORDS') return (m.records || []).length === 0;
+        return true;
+      })
+      .sort((a, b) => {
+        if (memberSortBy === 'NAME_ASC') {
+          return (a.displayName || a.username).localeCompare(b.displayName || b.username, 'vi');
+        }
+        const sa = calcQuickStats(a);
+        const sb = calcQuickStats(b);
+        if (memberSortBy === 'DEBT_DESC') return sb.unpaid - sa.unpaid;
+        if (memberSortBy === 'CONTRACTS_DESC') return sb.count - sa.count;
+        return sb.feePreTax - sa.feePreTax;
+      });
 
     return {
       activeSubAccounts: activeAll,
       deletedSubAccounts: deletedAll,
-      filteredActive: activeAll.filter(matchKw),
+      filteredActive: filteredMembers,
       filteredDeleted: deletedAll.filter(matchKw),
     };
-  }, [subAccounts, search]);
+  }, [subAccounts, search, memberStatusFilter, memberSortBy]);
 
   const onlineSubCount = useMemo(() => {
     const nowMs = Date.now();
@@ -432,14 +527,201 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
   }, [activeSubAccounts, teamPeriod]);
 
+  // 6-Month Aggregated Team Trend
+  const teamMonthlyTrend = useMemo(() => {
+    const monthsSet = new Set<string>();
+    activeSubAccounts.forEach((m) => {
+      (m.records || []).forEach((rec) => {
+        const cm = getYearMonth(rec.contractDate);
+        const im = getYearMonth(rec.invoiceDate);
+        const pm = getYearMonth(rec.paymentDate);
+        if (cm) monthsSet.add(cm);
+        if (im) monthsSet.add(im);
+        if (pm) monthsSet.add(pm);
+      });
+    });
+    if (monthsSet.size === 0) monthsSet.add(getTodayISODate().slice(0, 7));
+
+    const sortedAsc = Array.from(monthsSet).sort();
+    let windowMonths = sortedAsc.slice(-6);
+    if (teamPeriod !== 'ALL' && !windowMonths.includes(teamPeriod) && monthsSet.has(teamPeriod)) {
+      windowMonths = [...windowMonths.slice(0, 5), teamPeriod].sort();
+    }
+
+    const points = windowMonths.map((ym) => {
+      let feePreTax = 0;
+      let paidAmount = 0;
+      let count = 0;
+      activeSubAccounts.forEach((member) => {
+        (member.records || []).forEach((rec) => {
+          const cm = computeRecordMetrics(rec, ym);
+          const primaryMonth = cm.contractMonth || cm.invoiceMonth || cm.paymentMonth;
+          if (primaryMonth === ym) feePreTax += cm.feePreTax;
+          if (cm.isPaid && (cm.paymentMonth === ym || (!cm.paymentMonth && primaryMonth === ym))) {
+            paidAmount += cm.feeAfterTax;
+          }
+          if (
+            cm.contractMonth === ym ||
+            (cm.hasInvoiceDate && cm.invoiceMonth === ym) ||
+            (cm.isPaid && cm.paymentMonth === ym)
+          ) {
+            count += 1;
+          }
+        });
+      });
+      const [yStr, mStr] = ym.split('-');
+      return {
+        ym,
+        label: `T${Number(mStr)}/${yStr.slice(-2)}`,
+        fullLabel: formatPeriodLabel(ym),
+        feePreTax,
+        paidAmount,
+        count,
+      };
+    });
+
+    const maxVal = points.reduce((max, p) => Math.max(max, p.feePreTax, p.paidAmount), 0);
+    return { points, maxVal };
+  }, [activeSubAccounts, teamPeriod]);
+
+  // Team-Wide Alerts Radar (Unpaid, Unbilled, Renewal, Incomplete Docs)
+  const teamAlertsData = useMemo(() => {
+    interface TeamAlertRow {
+      id: string;
+      member: UserAccountData;
+      rec: ContractRecord;
+      services: string[];
+      amountPreTax: number;
+      amountAfterTax: number;
+      daysInfo: string;
+      statusTag: string;
+      severity: 'high' | 'warn' | 'info';
+    }
+
+    const unpaid: TeamAlertRow[] = [];
+    const unbilled: TeamAlertRow[] = [];
+    const renewal: TeamAlertRow[] = [];
+    const docs: TeamAlertRow[] = [];
+    const nowRef = Date.now();
+    const kw = search.trim().toLowerCase();
+
+    activeSubAccounts.forEach((member) => {
+      if (alertMemberFilter !== 'ALL' && member.username !== alertMemberFilter) return;
+
+      (member.records || []).forEach((rec) => {
+        const svcs = parseRecordServices(rec);
+        const m = computeRecordMetrics(rec, 'ALL');
+        const renInfo = computeRenewalInfo(rec);
+        const docStatus = (rec.docStatus || 'Đủ hồ sơ').trim() || 'Đủ hồ sơ';
+
+        if (kw) {
+          const hay = `${member.displayName} ${member.username} ${rec.customerName} ${rec.taxId} ${svcs.join(' ')} ${rec.invoiceNo}`.toLowerCase();
+          if (!hay.includes(kw)) return;
+        }
+
+        if (!m.isPaid) {
+          let pendingDays = 0;
+          const refDate = rec.invoiceDate || rec.contractDate;
+          if (refDate) {
+            const ms = new Date(`${refDate}T00:00:00`).getTime();
+            if (!Number.isNaN(ms)) pendingDays = Math.max(0, Math.floor((nowRef - ms) / 86400000));
+          }
+          unpaid.push({
+            id: `unpaid_${member.username}_${rec.id}`,
+            member,
+            rec,
+            services: svcs,
+            amountPreTax: m.feePreTax,
+            amountAfterTax: m.feeAfterTax,
+            daysInfo: pendingDays > 0 ? `Chờ ${pendingDays} ngày` : 'Mới phát sinh',
+            statusTag: m.hasInvoiceDate ? `Đã xuất HĐ ${rec.invoiceNo || ''}`.trim() : 'Chưa xuất HĐ',
+            severity: pendingDays >= 15 ? 'high' : 'warn',
+          });
+        }
+
+        if (!m.hasInvoiceDate) {
+          unbilled.push({
+            id: `unbilled_${member.username}_${rec.id}`,
+            member,
+            rec,
+            services: svcs,
+            amountPreTax: m.feePreTax,
+            amountAfterTax: m.feeAfterTax,
+            daysInfo: rec.contractDate ? `HĐ ngày ${formatDateVN(rec.contractDate)}` : 'Chưa rõ ngày',
+            statusTag: m.isPaid ? 'Đã TT · Chờ xuất HĐ' : 'Chưa xuất HĐ',
+            severity: 'high',
+          });
+        }
+
+        if (renInfo.status === 'EXPIRED' || renInfo.status === 'EXPIRING_60') {
+          renewal.push({
+            id: `ren_${member.username}_${rec.id}`,
+            member,
+            rec,
+            services: svcs,
+            amountPreTax: m.feePreTax,
+            amountAfterTax: m.feeAfterTax,
+            daysInfo: renInfo.expiryVN ? `Hết hạn ${renInfo.expiryVN}` : '—',
+            statusTag:
+              renInfo.status === 'EXPIRED'
+                ? `Quá hạn ${Math.abs(renInfo.daysLeft ?? 0)} ngày`
+                : `Còn ${renInfo.daysLeft ?? 0} ngày`,
+            severity: renInfo.status === 'EXPIRED' ? 'high' : 'warn',
+          });
+        }
+
+        if (docStatus !== 'Đủ hồ sơ' && docStatus !== 'Đã bàn giao') {
+          docs.push({
+            id: `doc_${member.username}_${rec.id}`,
+            member,
+            rec,
+            services: svcs,
+            amountPreTax: m.feePreTax,
+            amountAfterTax: m.feeAfterTax,
+            daysInfo: rec.contractDate ? formatDateVN(rec.contractDate) : '—',
+            statusTag: docStatus,
+            severity: 'info',
+          });
+        }
+      });
+    });
+
+    unpaid.sort((a, b) => b.amountAfterTax - a.amountAfterTax);
+    unbilled.sort((a, b) => b.amountAfterTax - a.amountAfterTax);
+    renewal.sort((a, b) => (a.severity === 'high' ? -1 : 1) - (b.severity === 'high' ? -1 : 1));
+
+    const currentRows =
+      alertCategory === 'UNPAID'
+        ? unpaid
+        : alertCategory === 'UNBILLED'
+          ? unbilled
+          : alertCategory === 'RENEWAL'
+            ? renewal
+            : docs;
+
+    return {
+      unpaid,
+      unbilled,
+      renewal,
+      docs,
+      currentRows,
+      totalAlertsCount: unpaid.length + renewal.length,
+    };
+  }, [activeSubAccounts, alertCategory, alertMemberFilter, search]);
+
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
     const uname = newUsername.trim().toLowerCase();
     const dname = newDisplayName.trim();
+    const phone = normalizePhoneVN(newPhoneNumber);
     const pwd = newPassword;
 
     if (!uname || !dname || pwd.length < 4) {
       showToast('Vui lòng nhập đầy đủ username, họ tên và mật khẩu (>= 4 ký tự).', 'error');
+      return;
+    }
+    if (phone && !isValidPhoneVN(phone)) {
+      showToast('Số điện thoại không hợp lệ (cần 10–11 chữ số, VD: 0912345678).', 'error');
       return;
     }
     if (members.some((m) => m.username === uname)) {
@@ -455,6 +737,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         password: pwd,
         role: 'member',
         ...createDefaultProfile({
+          phoneNumber: phone,
           jobTitle: newJobTitle.trim(),
         }),
         records: [],
@@ -475,10 +758,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         category: 'account',
         action: 'Cấp tài khoản thành viên mới',
         summary: `Admin khởi tạo tài khoản @${uname} (${dname})`,
-        details: newJobTitle.trim() ? `Chức danh: ${newJobTitle.trim()}` : undefined,
+        details: [newJobTitle.trim() ? `Chức danh: ${newJobTitle.trim()}` : '', phone ? `SĐT: ${phone}` : '']
+          .filter(Boolean)
+          .join(' · ') || undefined,
       });
       setNewUsername('');
       setNewDisplayName('');
+      setNewPhoneNumber('');
       setNewPassword('');
       setNewJobTitle('');
       setShowCreateForm(false);
@@ -495,29 +781,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showToast('Mật khẩu mới tối thiểu 4 ký tự.', 'error');
       return;
     }
-    await saveFullUserData(resetTarget.username, {
-      password: resetNewPwd,
-      isLocked: false,
-      failedLoginAttempts: 0,
-      lockedAt: '',
-      lockedUntil: '',
-    });
-    await appendAuditLog(resetTarget.username, {
-      actorUsername: adminUsername,
-      actorDisplayName: adminDisplayName,
-      targetUsername: resetTarget.username,
-      targetDisplayName: resetTarget.displayName,
-      category: 'security',
-      action: resetTarget.isLocked ? 'Mở khóa & cấp lại mật khẩu' : 'Cấp lại mật khẩu',
-      summary: `Admin đặt lại mật khẩu cho @${resetTarget.username}`,
-    });
-    showToast(
-      `Đã cấp lại mật khẩu và mở khóa tài khoản @${resetTarget.username}.`,
-      'success'
-    );
-    setResetTarget(null);
-    setResetNewPwd('');
-    await loadMembers(true);
+
+    setResetSubmitting(true);
+    try {
+      const cleanPwd = resetNewPwd.trim();
+      await saveFullUserData(resetTarget.username, {
+        password: cleanPwd,
+        mustChangePassword: resetForceChange,
+        passwordResetReason: resetForceChange ? 'admin_reset' : '',
+        passwordResetAt: resetForceChange ? new Date().toISOString() : '',
+        isLocked: false,
+        failedLoginAttempts: 0,
+        lockedAt: '',
+        lockedUntil: '',
+      });
+
+      await appendAuditLog(resetTarget.username, {
+        actorUsername: adminUsername,
+        actorDisplayName: adminDisplayName,
+        targetUsername: resetTarget.username,
+        targetDisplayName: resetTarget.displayName,
+        category: 'security',
+        action: resetTarget.isLocked ? 'Mở khóa & cấp lại mật khẩu' : 'Cấp lại mật khẩu',
+        summary: `Admin đặt lại mật khẩu cho @${resetTarget.username}${resetForceChange ? ' (bắt buộc đổi khi đăng nhập)' : ''}`,
+      });
+
+      showToast(
+        `Đã cấp lại mật khẩu và mở khóa tài khoản @${resetTarget.username}.`,
+        'success'
+      );
+      setResetTarget(null);
+      setResetNewPwd('');
+      setResetForceChange(true);
+      setCopiedResetPwd(false);
+      await loadMembers(true);
+    } finally {
+      setResetSubmitting(false);
+    }
   };
 
   const handleSoftDelete = (m: UserAccountData) => {
@@ -557,6 +857,148 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
     showToast(`Đã khôi phục tài khoản "${m.displayName}" (@${m.username}).`, 'success');
     await loadMembers(true);
+  };
+
+  const handleToggleLockMember = async (m: UserAccountData) => {
+    const nextLocked = !Boolean(m.isLocked);
+    await saveFullUserData(m.username, {
+      isLocked: nextLocked,
+      failedLoginAttempts: nextLocked ? m.failedLoginAttempts || 0 : 0,
+      lockedAt: nextLocked ? new Date().toISOString() : '',
+      lockedUntil: '',
+    });
+    await appendAuditLog(m.username, {
+      actorUsername: adminUsername,
+      actorDisplayName: adminDisplayName,
+      targetUsername: m.username,
+      targetDisplayName: m.displayName || m.username,
+      category: 'security',
+      action: nextLocked ? 'Khóa tài khoản thành viên' : 'Mở khóa tài khoản thành viên',
+      summary: `Admin ${nextLocked ? 'tạm khóa' : 'mở khóa'} tài khoản @${m.username}`,
+    });
+    showToast(
+      nextLocked
+        ? `Đã tạm khóa tài khoản @${m.username}.`
+        : `Đã mở khóa tài khoản @${m.username}.`,
+      nextLocked ? 'warning' : 'success'
+    );
+    await loadMembers(true);
+  };
+
+  const handleSaveEditMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget || !editTarget.displayName.trim()) {
+      showToast('Vui lòng nhập họ tên nhân viên.', 'error');
+      return;
+    }
+    const cleanPhone = normalizePhoneVN(editTarget.phoneNumber);
+    if (cleanPhone && !isValidPhoneVN(cleanPhone)) {
+      showToast('Số điện thoại không hợp lệ (cần 10–11 chữ số, VD: 0912345678).', 'error');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await saveFullUserData(editTarget.username, {
+        displayName: editTarget.displayName.trim(),
+        employeeCode: editTarget.employeeCode.trim(),
+        phoneNumber: cleanPhone,
+        jobTitle: editTarget.jobTitle.trim(),
+        workplace: editTarget.workplace.trim(),
+      });
+      await appendAuditLog(editTarget.username, {
+        actorUsername: adminUsername,
+        actorDisplayName: adminDisplayName,
+        targetUsername: editTarget.username,
+        targetDisplayName: editTarget.displayName.trim(),
+        category: 'account',
+        action: 'Cập nhật hồ sơ thành viên',
+        summary: `Admin chỉnh sửa thông tin @${editTarget.username}`,
+        details: [editTarget.employeeCode, cleanPhone, editTarget.jobTitle, editTarget.workplace]
+          .filter(Boolean)
+          .join(' · '),
+      });
+      showToast(`Đã cập nhật thông tin cho @${editTarget.username}.`, 'success');
+      setEditTarget(null);
+      await loadMembers(true);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleBulkTogglePeriodLock = async (lock: boolean) => {
+    if (!/^\d{4}-\d{2}$/.test(bulkPeriodInput)) {
+      showToast('Kỳ chốt sổ không hợp lệ.', 'error');
+      return;
+    }
+    if (activeSubAccounts.length === 0) {
+      showToast('Chưa có tài khoản thành viên nào.', 'warning');
+      return;
+    }
+    setBulkProcessing(true);
+    try {
+      for (const member of activeSubAccounts) {
+        const nextLocked = { ...(member.lockedPeriods || {}), [bulkPeriodInput]: lock };
+        await saveFullUserData(member.username, { lockedPeriods: nextLocked });
+      }
+      await appendAuditLog(adminUsername, {
+        actorUsername: adminUsername,
+        actorDisplayName: adminDisplayName,
+        targetUsername: adminUsername,
+        targetDisplayName: adminDisplayName,
+        category: 'period',
+        action: lock ? 'Chốt sổ kỳ hàng loạt' : 'Mở khóa kỳ hàng loạt',
+        summary: `${lock ? 'Chốt sổ' : 'Mở khóa'} kỳ ${formatPeriodLabel(bulkPeriodInput)} cho ${activeSubAccounts.length} tài khoản thành viên`,
+      });
+      showToast(
+        `${lock ? 'Đã chốt sổ' : 'Đã mở khóa'} kỳ ${formatPeriodLabel(bulkPeriodInput)} cho toàn bộ ${activeSubAccounts.length} thành viên.`,
+        'success'
+      );
+      await loadMembers(true);
+    } finally {
+      setBulkProcessing(false);
+    }
+  };
+
+  const handleExportAllBackupJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      exportedBy: adminUsername,
+      memberCount: members.length,
+      members,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `VNPT_Admin_Backup_${getTodayISODate()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Đã xuất sao lưu JSON toàn hệ thống (${members.length} tài khoản).`, 'success');
+  };
+
+  const handleExportTeamAlertsExcel = () => {
+    if (teamAlertsData.currentRows.length === 0) {
+      showToast('Không có dữ liệu cảnh báo nào để xuất Excel.', 'warning');
+      return;
+    }
+    const rows = teamAlertsData.currentRows.map((item, idx) => ({
+      STT: idx + 1,
+      'Nhân viên': item.member.displayName || item.member.username,
+      Username: `@${item.member.username}`,
+      'Khách hàng': item.rec.customerName || '',
+      'MST / CCCD': item.rec.taxId || '',
+      'Dịch vụ': item.services.join(', '),
+      'Trạng thái': item.statusTag,
+      'Ghi chú thời gian': item.daysInfo,
+      'Sau thuế': item.amountAfterTax,
+    }));
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(rows);
+    XLSX.utils.book_append_sheet(wb, ws, 'Canh_Bao_Doi');
+    XLSX.writeFile(wb, `Canh_Bao_${alertCategory}_VNPT_${getTodayISODate()}.xlsx`);
+    showToast(`Đã xuất ${rows.length} dòng cảnh báo ra Excel!`, 'success');
   };
 
   const handleExportTeamExcel = () => {
@@ -777,8 +1219,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowBulkTools((v) => !v)}
+            className={`h-9 inline-flex items-center gap-1.5 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
+              showBulkTools
+                ? 'bg-blue-50 border-blue-200 text-[#005aab]'
+                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Công cụ hàng loạt</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => loadMembers(false)}
-            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#005aab]' : ''}`} />
             <span>Làm mới</span>
@@ -786,7 +1241,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       </section>
 
-      {/* EXECUTIVE KPI STRIP (SUB-ACCOUNTS ONLY) */}
+      {/* COLLAPSIBLE BULK ADMIN TOOLS */}
+      {showBulkTools && (
+        <section className="bg-white rounded-lg border border-blue-200 px-4 py-3 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-bold text-slate-800 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-[#005aab]" />
+              <span>Chốt sổ / Mở khóa kỳ cho toàn đội ({activeSubAccounts.length} TK):</span>
+            </span>
+            <input
+              type="month"
+              value={bulkPeriodInput}
+              onChange={(e) => setBulkPeriodInput(e.target.value)}
+              className="h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold"
+            />
+            <button
+              type="button"
+              disabled={bulkProcessing}
+              onClick={() =>
+                onRequestConfirm(
+                  'Chốt sổ toàn đội',
+                  `Khóa kỳ tháng ${formatPeriodLabel(bulkPeriodInput)} trên tất cả ${activeSubAccounts.length} tài khoản thành viên?`,
+                  () => handleBulkTogglePeriodLock(true)
+                )
+              }
+              className="h-8 px-3 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer interactive-tile disabled:opacity-50"
+            >
+              <Lock className="w-3 h-3" />
+              <span>Chốt sổ kỳ</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkProcessing}
+              onClick={() =>
+                onRequestConfirm(
+                  'Mở khóa kỳ toàn đội',
+                  `Mở khóa kỳ tháng ${formatPeriodLabel(bulkPeriodInput)} trên tất cả ${activeSubAccounts.length} tài khoản thành viên?`,
+                  () => handleBulkTogglePeriodLock(false)
+                )
+              }
+              className="h-8 px-3 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer interactive-tile disabled:opacity-50"
+            >
+              <Unlock className="w-3 h-3" />
+              <span>Mở khóa kỳ</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportAllBackupJson}
+              className="h-8 px-3 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer interactive-tile"
+            >
+              <DatabaseBackup className="w-3.5 h-3.5" />
+              <span>Sao lưu JSON toàn hệ thống</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* EXECUTIVE KPI STRIP (INTERACTIVE) */}
       <section className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
         <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-semibold text-slate-800 flex items-center gap-1.5">
@@ -811,11 +1325,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 -mt-px -ml-px tabular-nums">
-          <div className="px-4 py-3 border-t border-l border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('members');
+              setMemberStatusFilter((prev) => (prev === 'ONLINE' ? 'ALL' : 'ONLINE'));
+            }}
+            title="Nhấn để lọc nhanh tài khoản đang Online"
+            className="text-left px-4 py-2.5 border-t border-l border-slate-200 bg-white hover:bg-slate-50 cursor-pointer interactive-tile"
+          >
             <div className="text-[11px] font-medium text-slate-500">
               Tài khoản thành viên đang hoạt động
             </div>
-            <div className="text-lg sm:text-[19px] font-bold text-slate-900 mt-1">
+            <div className="text-lg sm:text-[19px] font-bold text-slate-900 mt-0.5">
               {activeSubAccounts.length} tài khoản
             </div>
             <div className="text-[11px] text-emerald-700 font-medium mt-0.5">
@@ -824,43 +1346,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span className="text-rose-700 font-semibold"> · {lockedSubCount} đang khóa</span>
               )}
             </div>
-          </div>
+          </button>
 
-          <div className="px-4 py-3 border-t border-l border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => setActiveTab('teamStats')}
+            title="Nhấn để xem Xếp hạng & Xu hướng đội"
+            className="text-left px-4 py-2.5 border-t border-l border-slate-200 bg-white hover:bg-slate-50 cursor-pointer interactive-tile"
+          >
             <div className="text-[11px] font-medium text-slate-500">
               Doanh thu DV toàn đội (Trước thuế)
             </div>
-            <div className="text-lg sm:text-[19px] font-bold text-[#005aab] mt-1 truncate">
+            <div className="text-lg sm:text-[19px] font-bold text-[#005aab] mt-0.5 truncate">
               {formatVND(teamTotals.feePreTax)}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
               Tổng {teamTotals.contractCount} hợp đồng · Thiết bị {formatVND(teamTotals.equipFeePreTax)}
             </div>
-          </div>
+          </button>
 
-          <div className="px-4 py-3 border-t border-l border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => {
+              setAlertCategory('UNPAID');
+              setActiveTab('teamAlerts');
+            }}
+            title="Nhấn để mở danh sách Công nợ & Cảnh báo toàn đội"
+            className="text-left px-4 py-2.5 border-t border-l border-slate-200 bg-white hover:bg-slate-50 cursor-pointer interactive-tile"
+          >
             <div className="text-[11px] font-medium text-slate-500">
               Công nợ chưa thu (Sau thuế)
             </div>
-            <div className="text-lg sm:text-[19px] font-bold text-amber-700 mt-1 truncate">
+            <div className="text-lg sm:text-[19px] font-bold text-amber-700 mt-0.5 truncate">
               {formatVND(teamTotals.unpaidAmount)}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
               Đã thu {collectionPct}% · Chưa xuất HĐ: {teamTotals.unbilledCount} HĐ
             </div>
-          </div>
+          </button>
 
-          <div className="px-4 py-3 border-t border-l border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => setActiveTab('teamStats')}
+            title="Nhấn để xem chi tiết Lương & Hoa hồng theo nhân viên"
+            className="text-left px-4 py-2.5 border-t border-l border-slate-200 bg-white hover:bg-slate-50 cursor-pointer interactive-tile"
+          >
             <div className="text-[11px] font-medium text-slate-500">
               Tổng Lương ĐG + Hoa hồng đội
             </div>
-            <div className="text-lg sm:text-[19px] font-bold text-emerald-700 mt-1 truncate">
+            <div className="text-lg sm:text-[19px] font-bold text-emerald-700 mt-0.5 truncate">
               {formatVND(teamTotals.netSalaryTotal)}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
               Đã thu tiền: {formatVND(teamTotals.paidAmount)}
             </div>
-          </div>
+          </button>
         </div>
       </section>
 
@@ -882,7 +1422,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
           <form
             onSubmit={handleAddMember}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
           >
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -910,6 +1450,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onChange={(e) => setNewDisplayName(e.target.value)}
                 placeholder="VD: Nguyễn Văn B"
                 className="w-full h-9 px-3 rounded-md border border-slate-300 bg-white text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Số điện thoại
+              </label>
+              <input
+                type="tel"
+                value={newPhoneNumber}
+                onChange={(e) => setNewPhoneNumber(e.target.value)}
+                placeholder="VD: 0912345678"
+                className="w-full h-9 px-3 rounded-md border border-slate-300 bg-white text-xs font-mono"
               />
             </div>
             <div>
@@ -970,7 +1522,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('teamStats')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
                 activeTab === 'teamStats'
                   ? 'btn-primary-vnpt'
                   : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
@@ -982,8 +1534,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             <button
               type="button"
+              onClick={() => setActiveTab('teamAlerts')}
+              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
+                activeTab === 'teamAlerts'
+                  ? 'btn-primary-vnpt'
+                  : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Cảnh báo Công nợ &amp; Gia hạn ({teamAlertsData.totalAlertsCount})</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('deleted')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
                 activeTab === 'deleted'
                   ? 'bg-amber-600 text-white'
                   : 'bg-white hover:bg-amber-50 text-amber-800 border border-amber-300'
@@ -999,7 +1564,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 setAuditVisibleLimit(120);
                 setActiveTab('auditLogs');
               }}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
                 activeTab === 'auditLogs'
                   ? 'btn-primary-vnpt'
                   : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
@@ -1019,7 +1584,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               placeholder={
                 activeTab === 'auditLogs'
                   ? 'Tìm khách hàng, hành động, người thao tác...'
-                  : 'Tìm tên nhân viên, @username, mã NV...'
+                  : activeTab === 'teamAlerts'
+                    ? 'Tìm khách hàng, MST, nhân viên...'
+                    : 'Tìm tên nhân viên, @username, mã NV...'
               }
               className="w-full h-8 pl-8 pr-7 rounded-md border border-slate-300 bg-white text-xs text-slate-800"
             />
@@ -1038,6 +1605,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* TAB 1: SUB-ACCOUNTS DIRECTORY */}
         {activeTab === 'members' && (
           <div className="flex-1 flex flex-col">
+            {/* Quick Member Filters & Sort Bar */}
+            <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1">
+                {(
+                  [
+                    { id: 'ALL' as MemberQuickFilter, label: `Tất cả (${activeSubAccounts.length})` },
+                    { id: 'ONLINE' as MemberQuickFilter, label: `Online (${onlineSubCount})` },
+                    { id: 'LOCKED' as MemberQuickFilter, label: `Đang khóa (${lockedSubCount})` },
+                    { id: 'HAS_DEBT' as MemberQuickFilter, label: 'Có công nợ' },
+                    { id: 'NO_RECORDS' as MemberQuickFilter, label: 'Chưa có HĐ' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setMemberStatusFilter(f.id)}
+                    className={`px-2.5 py-1 rounded font-semibold transition cursor-pointer interactive-tile ${
+                      memberStatusFilter === f.id
+                        ? 'bg-[#005aab] text-white'
+                        : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500">Sắp xếp:</span>
+                <select
+                  value={memberSortBy}
+                  onChange={(e) => setMemberSortBy(e.target.value as MemberSortBy)}
+                  className="h-7 px-2 rounded border border-slate-300 bg-white text-[11px] font-semibold text-slate-800"
+                >
+                  <option value="REVENUE_DESC">Doanh thu cao → thấp</option>
+                  <option value="DEBT_DESC">Công nợ cao → thấp</option>
+                  <option value="CONTRACTS_DESC">Số HĐ nhiều → ít</option>
+                  <option value="NAME_ASC">Tên A → Z</option>
+                </select>
+              </div>
+            </div>
             {/* Mobile Compact Cards */}
             <div className="md:hidden divide-y divide-slate-200 tabular-nums">
               {loading && filteredActive.length === 0 ? (
@@ -1077,6 +1685,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                           <div className="text-[11px] font-mono text-blue-700 mt-0.5">
                             @{m.username}
+                            {m.phoneNumber ? ` · ${m.phoneNumber}` : ''}
                             {m.jobTitle ? ` · ${m.jobTitle}` : ''}
                           </div>
                         </div>
@@ -1119,10 +1728,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <button
                           type="button"
                           onClick={() => onInspectMember(m)}
-                          className="flex-1 h-8 px-2.5 rounded-md bg-blue-50 hover:bg-[#005aab] text-[#005aab] hover:text-white border border-blue-200 text-[11px] font-semibold transition inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                          className="flex-1 h-8 px-2.5 rounded-md bg-blue-50 hover:bg-[#005aab] text-[#005aab] hover:text-white border border-blue-200 text-[11px] font-semibold transition inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap interactive-tile"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          <span>Giám sát số liệu</span>
+                          <span>Giám sát</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditTarget({
+                              username: m.username,
+                              displayName: m.displayName || m.username,
+                              employeeCode: m.employeeCode || '',
+                              phoneNumber: m.phoneNumber || '',
+                              jobTitle: m.jobTitle || '',
+                              workplace: m.workplace || '',
+                            })
+                          }
+                          title="Chỉnh sửa thông tin thành viên"
+                          className="h-8 w-8 rounded-md bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 transition inline-flex items-center justify-center cursor-pointer shrink-0 interactive-tile"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleLockMember(m)}
+                          title={m.isLocked ? 'Mở khóa tài khoản' : 'Tạm khóa tài khoản'}
+                          className={`h-8 w-8 rounded-md border transition inline-flex items-center justify-center cursor-pointer shrink-0 interactive-tile ${
+                            m.isLocked
+                              ? 'bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border-emerald-200'
+                              : 'bg-slate-50 hover:bg-amber-500 text-slate-700 hover:text-white border-slate-200'
+                          }`}
+                        >
+                          {m.isLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                         </button>
                         <button
                           type="button"
@@ -1130,24 +1768,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setResetTarget({
                               username: m.username,
                               displayName: m.displayName || m.username,
+                              phoneNumber: m.phoneNumber || '',
                               isLocked: Boolean(m.isLocked),
                             });
                             setResetNewPwd('');
+                            setResetForceChange(true);
+                            setCopiedResetPwd(false);
                           }}
-                          className={`h-8 px-2.5 rounded-md border text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                            m.isLocked
-                              ? 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border-rose-200'
-                              : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border-amber-200'
-                          }`}
+                          title="Cấp lại mật khẩu"
+                          className="h-8 w-8 rounded-md bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border border-amber-200 transition inline-flex items-center justify-center cursor-pointer shrink-0 interactive-tile"
                         >
-                          <KeyRound className="w-3 h-3" />
-                          <span>{m.isLocked ? 'Mở khóa & MK' : 'Cấp MK'}</span>
+                          <KeyRound className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSoftDelete(m)}
                           title="Xóa tạm tài khoản (khôi phục trong 12h)"
-                          className="h-8 w-8 rounded-md bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 transition inline-flex items-center justify-center cursor-pointer shrink-0"
+                          className="h-8 w-8 rounded-md bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 transition inline-flex items-center justify-center cursor-pointer shrink-0 interactive-tile"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1243,7 +1880,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                           </td>
                           <td className="px-3 py-3 font-mono font-semibold text-blue-700 border-r border-slate-100 whitespace-nowrap">
-                            @{m.username}
+                            <div>@{m.username}</div>
+                            {m.phoneNumber ? (
+                              <div className="text-[10px] font-medium text-slate-500 inline-flex items-center gap-1 mt-0.5">
+                                <Phone className="w-2.5 h-2.5 text-emerald-600" />
+                                <span>{m.phoneNumber}</span>
+                              </div>
+                            ) : (
+                              <div className="text-[10px] font-normal text-slate-400 mt-0.5">
+                                Chưa có SĐT
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-3 text-center border-r border-slate-100 whitespace-nowrap">
                             {m.isLocked ? (
@@ -1279,14 +1926,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {formatVND(unpaid)}
                           </td>
                           <td className="px-3 py-3 text-center whitespace-nowrap">
-                            <div className="inline-flex items-center justify-center gap-1.5">
+                            <div className="inline-flex items-center justify-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => onInspectMember(m)}
-                                className="h-7 px-2.5 rounded-md bg-blue-50 hover:bg-[#005aab] text-[#005aab] hover:text-white border border-blue-200 text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                className="h-7 px-2.5 rounded-md bg-blue-50 hover:bg-[#005aab] text-[#005aab] hover:text-white border border-blue-200 text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap interactive-tile"
                               >
                                 <Eye className="w-3.5 h-3.5" />
-                                <span>Giám sát bảng số liệu</span>
+                                <span>Giám sát bảng</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditTarget({
+                                    username: m.username,
+                                    displayName: m.displayName || m.username,
+                                    employeeCode: m.employeeCode || '',
+                                    phoneNumber: m.phoneNumber || '',
+                                    jobTitle: m.jobTitle || '',
+                                    workplace: m.workplace || '',
+                                  })
+                                }
+                                title="Sửa họ tên, mã NV, SĐT, chức danh, đơn vị"
+                                className="h-7 w-7 rounded-md bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 transition inline-flex items-center justify-center cursor-pointer interactive-tile"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleLockMember(m)}
+                                title={m.isLocked ? 'Mở khóa tài khoản' : 'Tạm khóa tài khoản'}
+                                className={`h-7 w-7 rounded-md border transition inline-flex items-center justify-center cursor-pointer interactive-tile ${
+                                  m.isLocked
+                                    ? 'bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border-emerald-200'
+                                    : 'bg-slate-50 hover:bg-amber-500 text-slate-700 hover:text-white border-slate-200'
+                                }`}
+                              >
+                                {m.isLocked ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
                               </button>
                               <button
                                 type="button"
@@ -1294,29 +1970,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   setResetTarget({
                                     username: m.username,
                                     displayName: m.displayName || m.username,
+                                    phoneNumber: m.phoneNumber || '',
                                     isLocked: Boolean(m.isLocked),
                                   });
                                   setResetNewPwd('');
+                                  setResetForceChange(true);
+                                  setCopiedResetPwd(false);
                                 }}
                                 title={
                                   m.isLocked
                                     ? 'Mở khóa và cấp lại mật khẩu mới'
                                     : 'Cấp lại mật khẩu cho tài khoản này'
                                 }
-                                className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                                className={`h-7 px-2 rounded-md border text-[11px] font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap interactive-tile ${
                                   m.isLocked
                                     ? 'bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border-rose-200'
                                     : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border-amber-200'
                                 }`}
                               >
                                 <KeyRound className="w-3 h-3" />
-                                <span>{m.isLocked ? 'Mở khóa & MK' : 'Cấp MK'}</span>
+                                <span>MK</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleSoftDelete(m)}
                                 title="Xóa tạm tài khoản (khôi phục trong 12h)"
-                                className="h-7 w-7 rounded-md bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 transition inline-flex items-center justify-center cursor-pointer"
+                                className="h-7 w-7 rounded-md bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 transition inline-flex items-center justify-center cursor-pointer interactive-tile"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1335,6 +2014,279 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* TAB 2: TEAM PERFORMANCE LEADERBOARD & SERVICE MIX */}
         {activeTab === 'teamStats' && (
           <div className="p-4 space-y-4">
+            {/* 6-Month Aggregated Team Trend */}
+            {teamMonthlyTrend.points.length > 0 && (
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2 tabular-nums">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <BarChart3 className="w-4 h-4 text-[#005aab]" />
+                    <span>Xu hướng doanh số &amp; thu tiền toàn đội (6 kỳ gần nhất)</span>
+                  </div>
+                  <div className="flex items-center gap-3 text-[10px] font-medium text-slate-600">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-[2px] bg-[#005aab] inline-block" />
+                      <span>DT trước thuế</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-2 h-2 rounded-[2px] bg-emerald-600 inline-block" />
+                      <span>Đã thu</span>
+                    </span>
+                    {teamPeriod !== 'ALL' && (
+                      <button
+                        type="button"
+                        onClick={() => setTeamPeriod('ALL')}
+                        className="text-[#005aab] font-semibold hover:underline cursor-pointer"
+                      >
+                        Xem tất cả kỳ
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-6 gap-2 items-end h-[86px] border-b border-slate-200 pb-1.5">
+                  {teamMonthlyTrend.points.map((pt) => {
+                    const isSelected = teamPeriod === pt.ym;
+                    const revH =
+                      teamMonthlyTrend.maxVal > 0
+                        ? Math.max(pt.feePreTax > 0 ? 8 : 3, Math.round((pt.feePreTax / teamMonthlyTrend.maxVal) * 100))
+                        : 3;
+                    const paidH =
+                      teamMonthlyTrend.maxVal > 0
+                        ? Math.max(pt.paidAmount > 0 ? 8 : 3, Math.round((pt.paidAmount / teamMonthlyTrend.maxVal) * 100))
+                        : 3;
+                    return (
+                      <button
+                        key={pt.ym}
+                        type="button"
+                        onClick={() => setTeamPeriod(isSelected ? 'ALL' : pt.ym)}
+                        title={`Tháng ${pt.fullLabel} (${pt.count} HĐ) • DT: ${formatVND(pt.feePreTax)} • Đã thu: ${formatVND(pt.paidAmount)}`}
+                        className={`h-full flex flex-col justify-end items-center rounded px-1 pt-1 cursor-pointer interactive-tile ${
+                          isSelected ? 'bg-blue-50 ring-1 ring-inset ring-blue-300' : 'hover:bg-white'
+                        }`}
+                      >
+                        <span className="text-[9.5px] font-semibold text-slate-600 truncate max-w-full mb-1">
+                          {pt.feePreTax >= 1_000_000
+                            ? `${Math.round(pt.feePreTax / 1_000_000)}tr`
+                            : pt.feePreTax >= 1_000
+                              ? `${Math.round(pt.feePreTax / 1_000)}k`
+                              : '0'}
+                        </span>
+                        <div className="w-full flex-1 flex items-end justify-center gap-1 min-h-0">
+                          <div
+                            className={`w-3 rounded-t-[2px] ${pt.feePreTax > 0 ? 'bg-[#005aab]' : 'bg-slate-200'}`}
+                            style={{ height: `${revH}%` }}
+                          />
+                          <div
+                            className={`w-3 rounded-t-[2px] ${pt.paidAmount > 0 ? 'bg-emerald-600' : 'bg-slate-200'}`}
+                            style={{ height: `${paidH}%` }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-6 gap-2 text-center text-[10px]">
+                  {teamMonthlyTrend.points.map((pt) => (
+                    <span
+                      key={`${pt.ym}_lbl`}
+                      className={teamPeriod === pt.ym ? 'font-bold text-[#005aab]' : 'text-slate-600'}
+                    >
+                      {pt.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {teamLeaderboard.length > 0 && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 tabular-nums">
+                {/* Visual Member Revenue vs Collected Comparison */}
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                      <BarChart3 className="w-4 h-4 text-[#005aab]" />
+                      <span>So sánh Doanh số &amp; Đã thu theo nhân viên</span>
+                    </div>
+                    <div className="flex items-center gap-2.5 text-[10px] font-medium text-slate-600 shrink-0">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-[2px] bg-[#005aab] inline-block" />
+                        <span>DT trước thuế</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2 h-2 rounded-[2px] bg-emerald-600 inline-block" />
+                        <span>Đã thu</span>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {(() => {
+                      const topMembers = teamLeaderboard.slice(0, 6);
+                      const maxTeamAmount = topMembers.reduce(
+                        (m, r) => Math.max(m, r.feePreTax, r.paidAmount),
+                        0
+                      );
+                      return topMembers.map((row, idx) => {
+                        const revWidth =
+                          maxTeamAmount > 0
+                            ? Math.max(row.feePreTax > 0 ? 3 : 0, Math.round((row.feePreTax / maxTeamAmount) * 100))
+                            : 0;
+                        const paidWidth =
+                          maxTeamAmount > 0
+                            ? Math.max(row.paidAmount > 0 ? 3 : 0, Math.round((row.paidAmount / maxTeamAmount) * 100))
+                            : 0;
+                        return (
+                          <button
+                            key={row.member.username}
+                            type="button"
+                            onClick={() => onInspectMember(row.member)}
+                            title="Nhấn để xem chi tiết bảng hợp đồng của nhân viên này"
+                            className="w-full text-left px-2.5 py-1.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 transition cursor-pointer"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                              <span className="font-semibold text-slate-900 truncate">
+                                #{idx + 1} {row.member.displayName || row.member.username}
+                              </span>
+                              <span className="flex items-center gap-2 shrink-0">
+                                <span className="font-bold text-[#005aab]">
+                                  {formatVND(row.feePreTax)}
+                                </span>
+                                <span className="text-slate-300">·</span>
+                                <span className="font-semibold text-emerald-700">
+                                  {formatVND(row.paidAmount)}
+                                </span>
+                              </span>
+                            </div>
+                            <div className="space-y-1">
+                              <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-[#005aab] transition-all"
+                                  style={{ width: `${revWidth}%` }}
+                                />
+                              </div>
+                              <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-emerald-600 transition-all"
+                                  style={{ width: `${paidWidth}%` }}
+                                />
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+
+                {/* Team Collection Progress & Top Services Visual Bars */}
+                <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800">
+                        Tiến độ thu tiền toàn đội
+                      </span>
+                      <span className="text-xs font-bold text-emerald-700">
+                        {teamTotals.feeAfterTax > 0
+                          ? Math.round((teamTotals.paidAmount / teamTotals.feeAfterTax) * 1000) / 10
+                          : 0}
+                        % đã thu
+                      </span>
+                    </div>
+                    {(() => {
+                      const paidPct =
+                        teamTotals.feeAfterTax > 0
+                          ? Math.round((teamTotals.paidAmount / teamTotals.feeAfterTax) * 1000) / 10
+                          : 0;
+                      const debtPct = Math.max(0, Math.round((100 - paidPct) * 10) / 10);
+                      return (
+                        <>
+                          <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden flex">
+                            {paidPct > 0 && (
+                              <div
+                                className="h-full bg-emerald-600 transition-all"
+                                style={{ width: `${paidPct}%` }}
+                              />
+                            )}
+                            {debtPct > 0 && (
+                              <div
+                                className="h-full bg-amber-500 transition-all"
+                                style={{ width: `${debtPct}%` }}
+                              />
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-[11px] pt-0.5">
+                            <div className="px-2.5 py-1.5 rounded-md bg-white border border-slate-200 flex items-center justify-between gap-1">
+                              <span className="inline-flex items-center gap-1.5 text-slate-600">
+                                <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                                <span>Đã thu</span>
+                              </span>
+                              <span className="font-bold text-emerald-700">
+                                {formatVND(teamTotals.paidAmount)}
+                              </span>
+                            </div>
+                            <div className="px-2.5 py-1.5 rounded-md bg-white border border-slate-200 flex items-center justify-between gap-1">
+                              <span className="inline-flex items-center gap-1.5 text-slate-600">
+                                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                                <span>Công nợ</span>
+                              </span>
+                              <span className="font-bold text-amber-700">
+                                {formatVND(teamTotals.unpaidAmount)}
+                              </span>
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  {teamServiceBreakdown.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-slate-200">
+                      <div className="text-[11px] font-bold text-slate-700">
+                        Top dịch vụ đóng góp doanh số toàn đội
+                      </div>
+                      {teamServiceBreakdown.slice(0, 4).map((svc, sIdx) => {
+                        const maxSvc = teamServiceBreakdown[0]?.revenuePreTax || 0;
+                        const w =
+                          maxSvc > 0
+                            ? Math.max(4, Math.round((svc.revenuePreTax / maxSvc) * 100))
+                            : 0;
+                        const fill =
+                          sIdx === 0
+                            ? 'bg-[#005aab]'
+                            : sIdx === 1
+                              ? 'bg-sky-600'
+                              : sIdx === 2
+                                ? 'bg-emerald-600'
+                                : 'bg-indigo-500';
+                        return (
+                          <div key={svc.service} className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-medium text-slate-800 truncate">
+                                {svc.service}
+                              </span>
+                              <span className="flex items-center gap-1.5 shrink-0">
+                                <span className="font-semibold text-slate-900">
+                                  {formatVND(svc.revenuePreTax)}
+                                </span>
+                                <span className="text-[10px] text-slate-500 w-9 text-right">
+                                  {svc.sharePct}%
+                                </span>
+                              </span>
+                            </div>
+                            <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${fill} transition-all`}
+                                style={{ width: `${w}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="overflow-x-auto rounded-lg border border-slate-200">
               <table className="w-full text-left border-collapse text-xs tabular-nums">
                 <thead className="sticky-thead text-[11px]">
@@ -1417,17 +2369,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {formatVND(row.unpaidAmount)}
                           </td>
                           <td className="px-3 py-2.5 text-center border-r border-slate-100">
-                            <span
-                              className={`text-[11px] font-bold ${
-                                row.collectionRatePct >= 80
-                                  ? 'text-emerald-700'
-                                  : row.collectionRatePct >= 40
-                                    ? 'text-amber-700'
-                                    : 'text-slate-600'
-                              }`}
-                            >
-                              {row.collectionRatePct}%
-                            </span>
+                            <div className="inline-flex flex-col items-center gap-1">
+                              <span
+                                className={`text-[11px] font-bold leading-none ${
+                                  row.collectionRatePct >= 80
+                                    ? 'text-emerald-700'
+                                    : row.collectionRatePct >= 40
+                                      ? 'text-amber-700'
+                                      : 'text-slate-600'
+                                }`}
+                              >
+                                {row.collectionRatePct}%
+                              </span>
+                              <div className="w-14 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    row.collectionRatePct >= 80
+                                      ? 'bg-emerald-600'
+                                      : row.collectionRatePct >= 40
+                                        ? 'bg-amber-500'
+                                        : 'bg-slate-400'
+                                  }`}
+                                  style={{ width: `${Math.min(100, Math.max(0, row.collectionRatePct))}%` }}
+                                />
+                              </div>
+                            </div>
                           </td>
                           <td className="px-3 py-2.5 text-right font-bold text-indigo-700 border-r border-slate-100 whitespace-nowrap">
                             {formatVND(row.netSalaryTotal)}
@@ -1486,6 +2452,160 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* NEW TAB: TEAM-WIDE ALERTS RADAR */}
+        {activeTab === 'teamAlerts' && (
+          <div className="p-4 space-y-3.5 flex-1 flex flex-col tabular-nums">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              {(
+                [
+                  {
+                    id: 'UNPAID' as TeamAlertCategory,
+                    label: 'Công nợ chờ thu',
+                    count: teamAlertsData.unpaid.length,
+                    cls: 'text-amber-700',
+                  },
+                  {
+                    id: 'UNBILLED' as TeamAlertCategory,
+                    label: 'Chưa xuất hóa đơn',
+                    count: teamAlertsData.unbilled.length,
+                    cls: 'text-rose-700',
+                  },
+                  {
+                    id: 'RENEWAL' as TeamAlertCategory,
+                    label: 'Hết hạn / Sắp hết hạn',
+                    count: teamAlertsData.renewal.length,
+                    cls: 'text-rose-700',
+                  },
+                  {
+                    id: 'DOCS' as TeamAlertCategory,
+                    label: 'Thiếu hồ sơ / Chưa ký',
+                    count: teamAlertsData.docs.length,
+                    cls: 'text-[#005aab]',
+                  },
+                ] as const
+              ).map((card) => (
+                <button
+                  key={card.id}
+                  type="button"
+                  onClick={() => setAlertCategory(card.id)}
+                  className={`p-3 rounded-lg border text-left cursor-pointer interactive-tile ${
+                    alertCategory === card.id
+                      ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-200'
+                      : 'bg-white hover:bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="text-[11px] font-medium text-slate-500">{card.label}</div>
+                  <div className={`text-lg font-bold mt-0.5 ${card.cls}`}>{card.count} HĐ</div>
+                </button>
+              ))}
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-slate-700">Lọc nhân viên:</span>
+                <select
+                  value={alertMemberFilter}
+                  onChange={(e) => setAlertMemberFilter(e.target.value)}
+                  className="h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-800"
+                >
+                  <option value="ALL">Tất cả thành viên ({activeSubAccounts.length})</option>
+                  {activeSubAccounts.map((acc) => (
+                    <option key={acc.username} value={acc.username}>
+                      {acc.displayName || acc.username} (@{acc.username})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportTeamAlertsExcel}
+                className="h-8 px-3 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer interactive-tile"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Xuất Excel cảnh báo</span>
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 overflow-x-auto max-h-[54vh] overflow-y-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="sticky-thead text-[11px]">
+                  <tr>
+                    <th className="px-3 py-2 font-semibold text-center border-r border-slate-700 w-10">STT</th>
+                    <th className="px-3 py-2 font-semibold border-r border-slate-700 min-w-[140px]">Nhân viên</th>
+                    <th className="px-3 py-2 font-semibold border-r border-slate-700 min-w-[200px]">Khách hàng / MST</th>
+                    <th className="px-3 py-2 font-semibold border-r border-slate-700">Dịch vụ</th>
+                    <th className="px-3 py-2 font-semibold border-r border-slate-700">Tình trạng</th>
+                    <th className="px-3 py-2 font-semibold text-right border-r border-slate-700">Sau thuế</th>
+                    <th className="px-3 py-2 font-semibold text-center">Mở bảng</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 bg-white">
+                  {teamAlertsData.currentRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        Không có hợp đồng nào thuộc nhóm cảnh báo này.
+                      </td>
+                    </tr>
+                  ) : (
+                    teamAlertsData.currentRows.slice(0, 150).map((row, idx) => (
+                      <tr key={row.id} className="hover:bg-slate-50 transition-colors">
+                        <td className="px-3 py-2 text-center text-slate-500 border-r border-slate-100">
+                          {idx + 1}
+                        </td>
+                        <td className="px-3 py-2 border-r border-slate-100">
+                          <div className="font-semibold text-slate-900">
+                            {row.member.displayName || row.member.username}
+                          </div>
+                          <div className="text-[10px] font-mono text-blue-700">
+                            @{row.member.username}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 border-r border-slate-100">
+                          <div className="font-semibold text-slate-900 truncate max-w-[260px]">
+                            {row.rec.customerName || 'Khách hàng lẻ'}
+                          </div>
+                          {row.rec.taxId && (
+                            <div className="text-[10px] font-mono text-slate-500">MST: {row.rec.taxId}</div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-slate-700 border-r border-slate-100 truncate max-w-[180px]">
+                          {row.services.join(', ') || '—'}
+                        </td>
+                        <td className="px-3 py-2 border-r border-slate-100">
+                          <div
+                            className={`font-semibold ${
+                              row.severity === 'high'
+                                ? 'text-rose-700'
+                                : row.severity === 'warn'
+                                  ? 'text-amber-700'
+                                  : 'text-[#005aab]'
+                            }`}
+                          >
+                            {row.statusTag}
+                          </div>
+                          <div className="text-[10px] text-slate-500">{row.daysInfo}</div>
+                        </td>
+                        <td className="px-3 py-2 text-right font-bold text-slate-900 border-r border-slate-100 whitespace-nowrap">
+                          {formatVND(row.amountAfterTax)}
+                        </td>
+                        <td className="px-3 py-2 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onInspectMember(row.member)}
+                            className="px-2.5 py-1 rounded bg-blue-50 hover:bg-[#005aab] text-[#005aab] hover:text-white border border-blue-200 text-[11px] font-semibold cursor-pointer interactive-tile"
+                          >
+                            Vào bảng NV
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
@@ -1863,10 +2983,117 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
       </section>
 
+      {/* Sub-modal: Edit Member Info */}
+      {editTarget && (
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[105] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-5 border border-slate-200">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="text-sm font-bold text-slate-900">
+                Cập nhật thông tin · @{editTarget.username}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditMember} className="mt-4 space-y-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Họ và tên nhân viên *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editTarget.displayName}
+                  onChange={(e) =>
+                    setEditTarget((prev) => (prev ? { ...prev, displayName: e.target.value } : null))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Mã nhân viên
+                  </label>
+                  <input
+                    type="text"
+                    value={editTarget.employeeCode}
+                    onChange={(e) =>
+                      setEditTarget((prev) => (prev ? { ...prev, employeeCode: e.target.value } : null))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Chức danh
+                  </label>
+                  <input
+                    type="text"
+                    value={editTarget.jobTitle}
+                    onChange={(e) =>
+                      setEditTarget((prev) => (prev ? { ...prev, jobTitle: e.target.value } : null))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Số điện thoại nhân viên
+                </label>
+                <input
+                  type="tel"
+                  value={editTarget.phoneNumber}
+                  onChange={(e) =>
+                    setEditTarget((prev) => (prev ? { ...prev, phoneNumber: e.target.value } : null))
+                  }
+                  placeholder="VD: 0912345678 (nhận MK khi quên mật khẩu)"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Đơn vị / Địa bàn công tác
+                </label>
+                <input
+                  type="text"
+                  value={editTarget.workplace}
+                  onChange={(e) =>
+                    setEditTarget((prev) => (prev ? { ...prev, workplace: e.target.value } : null))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditTarget(null)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-4 py-1.5 rounded-lg btn-primary-vnpt text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {savingEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Sub-modal: Admin Reset Password */}
       {resetTarget && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[105] flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-5 border border-slate-200">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-5 border border-slate-200">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="text-sm font-bold text-slate-900">
                 Cấp Lại Mật Khẩu Tài Khoản Thành Viên
@@ -1880,37 +3107,107 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
             <form onSubmit={handleResetPasswordSubmit} className="mt-4 space-y-3">
-              <p className="text-xs text-slate-600">
-                Nhập mật khẩu mới cho tài khoản{' '}
-                <strong className="text-slate-900">
-                  {resetTarget.displayName} (@{resetTarget.username})
-                </strong>
-                {resetTarget.isLocked ? ' (sẽ tự động mở khóa tài khoản sau khi lưu)' : ''}:
-              </p>
-              <input
-                type="text"
-                required
-                minLength={4}
-                autoFocus
-                value={resetNewPwd}
-                onChange={(e) => setResetNewPwd(e.target.value)}
-                placeholder="Nhập mật khẩu mới (tối thiểu 4 ký tự)"
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono"
-              />
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="text-xs text-slate-600 space-y-1">
+                <p>
+                  Cấp mật khẩu mới cho tài khoản{' '}
+                  <strong className="text-slate-900">
+                    {resetTarget.displayName} (@{resetTarget.username})
+                  </strong>
+                  {resetTarget.isLocked ? ' (sẽ tự động mở khóa)' : ''}:
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  SĐT nhân viên:{' '}
+                  <span className="font-mono font-semibold text-slate-800">
+                    {resetTarget.phoneNumber || 'Chưa cập nhật'}
+                  </span>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  required
+                  minLength={4}
+                  autoFocus
+                  value={resetNewPwd}
+                  onChange={(e) => {
+                    setResetNewPwd(e.target.value);
+                    setCopiedResetPwd(false);
+                  }}
+                  placeholder="Nhập MK mới hoặc bấm Tạo 8 số"
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono"
+                />
                 <button
                   type="button"
-                  onClick={() => setResetTarget(null)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                  onClick={() => {
+                    const rnd = generateRandomNumericPassword(8);
+                    setResetNewPwd(rnd);
+                    setResetForceChange(true);
+                    setCopiedResetPwd(false);
+                  }}
+                  className="px-2.5 py-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#005aab] border border-blue-200 text-[11px] font-bold whitespace-nowrap cursor-pointer"
                 >
-                  Hủy
+                  Ngẫu nhiên 8 số
                 </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 rounded-lg btn-primary-vnpt text-xs font-bold cursor-pointer"
-                >
-                  Cập nhật mật khẩu
-                </button>
+                {resetNewPwd && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(resetNewPwd);
+                      setCopiedResetPwd(true);
+                    }}
+                    title="Sao chép mật khẩu"
+                    className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer shrink-0"
+                  >
+                    {copiedResetPwd ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={resetForceChange}
+                  onChange={(e) => setResetForceChange(e.target.checked)}
+                  className="rounded border-slate-300 text-[#005aab]"
+                />
+                <span>Bắt buộc nhân viên đổi mật khẩu mới ngay khi đăng nhập</span>
+              </label>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <div>
+                  {resetTarget.phoneNumber && resetNewPwd.trim().length >= 4 && (
+                    <a
+                      href={`sms:${resetTarget.phoneNumber}?body=${encodeURIComponent(
+                        `[VNPT] Mat khau tam thoi cua tai khoan @${resetTarget.username} la: ${resetNewPwd.trim()}. Vui long dang nhap va doi mat khau moi ngay.`
+                      )}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Mở ứng dụng SMS</span>
+                    </a>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResetTarget(null)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={resetSubmitting}
+                    className="px-4 py-1.5 rounded-lg btn-primary-vnpt text-xs font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {resetSubmitting ? 'Đang lưu...' : 'Cập nhật mật khẩu'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

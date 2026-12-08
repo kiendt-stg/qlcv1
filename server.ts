@@ -402,6 +402,248 @@ async function startServer() {
     }
   });
 
+  const smsCooldownByUser = new Map<string, number>();
+  const smsRequestsByIp = new Map<string, number[]>();
+
+  function isPrivateOrLoopbackHost(hostname: string): boolean {
+    const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h || h === 'localhost' || h === '::1' || h === '0.0.0.0') return true;
+    if (h.startsWith('127.') || h.startsWith('10.') || h.startsWith('169.254.')) return true;
+    if (h.startsWith('192.168.')) return true;
+    const m172 = /^172\.(\d+)\./.exec(h);
+    if (m172) {
+      const oct2 = Number(m172[1]);
+      if (oct2 >= 16 && oct2 <= 31) return true;
+    }
+    return false;
+  }
+
+  function normalizeServerPhoneVN(rawPhone: string): string {
+    const cleaned = String(rawPhone || '').replace(/[\s.\-()]/g, '').trim();
+    if (!cleaned) return '';
+    if (cleaned.startsWith('+84')) return `0${cleaned.slice(3)}`;
+    if (cleaned.startsWith('84') && cleaned.length >= 11) return `0${cleaned.slice(2)}`;
+    return cleaned;
+  }
+
+  app.post("/api/auth/send-temp-password-sms", async (req, res) => {
+    try {
+      const { phone, username, displayName, tempPassword } = (req.body || {}) as {
+        phone?: string;
+        username?: string;
+        displayName?: string;
+        tempPassword?: string;
+      };
+
+      const cleanUsername = String(username || "").trim().toLowerCase();
+      const localPhone = normalizeServerPhoneVN(String(phone || ""));
+      const cleanCode = String(tempPassword || "").trim();
+
+      if (!/^[a-z0-9._-]{1,64}$/.test(cleanUsername)) {
+        res.status(400).json({ error: "Tên đăng nhập không hợp lệ." });
+        return;
+      }
+      if (!/^0\d{9,10}$/.test(localPhone)) {
+        res.status(400).json({ error: "Số điện thoại nhân viên không hợp lệ." });
+        return;
+      }
+      if (!/^\d{8}$/.test(cleanCode)) {
+        res.status(400).json({ error: "Mật khẩu tạm thời phải gồm đúng 8 chữ số." });
+        return;
+      }
+
+      const now = Date.now();
+      const clientIp =
+        String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown")
+          .split(",")[0]
+          .trim();
+
+      // Prune expired rate-limit entries
+      for (const [k, ts] of smsCooldownByUser.entries()) {
+        if (now - ts > 60_000) smsCooldownByUser.delete(k);
+      }
+      for (const [ipKey, stamps] of smsRequestsByIp.entries()) {
+        const recent = stamps.filter((t) => now - t < 15 * 60_000);
+        if (recent.length === 0) smsRequestsByIp.delete(ipKey);
+        else smsRequestsByIp.set(ipKey, recent);
+      }
+
+      const userCooldownKey = `${cleanUsername}:${localPhone}`;
+      const lastUserSentAt = smsCooldownByUser.get(userCooldownKey) || 0;
+      const cooldownLeftSec = Math.ceil((60_000 - (now - lastUserSentAt)) / 1000);
+      if (cooldownLeftSec > 0) {
+        res.status(429).json({
+          error: `Vui lòng đợi ${cooldownLeftSec} giây trước khi yêu cầu gửi lại SMS.`,
+        });
+        return;
+      }
+
+      const ipStamps = smsRequestsByIp.get(clientIp) || [];
+      if (ipStamps.length >= 10) {
+        res.status(429).json({
+          error: "Quá nhiều yêu cầu gửi SMS trong thời gian ngắn. Vui lòng thử lại sau ít phút.",
+        });
+        return;
+      }
+
+      const phoneE164 = `+84${localPhone.slice(1)}`;
+      const smsContent = `[VNPT Worklog] Mat khau tam thoi cua tai khoan @${cleanUsername} la: ${cleanCode}. Vui long dang nhap va doi mat khau moi ngay.`;
+
+      const esmsKey = (process.env.ESMS_API_KEY || "").trim();
+      const esmsSecret = (process.env.ESMS_SECRET_KEY || "").trim();
+      const esmsBrand = (process.env.ESMS_BRANDNAME || "").trim();
+
+      const speedSmsToken = (process.env.SPEEDSMS_ACCESS_TOKEN || "").trim();
+      const speedSmsSender = (process.env.SPEEDSMS_SENDER || "").trim();
+
+      const twilioSid = (process.env.TWILIO_ACCOUNT_SID || "").trim();
+      const twilioToken = (process.env.TWILIO_AUTH_TOKEN || "").trim();
+      const twilioFrom = (process.env.TWILIO_FROM_NUMBER || "").trim();
+
+      const webhookUrl = (process.env.SMS_WEBHOOK_URL || "").trim();
+      const webhookSecret = (process.env.SMS_WEBHOOK_SECRET || "").trim();
+
+      let providerUsed = "";
+
+      if (esmsKey && esmsSecret) {
+        const resp = await fetch(
+          "https://rest.esms.vn/MainService.svc/json/SendMultipleMessage_V4_post_json/",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ApiKey: esmsKey,
+              SecretKey: esmsSecret,
+              Phone: localPhone,
+              Content: smsContent,
+              SmsType: esmsBrand ? "2" : "8",
+              ...(esmsBrand ? { Brandname: esmsBrand } : {}),
+            }),
+          }
+        );
+        const body = (await resp.json().catch(() => ({}))) as {
+          CodeResult?: string;
+          ErrorMessage?: string;
+        };
+        if (!resp.ok || (body.CodeResult && body.CodeResult !== "100")) {
+          res.status(502).json({
+            error: `Không thể gửi SMS qua cổng eSMS (${body.ErrorMessage || resp.status}).`,
+          });
+          return;
+        }
+        providerUsed = "eSMS";
+      } else if (speedSmsToken) {
+        const basic = Buffer.from(`${speedSmsToken}:x`).toString("base64");
+        const resp = await fetch("https://api.speedsms.vn/index.php/sms/send", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Basic ${basic}`,
+          },
+          body: JSON.stringify({
+            to: [localPhone],
+            content: smsContent,
+            sms_type: speedSmsSender ? 2 : 5,
+            ...(speedSmsSender ? { sender: speedSmsSender } : {}),
+          }),
+        });
+        const body = (await resp.json().catch(() => ({}))) as {
+          status?: string;
+          message?: string;
+        };
+        if (!resp.ok || body.status === "error") {
+          res.status(502).json({
+            error: `Không thể gửi SMS qua cổng SpeedSMS (${body.message || resp.status}).`,
+          });
+          return;
+        }
+        providerUsed = "SpeedSMS";
+      } else if (twilioSid && twilioToken && twilioFrom) {
+        const basic = Buffer.from(`${twilioSid}:${twilioToken}`).toString("base64");
+        const form = new URLSearchParams({
+          To: phoneE164,
+          From: twilioFrom,
+          Body: smsContent,
+        });
+        const resp = await fetch(
+          `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioSid)}/Messages.json`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Basic ${basic}`,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: form.toString(),
+          }
+        );
+        if (!resp.ok) {
+          res.status(502).json({
+            error: `Không thể gửi SMS qua cổng Twilio (HTTP ${resp.status}).`,
+          });
+          return;
+        }
+        providerUsed = "Twilio";
+      } else if (webhookUrl) {
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(webhookUrl);
+        } catch {
+          res.status(500).json({ error: "Cấu hình SMS_WEBHOOK_URL không hợp lệ." });
+          return;
+        }
+        if (
+          (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") ||
+          isPrivateOrLoopbackHost(parsedUrl.hostname)
+        ) {
+          res.status(500).json({ error: "SMS_WEBHOOK_URL không được phép trỏ tới địa chỉ nội bộ." });
+          return;
+        }
+        const resp = await fetch(parsedUrl.toString(), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(webhookSecret ? { Authorization: `Bearer ${webhookSecret}` } : {}),
+          },
+          body: JSON.stringify({
+            phone: localPhone,
+            phoneE164,
+            username: cleanUsername,
+            displayName: String(displayName || cleanUsername).slice(0, 120),
+            message: smsContent,
+            tempPassword: cleanCode,
+            sentAt: new Date().toISOString(),
+          }),
+        });
+        if (!resp.ok) {
+          res.status(502).json({
+            error: `Cổng SMS Webhook phản hồi lỗi (HTTP ${resp.status}).`,
+          });
+          return;
+        }
+        providerUsed = "SMS Webhook";
+      } else {
+        res.status(503).json({
+          code: "SMS_NOT_CONFIGURED",
+          error:
+            "Chưa cấu hình cổng gửi SMS (ESMS_API_KEY, SPEEDSMS_ACCESS_TOKEN, TWILIO_* hoặc SMS_WEBHOOK_URL) trong Settings > Secrets.",
+        });
+        return;
+      }
+
+      smsCooldownByUser.set(userCooldownKey, now);
+      smsRequestsByIp.set(clientIp, [...ipStamps, now]);
+
+      res.json({
+        sent: true,
+        provider: providerUsed,
+        maskedPhone: `${localPhone.slice(0, 4)}***${localPhone.slice(-3)}`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Lỗi máy chủ khi gửi SMS.";
+      res.status(500).json({ error: `Không thể gửi tin nhắn SMS: ${msg}` });
+    }
+  });
+
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({

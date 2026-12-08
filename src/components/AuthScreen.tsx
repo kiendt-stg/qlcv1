@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Check,
+  CheckCircle2,
   Clock,
+  Copy,
+  KeyRound,
   Lock,
   LogIn,
   Phone,
@@ -24,11 +28,17 @@ import {
   ensureAuthSignedIn,
   ensureDefaultAdminAccount,
   fetchUserByUsername,
+  findActiveUsersByPhone,
   getOrCreateDemoAccount,
   saveFullUserData,
 } from '../services/storage';
 import { UserAccountData } from '../types';
-import { createDefaultProfile } from '../utils/formatters';
+import {
+  createDefaultProfile,
+  generateRandomNumericPassword,
+  isValidPhoneVN,
+  normalizePhoneVN,
+} from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
 
 interface AuthScreenProps {
@@ -53,11 +63,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [regUsername, setRegUsername] = useState('');
   const [regDisplayName, setRegDisplayName] = useState('');
   const [regEmail, setRegEmail] = useState('');
+  const [regPhone, setRegPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regLoading, setRegLoading] = useState(false);
   const [domainPopupOpen, setDomainPopupOpen] = useState(false);
   const [lockedPopupOpen, setLockedPopupOpen] = useState(false);
   const [lockedPopupUsername, setLockedPopupUsername] = useState('');
+
+  // Forgot Password flow (Phone lookup -> 8-digit temp password popup)
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotPhone, setForgotPhone] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [forgotMatchedCandidates, setForgotMatchedCandidates] = useState<UserAccountData[]>([]);
+  const [forgotMissCount, setForgotMissCount] = useState(0);
+  const [forgotCooldownUntil, setForgotCooldownUntil] = useState(0);
+  const [forgotIssuedResult, setForgotIssuedResult] = useState<{
+    username: string;
+    displayName: string;
+    phoneNumber: string;
+    tempPassword: string;
+  } | null>(null);
+  const [copiedIssuedPwd, setCopiedIssuedPwd] = useState(false);
 
   const [demoLoading, setDemoLoading] = useState(false);
 
@@ -221,11 +248,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     const uname = regUsername.trim().toLowerCase();
     const dname = regDisplayName.trim();
     const email = regEmail.trim().toLowerCase();
+    const phone = normalizePhoneVN(regPhone);
     const pwd = regPassword;
 
-    if (!uname || !dname || !email || pwd.length < 4) {
+    if (!uname || !dname || !email || !phone || pwd.length < 4) {
       setErrorMsg(
-        'Vui lòng nhập Username hợp lệ, Họ tên, Email và Mật khẩu tối thiểu 4 ký tự.'
+        'Vui lòng nhập đầy đủ Username, Họ tên, Email, Số điện thoại và Mật khẩu tối thiểu 4 ký tự.'
+      );
+      return;
+    }
+
+    if (!isValidPhoneVN(phone)) {
+      setErrorMsg(
+        'Số điện thoại không hợp lệ. Vui lòng nhập số điện thoại Việt Nam (10–11 chữ số, VD: 0912345678).'
       );
       return;
     }
@@ -255,7 +290,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         return;
       }
 
-      const defaultProf = createDefaultProfile({ unitHeader: DEFAULT_UNIT_HEADER });
+      const defaultProf = createDefaultProfile({
+        unitHeader: DEFAULT_UNIT_HEADER,
+        phoneNumber: phone,
+      });
       const newUser: UserAccountData = {
         username: uname,
         displayName: dname,
@@ -281,11 +319,117 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         category: 'account',
         action: 'Đăng ký tài khoản mới',
         summary: `Tạo mới tài khoản nhân viên @${uname}`,
-        details: `Email: ${email}`,
+        details: `Email: ${email} · SĐT: ${phone}`,
       });
       await onLoginSuccess(newUser);
     } finally {
       setRegLoading(false);
+    }
+  };
+
+  const handleOpenForgotModal = () => {
+    setForgotPhone('');
+    setForgotError('');
+    setForgotMatchedCandidates([]);
+    setForgotIssuedResult(null);
+    setCopiedIssuedPwd(false);
+    setForgotOpen(true);
+  };
+
+  const issueTempPasswordForAccount = async (userData: UserAccountData, phone: string) => {
+    const uname = userData.username.trim().toLowerCase();
+    const tempPassword = generateRandomNumericPassword(8);
+    const nowIso = new Date().toISOString();
+
+    await saveFullUserData(uname, {
+      password: tempPassword,
+      mustChangePassword: true,
+      passwordResetReason: 'forgot_password',
+      passwordResetAt: nowIso,
+      failedLoginAttempts: 0,
+      isLocked: false,
+      lockedAt: '',
+      lockedUntil: '',
+    });
+
+    void appendAuditLog(uname, {
+      actorUsername: uname,
+      actorDisplayName: userData.displayName || uname,
+      targetUsername: uname,
+      targetDisplayName: userData.displayName || uname,
+      category: 'security',
+      action: 'Quên mật khẩu — cấp MK ngẫu nhiên 8 số',
+      summary: `Xác nhận đúng SĐT ${phone} · Cấp mật khẩu tạm 8 số và bắt buộc đổi MK khi đăng nhập`,
+    });
+
+    setLoginUsername(uname);
+    setLoginPassword('');
+    setForgotMissCount(0);
+    setForgotCooldownUntil(0);
+    setForgotMatchedCandidates([]);
+    setForgotIssuedResult({
+      username: uname,
+      displayName: userData.displayName || uname,
+      phoneNumber: phone,
+      tempPassword,
+    });
+    setCopiedIssuedPwd(false);
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError('');
+    setForgotMatchedCandidates([]);
+    setForgotIssuedResult(null);
+
+    const nowMs = Date.now();
+    if (forgotCooldownUntil > nowMs) {
+      const waitSec = Math.ceil((forgotCooldownUntil - nowMs) / 1000);
+      setForgotError(`Bạn đã nhập sai SĐT quá nhiều lần. Vui lòng thử lại sau ${waitSec} giây.`);
+      return;
+    }
+
+    const phone = normalizePhoneVN(forgotPhone);
+    if (!isValidPhoneVN(phone)) {
+      setForgotError('Vui lòng nhập số điện thoại hợp lệ (10–11 chữ số, VD: 0912345678).');
+      return;
+    }
+
+    setForgotLoading(true);
+    try {
+      const matches = await findActiveUsersByPhone(phone);
+      if (matches.length === 0) {
+        const nextMiss = forgotMissCount + 1;
+        setForgotMissCount(nextMiss);
+        if (nextMiss >= 5) {
+          setForgotCooldownUntil(Date.now() + 60_000);
+          setForgotError(
+            'Không tìm thấy tài khoản khớp số điện thoại này. Tạm dừng tra cứu 60 giây để bảo mật.'
+          );
+        } else {
+          setForgotError(
+            `Không tìm thấy nhân viên nào đăng ký số điện thoại ${phone}. Vui lòng kiểm tra lại hoặc liên hệ Admin (${ADMIN_SUPPORT_PHONE}).`
+          );
+        }
+        return;
+      }
+
+      if (matches.length > 1) {
+        const preferred = loginUsername.trim().toLowerCase();
+        const preferredMatch = preferred
+          ? matches.find((m) => m.username.toLowerCase() === preferred)
+          : undefined;
+        if (preferredMatch) {
+          await issueTempPasswordForAccount(preferredMatch, phone);
+        } else {
+          setForgotMatchedCandidates(matches);
+        }
+        return;
+      }
+
+      await issueTempPasswordForAccount(matches[0], phone);
+    } finally {
+      setForgotLoading(false);
     }
   };
 
@@ -436,9 +580,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Mật khẩu
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Mật khẩu
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleOpenForgotModal}
+                      className="text-xs font-semibold text-[#005aab] hover:underline cursor-pointer"
+                    >
+                      Quên mật khẩu?
+                    </button>
+                  </div>
                   <input
                     type="password"
                     required
@@ -540,8 +693,22 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     autoComplete="email"
                     value={regEmail}
                     onChange={(e) => setRegEmail(e.target.value)}
-                    placeholder="Nhập email nhân viên"
+                    placeholder="Nhập email nhân viên (@vnpt.vn)"
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Số điện thoại nhân viên <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    autoComplete="tel"
+                    value={regPhone}
+                    onChange={(e) => setRegPhone(e.target.value)}
+                    placeholder="VD: 0912345678 (dùng khôi phục mật khẩu)"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                   />
                 </div>
                 <div>
@@ -689,6 +856,193 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 Đóng
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {forgotOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[125] flex items-center justify-center p-4"
+          onClick={() => setForgotOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="forgot-password-title"
+            className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-[#005aab] flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 id="forgot-password-title" className="text-base font-bold text-slate-900">
+                    Quên mật khẩu
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Nhập số điện thoại nhân viên để nhận mật khẩu mới ngẫu nhiên 8 số
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForgotOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {forgotError && (
+              <div className="mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{forgotError}</span>
+              </div>
+            )}
+
+            {forgotIssuedResult ? (
+              <div className="mt-4 space-y-3.5">
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Đã xác thực SĐT <strong className="font-mono">{forgotIssuedResult.phoneNumber}</strong> cho tài khoản{' '}
+                    <strong>{forgotIssuedResult.displayName}</strong>{' '}
+                    <span className="font-mono text-[#005aab]">(@{forgotIssuedResult.username})</span>
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-xl bg-blue-50/80 border border-blue-200 text-center space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    Mật khẩu mới của bạn (8 chữ số)
+                  </div>
+                  <div className="text-3xl font-mono font-extrabold tracking-[0.22em] text-[#005aab] select-all">
+                    {forgotIssuedResult.tempPassword}
+                  </div>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(forgotIssuedResult.tempPassword);
+                        setCopiedIssuedPwd(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-blue-200 text-[#005aab] text-xs font-semibold cursor-pointer"
+                    >
+                      {copiedIssuedPwd ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span className="text-emerald-700">Đã sao chép mật khẩu</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Sao chép mật khẩu 8 số</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Đây là mật khẩu tạm thời. Khi đăng nhập bằng mã 8 số này, hệ thống sẽ{' '}
+                    <strong>bắt buộc bạn đổi sang mật khẩu mới ngay lần đầu</strong>.
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginUsername(forgotIssuedResult.username);
+                    setLoginPassword(forgotIssuedResult.tempPassword);
+                    setForgotOpen(false);
+                  }}
+                  className="w-full h-10 px-4 rounded-lg btn-primary-vnpt text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>Điền sẵn vào màn hình đăng nhập</span>
+                </button>
+              </div>
+            ) : forgotMatchedCandidates.length > 1 ? (
+              <div className="mt-4 space-y-3">
+                <p className="text-xs text-slate-600">
+                  Có {forgotMatchedCandidates.length} tài khoản cùng sử dụng SĐT{' '}
+                  <strong className="font-mono">{normalizePhoneVN(forgotPhone)}</strong>. Vui lòng chọn tài khoản cần cấp mật khẩu mới:
+                </p>
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {forgotMatchedCandidates.map((acc) => (
+                    <button
+                      key={acc.username}
+                      type="button"
+                      disabled={forgotLoading}
+                      onClick={() => {
+                        setForgotLoading(true);
+                        void issueTempPasswordForAccount(acc, normalizePhoneVN(forgotPhone)).finally(
+                          () => setForgotLoading(false)
+                        );
+                      }}
+                      className="w-full p-3 rounded-lg border border-slate-200 hover:border-[#005aab] hover:bg-blue-50/50 text-left transition flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">
+                          {acc.displayName || acc.username}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#005aab]">@{acc.username}</div>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-slate-400" />
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setForgotMatchedCandidates([])}
+                  className="w-full py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  Nhập lại số điện thoại khác
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleForgotSubmit} className="mt-4 space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Số điện thoại nhân viên đã đăng ký <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    autoFocus
+                    value={forgotPhone}
+                    onChange={(e) => setForgotPhone(e.target.value)}
+                    placeholder="VD: 0912345678"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  Chỉ cần nhập đúng số điện thoại nhân viên đã đăng ký, hệ thống sẽ hiện popup cấp ngay mật khẩu mới gồm{' '}
+                  <strong className="text-slate-800">8 số ngẫu nhiên</strong> và yêu cầu đổi lại ngay khi đăng nhập.
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setForgotOpen(false)}
+                    className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={forgotLoading}
+                    className="px-4 py-2 rounded-lg btn-primary-vnpt text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{forgotLoading ? 'Đang kiểm tra...' : 'Lấy mật khẩu 8 số'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

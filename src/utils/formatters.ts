@@ -20,6 +20,50 @@ export function normalizeUnitHeader(rawVal?: string | null): string {
   return clean;
 }
 
+export function normalizePhoneVN(rawVal?: string | null): string {
+  const cleaned = String(rawVal ?? '').replace(/[\s.\-()]/g, '').trim();
+  if (!cleaned) return '';
+  if (cleaned.startsWith('+84')) {
+    return `0${cleaned.slice(3)}`;
+  }
+  if (cleaned.startsWith('84') && cleaned.length >= 11) {
+    return `0${cleaned.slice(2)}`;
+  }
+  return cleaned;
+}
+
+export function isValidPhoneVN(rawVal?: string | null): boolean {
+  const normalized = normalizePhoneVN(rawVal);
+  return /^0\d{9,10}$/.test(normalized);
+}
+
+export function toE164VN(rawVal?: string | null): string {
+  const normalized = normalizePhoneVN(rawVal);
+  if (!normalized.startsWith('0')) return normalized;
+  return `+84${normalized.slice(1)}`;
+}
+
+export function maskPhoneNumber(rawVal?: string | null): string {
+  const normalized = normalizePhoneVN(rawVal);
+  if (normalized.length < 7) return normalized;
+  return `${normalized.slice(0, 4)}***${normalized.slice(-3)}`;
+}
+
+export function generateRandomNumericPassword(length = 8): string {
+  const digits: string[] = [];
+  const limit = 250; // largest multiple of 10 <= 256 to eliminate modulo bias
+  const buf = new Uint8Array(16);
+  while (digits.length < length) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && digits.length < length; i += 1) {
+      if (buf[i] < limit) {
+        digits.push(String(buf[i] % 10));
+      }
+    }
+  }
+  return digits.join('');
+}
+
 export function createDefaultProfile(overrides: Partial<UserProfile> = {}): UserProfile {
   return {
     employeeCode: '',
@@ -29,6 +73,7 @@ export function createDefaultProfile(overrides: Partial<UserProfile> = {}): User
     approverJobTitle: '',
     approverName: '',
     ...overrides,
+    phoneNumber: normalizePhoneVN(overrides.phoneNumber),
     unitHeader: normalizeUnitHeader(overrides.unitHeader),
   };
 }

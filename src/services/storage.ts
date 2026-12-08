@@ -18,6 +18,7 @@ import {
   Firestore,
 } from 'firebase/firestore';
 import {
+  ADMIN_SUPPORT_PHONE,
   DEFAULT_DOC_STATUSES,
   DEFAULT_SERVICES,
   DEFAULT_UNIT_HEADER,
@@ -42,6 +43,7 @@ import {
   formatPeriodLabel,
   formatVND,
   isRecordLocked,
+  normalizePhoneVN,
   parseRecordServices,
 } from '../utils/formatters';
 
@@ -230,6 +232,7 @@ function normalizeUserAccount(uname: string, raw?: Partial<UserAccountData> | nu
   const defaults = createDefaultProfile({
     displayName: data.displayName || uname,
     employeeCode: data.employeeCode || '',
+    phoneNumber: normalizePhoneVN(data.phoneNumber || ''),
     jobTitle: data.jobTitle || '',
     workplace: data.workplace || '',
     unitHeader: data.unitHeader || DEFAULT_UNIT_HEADER,
@@ -1113,6 +1116,7 @@ export async function fetchLatestUserFromServer(
 export async function ensureDefaultAdminAccount(): Promise<void> {
   const defaultAdminProfile = createDefaultProfile({
     employeeCode: 'ADMIN-VNPT',
+    phoneNumber: ADMIN_SUPPORT_PHONE,
     jobTitle: 'Quản trị hệ thống',
     workplace: 'Trung tâm Kinh doanh VNPT',
   });
@@ -1534,6 +1538,7 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
           docStatuses: Array.isArray(data.docStatuses) ? data.docStatuses : [...DEFAULT_DOC_STATUSES],
           lockedPeriods: data.lockedPeriods || {},
           employeeCode: data.employeeCode || '',
+          phoneNumber: normalizePhoneVN(data.phoneNumber || ''),
           jobTitle: data.jobTitle || '',
           workplace: data.workplace || '',
           unitHeader: data.unitHeader || DEFAULT_UNIT_HEADER,
@@ -1577,6 +1582,7 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
         docStatuses: Array.isArray(data.docStatuses) ? data.docStatuses : [...DEFAULT_DOC_STATUSES],
         lockedPeriods: data.lockedPeriods || {},
         employeeCode: data.employeeCode || '',
+        phoneNumber: normalizePhoneVN(data.phoneNumber || ''),
         jobTitle: data.jobTitle || '',
         workplace: data.workplace || '',
         unitHeader: data.unitHeader || DEFAULT_UNIT_HEADER,
@@ -1603,11 +1609,23 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
   });
 }
 
+export async function findActiveUsersByPhone(rawPhone: string): Promise<UserAccountData[]> {
+  const targetPhone = normalizePhoneVN(rawPhone);
+  if (!targetPhone) return [];
+  await ensureDefaultAdminAccount();
+  await ensureAuthSignedIn();
+  const allUsers = await listAllAdminMembers();
+  return allUsers.filter(
+    (u) => !u.deletedAt && normalizePhoneVN(u.phoneNumber || '') === targetPhone
+  );
+}
+
 export async function getOrCreateDemoAccount(): Promise<UserAccountData> {
   const demoUser = 'kinhdoanh_vnpt';
   const demoDisplay = 'Nhân Viên Kinh Doanh Mẫu';
   const demoProfile = createDefaultProfile({
     employeeCode: 'VNP00168',
+    phoneNumber: '0918000168',
     jobTitle: 'Chuyên viên Kinh doanh Giải pháp CNTT',
     workplace: 'VNPT Ngã Năm - Viễn Thông Cần Thơ',
     unitHeader: DEFAULT_UNIT_HEADER,

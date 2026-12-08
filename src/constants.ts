@@ -10,6 +10,7 @@ export const DISPLAY_MODE_STORAGE_KEY = 'vnpt_display_mode_v1';
 export const CONTRACT_DATE_SORT_STORAGE_KEY = 'vnpt_contract_date_sort_v1';
 export const KPI_VISIBLE_STORAGE_KEY = 'vnpt_kpi_visible_v2';
 export const KPI_COLLAPSED_STORAGE_KEY = 'vnpt_kpi_collapsed_v1';
+export const DASHBOARD_CHARTS_OPEN_KEY = 'vnpt_dashboard_charts_open_v2';
 export const PENDING_SYNC_QUEUE_KEY = 'vnpt_pending_cloud_sync_v1';
 
 export const MAX_REGULAR_USERS = 10;

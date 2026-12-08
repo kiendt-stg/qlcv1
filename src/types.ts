@@ -42,6 +42,7 @@ export interface TrashedContractRecord {
 export interface UserProfile {
   displayName?: string;
   employeeCode: string;
+  phoneNumber: string;
   jobTitle: string;
   workplace: string;
   unitHeader: string;
@@ -79,6 +80,8 @@ export interface UserAccountData extends UserProfile {
   password?: string;
   role?: 'admin' | 'member' | string;
   mustChangePassword?: boolean;
+  passwordResetReason?: 'admin_default' | 'forgot_password' | 'admin_reset' | string;
+  passwordResetAt?: string;
   failedLoginAttempts?: number;
   isLocked?: boolean;
   lockedAt?: string;

@@ -5,6 +5,7 @@ import { appendAuditLog, fetchUserByUsername, saveFullUserData } from '../servic
 interface ChangePasswordModalProps {
   open: boolean;
   isForced: boolean;
+  reason?: string;
   username: string;
   onClose: () => void;
   onSuccess: () => void;
@@ -13,6 +14,7 @@ interface ChangePasswordModalProps {
 export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
   open,
   isForced,
+  reason = '',
   username,
   onClose,
   onSuccess,
@@ -62,6 +64,8 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       await saveFullUserData(username, {
         password: newPwd,
         mustChangePassword: false,
+        passwordResetReason: '',
+        passwordResetAt: '',
       });
       void appendAuditLog(username, {
         actorUsername: username,
@@ -71,7 +75,7 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
         category: 'security',
         action: 'Đổi mật khẩu tài khoản',
         summary: isForced
-          ? 'Đổi mật khẩu bắt buộc lần đầu đăng nhập'
+          ? 'Đổi mật khẩu mới bắt buộc ngay sau khi đăng nhập'
           : 'Người dùng cập nhật mật khẩu mới',
       });
       onSuccess();
@@ -110,7 +114,15 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
           <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold flex items-start gap-2">
             <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <span>
-              Đây là lần đầu đăng nhập tài khoản <strong>Admin</strong> bằng mật khẩu mặc định. Vui lòng đổi sang mật khẩu mới để bảo mật hệ thống.
+              {reason === 'admin_default' ? (
+                <>
+                  Đây là lần đầu đăng nhập tài khoản <strong>Admin</strong> bằng mật khẩu mặc định. Vui lòng đổi sang mật khẩu mới để bảo mật hệ thống.
+                </>
+              ) : (
+                <>
+                  Bạn đang đăng nhập bằng <strong>mật khẩu tạm thời (8 số)</strong>. Vui lòng nhập mã 8 số vào ô <em>Mật khẩu hiện tại</em> và đặt mật khẩu mới ngay để tiếp tục.
+                </>
+              )}
             </span>
           </div>
         )}

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { IdCard, Info, Save, Stamp, User, X } from 'lucide-react';
 import { DEFAULT_UNIT_HEADER } from '../constants';
 import { UserProfile } from '../types';
-import { normalizeUnitHeader } from '../utils/formatters';
+import { isValidPhoneVN, normalizePhoneVN, normalizeUnitHeader } from '../utils/formatters';
 
 interface ProfileInfoModalProps {
   open: boolean;
@@ -25,12 +25,14 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
 }) => {
   const [displayName, setDisplayName] = useState('');
   const [employeeCode, setEmployeeCode] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [workplace, setWorkplace] = useState('');
   const [unitHeader, setUnitHeader] = useState(DEFAULT_UNIT_HEADER);
   const [approverTitle, setApproverTitle] = useState('Xác nhận của Quản lý / Kế toán');
   const [approverJobTitle, setApproverJobTitle] = useState('');
   const [approverName, setApproverName] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [saving, setSaving] = useState(false);
 
   const personalInputRef = useRef<HTMLInputElement>(null);
@@ -47,12 +49,14 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
 
     setDisplayName(targetProfile.displayName || targetUsername);
     setEmployeeCode(targetProfile.employeeCode || '');
+    setPhoneNumber(targetProfile.phoneNumber || '');
     setJobTitle(targetProfile.jobTitle || '');
     setWorkplace(targetProfile.workplace || '');
     setUnitHeader(normalizeUnitHeader(targetProfile.unitHeader));
     setApproverTitle(targetProfile.approverTitle || 'Xác nhận của Quản lý / Kế toán');
     setApproverJobTitle(targetProfile.approverJobTitle || '');
     setApproverName(targetProfile.approverName || '');
+    setPhoneError('');
 
     setTimeout(() => {
       if (focusSection === 'approver') {
@@ -68,11 +72,18 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!displayName.trim()) return;
+    const normalizedPhone = normalizePhoneVN(phoneNumber);
+    if (normalizedPhone && !isValidPhoneVN(normalizedPhone)) {
+      setPhoneError('Số điện thoại không hợp lệ (cần 10–11 số, bắt đầu bằng 0 hoặc +84).');
+      return;
+    }
+    setPhoneError('');
     setSaving(true);
     try {
       await onSave({
         displayName: displayName.trim(),
         employeeCode: employeeCode.trim(),
+        phoneNumber: normalizedPhone,
         jobTitle: jobTitle.trim(),
         workplace: workplace.trim(),
         unitHeader: unitHeader.trim() || DEFAULT_UNIT_HEADER,
@@ -163,6 +174,24 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
                   placeholder="VD: Phòng Bán hàng Doanh nghiệp..."
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
                 />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Số điện thoại nhân viên <span className="text-[10px] font-normal text-slate-500">(dùng nhận MK khi quên mật khẩu)</span>
+                </label>
+                <input
+                  type="tel"
+                  value={phoneNumber}
+                  onChange={(e) => {
+                    setPhoneNumber(e.target.value);
+                    if (phoneError) setPhoneError('');
+                  }}
+                  placeholder="VD: 0912345678"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-mono"
+                />
+                {phoneError && (
+                  <p className="text-[11px] font-semibold text-red-600 mt-1">{phoneError}</p>
+                )}
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1">

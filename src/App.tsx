@@ -2,34 +2,23 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
-  Award,
-  BellRing,
   CalendarCheck,
   CalendarRange,
   Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Contact,
-  Download,
   Edit3,
   FileCheck2,
   FileCode2,
-  FileDown,
-  FileSpreadsheet,
-  HardDrive,
-  IdCard,
   Inbox,
-  KeyRound,
   LayoutDashboard,
   LayoutGrid,
   Loader2,
   Lock,
-  LogOut,
+  Menu,
   Moon,
-  MoreHorizontal,
   Paperclip,
-  Pencil,
   PieChart,
   PlusCircle,
   Printer,
@@ -41,7 +30,6 @@ import {
   Sun,
   Table as TableIcon,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -55,6 +43,7 @@ import { CustomerDirectoryModal } from './components/CustomerDirectoryModal';
 import { CustomOptionModal } from './components/CustomOptionModal';
 import { DebtStatusModal } from './components/DebtStatusModal';
 import { DriveModal } from './components/DriveModal';
+import { AdminPortalTab, LeftSidebarDrawer } from './components/LeftSidebarDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PaymentQrModal } from './components/PaymentQrModal';
 import { PayslipModal } from './components/PayslipModal';
@@ -67,9 +56,15 @@ import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
 import {
+  RenewalBucketKey,
+  StatusBucketKey,
+  WorkspaceDashboardCharts,
+} from './components/WorkspaceDashboardCharts';
+import {
   ADMIN_SUPPORT_PHONE,
   AUTO_SYNC_INTERVAL_MS,
   CONTRACT_DATE_SORT_STORAGE_KEY,
+  DASHBOARD_CHARTS_OPEN_KEY,
   DEFAULT_DOC_STATUSES,
   DEFAULT_SERVICES,
   DEFAULT_UNIT_HEADER,
@@ -261,6 +256,7 @@ export default function App() {
   );
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
+  const [forcePasswordReason, setForcePasswordReason] = useState('');
   const [currentSessionStartedAt, setCurrentSessionStartedAt] = useState<string | null>(null);
   const [idleLogoutNotice, setIdleLogoutNotice] = useState('');
   const [isRestoringSession, setIsRestoringSession] = useState(() =>
@@ -308,6 +304,11 @@ export default function App() {
   const [isKpiCollapsed, setIsKpiCollapsed] = useState<boolean>(
     () => safeStorage.getItem(KPI_COLLAPSED_STORAGE_KEY) === 'true'
   );
+  const [dashboardChartsOpen, setDashboardChartsOpen] = useState<boolean>(
+    () => safeStorage.getItem(DASHBOARD_CHARTS_OPEN_KEY) === 'true'
+  );
+  const [flashedKpiId, setFlashedKpiId] = useState<KpiMetricId | null>(null);
+  const kpiFlashTimerRef = useRef<number | null>(null);
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
 
   // Filters
@@ -319,10 +320,9 @@ export default function App() {
   const [filterPaymentStatus, setFilterPaymentStatus] = useState('ALL');
   const [filterRenewalStatus, setFilterRenewalStatus] = useState('ALL');
 
-  // Popovers & Dropdowns
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [mobileMoreMenuOpen, setMobileMoreMenuOpen] = useState(false);
-  const [dataUtilitiesMenuOpen, setDataUtilitiesMenuOpen] = useState(false);
+  // Popovers & Drawer
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
   const [kpiCustomizeOpen, setKpiCustomizeOpen] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
 
@@ -370,9 +370,6 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   // Refs for outside click & file input
-  const userMenuWrapperRef = useRef<HTMLDivElement>(null);
-  const mobileMoreWrapperRef = useRef<HTMLDivElement>(null);
-  const dataUtilitiesWrapperRef = useRef<HTMLDivElement>(null);
   const kpiCustomizeWrapperRef = useRef<HTMLDivElement>(null);
   const filterWrapperRef = useRef<HTMLDivElement>(null);
   const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
@@ -490,15 +487,6 @@ export default function App() {
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (userMenuWrapperRef.current && !userMenuWrapperRef.current.contains(target)) {
-        setUserMenuOpen(false);
-      }
-      if (mobileMoreWrapperRef.current && !mobileMoreWrapperRef.current.contains(target)) {
-        setMobileMoreMenuOpen(false);
-      }
-      if (dataUtilitiesWrapperRef.current && !dataUtilitiesWrapperRef.current.contains(target)) {
-        setDataUtilitiesMenuOpen(false);
-      }
       if (kpiCustomizeWrapperRef.current && !kpiCustomizeWrapperRef.current.contains(target)) {
         setKpiCustomizeOpen(false);
       }
@@ -556,8 +544,7 @@ export default function App() {
   }, [persistLocalSnapshot]);
 
   const performLogout = useCallback((notice?: string) => {
-    setUserMenuOpen(false);
-    setMobileMoreMenuOpen(false);
+    setSidebarOpen(false);
     setRecordModalOpen(false);
     setEditingRecord(null);
     setRenewalModalOpen(false);
@@ -583,6 +570,8 @@ export default function App() {
     setTrashedRecords([]);
     setSavedCustomers([]);
     setIsAdminUser(false);
+    setMustChangePassword(false);
+    setForcePasswordReason('');
     setCurrentSessionStartedAt(null);
     safeStorage.removeItem(SESSION_STORAGE_KEY);
     safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
@@ -664,6 +653,7 @@ export default function App() {
       const nextProfile = createDefaultProfile({
         displayName: nextProfileName,
         employeeCode: remoteData.employeeCode || '',
+        phoneNumber: remoteData.phoneNumber || '',
         jobTitle: remoteData.jobTitle || '',
         workplace: remoteData.workplace || '',
         unitHeader: remoteData.unitHeader || DEFAULT_UNIT_HEADER,
@@ -690,6 +680,7 @@ export default function App() {
         profileName: curProfileName,
         profile: {
           employeeCode: curProfile.employeeCode,
+          phoneNumber: curProfile.phoneNumber,
           jobTitle: curProfile.jobTitle,
           workplace: curProfile.workplace,
           unitHeader: curProfile.unitHeader,
@@ -709,6 +700,7 @@ export default function App() {
         profileName: nextProfileName,
         profile: {
           employeeCode: nextProfile.employeeCode,
+          phoneNumber: nextProfile.phoneNumber,
           jobTitle: nextProfile.jobTitle,
           workplace: nextProfile.workplace,
           unitHeader: nextProfile.unitHeader,
@@ -967,6 +959,7 @@ export default function App() {
       const prof = createDefaultProfile({
         displayName: userData.displayName || uname,
         employeeCode: userData.employeeCode || '',
+        phoneNumber: userData.phoneNumber || '',
         jobTitle: userData.jobTitle || '',
         workplace: userData.workplace || '',
         unitHeader: userData.unitHeader || DEFAULT_UNIT_HEADER,
@@ -990,10 +983,13 @@ export default function App() {
       setViewedMemberProfile(createDefaultProfile());
       setCurrentSessionStartedAt(nowIso);
 
-      const forcePwd =
-        uname === 'admin' &&
-        (String(userData.password || '') === 'admin123' || Boolean(userData.mustChangePassword));
+      const isAdminDefault = uname === 'admin' && String(userData.password || '') === 'admin123';
+      const forcePwd = isAdminDefault || Boolean(userData.mustChangePassword);
+      const pwdReason = isAdminDefault
+        ? 'admin_default'
+        : userData.passwordResetReason || (userData.mustChangePassword ? 'forgot_password' : '');
       setMustChangePassword(forcePwd);
+      setForcePasswordReason(pwdReason);
 
       setRecords(sortedRecs);
       setTrashedRecords(validTrash);
@@ -1238,8 +1234,12 @@ export default function App() {
         }
 
         if (filterService !== 'ALL' && !recServices.includes(filterService)) return false;
-        if (filterDocStatus !== 'ALL' && (rec.docStatus || 'Đủ hồ sơ') !== filterDocStatus)
+        if (filterDocStatus === 'INCOMPLETE') {
+          const st = (rec.docStatus || 'Đủ hồ sơ').trim();
+          if (st === 'Đủ hồ sơ' || st === 'Đã bàn giao') return false;
+        } else if (filterDocStatus !== 'ALL' && (rec.docStatus || 'Đủ hồ sơ') !== filterDocStatus) {
           return false;
+        }
 
         if (filterInvoiceStatus === 'UNBILLED' && m.hasInvoiceDate) return false;
         if (filterInvoiceStatus === 'BILLED' && !m.hasInvoiceDate) return false;
@@ -1249,9 +1249,13 @@ export default function App() {
 
         if (filterRenewalStatus !== 'ALL') {
           const rInfo = computeRenewalInfo(rec);
-          if (filterRenewalStatus === 'EXPIRED' && rInfo.status !== 'EXPIRED') return false;
-          if (filterRenewalStatus === 'EXPIRING_60' && rInfo.status !== 'EXPIRING_60') return false;
-          if (filterRenewalStatus === 'ACTIVE' && rInfo.status !== 'ACTIVE') return false;
+          if (filterRenewalStatus === 'NEED_RENEWAL') {
+            if (rInfo.status !== 'EXPIRED' && rInfo.status !== 'EXPIRING_60') return false;
+          } else {
+            if (filterRenewalStatus === 'EXPIRED' && rInfo.status !== 'EXPIRED') return false;
+            if (filterRenewalStatus === 'EXPIRING_60' && rInfo.status !== 'EXPIRING_60') return false;
+            if (filterRenewalStatus === 'ACTIVE' && rInfo.status !== 'ACTIVE') return false;
+          }
         }
 
         if (kw) {
@@ -1929,6 +1933,38 @@ export default function App() {
     showToast('Đã đặt lại toàn bộ bộ lọc về mặc định.', 'info');
   };
 
+  const handleToggleStatusBucket = (bucket: StatusBucketKey) => {
+    const isSamePaid =
+      bucket === 'PAID' && filterPaymentStatus === 'PAID' && filterInvoiceStatus === 'ALL';
+    const isSameBilledUnpaid =
+      bucket === 'BILLED_UNPAID' &&
+      filterInvoiceStatus === 'BILLED' &&
+      filterPaymentStatus === 'UNPAID';
+    const isSameUnbilled =
+      bucket === 'UNBILLED' && filterInvoiceStatus === 'UNBILLED' && filterPaymentStatus === 'ALL';
+
+    if (isSamePaid || isSameBilledUnpaid || isSameUnbilled) {
+      setFilterInvoiceStatus('ALL');
+      setFilterPaymentStatus('ALL');
+      return;
+    }
+
+    if (bucket === 'PAID') {
+      setFilterInvoiceStatus('ALL');
+      setFilterPaymentStatus('PAID');
+    } else if (bucket === 'BILLED_UNPAID') {
+      setFilterInvoiceStatus('BILLED');
+      setFilterPaymentStatus('UNPAID');
+    } else {
+      setFilterInvoiceStatus('UNBILLED');
+      setFilterPaymentStatus('ALL');
+    }
+  };
+
+  const handleToggleRenewalBucket = (bucket: RenewalBucketKey) => {
+    setFilterRenewalStatus((prev) => (prev === bucket ? 'ALL' : bucket));
+  };
+
   const toggleContractDateSort = () => {
     setContractDateSortOrder((prev) => {
       const next = prev === 'asc' ? 'desc' : 'asc';
@@ -1993,6 +2029,7 @@ export default function App() {
       fields: {
         displayName,
         employeeCode: cleanProfile.employeeCode,
+        phoneNumber: cleanProfile.phoneNumber,
         jobTitle: cleanProfile.jobTitle,
         workplace: cleanProfile.workplace,
         unitHeader: cleanProfile.unitHeader,
@@ -2013,6 +2050,7 @@ export default function App() {
     setViewedMemberProfile(
       createDefaultProfile({
         employeeCode: member.employeeCode || '',
+        phoneNumber: member.phoneNumber || '',
         jobTitle: member.jobTitle || '',
         workplace: member.workplace || '',
         unitHeader: member.unitHeader || DEFAULT_UNIT_HEADER,
@@ -2076,7 +2114,6 @@ export default function App() {
 
   // Excel Template, Import & Export
   const downloadExcelTemplate = () => {
-    setDataUtilitiesMenuOpen(false);
     const sample = [
       {
         NgayTaoHD: formatDateVN(getTodayISODate()),
@@ -2469,124 +2506,131 @@ export default function App() {
         />
       )}
 
+      <LeftSidebarDrawer
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        activeUsername={activeUsername}
+        activeDisplayName={activeProfileName}
+        userMetaText={userMetaText}
+        isAdminUser={isAdminUser}
+        isAdminPortalMode={isAdminPortalMode}
+        adminActiveTab={adminPortalTab}
+        onSelectAdminTab={(tab) => setAdminPortalTab(tab)}
+        selectedPeriod={selectedPeriod}
+        availablePeriods={availablePeriods}
+        lockedPeriods={lockedPeriods}
+        onSelectPeriod={(ym) => setSelectedPeriod(ym)}
+        onToggleLockPeriod={(ym) => void handleToggleLockPeriod(ym)}
+        displayMode={displayMode}
+        onToggleDisplayMode={() => {
+          const next = displayMode === 'table' ? 'card' : 'table';
+          setDisplayMode(next);
+          safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, next);
+        }}
+        contractDateSortOrder={contractDateSortOrder}
+        onToggleSortOrder={toggleContractDateSort}
+        records={records}
+        filteredRecords={filteredRecords}
+        totals={totals}
+        isKpiCollapsed={isKpiCollapsed}
+        onToggleKpiCollapsed={() => {
+          const next = !isKpiCollapsed;
+          setIsKpiCollapsed(next);
+          safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, String(next));
+        }}
+        dashboardChartsOpen={dashboardChartsOpen}
+        renewalNeedActionCount={renewalNeedActionCount}
+        activeTrashCount={activeTrashCount}
+        autoSaveStatus={autoSaveStatus}
+        onToggleDashboardCharts={() => {
+          if (isKpiCollapsed) {
+            setIsKpiCollapsed(false);
+            safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, 'false');
+            setDashboardChartsOpen(true);
+            safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'true');
+          } else {
+            const next = !dashboardChartsOpen;
+            setDashboardChartsOpen(next);
+            safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, String(next));
+          }
+        }}
+        onQuickFilterStatusBucket={(bucket) => {
+          handleToggleStatusBucket(bucket);
+          showToast('Đã lọc bảng theo trạng thái hóa đơn / thu tiền.', 'info');
+        }}
+        onQuickFilterRenewal={() => {
+          setFilterRenewalStatus((prev) => (prev === 'NEED_RENEWAL' ? 'ALL' : 'NEED_RENEWAL'));
+          showToast('Đã lọc danh sách hợp đồng cần gia hạn.', 'info');
+        }}
+        onQuickFilterIncompleteDocs={() => {
+          setFilterDocStatus((prev) => (prev === 'INCOMPLETE' ? 'ALL' : 'INCOMPLETE'));
+          showToast('Đã lọc danh sách hợp đồng chưa đủ hồ sơ.', 'info');
+        }}
+        onResetQuickFilters={resetAllFilters}
+        hasActiveQuickFilter={activeFilterCount > 0}
+        onOpenNewRecord={() => {
+          setEditingRecord(null);
+          setPrefillCustomerForModal(null);
+          setPrefillInvoiceForModal(null);
+          setRecordModalOpen(true);
+        }}
+        onTriggerQuickInvoiceImport={() => quickInvoiceInputRef.current?.click()}
+        onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
+        onOpenDebtModal={() => setDebtModalOpen(true)}
+        onOpenRenewalModal={() => setRenewalModalOpen(true)}
+        onOpenPayslipModal={() => setPayslipModalOpen(true)}
+        onOpenServiceCatalog={() => setCustomOptionModalType('service')}
+        onOpenDocStatusCatalog={() => setCustomOptionModalType('docStatus')}
+        onOpenApproverSettings={() => setProfileModalState({ open: true, focus: 'approver' })}
+        onDownloadExcelTemplate={downloadExcelTemplate}
+        onTriggerExcelImport={() => excelImportInputRef.current?.click()}
+        onExportExcel={handleExportToExcel}
+        onDownloadBackupJson={handleDownloadBackupJson}
+        onOpenDriveModal={() => setDriveModalOpen(true)}
+        onOpenTrashModal={() => setTrashModalOpen(true)}
+        onForceCloudSync={() => {
+          if (!targetUsername) return;
+          void syncTargetFromCloud(targetUsername, true).then(() => {
+            showToast('Đã đồng bộ dữ liệu đám mây mới nhất.', 'success');
+          });
+        }}
+        onOpenProfileModal={() => setProfileModalState({ open: true, focus: 'personal' })}
+        onOpenChangePasswordModal={() => setChangePwdModalState({ open: true, forced: false })}
+        onOpenAuthorModal={() => setAuthorModalOpen(true)}
+        onLogout={handleLogout}
+      />
+
+      {/* Hidden Excel File Input (triggered from Left Sidebar Drawer) */}
+      <input
+        ref={excelImportInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv"
+        className="hidden"
+        onChange={handleExcelImport}
+      />
+
       {/* MAIN WORKSPACE HEADER */}
       <header className="workspace-header sticky top-0 z-30">
         <div className="max-w-[2400px] mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-            <div className="relative shrink-0" ref={userMenuWrapperRef}>
-              <button
-                type="button"
-                onClick={() => setUserMenuOpen((v) => !v)}
-                title="Xem & chỉnh sửa thông tin tài khoản"
-                className="w-9 h-9 rounded-lg bg-white hover:bg-sky-50 border border-white/80 shadow-xs flex items-center justify-center shrink-0 p-1.5 transition cursor-pointer"
-              >
-                <VnptLogo />
-              </button>
-
-              {userMenuOpen && (
-                <div className="absolute left-0 mt-2 w-64 max-w-[calc(100vw-24px)] bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-50 space-y-1">
-                  <div className="px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-xs font-extrabold text-slate-900 truncate">
-                        {activeProfileName || 'Nhân viên KD'}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          setProfileModalState({ open: true, focus: 'personal' });
-                        }}
-                        title="Chỉnh sửa nhanh thông tin cá nhân"
-                        className="p-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-slate-200 transition cursor-pointer shrink-0"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="text-[11px] text-blue-700 font-mono font-semibold truncate mt-0.5">
-                      @{activeUsername || 'user'}
-                    </div>
-                    {userMetaText && (
-                      <div className="text-[10px] font-medium text-slate-500 mt-1 truncate">
-                        {userMetaText}
-                      </div>
-                    )}
-                  </div>
-
-                  {isViewingMember && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          void handleExitMemberView();
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-[#005aab] bg-blue-50/70 hover:bg-blue-100 transition cursor-pointer"
-                      >
-                        <LayoutDashboard className="w-4 h-4 text-[#005aab]" />
-                        <span>Quay về Cổng Quản Trị</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserMenuOpen(false);
-                          setAdminMembersModalState({ open: true, tab: 'active' });
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100 transition cursor-pointer"
-                      >
-                        <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                        <span>Chọn tài khoản thành viên khác</span>
-                      </button>
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      setProfileModalState({ open: true, focus: 'personal' });
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 transition cursor-pointer"
-                  >
-                    <IdCard className="w-4 h-4 text-emerald-600" />
-                    <span>Chỉnh sửa thông tin cá nhân</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      setChangePwdModalState({ open: true, forced: false });
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 transition cursor-pointer"
-                  >
-                    <KeyRound className="w-4 h-4 text-blue-600" />
-                    <span>Đổi mật khẩu</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserMenuOpen(false);
-                      setAuthorModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                  >
-                    <Award className="w-4 h-4 text-[#005aab]" />
-                    <span>Thông tin tác giả &amp; Bản quyền</span>
-                  </button>
-
-                  <div className="border-t border-slate-100 my-1" />
-
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4 text-red-600" />
-                    <span>Đổi user / Đăng xuất</span>
-                  </button>
-                </div>
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              title="Mở menu điều hướng, báo cáo & biểu đồ phân tích"
+              aria-label="Mở menu điều hướng"
+              className="relative w-9 h-9 rounded-lg header-action-btn flex items-center justify-center shrink-0 transition cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
+              {!isAdminPortalMode && renewalNeedActionCount > 0 && (
+                <span
+                  className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-[#004b93]"
+                  aria-hidden="true"
+                />
               )}
+            </button>
+
+            <div className="w-9 h-9 rounded-lg bg-white border border-white/80 shadow-xs flex items-center justify-center shrink-0 p-1.5">
+              <VnptLogo />
             </div>
 
             <div className="min-w-0">
@@ -2621,298 +2665,43 @@ export default function App() {
             </div>
           </div>
 
-          {/* Mobile Compact Header Actions (1-row strictly <= 15% sticky height) */}
-          <div className="flex sm:hidden items-center gap-1.5 shrink-0">
-            <PWAInstallButton compact />
-            {!isAdminPortalMode && (
-              <button
-                type="button"
-                onClick={() => setRenewalModalOpen(true)}
-                title="Nhắc gia hạn"
-                className={`h-9 min-w-[42px] px-2.5 inline-flex items-center justify-center gap-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                  renewalNeedActionCount > 0
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-400'
-                    : 'header-action-btn'
-                }`}
-              >
-                <BellRing
-                  className={`w-4 h-4 ${
-                    renewalNeedActionCount > 0 ? 'text-white' : 'text-sky-200'
-                  }`}
-                />
-                <span className="tabular-nums">{renewalNeedActionCount}</span>
-              </button>
-            )}
+          {/* Right Header Utilities (Theme, Install App, Admin Exit) */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="sm:hidden">
+              <PWAInstallButton compact />
+            </div>
+            <div className="hidden sm:block">
+              <PWAInstallButton />
+            </div>
 
             <button
               type="button"
               onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               title="Chuyển đổi giao diện Sáng / Tối"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-md header-action-btn transition cursor-pointer"
-            >
-              {themeMode === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-300" />
-              ) : (
-                <Moon className="w-4 h-4 text-sky-100" />
-              )}
-            </button>
-
-            {!isAdminPortalMode && (
-              <div className="relative" ref={mobileMoreWrapperRef}>
-                <button
-                  type="button"
-                  onClick={() => setMobileMoreMenuOpen((v) => !v)}
-                  title="Tiện ích Excel & Drive"
-                  className="h-9 w-9 inline-flex items-center justify-center rounded-md header-action-btn transition cursor-pointer"
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
-
-              {mobileMoreMenuOpen && (
-                <div className="absolute right-0 mt-2 w-60 bg-white rounded-2xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreMenuOpen(false);
-                      setCustomerDirModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-blue-700 bg-blue-50/70 hover:bg-blue-100 cursor-pointer"
-                  >
-                    <Contact className="w-4 h-4 text-blue-600 shrink-0" />
-                    <span>Danh mục KH (Chụp / Lưu)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreMenuOpen(false);
-                      quickInvoiceInputRef.current?.click();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-bold text-[#005aab] hover:bg-blue-50 cursor-pointer"
-                  >
-                    <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
-                    <span>Đọc Hóa đơn XML / PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreMenuOpen(false);
-                      downloadExcelTemplate();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 cursor-pointer"
-                  >
-                    <FileDown className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Tải file mẫu Excel (.xlsx)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreMenuOpen(false);
-                      excelImportInputRef.current?.click();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4 text-blue-600 shrink-0" />
-                    <span>Nhập dữ liệu từ Excel</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreMenuOpen(false);
-                      handleExportToExcel();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4 text-blue-600 shrink-0" />
-                    <span>Xuất danh sách Excel</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileMoreMenuOpen(false);
-                      setDriveModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left text-xs font-semibold text-slate-700 hover:bg-emerald-50 cursor-pointer"
-                  >
-                    <HardDrive className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Sao lưu Google Drive</span>
-                  </button>
-                </div>
-              )}
-              </div>
-            )}
-          </div>
-
-          {/* Desktop / Tablet Full Header Actions */}
-          <div className="hidden sm:flex flex-wrap items-center gap-1.5">
-            {!isAdminPortalMode && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setRenewalModalOpen(true)}
-                  className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
-                    renewalNeedActionCount > 0
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white border border-rose-400 font-semibold'
-                      : 'header-action-btn'
-                  }`}
-                >
-                  <BellRing
-                    className={`w-3.5 h-3.5 ${
-                      renewalNeedActionCount > 0 ? 'text-white' : 'text-sky-200'
-                    }`}
-                  />
-                  <span>Nhắc gia hạn</span>
-                  <span
-                    className={`font-semibold tabular-nums ${
-                      renewalNeedActionCount > 0 ? 'text-rose-100' : 'text-sky-200'
-                    }`}
-                  >
-                    ({renewalNeedActionCount})
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setDebtModalOpen(true)}
-                  className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <PieChart className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Công nợ</span>
-                </button>
-
-                <div className="relative" ref={dataUtilitiesWrapperRef}>
-                  <button
-                    type="button"
-                    onClick={() => setDataUtilitiesMenuOpen((v) => !v)}
-                    className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium cursor-pointer transition whitespace-nowrap shrink-0"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300" />
-                    <span>Dữ liệu</span>
-                    <ChevronDown className="w-3 h-3 text-sky-200" />
-                  </button>
-                  <input
-                    ref={excelImportInputRef}
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    className="hidden"
-                    onChange={handleExcelImport}
-                  />
-
-                  {dataUtilitiesMenuOpen && (
-                    <div className="absolute right-0 mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-1.5 z-50 space-y-1">
-                      <div className="px-3 py-1.5 border-b border-slate-100">
-                        <div className="text-[11px] font-bold text-slate-800">
-                          Excel &amp; Sao lưu dữ liệu
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          Nhập liệu hàng loạt, xuất báo cáo &amp; Drive
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={downloadExcelTemplate}
-                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
-                      >
-                        <FileDown className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="text-xs font-semibold text-slate-900">
-                            Tải file mẫu Excel (.xlsx)
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            Gồm 18 cột chuẩn dễ nhập liệu
-                          </div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDataUtilitiesMenuOpen(false);
-                          excelImportInputRef.current?.click();
-                        }}
-                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
-                      >
-                        <Upload className="w-4 h-4 text-[#005aab] shrink-0 mt-0.5" />
-                        <div>
-                          <div className="text-xs font-semibold text-slate-900">
-                            Nhập dữ liệu từ Excel
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            Chọn file .xlsx, .xls hoặc .csv
-                          </div>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDataUtilitiesMenuOpen(false);
-                          handleExportToExcel();
-                        }}
-                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
-                      >
-                        <Download className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="text-xs font-semibold text-slate-900">
-                            Xuất danh sách Excel
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            Xuất toàn bộ dữ liệu đang hiển thị
-                          </div>
-                        </div>
-                      </button>
-                      <div className="border-t border-slate-100 my-1" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDataUtilitiesMenuOpen(false);
-                          setDriveModalOpen(true);
-                        }}
-                        className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-50 text-slate-800 transition cursor-pointer"
-                      >
-                        <HardDrive className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="text-xs font-semibold text-slate-900">
-                            Sao lưu Google Drive
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            Đồng bộ &amp; tải file sao lưu JSON
-                          </div>
-                        </div>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              title="Chuyển đổi giao diện Sáng / Tối"
-              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+              className="h-9 w-9 sm:h-8 sm:w-auto sm:px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
             >
               {themeMode === 'dark' ? (
                 <>
-                  <Sun className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Sáng</span>
+                  <Sun className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-300" />
+                  <span className="hidden sm:inline">Sáng</span>
                 </>
               ) : (
                 <>
-                  <Moon className="w-3.5 h-3.5 text-sky-200" />
-                  <span>Tối</span>
+                  <Moon className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-sky-200" />
+                  <span className="hidden sm:inline">Tối</span>
                 </>
               )}
             </button>
-
-            <PWAInstallButton />
 
             {isViewingMember && (
               <button
                 type="button"
                 onClick={handleExitMemberView}
                 title="Quay về Cổng Điều Hành Quản Trị"
-                className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                className="h-9 sm:h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-slate-900" />
-                <span>Cổng Quản Trị</span>
+                <span className="hidden sm:inline">Cổng Quản Trị</span>
               </button>
             )}
           </div>
@@ -3000,6 +2789,8 @@ export default function App() {
           <AdminDashboard
             adminDisplayName={activeProfileName || activeUsername}
             adminUsername={activeUsername}
+            activeTab={adminPortalTab}
+            onTabChange={setAdminPortalTab}
             onInspectMember={handleInspectMember}
             onRequestConfirm={requestConfirm}
             showToast={showToast}
@@ -3008,7 +2799,7 @@ export default function App() {
           <>
         {/* 1. KPI SUMMARY LEDGER STRIP */}
         <section className="bg-white rounded-lg border border-slate-200 shrink-0 overflow-hidden shadow-xs">
-          <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
                 <LayoutDashboard className="w-3.5 h-3.5 text-[#005aab]" />
@@ -3042,7 +2833,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setKpiCustomizeOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
                 >
                   <Sliders className="w-3 h-3 text-slate-500" />
                   <span>Tùy chỉnh ({kpiVisibleIds.length})</span>
@@ -3089,7 +2880,7 @@ export default function App() {
                   setIsKpiCollapsed(next);
                   safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, String(next));
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
               >
                 {isKpiCollapsed ? (
                   <ChevronDown className="w-3 h-3" />
@@ -3102,33 +2893,132 @@ export default function App() {
           </div>
 
           {!isKpiCollapsed && (
-            <div className={`grid ${kpiColsClass} -mt-px -ml-px`}>
-              {visibleKpiConfigs.map((cfg) => {
-                const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
-                const isPrimary = PRIMARY_KPI_IDS.has(cfg.id);
-                return (
-                  <div
-                    key={cfg.id}
-                    className={`px-3.5 py-2.5 sm:px-4 sm:py-3 border-t border-l border-slate-200 ${st.card}`}
-                  >
-                    <div
-                      className={`leading-tight line-clamp-1 text-[11px] font-medium ${st.title}`}
+            <>
+              <div className={`grid ${kpiColsClass} -mt-px -ml-px`}>
+                {visibleKpiConfigs.map((cfg) => {
+                  const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
+                  const isPrimary = PRIMARY_KPI_IDS.has(cfg.id);
+                  const isFilterActive =
+                    (cfg.id === 'unbilledAmount' &&
+                      filterInvoiceStatus === 'UNBILLED' &&
+                      filterPaymentStatus === 'ALL') ||
+                    (cfg.id === 'unpaidAmount' &&
+                      filterPaymentStatus === 'UNPAID' &&
+                      filterInvoiceStatus === 'ALL') ||
+                    (cfg.id === 'paidAmount' &&
+                      filterPaymentStatus === 'PAID' &&
+                      filterInvoiceStatus === 'ALL');
+                  const isFlashing = flashedKpiId === cfg.id;
+
+                  const kpiHint =
+                    cfg.id === 'unbilledAmount'
+                      ? 'Nhấn để lọc nhanh hợp đồng chưa xuất hóa đơn'
+                      : cfg.id === 'unpaidAmount'
+                        ? 'Nhấn để lọc nhanh công nợ chưa thanh toán'
+                        : cfg.id === 'paidAmount'
+                          ? 'Nhấn để lọc nhanh hợp đồng đã thanh toán'
+                          : cfg.id === 'netSalaryTotal' ||
+                              cfg.id === 'unitSalaryTotal' ||
+                              cfg.id === 'commissionTotal'
+                            ? 'Nhấn để mở phiếu lương chi tiết'
+                            : activeFilterCount > 0 &&
+                                (cfg.id === 'totalFeePreTax' || cfg.id === 'totalFeeAfterTax')
+                              ? 'Nhấn để bỏ lọc và xem tất cả hợp đồng'
+                              : 'Nhấn để bật / tắt biểu đồ phân tích trực quan';
+
+                  return (
+                    <button
+                      key={cfg.id}
+                      type="button"
+                      title={kpiHint}
+                      onClick={() => {
+                        if (kpiFlashTimerRef.current) {
+                          window.clearTimeout(kpiFlashTimerRef.current);
+                        }
+                        setFlashedKpiId(cfg.id);
+                        kpiFlashTimerRef.current = window.setTimeout(() => {
+                          setFlashedKpiId(null);
+                        }, 290);
+
+                        if (cfg.id === 'unbilledAmount') {
+                          handleToggleStatusBucket('UNBILLED');
+                        } else if (cfg.id === 'unpaidAmount') {
+                          const same =
+                            filterPaymentStatus === 'UNPAID' && filterInvoiceStatus === 'ALL';
+                          setFilterInvoiceStatus('ALL');
+                          setFilterPaymentStatus(same ? 'ALL' : 'UNPAID');
+                        } else if (cfg.id === 'paidAmount') {
+                          handleToggleStatusBucket('PAID');
+                        } else if (
+                          cfg.id === 'netSalaryTotal' ||
+                          cfg.id === 'unitSalaryTotal' ||
+                          cfg.id === 'commissionTotal'
+                        ) {
+                          setPayslipModalOpen(true);
+                        } else if (
+                          activeFilterCount > 0 &&
+                          (cfg.id === 'totalFeePreTax' || cfg.id === 'totalFeeAfterTax')
+                        ) {
+                          resetAllFilters();
+                        } else {
+                          const next = !dashboardChartsOpen;
+                          setDashboardChartsOpen(next);
+                          safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, String(next));
+                        }
+                      }}
+                      className={`group text-left px-3 py-1.5 sm:px-3.5 sm:py-2 border-t border-l border-slate-200 cursor-pointer interactive-tile ${
+                        isFilterActive
+                          ? 'bg-blue-50/80 ring-1 ring-inset ring-blue-300'
+                          : `${st.card} hover:bg-slate-50/90`
+                      } ${isFlashing ? 'tile-click-flash' : ''}`}
                     >
-                      {cfg.label}
-                    </div>
-                    <div
-                      className={`tabular-nums tracking-tight ${st.val} mt-1 truncate ${
-                        isPrimary
-                          ? 'text-base sm:text-[19px] font-bold'
-                          : 'text-sm sm:text-base font-semibold'
-                      }`}
-                    >
-                      {kpiValueFormatters[cfg.id]()}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                      <div
+                        className={`leading-tight line-clamp-1 text-[11px] font-medium transition-colors group-hover:text-[#005aab] ${st.title}`}
+                      >
+                        {cfg.label}
+                      </div>
+                      <div
+                        className={`tabular-nums tracking-tight ${st.val} mt-0.5 truncate transition-transform duration-150 group-active:scale-[0.98] origin-left ${
+                          isPrimary
+                            ? 'text-sm sm:text-[17px] font-bold'
+                            : 'text-xs sm:text-sm font-semibold'
+                        }`}
+                      >
+                        {kpiValueFormatters[cfg.id]()}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {dashboardChartsOpen && (
+                <WorkspaceDashboardCharts
+                  username={targetUsername}
+                  records={records}
+                  filteredRecords={filteredRecords}
+                  selectedPeriod={selectedPeriod}
+                  filterService={filterService}
+                  filterInvoiceStatus={filterInvoiceStatus}
+                  filterPaymentStatus={filterPaymentStatus}
+                  filterRenewalStatus={filterRenewalStatus}
+                  filterDocStatus={filterDocStatus}
+                  filterKeyword={filterKeyword}
+                  onSelectPeriod={(ym) => setSelectedPeriod(ym)}
+                  onSelectService={(svc) => setFilterService(svc)}
+                  onSelectStatusBucket={handleToggleStatusBucket}
+                  onSelectRenewalBucket={handleToggleRenewalBucket}
+                  onSelectDocStatus={(st) => setFilterDocStatus(st)}
+                  onFilterByCustomerKeyword={(kw) => setFilterKeyword(kw)}
+                  onOpenRenewalModal={() => setRenewalModalOpen(true)}
+                  onOpenDebtModal={() => setDebtModalOpen(true)}
+                  onResetAllFilters={resetAllFilters}
+                  onHideCharts={() => {
+                    setDashboardChartsOpen(false);
+                    safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'false');
+                  }}
+                />
+              )}
+            </>
           )}
         </section>
 
@@ -3282,24 +3172,9 @@ export default function App() {
             </div>
           </div>
 
-          {/* Group 2: Workspace Utilities & View Switcher */}
+          {/* Group 2: Table Filter & View Switcher */}
           <div className="hidden sm:flex items-center justify-between xl:justify-end gap-2 shrink-0 pt-2 border-t border-slate-100 xl:pt-0 xl:border-t-0">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setPayslipModalOpen(true)}
-                className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="2xl:hidden">Phiếu lương</span>
-                <span className="hidden 2xl:inline">Phiếu lương / Chốt sổ</span>
-                {isSelectedPeriodLocked && (
-                  <span className="text-[11px] font-semibold text-emerald-700">
-                    · Đã chốt
-                  </span>
-                )}
-              </button>
-
               <div className="relative" ref={filterWrapperRef}>
                 <button
                   type="button"
@@ -3415,6 +3290,7 @@ export default function App() {
                         className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                       >
                         <option value="ALL">Tất cả hồ sơ</option>
+                        <option value="INCOMPLETE">Chưa đủ hồ sơ / Chờ ký</option>
                         {docStatuses.map((st) => (
                           <option key={st} value={st}>
                             {st}
@@ -3463,6 +3339,7 @@ export default function App() {
                         className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                       >
                         <option value="ALL">Tất cả trạng thái gia hạn</option>
+                        <option value="NEED_RENEWAL">Cần gia hạn (Hết hạn &amp; ≤ 60 ngày)</option>
                         <option value="EXPIRED">Đã hết hạn sử dụng</option>
                         <option value="EXPIRING_60">Sắp hết hạn (Trong 60 ngày tới)</option>
                         <option value="ACTIVE">Còn hạn dài (&gt; 60 ngày)</option>
@@ -3482,31 +3359,6 @@ export default function App() {
                 </div>
               )}
               </div>
-
-              <button
-                type="button"
-                onClick={() => setCustomerDirModalOpen(true)}
-                title="Danh mục khách hàng & ảnh minh chứng đã lưu"
-                className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Contact className="w-3.5 h-3.5 text-[#005aab]" />
-                <span>Danh mục KH</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setTrashModalOpen(true)}
-                title="Hợp đồng đã xóa được giữ lại 24 giờ để khôi phục"
-                className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                <span>Thùng rác</span>
-                {activeTrashCount > 0 && (
-                  <span className="font-semibold text-rose-600 tabular-nums">
-                    ({activeTrashCount})
-                  </span>
-                )}
-              </button>
             </div>
 
             <div
@@ -4647,12 +4499,14 @@ export default function App() {
       />
 
       <ChangePasswordModal
-        open={changePwdModalState.open}
+        open={changePwdModalState.open || mustChangePassword}
         isForced={changePwdModalState.forced || mustChangePassword}
+        reason={forcePasswordReason}
         username={activeUsername}
         onClose={() => setChangePwdModalState({ open: false, forced: false })}
         onSuccess={() => {
           setMustChangePassword(false);
+          setForcePasswordReason('');
           setChangePwdModalState({ open: false, forced: false });
           showToast('Đổi mật khẩu thành công!', 'success');
         }}
