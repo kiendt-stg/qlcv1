@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, KeyRound, ShieldAlert, X } from 'lucide-react';
-import { fetchUserByUsername, saveFullUserData } from '../services/storage';
+import { appendAuditLog, fetchUserByUsername, saveFullUserData } from '../services/storage';
 
 interface ChangePasswordModalProps {
   open: boolean;
@@ -62,6 +62,17 @@ export const ChangePasswordModal: React.FC<ChangePasswordModalProps> = ({
       await saveFullUserData(username, {
         password: newPwd,
         mustChangePassword: false,
+      });
+      void appendAuditLog(username, {
+        actorUsername: username,
+        actorDisplayName: userData.displayName || username,
+        targetUsername: username,
+        targetDisplayName: userData.displayName || username,
+        category: 'security',
+        action: 'Đổi mật khẩu tài khoản',
+        summary: isForced
+          ? 'Đổi mật khẩu bắt buộc lần đầu đăng nhập'
+          : 'Người dùng cập nhật mật khẩu mới',
       });
       onSuccess();
     } finally {

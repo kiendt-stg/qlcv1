@@ -84,6 +84,7 @@ import {
   TRASH_RECORD_TTL_MS,
 } from './constants';
 import {
+  appendAuditLog,
   ensureAuthSignedIn,
   ensureDefaultAdminAccount,
   fetchLatestUserFromServer,
@@ -591,6 +592,18 @@ export default function App() {
   }, []);
 
   const handleLogout = useCallback(() => {
+    const cur = latestWorkspaceRef.current;
+    if (cur.activeUsername) {
+      void appendAuditLog(cur.activeUsername, {
+        actorUsername: cur.activeUsername,
+        actorDisplayName: cur.activeProfileName || cur.activeUsername,
+        targetUsername: cur.activeUsername,
+        targetDisplayName: cur.activeProfileName || cur.activeUsername,
+        category: 'security',
+        action: 'Đăng xuất hệ thống',
+        summary: 'Người dùng chủ động đăng xuất khỏi phiên làm việc',
+      });
+    }
     setIdleLogoutNotice('');
     performLogout();
   }, [performLogout]);
@@ -788,7 +801,14 @@ export default function App() {
       setAutoSaveStatus('saving');
       cloudWriteCountRef.current += 1;
       try {
-        const res = await mutateUserWorkspace(targetUser, mutation, fallbackName);
+        const mutationWithActor: WorkspaceMutation = {
+          ...mutation,
+          auditActor: mutation.auditActor || {
+            actorUsername: cur.activeUsername,
+            actorDisplayName: cur.activeProfileName || cur.activeUsername,
+          },
+        };
+        const res = await mutateUserWorkspace(targetUser, mutationWithActor, fallbackName);
         if (res.cloudSynced) {
           if (res.data) {
             applyRemoteUserData(res.data, targetUser, { notifyOnChange: false });
@@ -850,6 +870,18 @@ export default function App() {
     };
 
     const triggerIdleLogout = () => {
+      const cur = latestWorkspaceRef.current;
+      if (cur.activeUsername) {
+        void appendAuditLog(cur.activeUsername, {
+          actorUsername: cur.activeUsername,
+          actorDisplayName: cur.activeProfileName || cur.activeUsername,
+          targetUsername: cur.activeUsername,
+          targetDisplayName: cur.activeProfileName || cur.activeUsername,
+          category: 'security',
+          action: 'Tự động đăng xuất (1 giờ)',
+          summary: 'Hệ thống tự động đăng xuất do không thao tác trong 60 phút',
+        });
+      }
       persistLocalSnapshot();
       showToast('Đã tự động đăng xuất do không thao tác trong 1 giờ.', 'warning');
       performLogout(IDLE_MSG);
@@ -2012,6 +2044,16 @@ export default function App() {
         : {}
     );
     setSelectedPeriod('ALL');
+    const cur = latestWorkspaceRef.current;
+    void appendAuditLog(member.username, {
+      actorUsername: cur.activeUsername || 'admin',
+      actorDisplayName: cur.activeProfileName || 'Quản trị viên',
+      targetUsername: member.username,
+      targetDisplayName: member.displayName || member.username,
+      category: 'account',
+      action: 'Admin truy cập giám sát bảng số liệu',
+      summary: `Mở xem dữ liệu làm việc của @${member.username}`,
+    });
     showToast(
       `Đang xem bảng số liệu của ${member.displayName || member.username} (@${member.username}).`,
       'info'
@@ -2320,38 +2362,38 @@ export default function App() {
     { card: string; title: string; val: string }
   > = {
     blue: {
-      card: 'bg-white border-t-[3px] border-t-[#005aab]',
-      title: 'text-slate-600',
+      card: 'bg-white',
+      title: 'text-slate-500',
       val: 'text-slate-900',
     },
     indigo: {
-      card: 'bg-white border-t-[3px] border-t-[#005aab]',
-      title: 'text-slate-600',
+      card: 'bg-white',
+      title: 'text-slate-500',
       val: 'text-[#005aab]',
     },
     red: {
-      card: 'bg-rose-50/50 border-t-[3px] border-t-rose-600',
-      title: 'text-rose-700',
+      card: 'bg-white',
+      title: 'text-slate-500',
       val: 'text-rose-700',
     },
     amber: {
-      card: 'bg-amber-50/70 border-t-[3px] border-t-amber-500',
-      title: 'text-amber-800',
+      card: 'bg-white',
+      title: 'text-slate-500',
       val: 'text-amber-700',
     },
     emerald: {
-      card: 'bg-emerald-50/60 border-t-[3px] border-t-emerald-600',
-      title: 'text-emerald-800',
+      card: 'bg-white',
+      title: 'text-slate-500',
       val: 'text-emerald-700',
     },
     purple: {
-      card: 'bg-white border-t-[3px] border-t-slate-400',
-      title: 'text-slate-600',
+      card: 'bg-white',
+      title: 'text-slate-500',
       val: 'text-slate-800',
     },
     slate: {
-      card: 'bg-white border-t-[3px] border-t-slate-400',
-      title: 'text-slate-600',
+      card: 'bg-white',
+      title: 'text-slate-500',
       val: 'text-slate-900',
     },
   };
@@ -3070,14 +3112,14 @@ export default function App() {
                     className={`px-3.5 py-2.5 sm:px-4 sm:py-3 border-t border-l border-slate-200 ${st.card}`}
                   >
                     <div
-                      className={`leading-tight line-clamp-1 text-[11px] sm:text-xs font-medium ${st.title}`}
+                      className={`leading-tight line-clamp-1 text-[11px] font-medium ${st.title}`}
                     >
                       {cfg.label}
                     </div>
                     <div
                       className={`tabular-nums tracking-tight ${st.val} mt-1 truncate ${
                         isPrimary
-                          ? 'text-base sm:text-xl font-bold'
+                          ? 'text-base sm:text-[19px] font-bold'
                           : 'text-sm sm:text-base font-semibold'
                       }`}
                     >
@@ -3461,7 +3503,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="hidden sm:flex flex-wrap items-center justify-between lg:justify-end gap-2.5 text-[11px] font-medium shrink-0">
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-medium shrink-0">
             <div
               className="h-8 inline-flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200"
               role="group"
@@ -3497,21 +3539,6 @@ export default function App() {
                 <LayoutGrid className="w-3.5 h-3.5" />
                 <span>Thẻ</span>
               </button>
-            </div>
-
-            <div className="hidden xl:flex items-center gap-3 text-[11px] text-slate-600 whitespace-nowrap pl-1">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#ffe4e8] border border-rose-300 inline-block" />
-                <span>Chưa xuất HĐ</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#fef0c7] border border-amber-300 inline-block" />
-                <span>Chưa TT</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-white border border-slate-300 inline-block" />
-                <span>Đã TT</span>
-              </span>
             </div>
           </div>
         </section>
@@ -3559,10 +3586,54 @@ export default function App() {
         {/* 3A. DESKTOP MAIN DATA TABLE */}
         {displayMode === 'table' ? (
           <section className="flex-1 flex flex-col bg-white rounded-lg border border-slate-300/80 shadow-xs overflow-hidden min-h-[420px]">
+            {/* Compact Ledger Status & Controls Strip */}
+            <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                <span className="font-semibold text-slate-800 tabular-nums">
+                  Bảng kê hợp đồng ({filteredRecords.length})
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={toggleContractDateSort}
+                  className="inline-flex items-center gap-1 text-slate-600 hover:text-[#005aab] font-medium transition cursor-pointer"
+                  title="Đảo chiều sắp xếp theo ngày tạo hợp đồng"
+                >
+                  {contractDateSortOrder === 'asc' ? (
+                    <ArrowUp className="w-3 h-3 text-[#005aab]" />
+                  ) : (
+                    <ArrowDown className="w-3 h-3 text-[#005aab]" />
+                  )}
+                  <span>
+                    {contractDateSortOrder === 'asc' ? 'Cũ đến mới' : 'Mới đến cũ'}
+                  </span>
+                </button>
+                <span className="hidden lg:inline text-slate-300" aria-hidden="true">·</span>
+                <span className="hidden lg:inline text-slate-500">
+                  Giữ <kbd className="px-1 py-0.5 rounded bg-white border border-slate-300 font-mono text-[10px] text-slate-700">Shift</kbd> + cuộn chuột để kéo ngang · Nhấn đúp STT để sửa
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 text-slate-600 whitespace-nowrap">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#ffe8ec] border border-rose-300 inline-block" />
+                  <span>Chưa xuất HĐ</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#fef3c7] border border-amber-300 inline-block" />
+                  <span>Chưa TT</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-[2px] bg-white border border-slate-300 inline-block" />
+                  <span>Đã TT</span>
+                </span>
+              </div>
+            </div>
+
             <div
               ref={tableScrollRef}
               className={`table-scroll-container flex-1 overflow-auto min-h-[380px] ${
-                isKpiCollapsed ? 'max-h-[calc(100vh-155px)]' : 'max-h-[calc(100vh-225px)]'
+                isKpiCollapsed ? 'max-h-[calc(100vh-195px)]' : 'max-h-[calc(100vh-265px)]'
               }`}
             >
               <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
@@ -3775,8 +3846,8 @@ export default function App() {
                                 }
                                 className={
                                   m.isPaid
-                                    ? 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-white hover:bg-slate-50 text-emerald-700 border border-slate-200 font-semibold transition cursor-pointer'
-                                    : 'inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-white hover:bg-[#005aab] text-[#005aab] hover:text-white border border-slate-200 font-semibold transition cursor-pointer'
+                                    ? 'inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-emerald-50 text-emerald-700 border border-transparent hover:border-emerald-200 font-semibold transition cursor-pointer'
+                                    : 'inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-blue-50/60 hover:bg-[#005aab] text-[#005aab] hover:text-white border border-blue-200/70 hover:border-[#005aab] font-semibold transition cursor-pointer'
                                 }
                               >
                                 <span className="font-mono text-[10.5px]">{rec.paymentCode}</span>
@@ -3787,7 +3858,7 @@ export default function App() {
                                 )}
                               </button>
                             ) : (
-                              <span className="font-mono text-[10.5px] text-slate-700">
+                              <span className="font-mono text-[10.5px] text-slate-700 px-1.5">
                                 {rec.paymentCode || '-'}
                               </span>
                             )}
@@ -3795,22 +3866,33 @@ export default function App() {
                           <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200">
                             {rec.subscriberCode}
                           </td>
-                          <td className="px-2 py-2 2xl:px-2.5 border-r border-slate-200 text-slate-700 font-medium min-w-[130px] max-w-[185px] leading-snug">
-                            {recServices.length > 0 ? recServices.join(', ') : '-'}
+                          <td
+                            title={recServices.length > 0 ? recServices.join(', ') : undefined}
+                            className="px-2 py-2 2xl:px-2.5 border-r border-slate-200 text-slate-700 font-medium min-w-[130px] max-w-[185px] leading-snug"
+                          >
+                            <div className="line-clamp-2">
+                              {recServices.length > 0 ? recServices.join(', ') : '-'}
+                            </div>
                           </td>
                           <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200 text-slate-700">
                             {rec.taxId || '-'}
                           </td>
-                          <td className="sticky-col-customer px-2 py-2 2xl:px-2.5 font-semibold border-r border-slate-200 text-slate-900 min-w-[175px] max-w-[250px] leading-snug">
-                            <div>{rec.customerName}</div>
+                          <td
+                            title={[rec.customerName, rec.note].filter(Boolean).join(' — ')}
+                            className="sticky-col-customer px-2 py-2 2xl:px-2.5 font-semibold border-r border-slate-200 text-slate-900 min-w-[180px] max-w-[260px] leading-snug"
+                          >
+                            <div className="line-clamp-2">{rec.customerName}</div>
                             {rec.note && (
-                              <div className="text-[10px] font-normal text-slate-500 mt-0.5">
+                              <div className="text-[10px] font-normal text-slate-500 mt-0.5 line-clamp-1">
                                 {rec.note}
                               </div>
                             )}
                           </td>
-                          <td className="px-2 py-2 2xl:px-2.5 font-medium border-r border-slate-200 text-slate-700 min-w-[110px] max-w-[155px] leading-snug">
-                            {rec.packageName || '-'}
+                          <td
+                            title={rec.packageName || undefined}
+                            className="px-2 py-2 2xl:px-2.5 font-medium border-r border-slate-200 text-slate-700 min-w-[110px] max-w-[160px] leading-snug"
+                          >
+                            <div className="line-clamp-2">{rec.packageName || '-'}</div>
                           </td>
                           <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
                             {formatVND(m.feePreTax)}

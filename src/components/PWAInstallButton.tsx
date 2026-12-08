@@ -22,11 +22,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         title="Cài đặt ứng dụng về màn hình chính"
         className={
           compact
-            ? 'h-9 px-2.5 inline-flex items-center justify-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 border border-emerald-400 text-white text-xs font-semibold transition cursor-pointer shrink-0'
-            : 'h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 border border-emerald-400 text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0'
+            ? 'h-9 px-2.5 inline-flex items-center justify-center gap-1 rounded-md header-action-btn text-xs font-semibold transition cursor-pointer shrink-0'
+            : 'h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0'
         }
       >
-        <Download className="w-3.5 h-3.5 shrink-0" />
+        <Download className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
         <span>{compact ? 'Cài App' : 'Cài đặt App'}</span>
       </button>
     );

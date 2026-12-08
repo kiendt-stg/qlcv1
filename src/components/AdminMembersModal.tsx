@@ -19,7 +19,7 @@ import {
   DEFAULT_SERVICES,
   ONLINE_ACTIVE_WINDOW_MS,
 } from '../constants';
-import { listAllAdminMembers, saveFullUserData } from '../services/storage';
+import { appendAuditLog, listAllAdminMembers, saveFullUserData } from '../services/storage';
 import { ContractRecord, ToastType, UserAccountData } from '../types';
 import {
   computeRecordMetrics,
@@ -301,6 +301,15 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
     };
 
     await saveFullUserData(uname, newMember);
+    void appendAuditLog(uname, {
+      actorUsername: 'admin',
+      actorDisplayName: 'Quản trị viên',
+      targetUsername: uname,
+      targetDisplayName: dname,
+      category: 'account',
+      action: 'Cấp tài khoản thành viên mới',
+      summary: `Admin khởi tạo tài khoản @${uname} (${dname})`,
+    });
     setNewUsername('');
     setNewDisplayName('');
     setNewPassword('');
@@ -321,6 +330,15 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
       lockedAt: '',
       lockedUntil: '',
     });
+    void appendAuditLog(resetTarget.username, {
+      actorUsername: 'admin',
+      actorDisplayName: 'Quản trị viên',
+      targetUsername: resetTarget.username,
+      targetDisplayName: resetTarget.displayName,
+      category: 'security',
+      action: resetTarget.isLocked ? 'Mở khóa & cấp lại mật khẩu' : 'Cấp lại mật khẩu',
+      summary: `Admin đặt lại mật khẩu cho @${resetTarget.username}`,
+    });
     showToast(`Đã cập nhật mật khẩu mới và mở khóa cho @${resetTarget.username}.`, 'success');
     setResetTarget(null);
     setResetNewPwd('');
@@ -334,6 +352,15 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
       `Tài khoản "${m.displayName}" (@${m.username}) sẽ được chuyển vào danh sách khôi phục trong 12 giờ trước khi xóa vĩnh viễn. Bạn có chắc chắn muốn xóa?`,
       async () => {
         await saveFullUserData(m.username, { deletedAt: new Date().toISOString() });
+        void appendAuditLog(m.username, {
+          actorUsername: 'admin',
+          actorDisplayName: 'Quản trị viên',
+          targetUsername: m.username,
+          targetDisplayName: m.displayName || m.username,
+          category: 'account',
+          action: 'Xóa tạm tài khoản (12h)',
+          summary: `Chuyển @${m.username} vào danh sách khôi phục 12 giờ`,
+        });
         if (viewedMemberUsername === m.username) {
           await onExitMemberView();
         }
@@ -348,6 +375,15 @@ export const AdminMembersModal: React.FC<AdminMembersModalProps> = ({
 
   const handleRestore = async (m: UserAccountData) => {
     await saveFullUserData(m.username, { deletedAt: null });
+    void appendAuditLog(m.username, {
+      actorUsername: 'admin',
+      actorDisplayName: 'Quản trị viên',
+      targetUsername: m.username,
+      targetDisplayName: m.displayName || m.username,
+      category: 'account',
+      action: 'Khôi phục tài khoản',
+      summary: `Admin khôi phục hoạt động cho @${m.username}`,
+    });
     showToast(`Đã khôi phục tài khoản "${m.displayName}" (@${m.username}).`, 'success');
     await loadMembers();
   };

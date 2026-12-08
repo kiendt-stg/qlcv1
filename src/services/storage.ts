@@ -28,6 +28,8 @@ import {
   createSampleRecords,
 } from '../constants';
 import {
+  AuditActionCategory,
+  AuditLogEntry,
   ContractRecord,
   SavedCustomerEntry,
   TrashedContractRecord,
@@ -36,6 +38,9 @@ import {
 import {
   compareRecordsByContractDateAsc,
   createDefaultProfile,
+  formatDateVN,
+  formatPeriodLabel,
+  formatVND,
   isRecordLocked,
   parseRecordServices,
 } from '../utils/formatters';
@@ -97,7 +102,12 @@ try {
   console.warn('Firebase init fallback to localStorage:', err);
 }
 
-export type WorkspaceMutation =
+export interface AuditActorMeta {
+  actorUsername: string;
+  actorDisplayName: string;
+}
+
+export type WorkspaceMutation = (
   | { type: 'upsertRecord'; record: ContractRecord }
   | { type: 'bulkAddRecords'; records: ContractRecord[] }
   | {
@@ -120,7 +130,8 @@ export type WorkspaceMutation =
   | { type: 'toggleLockPeriod'; period: string; locked: boolean }
   | { type: 'upsertSavedCustomer'; customer: SavedCustomerEntry }
   | { type: 'deleteSavedCustomer'; customerId: string }
-  | { type: 'updateFields'; fields: Partial<UserAccountData> };
+  | { type: 'updateFields'; fields: Partial<UserAccountData> }
+) & { auditActor?: AuditActorMeta };
 
 export function getLocalUsersStore(): Record<string, UserAccountData> {
   try {
@@ -255,7 +266,282 @@ function normalizeUserAccount(uname: string, raw?: Partial<UserAccountData> | nu
         ? { ...data.lockedPeriods }
         : {},
     googleClientId: data.googleClientId || '',
+    auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : [],
   };
+}
+
+const MAX_AUDIT_LOGS_PER_USER = 300;
+
+function makeAuditId(): string {
+  return `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function appendAuditEntryToList(
+  existing: AuditLogEntry[] | undefined,
+  entry: AuditLogEntry | null
+): AuditLogEntry[] {
+  const list = Array.isArray(existing) ? existing : [];
+  if (!entry) return list;
+  return [entry, ...list].slice(0, MAX_AUDIT_LOGS_PER_USER);
+}
+
+function describeRecordDiff(prev: ContractRecord, next: ContractRecord): {
+  changes: string[];
+  category: AuditActionCategory;
+  action: string;
+} {
+  const changes: string[] = [];
+  if ((prev.contractDate || '') !== (next.contractDate || '')) {
+    changes.push(`Ngày HĐ: ${formatDateVN(prev.contractDate) || '—'} → ${formatDateVN(next.contractDate) || '—'}`);
+  }
+  if ((prev.customerName || '') !== (next.customerName || '')) {
+    changes.push(`Khách hàng: ${prev.customerName || '—'} → ${next.customerName || '—'}`);
+  }
+  if ((prev.docStatus || '') !== (next.docStatus || '')) {
+    changes.push(`Hồ sơ: ${prev.docStatus || '—'} → ${next.docStatus || '—'}`);
+  }
+  if (Number(prev.feePreTax || 0) !== Number(next.feePreTax || 0)) {
+    changes.push(`Phí DV: ${formatVND(prev.feePreTax)} → ${formatVND(next.feePreTax)}`);
+  }
+  if (Number(prev.equipmentFee || 0) !== Number(next.equipmentFee || 0)) {
+    changes.push(`Phí TB: ${formatVND(prev.equipmentFee)} → ${formatVND(next.equipmentFee)}`);
+  }
+  if (Number(prev.equipmentQty || 0) !== Number(next.equipmentQty || 0)) {
+    changes.push(`SL TB: ${prev.equipmentQty || 0} → ${next.equipmentQty || 0}`);
+  }
+  if ((prev.invoiceDate || '') !== (next.invoiceDate || '')) {
+    changes.push(`Ngày HĐơn: ${formatDateVN(prev.invoiceDate) || 'Chưa xuất'} → ${formatDateVN(next.invoiceDate) || 'Chưa xuất'}`);
+  }
+  if ((prev.invoiceNo || '') !== (next.invoiceNo || '')) {
+    changes.push(`Số HĐơn: ${prev.invoiceNo || '—'} → ${next.invoiceNo || '—'}`);
+  }
+  if ((prev.paymentDate || '') !== (next.paymentDate || '')) {
+    changes.push(`Ngày TT: ${formatDateVN(prev.paymentDate) || 'Chưa TT'} → ${formatDateVN(next.paymentDate) || 'Chưa TT'}`);
+  }
+  if (Number(prev.unitSalaryPct || 0) !== Number(next.unitSalaryPct || 0)) {
+    changes.push(`% Lương ĐG: ${prev.unitSalaryPct || 0}% → ${next.unitSalaryPct || 0}%`);
+  }
+  if (Number(prev.commissionPct || 0) !== Number(next.commissionPct || 0)) {
+    changes.push(`% Hoa hồng: ${prev.commissionPct || 0}% → ${next.commissionPct || 0}%`);
+  }
+  if ((prev.packageName || '') !== (next.packageName || '')) {
+    changes.push(`Gói: ${prev.packageName || '—'} → ${next.packageName || '—'}`);
+  }
+  if ((prev.subscriberCode || '') !== (next.subscriberCode || '')) {
+    changes.push(`Mã TB: ${prev.subscriberCode || '—'} → ${next.subscriberCode || '—'}`);
+  }
+  if ((prev.paymentCode || '') !== (next.paymentCode || '')) {
+    changes.push(`Mã TT: ${prev.paymentCode || '—'} → ${next.paymentCode || '—'}`);
+  }
+  if ((prev.taxId || '') !== (next.taxId || '')) {
+    changes.push(`MST: ${prev.taxId || '—'} → ${next.taxId || '—'}`);
+  }
+  const prevSvcs = parseRecordServices(prev).join(', ');
+  const nextSvcs = parseRecordServices(next).join(', ');
+  if (prevSvcs !== nextSvcs) {
+    changes.push(`Dịch vụ: ${prevSvcs || '—'} → ${nextSvcs || '—'}`);
+  }
+  const prevAtts = prev.attachments?.length || 0;
+  const nextAtts = next.attachments?.length || 0;
+  if (prevAtts !== nextAtts) {
+    changes.push(`Chứng từ: ${prevAtts} → ${nextAtts} tệp`);
+  }
+  if ((prev.note || '') !== (next.note || '')) {
+    changes.push('Cập nhật ghi chú');
+  }
+
+  const paymentChanged = (prev.paymentDate || '') !== (next.paymentDate || '');
+  const invoiceChanged =
+    (prev.invoiceDate || '') !== (next.invoiceDate || '') ||
+    (prev.invoiceNo || '') !== (next.invoiceNo || '');
+
+  let category: AuditActionCategory = 'contract';
+  let action = 'Cập nhật hợp đồng';
+  if (paymentChanged && changes.length <= 2) {
+    category = 'payment';
+    action = next.paymentDate ? 'Xác nhận thanh toán' : 'Hủy xác nhận thanh toán';
+  } else if (invoiceChanged && !paymentChanged && changes.length <= 2) {
+    category = 'payment';
+    action = next.invoiceDate ? 'Cập nhật hóa đơn' : 'Xóa thông tin hóa đơn';
+  }
+
+  return { changes, category, action };
+}
+
+function buildMutationAuditEntry(
+  base: UserAccountData,
+  mutation: WorkspaceMutation,
+  result: { changedFields: Partial<UserAccountData>; hasChanges: boolean },
+  nowIso: string
+): AuditLogEntry | null {
+  if (!result.hasChanges) return null;
+
+  const actorUsername = (mutation.auditActor?.actorUsername || base.username).trim().toLowerCase();
+  const actorDisplayName =
+    mutation.auditActor?.actorDisplayName || base.displayName || actorUsername;
+  const targetUsername = base.username;
+  const targetDisplayName = base.displayName || base.username;
+  const currentRecords = Array.isArray(base.records) ? base.records : [];
+  const currentTrash = pruneExpiredTrashList(base.trashedRecords);
+
+  const mk = (
+    category: AuditActionCategory,
+    action: string,
+    summary: string,
+    details?: string
+  ): AuditLogEntry => ({
+    id: makeAuditId(),
+    timestamp: nowIso,
+    actorUsername,
+    actorDisplayName,
+    targetUsername,
+    targetDisplayName,
+    category,
+    action,
+    summary,
+    ...(details ? { details } : {}),
+  });
+
+  switch (mutation.type) {
+    case 'upsertRecord': {
+      const rec = mutation.record;
+      const prev = currentRecords.find((r) => r.id === rec.id);
+      if (!prev) {
+        return mk(
+          'contract',
+          'Thêm hợp đồng mới',
+          `${rec.customerName || 'Khách hàng'} · Phí DV: ${formatVND(rec.feePreTax)}`,
+          [
+            rec.paymentCode ? `Mã TT: ${rec.paymentCode}` : '',
+            rec.subscriberCode ? `Mã TB: ${rec.subscriberCode}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        );
+      }
+      const diff = describeRecordDiff(prev, rec);
+      if (diff.changes.length === 0) return null;
+      const preview = diff.changes.slice(0, 4).join(' | ');
+      const extra = diff.changes.length > 4 ? ` (+${diff.changes.length - 4} mục)` : '';
+      return mk(
+        diff.category,
+        diff.action,
+        `${rec.customerName || prev.customerName}: ${preview}${extra}`,
+        rec.paymentCode ? `Mã TT: ${rec.paymentCode}` : undefined
+      );
+    }
+
+    case 'bulkAddRecords': {
+      const addedCount = (result.changedFields.records?.length || currentRecords.length) - currentRecords.length;
+      if (addedCount <= 0) return null;
+      return mk(
+        'contract',
+        'Nhập hợp đồng từ Excel',
+        `Đã thêm hàng loạt ${addedCount} hợp đồng mới`
+      );
+    }
+
+    case 'moveRecordToTrash': {
+      const found = currentRecords.find((r) => r.id === mutation.recordId) || mutation.fallbackRecord;
+      return mk(
+        'trash',
+        'Xóa tạm hợp đồng',
+        `Đưa vào thùng rác: ${found.customerName || mutation.recordId} (${formatVND(found.feePreTax)})`,
+        found.paymentCode ? `Mã TT: ${found.paymentCode}` : undefined
+      );
+    }
+
+    case 'restoreTrashRecord': {
+      const found = currentTrash.find((t) => t.record.id === mutation.recordId);
+      if (!found) return null;
+      return mk(
+        'trash',
+        'Khôi phục hợp đồng',
+        `Khôi phục từ thùng rác: ${found.record.customerName || mutation.recordId}`
+      );
+    }
+
+    case 'restoreAllTrash': {
+      const restoredCount =
+        (result.changedFields.records?.length || currentRecords.length) - currentRecords.length;
+      if (restoredCount <= 0) return null;
+      return mk(
+        'trash',
+        'Khôi phục tất cả thùng rác',
+        `Đã khôi phục ${restoredCount} hợp đồng từ thùng rác`
+      );
+    }
+
+    case 'deleteTrashRecord': {
+      const found = currentTrash.find((t) => t.record.id === mutation.recordId);
+      return mk(
+        'trash',
+        'Xóa vĩnh viễn hợp đồng',
+        `Xóa vĩnh viễn: ${found?.record.customerName || mutation.recordId}`
+      );
+    }
+
+    case 'emptyTrash':
+      return mk(
+        'trash',
+        'Dọn sạch thùng rác',
+        `Đã xóa vĩnh viễn ${currentTrash.length} hợp đồng trong thùng rác`
+      );
+
+    case 'pruneExpiredTrash':
+      return null;
+
+    case 'toggleLockPeriod':
+      return mk(
+        'period',
+        mutation.locked ? 'Chốt sổ kỳ lương' : 'Mở khóa kỳ lương',
+        `${mutation.locked ? 'Khóa sổ' : 'Mở khóa'} kỳ tháng ${formatPeriodLabel(mutation.period)}`
+      );
+
+    case 'addService':
+      return mk('config', 'Thêm dịch vụ', `Thêm dịch vụ mới: ${mutation.value.trim()}`);
+    case 'renameService':
+      return mk('config', 'Đổi tên dịch vụ', `Đổi dịch vụ: ${mutation.oldValue} → ${mutation.newValue.trim()}`);
+    case 'deleteService':
+      return mk('config', 'Xóa dịch vụ', `Xóa dịch vụ: ${mutation.value}`);
+    case 'addDocStatus':
+      return mk('config', 'Thêm trạng thái hồ sơ', `Thêm trạng thái: ${mutation.value.trim()}`);
+    case 'renameDocStatus':
+      return mk('config', 'Đổi tên trạng thái HS', `${mutation.oldValue} → ${mutation.newValue.trim()}`);
+    case 'deleteDocStatus':
+      return mk('config', 'Xóa trạng thái hồ sơ', `Xóa trạng thái: ${mutation.value}`);
+
+    case 'upsertSavedCustomer':
+      return mk(
+        'config',
+        'Lưu danh mục khách hàng',
+        `${mutation.customer.customerName}${mutation.customer.taxId ? ` (${mutation.customer.taxId})` : ''}`
+      );
+    case 'deleteSavedCustomer': {
+      const prevCust = (base.savedCustomers || []).find((c) => c.id === mutation.customerId);
+      return mk(
+        'config',
+        'Xóa khách hàng khỏi danh mục',
+        prevCust ? `${prevCust.customerName} (${prevCust.taxId || '—'})` : mutation.customerId
+      );
+    }
+
+    case 'updateFields': {
+      const keys = Object.keys(mutation.fields || {});
+      if (keys.length === 0) return null;
+      if (keys.every((k) => k === 'googleClientId')) {
+        return mk('config', 'Cấu hình Google Drive', 'Cập nhật Google Client ID sao lưu Drive');
+      }
+      if (keys.length === 1 && keys[0] === 'unitHeader') {
+        return mk('config', 'Cập nhật tiêu đề đơn vị', String(mutation.fields.unitHeader || ''));
+      }
+      return mk(
+        'account',
+        'Cập nhật thông tin hồ sơ',
+        `Cập nhật hồ sơ cá nhân / đơn vị (${mutation.fields.displayName || base.displayName || base.username})`
+      );
+    }
+  }
 }
 
 function applySingleMutation(
@@ -623,10 +909,21 @@ function applyMutationBatch(
 
   for (const m of mutations) {
     const res = applySingleMutation(acc, m, nowIso);
-    acc = res.next;
     if (res.hasChanges) {
+      const auditEntry = buildMutationAuditEntry(acc, m, res, nowIso);
+      const nextLogs = appendAuditEntryToList(res.next.auditLogs, auditEntry);
+      acc = {
+        ...res.next,
+        ...(auditEntry ? { auditLogs: nextLogs } : {}),
+      };
       anyChanged = true;
-      mergedFields = { ...mergedFields, ...res.changedFields };
+      mergedFields = {
+        ...mergedFields,
+        ...res.changedFields,
+        ...(auditEntry ? { auditLogs: nextLogs } : {}),
+      };
+    } else {
+      acc = res.next;
     }
   }
 
@@ -655,8 +952,8 @@ export async function mutateUserWorkspace(
     displayName: store[uname]?.displayName || fallbackDisplayName || uname,
   });
 
-  const localRes = applySingleMutation(localBase, mutation, nowIso);
-  store[uname] = localRes.next;
+  const localApplied = applyMutationBatch(localBase, [mutation], nowIso);
+  store[uname] = localApplied.next;
   setLocalUsersStore(store);
 
   const queueStore = getPendingQueueStore();
@@ -669,7 +966,7 @@ export async function mutateUserWorkspace(
     return {
       localSaved: true,
       cloudSynced: false,
-      data: localRes.next,
+      data: localApplied.next,
       error: 'Firestore chưa được khởi tạo.',
     };
   }
@@ -721,7 +1018,7 @@ export async function mutateUserWorkspace(
     return {
       localSaved: true,
       cloudSynced: false,
-      data: localRes.next,
+      data: localApplied.next,
       error: err instanceof Error ? err.message : String(err),
     };
   }
@@ -959,6 +1256,109 @@ export async function saveFullUserData(
   }
 }
 
+export async function appendAuditLog(
+  targetUsername: string,
+  entryInput: Omit<AuditLogEntry, 'id' | 'timestamp'> & { id?: string; timestamp?: string }
+): Promise<void> {
+  const uname = targetUsername.trim().toLowerCase();
+  if (!uname) return;
+
+  const entry: AuditLogEntry = {
+    id: entryInput.id || makeAuditId(),
+    timestamp: entryInput.timestamp || new Date().toISOString(),
+    actorUsername: entryInput.actorUsername.trim().toLowerCase(),
+    actorDisplayName: entryInput.actorDisplayName,
+    targetUsername: entryInput.targetUsername.trim().toLowerCase(),
+    ...(entryInput.targetDisplayName ? { targetDisplayName: entryInput.targetDisplayName } : {}),
+    category: entryInput.category,
+    action: entryInput.action,
+    summary: entryInput.summary,
+    ...(entryInput.details ? { details: entryInput.details } : {}),
+  };
+
+  const store = getLocalUsersStore();
+  const localUser = store[uname];
+  if (localUser) {
+    store[uname] = {
+      ...localUser,
+      auditLogs: appendAuditEntryToList(localUser.auditLogs, entry),
+    };
+    setLocalUsersStore(store);
+  }
+
+  if (!db) return;
+  try {
+    await ensureAuthSignedIn();
+    const docRef = getUserDocRef(uname);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists()) return;
+      const serverData = snap.data() as Partial<UserAccountData>;
+      const nextLogs = appendAuditEntryToList(serverData.auditLogs, entry);
+      tx.set(docRef, { auditLogs: nextLogs }, { merge: true });
+      const freshStore = getLocalUsersStore();
+      if (freshStore[uname]) {
+        freshStore[uname] = { ...freshStore[uname], auditLogs: nextLogs };
+        setLocalUsersStore(freshStore);
+      }
+    });
+  } catch (err) {
+    console.warn('Append audit log fallback:', err);
+  }
+}
+
+export async function clearAuditLogsForAccounts(
+  usernames: string[],
+  olderThanDays?: number
+): Promise<void> {
+  const cutoffMs =
+    typeof olderThanDays === 'number' && olderThanDays > 0
+      ? Date.now() - olderThanDays * 24 * 60 * 60 * 1000
+      : null;
+
+  const filterLogs = (logs?: AuditLogEntry[]): AuditLogEntry[] => {
+    const arr = Array.isArray(logs) ? logs : [];
+    if (cutoffMs === null) return [];
+    return arr.filter((item) => {
+      const ms = new Date(item.timestamp).getTime();
+      return Number.isFinite(ms) && ms >= cutoffMs;
+    });
+  };
+
+  const cleanUsernames = Array.from(
+    new Set(usernames.map((u) => u.trim().toLowerCase()).filter(Boolean))
+  );
+
+  const store = getLocalUsersStore();
+  let localChanged = false;
+  cleanUsernames.forEach((uname) => {
+    if (store[uname]) {
+      store[uname] = {
+        ...store[uname],
+        auditLogs: filterLogs(store[uname].auditLogs),
+      };
+      localChanged = true;
+    }
+  });
+  if (localChanged) setLocalUsersStore(store);
+
+  if (!db) return;
+  await ensureAuthSignedIn();
+  for (const uname of cleanUsernames) {
+    try {
+      const docRef = getUserDocRef(uname);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(docRef);
+        if (!snap.exists()) return;
+        const serverData = snap.data() as Partial<UserAccountData>;
+        tx.set(docRef, { auditLogs: filterLogs(serverData.auditLogs) }, { merge: true });
+      });
+    } catch (err) {
+      console.warn(`Clear audit logs failed for ${uname}:`, err);
+    }
+  }
+}
+
 export function subscribeUserAccount(
   username: string,
   onData: (data: UserAccountData, meta: { fromCache: boolean; hasPendingWrites: boolean }) => void,
@@ -1147,6 +1547,7 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
           lockedAt: data.lockedAt || '',
           lockedUntil: data.lockedUntil || '',
           deletedAt: data.deletedAt || null,
+          auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : [],
         });
       }
     } catch (err) {
@@ -1189,6 +1590,7 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
         lockedAt: data.lockedAt || '',
         lockedUntil: data.lockedUntil || '',
         deletedAt: data.deletedAt || null,
+        auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : [],
       });
     }
   });

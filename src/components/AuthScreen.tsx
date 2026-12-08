@@ -19,6 +19,7 @@ import {
   MAX_REGULAR_USERS,
 } from '../constants';
 import {
+  appendAuditLog,
   countActiveRegularUsers,
   ensureAuthSignedIn,
   ensureDefaultAdminAccount,
@@ -140,6 +141,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             lockedAt: nowIso,
             lockedUntil: adminCooldownIso,
           });
+          void appendAuditLog(uname, {
+            actorUsername: uname,
+            actorDisplayName: userData.displayName || uname,
+            targetUsername: uname,
+            targetDisplayName: userData.displayName || uname,
+            category: 'security',
+            action: `Tạm khóa tài khoản do sai MK ${MAX_FAILED_LOGIN_ATTEMPTS} lần`,
+            summary: `Nhập sai mật khẩu liên tiếp ${nextAttempts} lần — tài khoản bị tạm khóa`,
+          });
           setLockedPopupUsername(uname);
           setLockedPopupOpen(true);
           setErrorMsg(
@@ -149,6 +159,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           await saveFullUserData(uname, {
             failedLoginAttempts: nextAttempts,
             ...(adminCooldownExpired ? { isLocked: false, lockedAt: '', lockedUntil: '' } : {}),
+          });
+          void appendAuditLog(uname, {
+            actorUsername: uname,
+            actorDisplayName: userData.displayName || uname,
+            targetUsername: uname,
+            targetDisplayName: userData.displayName || uname,
+            category: 'security',
+            action: `Đăng nhập sai mật khẩu (Lần ${nextAttempts}/${MAX_FAILED_LOGIN_ATTEMPTS})`,
+            summary: `Còn ${MAX_FAILED_LOGIN_ATTEMPTS - nextAttempts} lần thử trước khi tạm khóa`,
           });
           const remaining = MAX_FAILED_LOGIN_ATTEMPTS - nextAttempts;
           setErrorMsg(
@@ -181,6 +200,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         };
       }
 
+      void appendAuditLog(uname, {
+        actorUsername: uname,
+        actorDisplayName: authenticatedUser.displayName || uname,
+        targetUsername: uname,
+        targetDisplayName: authenticatedUser.displayName || uname,
+        category: 'security',
+        action: 'Đăng nhập hệ thống',
+        summary: `Đăng nhập thành công vào tài khoản @${uname}`,
+      });
       await onLoginSuccess(authenticatedUser);
     } finally {
       setLoginLoading(false);
@@ -245,6 +273,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       };
 
       await saveFullUserData(uname, newUser);
+      void appendAuditLog(uname, {
+        actorUsername: uname,
+        actorDisplayName: dname,
+        targetUsername: uname,
+        targetDisplayName: dname,
+        category: 'account',
+        action: 'Đăng ký tài khoản mới',
+        summary: `Tạo mới tài khoản nhân viên @${uname}`,
+        details: `Email: ${email}`,
+      });
       await onLoginSuccess(newUser);
     } finally {
       setRegLoading(false);

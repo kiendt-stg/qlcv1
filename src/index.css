@@ -22,6 +22,14 @@
   button:active:not(:disabled) {
     transform: scale(0.99);
   }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #005aab;
+    outline-offset: 1px;
+  }
 }
 
 .pb-safe {
@@ -127,15 +135,15 @@ table {
 
 /* Calm Enterprise Semantic Row Surfaces */
 tr.row-unbilled-unpaid {
-  background-color: #fff8f9;
+  background-color: #fffafb;
   color: #0f172a;
 }
 tr.row-unbilled-paid {
-  background-color: #f4fbfa;
+  background-color: #f6fbfb;
   color: #0f172a;
 }
 tr.row-billed-unpaid {
-  background-color: #fefcf3;
+  background-color: #fffdf6;
   color: #0f172a;
 }
 tr.row-billed-paid {
@@ -147,26 +155,26 @@ tr.row-billed-paid:nth-child(even) {
 }
 
 tr.row-unbilled-unpaid td.sticky-col-stt {
-  background-color: #ffe4e8;
+  background-color: #ffe8ec;
 }
 tr.row-unbilled-paid td.sticky-col-stt {
-  background-color: #d5f5ef;
+  background-color: #dcf7f2;
 }
 tr.row-billed-unpaid td.sticky-col-stt {
-  background-color: #fef0c7;
+  background-color: #fef3c7;
 }
 tr.row-billed-paid td.sticky-col-stt {
   background-color: #f1f5f9;
 }
 
 tr.row-unbilled-unpaid td.sticky-col-customer {
-  background-color: #fff8f9;
+  background-color: #fffafb;
 }
 tr.row-unbilled-paid td.sticky-col-customer {
-  background-color: #f4fbfa;
+  background-color: #f6fbfb;
 }
 tr.row-billed-unpaid td.sticky-col-customer {
-  background-color: #fefcf3;
+  background-color: #fffdf6;
 }
 tr.row-billed-paid td.sticky-col-customer {
   background-color: #ffffff;
@@ -177,22 +185,22 @@ tr.row-billed-paid:nth-child(even) td.sticky-col-customer {
 
 tr.row-unbilled-unpaid:hover,
 tr.row-unbilled-unpaid:hover td.sticky-col-customer {
-  background-color: #ffecef !important;
+  background-color: #fff1f3 !important;
 }
 tr.row-unbilled-paid:hover,
 tr.row-unbilled-paid:hover td.sticky-col-customer {
-  background-color: #e6f9f6 !important;
+  background-color: #eaf9f6 !important;
 }
 tr.row-billed-unpaid:hover,
 tr.row-billed-unpaid:hover td.sticky-col-customer {
-  background-color: #fef7dc !important;
+  background-color: #fef9e6 !important;
 }
 tr.row-billed-paid:hover,
 tr.row-billed-paid:hover td.sticky-col-customer {
   background-color: #f1f6fd !important;
 }
 tr.data-row:hover td.sticky-col-stt {
-  filter: brightness(0.96);
+  filter: brightness(0.97);
 }
 
 /* Mobile Card Clean Flat Surfaces with Clear Status Framing */
@@ -228,7 +236,7 @@ tr.data-row:hover td.sticky-col-stt {
   background-color: transparent;
   border: 1px solid transparent;
   border-radius: 5px;
-  padding: 3px 6px;
+  padding: 4px 6px;
   font-size: 11px;
   line-height: 1.3;
   color: inherit;
@@ -236,7 +244,7 @@ tr.data-row:hover td.sticky-col-stt {
   transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 .cell-input:hover:not(:disabled) {
-  background-color: rgba(255, 255, 255, 0.85);
+  background-color: rgba(255, 255, 255, 0.9);
   border-color: #cbd5e1;
 }
 .cell-input:focus {

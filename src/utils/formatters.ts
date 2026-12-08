@@ -456,3 +456,11 @@ export function formatRemainingRestoreTime(deletedAt?: string | null): string {
   const mins = Math.floor((remMs % 3600000) / 60000);
   return `Còn ${hrs}g ${mins}p`;
 }
+
+export function formatDateTimeVN(isoStr?: string | null): string {
+  if (!isoStr) return '—';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}

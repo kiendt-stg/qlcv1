@@ -50,6 +50,28 @@ export interface UserProfile {
   approverName: string;
 }
 
+export type AuditActionCategory =
+  | 'contract'
+  | 'payment'
+  | 'trash'
+  | 'period'
+  | 'account'
+  | 'security'
+  | 'config';
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorUsername: string;
+  actorDisplayName: string;
+  targetUsername: string;
+  targetDisplayName?: string;
+  category: AuditActionCategory;
+  action: string;
+  summary: string;
+  details?: string;
+}
+
 export interface UserAccountData extends UserProfile {
   username: string;
   displayName: string;
@@ -71,6 +93,7 @@ export interface UserAccountData extends UserProfile {
   lastActiveAt?: string;
   sessionStartedAt?: string;
   deletedAt?: string | null;
+  auditLogs?: AuditLogEntry[];
   createdAt?: string;
   updatedAt?: string;
 }
