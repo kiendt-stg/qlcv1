@@ -145,8 +145,10 @@ interface InlineTextCellProps {
   placeholder: string;
   maxLength?: number;
   disabled?: boolean;
+  title?: string;
   className?: string;
   onCommit: (nextVal: string) => void;
+  onDoubleClick?: () => string | void;
 }
 
 const InlineTextCell: React.FC<InlineTextCellProps> = ({
@@ -154,8 +156,10 @@ const InlineTextCell: React.FC<InlineTextCellProps> = ({
   placeholder,
   maxLength,
   disabled,
+  title,
   className = '',
   onCommit,
+  onDoubleClick,
 }) => {
   const [draft, setDraft] = useState(value);
   const isFocusedRef = useRef(false);
@@ -180,10 +184,19 @@ const InlineTextCell: React.FC<InlineTextCellProps> = ({
       placeholder={placeholder}
       maxLength={maxLength}
       disabled={disabled}
+      title={title}
       onFocus={() => {
         isFocusedRef.current = true;
       }}
       onChange={(e) => setDraft(e.target.value)}
+      onDoubleClick={(e) => {
+        if (disabled || !onDoubleClick) return;
+        e.preventDefault();
+        const nextDraft = onDoubleClick();
+        if (typeof nextDraft === 'string') {
+          setDraft(nextDraft);
+        }
+      }}
       onBlur={handleBlur}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
@@ -3766,6 +3779,21 @@ export default function App() {
                               placeholder="dd/mm/yyyy"
                               maxLength={10}
                               disabled={locked}
+                              title={locked ? undefined : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
+                              onDoubleClick={() => {
+                                const todayIso = getTodayISODate();
+                                if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
+                                  showToast(
+                                    `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
+                                    'error'
+                                  );
+                                  return;
+                                }
+                                void handleInlineFieldUpdate(rec.id, 'invoiceDate', todayIso);
+                                const todayVN = formatDateVN(todayIso);
+                                showToast(`Đã điền ngày xuất hóa đơn hôm nay (${todayVN}).`, 'success');
+                                return todayVN;
+                              }}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'invoiceDate', val)
                               }
@@ -4215,7 +4243,34 @@ export default function App() {
                                   : 'Chưa thanh toán'}
                               </div>
                             </div>
-                            <div>
+                            <div
+                              onDoubleClick={() => {
+                                if (locked) {
+                                  showToast(
+                                    'Kỳ lương của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.',
+                                    'warning'
+                                  );
+                                  return;
+                                }
+                                const todayIso = getTodayISODate();
+                                if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
+                                  showToast(
+                                    `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
+                                    'error'
+                                  );
+                                  return;
+                                }
+                                void handleInlineFieldUpdate(rec.id, 'invoiceDate', todayIso);
+                                showToast(
+                                  `Đã điền ngày xuất hóa đơn hôm nay (${formatDateVN(todayIso)}).`,
+                                  'success'
+                                );
+                              }}
+                              title={locked ? undefined : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
+                              className={
+                                locked ? '' : 'cursor-pointer rounded hover:bg-blue-50/70 px-1 -mx-1 transition'
+                              }
+                            >
                               <div className="text-[10px] text-slate-500">Hóa đơn</div>
                               <div className="font-medium text-slate-800">
                                 {m.hasInvoiceDate

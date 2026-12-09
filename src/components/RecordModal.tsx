@@ -1074,6 +1074,21 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   maxLength={10}
                   value={invoiceDateText}
                   onChange={(e) => setInvoiceDateText(e.target.value)}
+                  onDoubleClick={(e) => {
+                    e.preventDefault();
+                    const todayIso = getTodayISODate();
+                    if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
+                      showToast(
+                        `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
+                        'error'
+                      );
+                      return;
+                    }
+                    setInvoiceDateISO(todayIso);
+                    setInvoiceDateText(formatDateVN(todayIso));
+                    showToast(`Đã điền ngày xuất hóa đơn hôm nay (${formatDateVN(todayIso)}).`, 'success');
+                  }}
+                  title="Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay"
                   onBlur={() => validateInvoiceDate(true)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
