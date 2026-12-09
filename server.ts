@@ -105,73 +105,178 @@ async function startServer() {
               },
             },
             {
-              text: "Hãy trích xuất Tên khách hàng và Mã số thuế (hoặc CCCD/CMND) trong ảnh. Lưu ý: tên khách hàng trên chứng từ có thể ghi dưới nhãn 'Khách hàng', 'Tên khách hàng', 'Đơn vị mua hàng', 'Đơn vị bán hàng', 'Tên doanh nghiệp', 'Hộ kinh doanh', 'Người nộp tiền', 'Đơn vị trả tiền', 'Đơn vị thụ hưởng', 'Bên A', 'Bên B', 'Họ và tên'...",
+              text:
+                "Hãy phân loại giấy tờ (Giấy chứng nhận ĐKKD / Hộ kinh doanh, CCCD / CMND, Hóa đơn giấy / Hóa đơn GTGT, Ủy nhiệm chi) và trích xuất đầy đủ thông tin khách hàng: Tên đơn vị/cá nhân, Mã số thuế hoặc số CCCD/CMND, Địa chỉ trụ sở/thường trú, Người đại diện theo pháp luật & Chức danh, Số điện thoại, Email; nếu là Hóa đơn giấy thì trích xuất thêm Số hóa đơn, Ngày lập (YYYY-MM-DD), Tiền trước thuế và Tên dịch vụ.",
             },
           ],
         },
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           systemInstruction:
-            "Bạn là trợ lý trích xuất dữ liệu chứng từ kế toán, hóa đơn và viễn thông VNPT tại Việt Nam.\n" +
-            "Nhiệm vụ: Đọc ảnh (Hóa đơn GTGT/bán hàng, Giấy chứng nhận ĐKKD, CCCD/CMND, Ủy nhiệm chi/Giấy chuyển tiền, Hợp đồng, Phiếu thu/chi) và trích xuất Tên + Mã số thuế/CCCD.\n" +
-            "Quy tắc nhận diện nhãn khách hàng:\n" +
-            "- Tên tổ chức/cá nhân và MST có thể xuất hiện dưới BẤT KỲ nhãn nào sau đây: 'Khách hàng', 'Tên khách hàng', 'Đơn vị mua hàng', 'Người mua hàng', 'Đơn vị bán hàng', 'Người bán hàng', 'Tên doanh nghiệp', 'Tên công ty', 'Tên cơ sở', 'Hộ kinh doanh', 'Người nộp tiền', 'Đơn vị trả tiền', 'Đơn vị thụ hưởng', 'Người nhận', 'Chủ tài khoản', 'Bên A', 'Bên B', 'Họ và tên'.\n" +
-            "- Với taxId: Lấy Mã số thuế (10 chữ số hoặc 13 chữ số dạng XXXXXXXXXX-XXX, bỏ tiền tố 'MST:'), hoặc số CCCD (12 số) / CMND (9 số) nếu là cá nhân.\n" +
-            "- Nếu chứng từ chỉ có 1 tổ chức/cá nhân (hoặc 1 bên là VNPT / Viễn thông Cần Thơ / Tập đoàn Bưu chính Viễn thông Việt Nam và bên kia là đối tác/khách hàng), hãy đặt thông tin đối tác/khách hàng đó vào customerName và taxId chính.\n" +
-            "- Nếu chứng từ có nhiều bên (ví dụ có cả 'Đơn vị bán hàng' và 'Đơn vị mua hàng', hoặc 'Người chuyển' và 'Người nhận'), hãy liệt kê các bên tìm thấy (không phải chuỗi rỗng) vào mảng candidates kèm label rõ ràng (ví dụ: 'Đơn vị mua hàng', 'Đơn vị bán hàng', 'Khách hàng'...), và chọn bên phù hợp nhất làm customerName / taxId chính.\n" +
-            "- Tuyệt đối chỉ lấy thông tin đọc được rõ ràng trong ảnh, giữ đúng dấu tiếng Việt, không tự suy đoán. Nếu không thấy trường nào trả về chuỗi rỗng \"\".",
+            "Bạn là trợ lý OCR chuyên nghiệp cho nhân viên kinh doanh viễn thông VNPT đi thị trường tại Việt Nam.\n" +
+            "Nhiệm vụ: Đọc ảnh chụp trực tiếp từ điện thoại hoặc PDF (Giấy chứng nhận đăng ký doanh nghiệp/Hộ kinh doanh, Căn cước công dân/CCCD/CMND, Hóa đơn giấy/GTGT, Ủy nhiệm chi/Biên lai, Hợp đồng) và trích xuất chính xác dữ liệu chuẩn.\n" +
+            "Quy tắc chi tiết:\n" +
+            "1. docType:\n" +
+            "   - 'DKKD': Giấy chứng nhận đăng ký doanh nghiệp, Giấy chứng nhận đăng ký hộ kinh doanh, Giấy phép kinh doanh.\n" +
+            "   - 'CCCD': Thẻ Căn cước / Căn cước công dân / CMND.\n" +
+            "   - 'INVOICE': Hóa đơn GTGT, hóa đơn bán hàng, biên lai thu tiền.\n" +
+            "   - 'UNC': Ủy nhiệm chi, giấy chuyển tiền ngân hàng.\n" +
+            "   - 'OTHER': Loại chứng từ khác.\n" +
+            "2. Nếu là DKKD:\n" +
+            "   - customerName: Tên doanh nghiệp viết bằng tiếng Việt (hoặc Tên hộ kinh doanh).\n" +
+            "   - taxId: Mã số doanh nghiệp / Mã số thuế (10 hoặc 13 chữ số, bỏ 'MST:').\n" +
+            "   - address: Địa chỉ trụ sở chính / Địa chỉ kinh doanh đầy đủ.\n" +
+            "   - representativeName: Họ và tên Người đại diện theo pháp luật / Chủ hộ kinh doanh.\n" +
+            "   - representativeTitle: Chức danh (ví dụ 'Giám đốc', 'Tổng Giám đốc', 'Chủ tịch HĐTV', 'Chủ hộ kinh doanh').\n" +
+            "   - representativeIdCard: Số giấy tờ pháp lý cá nhân (CCCD/CMND/Hộ chiếu) của người đại diện in trên ĐKKD (nếu có).\n" +
+            "   - representativeIdDate: Ngày cấp CCCD/CMND của người đại diện theo chuẩn YYYY-MM-DD (nếu có).\n" +
+            "   - representativeIdPlace: Nơi cấp CCCD/CMND của người đại diện (VD: 'Cục CSQLHC về TTXH', nếu có).\n" +
+            "   - phone, email: Lấy nếu có in trên giấy ĐKKD.\n" +
+            "3. Nếu là CCCD/CMND:\n" +
+            "   - customerName: Họ và tên đầy đủ (viết Hoa hoặc Title Case giữ nguyên dấu tiếng Việt).\n" +
+            "   - taxId: Số định danh cá nhân / Số CCCD (12 chữ số) hoặc CMND (9 chữ số).\n" +
+            "   - address: Nơi thường trú (Place of residence) hoặc Nơi cư trú.\n" +
+            "   - representativeName: Trùng với customerName; representativeTitle: 'Cá nhân'.\n" +
+            "   - representativeIdCard: Trùng với số CCCD (12 chữ số) hoặc CMND.\n" +
+            "   - representativeIdDate: Ngày cấp in ở mặt sau theo chuẩn YYYY-MM-DD (nếu chụp mặt sau hoặc 2 mặt).\n" +
+            "   - representativeIdPlace: Cơ quan cấp in ở mặt sau (VD: 'Cục CSQLHC về TTXH' hoặc 'Bộ Công an').\n" +
+            "4. Nếu là Hóa đơn / UNC:\n" +
+            "   - customerName & taxId: Ưu tiên bên mua / khách hàng / đối tác (KHÔNG chọn VNPT / Viễn thông Cần Thơ làm bên chính nếu có bên mua).\n" +
+            "   - Nếu có nhiều bên, đưa toàn bộ vào mảng candidates kèm label ('Đơn vị mua hàng', 'Đơn vị bán hàng', 'Chủ tài khoản'...).\n" +
+            "   - Nếu là Hóa đơn: lấy thêm invoiceNo (số HĐ), invoiceDate ('YYYY-MM-DD'), feePreTax (số tiền trước thuế VNĐ, số nguyên), serviceDescription (tên hàng hóa/dịch vụ chính), customerCode (mã khách hàng nếu có).\n" +
+            "5. Chỉ đọc những gì nhìn thấy rõ ràng, giữ nguyên dấu tiếng Việt, không tự bịa. Trường chuỗi không thấy trả về \"\", trường số trả về 0.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
             properties: {
+              docType: {
+                type: Type.STRING,
+                description: "DKKD, CCCD, INVOICE, UNC, hoặc OTHER.",
+              },
               customerName: {
                 type: Type.STRING,
-                description:
-                  "Tên khách hàng / đơn vị mua hàng / đơn vị bán hàng / doanh nghiệp / cá nhân chính trích xuất từ ảnh.",
+                description: "Tên khách hàng / doanh nghiệp / cá nhân chính.",
               },
               taxId: {
                 type: Type.STRING,
-                description:
-                  "Mã số thuế (10 hoặc 13 ký tự) hoặc số CCCD/CMND đi kèm với customerName chính.",
+                description: "Mã số thuế (10/13 số) hoặc số CCCD/CMND.",
+              },
+              address: {
+                type: Type.STRING,
+                description: "Địa chỉ trụ sở / nơi thường trú.",
+              },
+              representativeName: {
+                type: Type.STRING,
+                description: "Họ tên người đại diện pháp luật / chủ hộ / cá nhân.",
+              },
+              representativeTitle: {
+                type: Type.STRING,
+                description: "Chức vụ người đại diện (VD: Giám đốc, Chủ hộ kinh doanh).",
+              },
+              representativeIdCard: {
+                type: Type.STRING,
+                description: "Số CCCD/CMND/Hộ chiếu của người đại diện.",
+              },
+              representativeIdDate: {
+                type: Type.STRING,
+                description: "Ngày cấp CCCD/CMND chuẩn YYYY-MM-DD (nếu nhìn thấy).",
+              },
+              representativeIdPlace: {
+                type: Type.STRING,
+                description: "Nơi cấp CCCD/CMND (nếu nhìn thấy).",
+              },
+              businessLicenseNo: {
+                type: Type.STRING,
+                description: "Số giấy chứng nhận ĐKDN / ĐKHKD / ngày cấp lần đầu nếu in trên ĐKKD.",
+              },
+              customerBankAccount: {
+                type: Type.STRING,
+                description: "Số tài khoản ngân hàng của khách hàng nếu có.",
+              },
+              customerBankName: {
+                type: Type.STRING,
+                description: "Tên ngân hàng của khách hàng nếu có.",
+              },
+              phone: {
+                type: Type.STRING,
+                description: "Số điện thoại khách hàng nếu có.",
+              },
+              email: {
+                type: Type.STRING,
+                description: "Email khách hàng nếu có.",
+              },
+              invoiceNo: {
+                type: Type.STRING,
+                description: "Số hóa đơn nếu chứng từ là hóa đơn.",
+              },
+              invoiceDate: {
+                type: Type.STRING,
+                description: "Ngày lập hóa đơn chuẩn YYYY-MM-DD nếu có.",
+              },
+              feePreTax: {
+                type: Type.NUMBER,
+                description: "Tổng tiền hàng chưa thuế VNĐ nếu chứng từ là hóa đơn.",
+              },
+              serviceDescription: {
+                type: Type.STRING,
+                description: "Tên hàng hóa / dịch vụ chính nếu chứng từ là hóa đơn.",
+              },
+              customerCode: {
+                type: Type.STRING,
+                description: "Mã khách hàng / Mã thanh toán nếu có.",
               },
               candidates: {
                 type: Type.ARRAY,
-                description:
-                  "Danh sách các bên/đơn vị đọc được trên chứng từ (nếu ảnh có 1 hoặc nhiều bên như Đơn vị mua hàng, Đơn vị bán hàng, Khách hàng...).",
+                description: "Danh sách các bên đọc được nếu chứng từ có nhiều đơn vị.",
                 items: {
                   type: Type.OBJECT,
                   properties: {
-                    label: {
-                      type: Type.STRING,
-                      description:
-                        "Nhãn vai trò trên ảnh, ví dụ: Khách hàng, Đơn vị mua hàng, Đơn vị bán hàng, Doanh nghiệp, Cá nhân.",
-                    },
-                    customerName: {
-                      type: Type.STRING,
-                      description: "Tên đơn vị / cá nhân tương ứng.",
-                    },
-                    taxId: {
-                      type: Type.STRING,
-                      description: "Mã số thuế hoặc CCCD tương ứng (nếu có).",
-                    },
+                    label: { type: Type.STRING },
+                    customerName: { type: Type.STRING },
+                    taxId: { type: Type.STRING },
+                    address: { type: Type.STRING },
+                    representativeName: { type: Type.STRING },
+                    representativeTitle: { type: Type.STRING },
+                    phone: { type: Type.STRING },
                   },
                   required: ["label", "customerName", "taxId"],
                 },
               },
             },
-            required: ["customerName", "taxId"],
+            required: ["docType", "customerName", "taxId"],
           },
         },
       });
 
       const rawText = (response.text || "{}").trim();
       let extracted: {
+        docType?: string;
         customerName?: string;
         taxId?: string;
+        address?: string;
+        representativeName?: string;
+        representativeTitle?: string;
+        representativeIdCard?: string;
+        representativeIdDate?: string;
+        representativeIdPlace?: string;
+        businessLicenseNo?: string;
+        customerBankAccount?: string;
+        customerBankName?: string;
+        phone?: string;
+        email?: string;
+        invoiceNo?: string;
+        invoiceDate?: string;
+        feePreTax?: number;
+        serviceDescription?: string;
+        customerCode?: string;
         candidates?: Array<{
           label?: string;
           customerName?: string;
           taxId?: string;
+          address?: string;
+          representativeName?: string;
+          representativeTitle?: string;
+          phone?: string;
         }>;
       } = {};
       try {
@@ -188,7 +293,11 @@ async function startServer() {
         .map((c) => ({
           label: String(c?.label || "Khách hàng").trim(),
           customerName: String(c?.customerName || "").trim(),
-          taxId: String(c?.taxId || "").trim(),
+          taxId: String(c?.taxId || "").replace(/^mst[:\s]*/i, "").trim(),
+          address: String(c?.address || "").trim(),
+          representativeName: String(c?.representativeName || "").trim(),
+          representativeTitle: String(c?.representativeTitle || "").trim(),
+          phone: String(c?.phone || "").trim(),
         }))
         .filter((c) => {
           if (!c.customerName && !c.taxId) return false;
@@ -203,11 +312,41 @@ async function startServer() {
         candidates[0]?.customerName ||
         "";
       const primaryTax =
-        String(extracted.taxId || "").trim() || candidates[0]?.taxId || "";
+        String(extracted.taxId || "")
+          .replace(/^mst[:\s]*/i, "")
+          .trim() ||
+        candidates[0]?.taxId ||
+        "";
+
+      const validDocTypes = new Set(["DKKD", "CCCD", "INVOICE", "UNC", "OTHER"]);
+      const normalizedDocType = validDocTypes.has(String(extracted.docType || "").toUpperCase())
+        ? String(extracted.docType).toUpperCase()
+        : "OTHER";
 
       res.json({
+        docType: normalizedDocType,
         customerName: primaryName,
         taxId: primaryTax,
+        address: String(extracted.address || candidates[0]?.address || "").trim(),
+        representativeName: String(
+          extracted.representativeName || candidates[0]?.representativeName || ""
+        ).trim(),
+        representativeTitle: String(
+          extracted.representativeTitle || candidates[0]?.representativeTitle || ""
+        ).trim(),
+        representativeIdCard: String(extracted.representativeIdCard || "").trim(),
+        representativeIdDate: String(extracted.representativeIdDate || "").trim(),
+        representativeIdPlace: String(extracted.representativeIdPlace || "").trim(),
+        businessLicenseNo: String(extracted.businessLicenseNo || "").trim(),
+        customerBankAccount: String(extracted.customerBankAccount || "").trim(),
+        customerBankName: String(extracted.customerBankName || "").trim(),
+        phone: String(extracted.phone || candidates[0]?.phone || "").trim(),
+        email: String(extracted.email || "").trim(),
+        invoiceNo: String(extracted.invoiceNo || "").replace(/^số[:\s]*/i, "").trim(),
+        invoiceDate: String(extracted.invoiceDate || "").trim(),
+        feePreTax: Math.max(0, Math.round(Number(extracted.feePreTax) || 0)),
+        serviceDescription: String(extracted.serviceDescription || "").trim(),
+        customerCode: String(extracted.customerCode || "").trim(),
         candidates,
       });
     } catch (err: unknown) {

@@ -1,14 +1,45 @@
+export type OcrDocumentKind = 'DKKD' | 'CCCD' | 'INVOICE' | 'UNC' | 'OTHER';
+
 export interface CustomerOcrCandidate {
   label: string;
   customerName: string;
   taxId: string;
+  address?: string;
+  representativeName?: string;
+  representativeTitle?: string;
+  phone?: string;
 }
 
 export interface ExtractedCustomerInfo {
+  docType?: OcrDocumentKind;
   customerName: string;
   taxId: string;
+  address?: string;
+  representativeName?: string;
+  representativeTitle?: string;
+  representativeIdCard?: string;
+  representativeIdDate?: string;
+  representativeIdPlace?: string;
+  businessLicenseNo?: string;
+  customerBankAccount?: string;
+  customerBankName?: string;
+  phone?: string;
+  email?: string;
+  invoiceNo?: string;
+  invoiceDate?: string;
+  feePreTax?: number;
+  serviceDescription?: string;
+  customerCode?: string;
   candidates?: CustomerOcrCandidate[];
 }
+
+export const OCR_DOC_TYPE_LABELS: Record<OcrDocumentKind, string> = {
+  DKKD: 'Giấy ĐKKD / Hộ KD',
+  CCCD: 'CCCD / CMND',
+  INVOICE: 'Hóa đơn giấy / GTGT',
+  UNC: 'Ủy nhiệm chi / CK',
+  OTHER: 'Chứng từ khác',
+};
 
 /**
  * Generates a sharper, OCR-friendly data URL from a freshly selected image File
@@ -55,14 +86,15 @@ export async function prepareFileForOcr(file: File): Promise<string> {
 }
 
 export async function extractCustomerFromDataUrl(
-  dataUrl: string
+  dataUrl: string,
+  mimeType?: string
 ): Promise<ExtractedCustomerInfo> {
   let response: Response;
   try {
     response = await fetch('/api/ocr/customer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dataUrl }),
+      body: JSON.stringify({ dataUrl, mimeType }),
     });
   } catch {
     throw new Error('Không thể kết nối máy chủ nhận diện ảnh.');
@@ -75,26 +107,49 @@ export async function extractCustomerFromDataUrl(
     );
   }
 
-  const payload = (await response.json()) as {
-    customerName?: string;
-    taxId?: string;
-    candidates?: CustomerOcrCandidate[];
+  const payload = (await response.json()) as Partial<ExtractedCustomerInfo> & {
     error?: string;
   };
 
   if (!response.ok) {
-    throw new Error(payload.error || 'Không thể đọc tên khách hàng & MST từ ảnh.');
+    throw new Error(payload.error || 'Không thể đọc thông tin từ ảnh / giấy tờ.');
   }
 
+  const validKinds = new Set<OcrDocumentKind>(['DKKD', 'CCCD', 'INVOICE', 'UNC', 'OTHER']);
+  const docType = validKinds.has(payload.docType as OcrDocumentKind)
+    ? (payload.docType as OcrDocumentKind)
+    : 'OTHER';
+
   return {
+    docType,
     customerName: String(payload.customerName || '').trim(),
     taxId: String(payload.taxId || '').trim(),
+    address: String(payload.address || '').trim() || undefined,
+    representativeName: String(payload.representativeName || '').trim() || undefined,
+    representativeTitle: String(payload.representativeTitle || '').trim() || undefined,
+    representativeIdCard: String(payload.representativeIdCard || '').trim() || undefined,
+    representativeIdDate: String(payload.representativeIdDate || '').trim() || undefined,
+    representativeIdPlace: String(payload.representativeIdPlace || '').trim() || undefined,
+    businessLicenseNo: String(payload.businessLicenseNo || '').trim() || undefined,
+    customerBankAccount: String(payload.customerBankAccount || '').trim() || undefined,
+    customerBankName: String(payload.customerBankName || '').trim() || undefined,
+    phone: String(payload.phone || '').trim() || undefined,
+    email: String(payload.email || '').trim() || undefined,
+    invoiceNo: String(payload.invoiceNo || '').trim() || undefined,
+    invoiceDate: String(payload.invoiceDate || '').trim() || undefined,
+    feePreTax: Number(payload.feePreTax) > 0 ? Math.round(Number(payload.feePreTax)) : undefined,
+    serviceDescription: String(payload.serviceDescription || '').trim() || undefined,
+    customerCode: String(payload.customerCode || '').trim() || undefined,
     candidates: Array.isArray(payload.candidates)
       ? payload.candidates
           .map((c) => ({
             label: String(c?.label || 'Khách hàng').trim(),
             customerName: String(c?.customerName || '').trim(),
             taxId: String(c?.taxId || '').trim(),
+            address: String(c?.address || '').trim() || undefined,
+            representativeName: String(c?.representativeName || '').trim() || undefined,
+            representativeTitle: String(c?.representativeTitle || '').trim() || undefined,
+            phone: String(c?.phone || '').trim() || undefined,
           }))
           .filter((c) => c.customerName || c.taxId)
       : [],

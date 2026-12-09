@@ -1,0 +1,550 @@
+import React, { useEffect, useState } from 'react';
+import {
+  CalendarCheck2,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Edit3,
+  FileSignature,
+  FileText,
+  Lock,
+  Paperclip,
+  QrCode,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ContractRecord, ToastType } from '../types';
+import {
+  computeRecordMetrics,
+  computeRenewalInfo,
+  formatDateVN,
+  formatPeriodLabel,
+  formatVND,
+  getTodayISODate,
+  getYearMonth,
+  isPeriodLocked,
+  isRecordLocked,
+  parseRecordServices,
+} from '../utils/formatters';
+
+interface ContractDetailDrawerProps {
+  record: ContractRecord | null;
+  recordIndex: number;
+  totalCount: number;
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  selectedPeriod: string;
+  lockedPeriods: Record<string, boolean>;
+  docStatuses: string[];
+  onClose: () => void;
+  onEditFull: (rec: ContractRecord) => void;
+  onInlineFieldUpdate: (
+    recordId: string,
+    field:
+      | 'docStatus'
+      | 'invoiceDate'
+      | 'invoiceNo'
+      | 'paymentDate'
+      | 'unitSalaryPct'
+      | 'commissionPct',
+    rawValue: string
+  ) => void | Promise<void>;
+  onToggleQuickPayment: (recordId: string) => void | Promise<void>;
+  onOpenQr: (rec: ContractRecord) => void;
+  onOpenPaymentNotice: (rec: ContractRecord) => void;
+  onOpenWordExport: (rec: ContractRecord) => void;
+  onOpenAttachments: (rec: ContractRecord) => void;
+  onDeleteRecord: (rec: ContractRecord) => void;
+  showToast: (msg: string, type: ToastType) => void;
+}
+
+export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
+  record,
+  recordIndex,
+  totalCount,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
+  selectedPeriod,
+  lockedPeriods,
+  docStatuses,
+  onClose,
+  onEditFull,
+  onInlineFieldUpdate,
+  onToggleQuickPayment,
+  onOpenQr,
+  onOpenPaymentNotice,
+  onOpenWordExport,
+  onOpenAttachments,
+  onDeleteRecord,
+  showToast,
+}) => {
+  const [invoiceDateDraft, setInvoiceDateDraft] = useState('');
+  const [invoiceNoDraft, setInvoiceNoDraft] = useState('');
+  const [paymentDateDraft, setPaymentDateDraft] = useState('');
+
+  useEffect(() => {
+    if (!record) return;
+    setInvoiceDateDraft(record.invoiceDate ? formatDateVN(record.invoiceDate) : '');
+    setInvoiceNoDraft(record.invoiceNo || '');
+    setPaymentDateDraft(record.paymentDate ? formatDateVN(record.paymentDate) : '');
+  }, [record]);
+
+  useEffect(() => {
+    if (!record) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [record, onClose]);
+
+  if (!record) return null;
+
+  const m = computeRecordMetrics(record, selectedPeriod);
+  const locked = isRecordLocked(record, lockedPeriods);
+  const rInfo = computeRenewalInfo(record);
+  const services = parseRecordServices(record);
+  const hasInvoiceNo = Boolean(record.invoiceNo && record.invoiceNo.trim());
+  const canShowQr = hasInvoiceNo && Boolean(record.paymentCode && record.paymentCode.trim());
+  const attachments = record.attachments || [];
+
+  const handleFillTodayInvoiceDate = () => {
+    if (locked) {
+      showToast('Kỳ lương của hợp đồng này đã Chốt sổ.', 'warning');
+      return;
+    }
+    const todayIso = getTodayISODate();
+    const ym = getYearMonth(todayIso);
+    if (isPeriodLocked(ym, lockedPeriods)) {
+      showToast(
+        `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(ym)} đã Chốt sổ.`,
+        'error'
+      );
+      return;
+    }
+    const todayVN = formatDateVN(todayIso);
+    setInvoiceDateDraft(todayVN);
+    void onInlineFieldUpdate(record.id, 'invoiceDate', todayIso);
+    showToast(`Đã điền ngày xuất hóa đơn hôm nay (${todayVN}).`, 'success');
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Chi tiết hợp đồng ${record.customerName}`}
+    >
+      <div
+        className="fixed inset-0 bg-slate-950/35 backdrop-blur-[1px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+
+      <aside className="relative z-10 w-full max-w-[460px] h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+        {/* Top Navigation Bar */}
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!canPrev}
+              onClick={onPrev}
+              title="Hợp đồng trước"
+              className="w-7 h-7 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              disabled={!canNext}
+              onClick={onNext}
+              title="Hợp đồng tiếp theo"
+              className="w-7 h-7 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <span className="ml-1 text-xs font-semibold text-slate-600 tabular-nums">
+              {recordIndex >= 0 ? `STT #${recordIndex + 1} / ${totalCount}` : 'Chi tiết hợp đồng'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng chi tiết"
+            className="w-7 h-7 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 inline-flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+          {/* Customer Title & Unboxed Metadata */}
+          <div>
+            <div className="flex items-center flex-wrap gap-1.5 text-[11px] text-slate-500 tabular-nums">
+              <span>Ngày HĐ: {formatDateVN(record.contractDate)}</span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={`font-semibold ${
+                  !m.hasInvoiceDate && !m.isPaid
+                    ? 'text-rose-700'
+                    : !m.hasInvoiceDate && m.isPaid
+                      ? 'text-teal-700'
+                      : m.hasInvoiceDate && !m.isPaid
+                        ? 'text-amber-700'
+                        : 'text-emerald-700'
+                }`}
+              >
+                {m.statusLabel}
+              </span>
+              {locked && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                    <Lock className="w-3 h-3" />
+                    Đã chốt sổ
+                  </span>
+                </>
+              )}
+            </div>
+
+            <h2 className="text-base font-bold text-slate-900 mt-1 leading-snug">
+              {record.customerName || 'Khách hàng lẻ'}
+            </h2>
+
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-600 font-mono">
+              {record.taxId && <span>MST: {record.taxId}</span>}
+              {record.subscriberCode && <span>TB: {record.subscriberCode}</span>}
+              {record.paymentCode && <span>TT: {record.paymentCode}</span>}
+            </div>
+          </div>
+
+          {/* Primary Quick Actions */}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onEditFull(record);
+              }}
+              className="h-8 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>{locked ? 'Xem biểu mẫu' : 'Sửa đầy đủ'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={locked || (!m.isPaid && !m.hasInvoiceDate)}
+              onClick={() => void onToggleQuickPayment(record.id)}
+              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+                locked || (!m.isPaid && !m.hasInvoiceDate)
+                  ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
+                  : m.isPaid
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                    : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border border-amber-300 cursor-pointer'
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{m.isPaid ? 'Đã TT' : 'Xác nhận TT'}</span>
+            </button>
+
+            {canShowQr && (
+              <button
+                type="button"
+                onClick={() => onOpenQr(record)}
+                className="h-8 px-3 rounded-md bg-white hover:bg-blue-50 text-[#005aab] border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <QrCode className="w-3.5 h-3.5" />
+                <span>Mã QR SHB</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onOpenPaymentNotice(record)}
+              className="h-8 px-3 rounded-md bg-white hover:bg-blue-50 text-[#005aab] border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>Giấy báo phí</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenWordExport(record)}
+              className="h-8 px-3 rounded-md bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileSignature className="w-3.5 h-3.5" />
+              <span>Xuất Word (.docx)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onOpenAttachments(record)}
+              className="h-8 px-3 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Paperclip className="w-3.5 h-3.5 text-slate-500" />
+              <span>Chứng từ ({attachments.length})</span>
+            </button>
+          </div>
+
+          {/* Quick Inline Edits */}
+          <div className="pt-3 border-t border-slate-200 space-y-3">
+            <div className="text-xs font-bold text-slate-800">
+              Cập nhật nhanh hóa đơn &amp; hồ sơ
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="col-span-2">
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Trạng thái hồ sơ
+                </label>
+                <select
+                  value={record.docStatus || 'Đủ hồ sơ'}
+                  disabled={locked}
+                  onChange={(e) => void onInlineFieldUpdate(record.id, 'docStatus', e.target.value)}
+                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-800 disabled:opacity-60"
+                >
+                  {docStatuses.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-medium text-slate-500">Ngày xuất HĐ</label>
+                  {!locked && (
+                    <button
+                      type="button"
+                      onClick={handleFillTodayInvoiceDate}
+                      className="text-[10.5px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <CalendarCheck2 className="w-3 h-3" />
+                      <span>Hôm nay</span>
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={invoiceDateDraft}
+                  disabled={locked}
+                  maxLength={10}
+                  placeholder="dd/mm/yyyy"
+                  onDoubleClick={handleFillTodayInvoiceDate}
+                  onChange={(e) => setInvoiceDateDraft(e.target.value)}
+                  onBlur={() => {
+                    const current = record.invoiceDate ? formatDateVN(record.invoiceDate) : '';
+                    if (invoiceDateDraft !== current) {
+                      void onInlineFieldUpdate(record.id, 'invoiceDate', invoiceDateDraft);
+                    }
+                  }}
+                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 text-xs tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Số hóa đơn
+                </label>
+                <input
+                  type="text"
+                  value={invoiceNoDraft}
+                  disabled={locked || !m.hasInvoiceDate}
+                  placeholder={m.hasInvoiceDate ? 'Nhập số HĐ' : 'Chưa có ngày HĐ'}
+                  onChange={(e) => setInvoiceNoDraft(e.target.value)}
+                  onBlur={() => {
+                    if (invoiceNoDraft !== (record.invoiceNo || '')) {
+                      void onInlineFieldUpdate(record.id, 'invoiceNo', invoiceNoDraft);
+                    }
+                  }}
+                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 text-xs tabular-nums"
+                />
+              </div>
+
+              <div className="col-span-2">
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Ngày thanh toán
+                </label>
+                <input
+                  type="text"
+                  value={paymentDateDraft}
+                  disabled={locked}
+                  maxLength={10}
+                  placeholder="dd/mm/yyyy"
+                  onChange={(e) => setPaymentDateDraft(e.target.value)}
+                  onBlur={() => {
+                    const current = record.paymentDate ? formatDateVN(record.paymentDate) : '';
+                    if (paymentDateDraft !== current) {
+                      void onInlineFieldUpdate(record.id, 'paymentDate', paymentDateDraft);
+                    }
+                  }}
+                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 text-xs tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Financial & Payroll Breakdown */}
+          <div className="pt-3 border-t border-slate-200 space-y-2 tabular-nums">
+            <div className="text-xs font-bold text-slate-800">Tài chính &amp; Thu nhập</div>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+              <div>
+                <dt className="text-[11px] text-slate-500">Phí DV trước thuế</dt>
+                <dd className="font-semibold text-slate-900">{formatVND(m.feePreTax)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Tổng sau thuế (8%)</dt>
+                <dd className="font-semibold text-[#005aab]">{formatVND(m.feeAfterTax)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">
+                  Thiết bị ({m.equipQty} TB)
+                </dt>
+                <dd className="font-medium text-slate-800">{formatVND(m.equipFeePreTax)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">
+                  Lương ĐG ({Number(record.unitSalaryPct) || 0}%)
+                </dt>
+                <dd className="font-semibold text-slate-900">{formatVND(m.unitSalaryAmount)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">
+                  Hoa hồng ({Number(record.commissionPct) || 0}%)
+                </dt>
+                <dd className="font-semibold text-slate-900">{formatVND(m.commissionAmount)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Tổng thực nhận</dt>
+                <dd className="font-bold text-emerald-700 text-sm">
+                  {formatVND(m.netIncomeAmount)}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          {/* Service & Renewal Details */}
+          <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
+            <div className="text-xs font-bold text-slate-800">Thông tin dịch vụ &amp; gia hạn</div>
+            <div className="space-y-1.5">
+              <div>
+                <span className="text-slate-500">Dịch vụ: </span>
+                <span className="font-medium text-slate-900">
+                  {services.length > 0 ? services.join(', ') : '-'}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-500">Gói cước: </span>
+                <span className="font-medium text-slate-900">{record.packageName || '-'}</span>
+              </div>
+              <div>
+                <span className="text-slate-500">Chu kỳ / Hết hạn: </span>
+                <span
+                  className={`font-semibold ${
+                    rInfo.status === 'EXPIRED'
+                      ? 'text-rose-700'
+                      : rInfo.status === 'EXPIRING_60'
+                        ? 'text-amber-700'
+                        : 'text-slate-800'
+                  }`}
+                >
+                  {rInfo.hasCycle
+                    ? `${record.cycleMonths} tháng · ${rInfo.expiryVN} (${
+                        rInfo.status === 'EXPIRED'
+                          ? `Quá hạn ${Math.abs(rInfo.daysLeft ?? 0)} ngày`
+                          : `Còn ${rInfo.daysLeft} ngày`
+                      })`
+                    : 'Không thời hạn'}
+                </span>
+              </div>
+              {record.note && (
+                <div>
+                  <span className="text-slate-500">Ghi chú: </span>
+                  <span className="text-slate-700">{record.note}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Attachments Preview */}
+          {attachments.length > 0 && (
+            <div className="pt-3 border-t border-slate-200 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-800">
+                  Chứng từ đính kèm ({attachments.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenAttachments(record)}
+                  className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer"
+                >
+                  Quản lý ảnh
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {attachments.slice(0, 6).map((att) => (
+                  <button
+                    key={att.id}
+                    type="button"
+                    onClick={() => onOpenAttachments(record)}
+                    title={att.name}
+                    className="aspect-square rounded-md border border-slate-200 overflow-hidden bg-slate-50 hover:border-[#005aab] transition cursor-pointer flex items-center justify-center p-1"
+                  >
+                    {att.kind === 'image' && att.url ? (
+                      <img
+                        src={att.url}
+                        alt={att.name}
+                        className="w-full h-full object-cover rounded-sm"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center justify-center gap-1 text-slate-600 px-1">
+                        <Paperclip className="w-4 h-4 text-[#005aab]" />
+                        <span className="text-[10px] font-medium line-clamp-2 break-all text-center">
+                          {att.name}
+                        </span>
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+          {!locked ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onDeleteRecord(record);
+              }}
+              className="h-8 px-3 rounded-md bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Xóa hợp đồng</span>
+            </button>
+          ) : (
+            <span className="text-[11px] text-slate-500">Kỳ đã khóa chỉnh sửa</span>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8 px-4 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
+      </aside>
+    </div>
+  );
+};

@@ -429,6 +429,20 @@ export function buildCustomerDirectory(
         id: sc.id,
         taxId,
         customerName,
+        customerAddress: sc.customerAddress?.trim() || undefined,
+        representativeName: sc.representativeName?.trim() || undefined,
+        representativeTitle: sc.representativeTitle?.trim() || undefined,
+        representativeIdCard: sc.representativeIdCard?.trim() || undefined,
+        representativeIdDate: sc.representativeIdDate?.trim() || undefined,
+        representativeIdPlace: sc.representativeIdPlace?.trim() || undefined,
+        customerPhone: sc.customerPhone?.trim() || undefined,
+        customerEmail: sc.customerEmail?.trim() || undefined,
+        customerWebsite: sc.customerWebsite?.trim() || undefined,
+        customerBankAccount: sc.customerBankAccount?.trim() || undefined,
+        customerBankName: sc.customerBankName?.trim() || undefined,
+        businessLicenseNo: sc.businessLicenseNo?.trim() || undefined,
+        authorizationDoc: sc.authorizationDoc?.trim() || undefined,
+        customerCategory: sc.customerCategory || undefined,
         contractCount: 0,
         lastDate,
         lastServices: [],
@@ -439,6 +453,48 @@ export function buildCustomerDirectory(
       if (sc.id && !existing.id) existing.id = sc.id;
       if (taxId && !existing.taxId) existing.taxId = taxId;
       if (customerName && !existing.customerName) existing.customerName = customerName;
+      if (sc.customerAddress?.trim() && !existing.customerAddress) {
+        existing.customerAddress = sc.customerAddress.trim();
+      }
+      if (sc.representativeName?.trim() && !existing.representativeName) {
+        existing.representativeName = sc.representativeName.trim();
+      }
+      if (sc.representativeTitle?.trim() && !existing.representativeTitle) {
+        existing.representativeTitle = sc.representativeTitle.trim();
+      }
+      if (sc.representativeIdCard?.trim() && !existing.representativeIdCard) {
+        existing.representativeIdCard = sc.representativeIdCard.trim();
+      }
+      if (sc.representativeIdDate?.trim() && !existing.representativeIdDate) {
+        existing.representativeIdDate = sc.representativeIdDate.trim();
+      }
+      if (sc.representativeIdPlace?.trim() && !existing.representativeIdPlace) {
+        existing.representativeIdPlace = sc.representativeIdPlace.trim();
+      }
+      if (sc.customerPhone?.trim() && !existing.customerPhone) {
+        existing.customerPhone = sc.customerPhone.trim();
+      }
+      if (sc.customerEmail?.trim() && !existing.customerEmail) {
+        existing.customerEmail = sc.customerEmail.trim();
+      }
+      if (sc.customerWebsite?.trim() && !existing.customerWebsite) {
+        existing.customerWebsite = sc.customerWebsite.trim();
+      }
+      if (sc.customerBankAccount?.trim() && !existing.customerBankAccount) {
+        existing.customerBankAccount = sc.customerBankAccount.trim();
+      }
+      if (sc.customerBankName?.trim() && !existing.customerBankName) {
+        existing.customerBankName = sc.customerBankName.trim();
+      }
+      if (sc.businessLicenseNo?.trim() && !existing.businessLicenseNo) {
+        existing.businessLicenseNo = sc.businessLicenseNo.trim();
+      }
+      if (sc.authorizationDoc?.trim() && !existing.authorizationDoc) {
+        existing.authorizationDoc = sc.authorizationDoc.trim();
+      }
+      if (sc.customerCategory && !existing.customerCategory) {
+        existing.customerCategory = sc.customerCategory;
+      }
       if (scAttachments.length > 0) {
         const merged = [...(existing.savedAttachments || [])];
         scAttachments.forEach((att) => {
@@ -463,6 +519,20 @@ export function buildCustomerDirectory(
       map.set(key, {
         taxId,
         customerName,
+        customerAddress: r.customerAddress?.trim() || undefined,
+        representativeName: r.representativeName?.trim() || undefined,
+        representativeTitle: r.representativeTitle?.trim() || undefined,
+        representativeIdCard: r.representativeIdCard?.trim() || undefined,
+        representativeIdDate: r.representativeIdDate?.trim() || undefined,
+        representativeIdPlace: r.representativeIdPlace?.trim() || undefined,
+        customerPhone: r.customerPhone?.trim() || undefined,
+        customerEmail: r.customerEmail?.trim() || undefined,
+        customerWebsite: r.customerWebsite?.trim() || undefined,
+        customerBankAccount: r.customerBankAccount?.trim() || undefined,
+        customerBankName: r.customerBankName?.trim() || undefined,
+        businessLicenseNo: r.businessLicenseNo?.trim() || undefined,
+        authorizationDoc: r.authorizationDoc?.trim() || undefined,
+        customerCategory: r.customerCategory || undefined,
         contractCount: 1,
         lastDate: r.contractDate || '',
         lastServices: svcs,
@@ -472,6 +542,48 @@ export function buildCustomerDirectory(
       if (taxId && !existing.taxId) existing.taxId = taxId;
       if (customerName && (!existing.customerName || (r.contractDate || '') >= existing.lastDate)) {
         existing.customerName = customerName;
+      }
+      if (r.customerAddress?.trim() && (!existing.customerAddress || (r.contractDate || '') >= existing.lastDate)) {
+        existing.customerAddress = r.customerAddress.trim();
+      }
+      if (r.representativeName?.trim() && (!existing.representativeName || (r.contractDate || '') >= existing.lastDate)) {
+        existing.representativeName = r.representativeName.trim();
+      }
+      if (r.representativeTitle?.trim() && (!existing.representativeTitle || (r.contractDate || '') >= existing.lastDate)) {
+        existing.representativeTitle = r.representativeTitle.trim();
+      }
+      if (r.representativeIdCard?.trim() && (!existing.representativeIdCard || (r.contractDate || '') >= existing.lastDate)) {
+        existing.representativeIdCard = r.representativeIdCard.trim();
+      }
+      if (r.representativeIdDate?.trim() && (!existing.representativeIdDate || (r.contractDate || '') >= existing.lastDate)) {
+        existing.representativeIdDate = r.representativeIdDate.trim();
+      }
+      if (r.representativeIdPlace?.trim() && (!existing.representativeIdPlace || (r.contractDate || '') >= existing.lastDate)) {
+        existing.representativeIdPlace = r.representativeIdPlace.trim();
+      }
+      if (r.customerPhone?.trim() && (!existing.customerPhone || (r.contractDate || '') >= existing.lastDate)) {
+        existing.customerPhone = r.customerPhone.trim();
+      }
+      if (r.customerEmail?.trim() && (!existing.customerEmail || (r.contractDate || '') >= existing.lastDate)) {
+        existing.customerEmail = r.customerEmail.trim();
+      }
+      if (r.customerWebsite?.trim() && (!existing.customerWebsite || (r.contractDate || '') >= existing.lastDate)) {
+        existing.customerWebsite = r.customerWebsite.trim();
+      }
+      if (r.customerBankAccount?.trim() && (!existing.customerBankAccount || (r.contractDate || '') >= existing.lastDate)) {
+        existing.customerBankAccount = r.customerBankAccount.trim();
+      }
+      if (r.customerBankName?.trim() && (!existing.customerBankName || (r.contractDate || '') >= existing.lastDate)) {
+        existing.customerBankName = r.customerBankName.trim();
+      }
+      if (r.businessLicenseNo?.trim() && (!existing.businessLicenseNo || (r.contractDate || '') >= existing.lastDate)) {
+        existing.businessLicenseNo = r.businessLicenseNo.trim();
+      }
+      if (r.authorizationDoc?.trim() && (!existing.authorizationDoc || (r.contractDate || '') >= existing.lastDate)) {
+        existing.authorizationDoc = r.authorizationDoc.trim();
+      }
+      if (r.customerCategory && (!existing.customerCategory || (r.contractDate || '') >= existing.lastDate)) {
+        existing.customerCategory = r.customerCategory;
       }
       if ((r.contractDate || '') >= existing.lastDate) {
         existing.lastDate = r.contractDate || '';

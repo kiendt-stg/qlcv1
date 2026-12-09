@@ -859,10 +859,39 @@ function applySingleMutation(
         newAtts.forEach((a) => {
           if (!mergedAtts.some((m) => m.id === a.id)) mergedAtts.push(a);
         });
+        const nextAddr = incoming.customerAddress?.trim() || prev.customerAddress;
+        const nextRep = incoming.representativeName?.trim() || prev.representativeName;
+        const nextRepTitle = incoming.representativeTitle?.trim() || prev.representativeTitle;
+        const nextRepIdCard = incoming.representativeIdCard?.trim() || prev.representativeIdCard;
+        const nextRepIdDate = incoming.representativeIdDate?.trim() || prev.representativeIdDate;
+        const nextRepIdPlace = incoming.representativeIdPlace?.trim() || prev.representativeIdPlace;
+        const nextPhone = incoming.customerPhone?.trim() || prev.customerPhone;
+        const nextEmail = incoming.customerEmail?.trim() || prev.customerEmail;
+        const nextWebsite = incoming.customerWebsite?.trim() || prev.customerWebsite;
+        const nextBankAcc = incoming.customerBankAccount?.trim() || prev.customerBankAccount;
+        const nextBankName = incoming.customerBankName?.trim() || prev.customerBankName;
+        const nextBizLic = incoming.businessLicenseNo?.trim() || prev.businessLicenseNo;
+        const nextAuthDoc = incoming.authorizationDoc?.trim() || prev.authorizationDoc;
+        const nextCategory = incoming.customerCategory || prev.customerCategory;
+
         const merged: SavedCustomerEntry = {
           ...prev,
           customerName: incoming.customerName.trim() || prev.customerName,
           taxId: incoming.taxId.trim() || prev.taxId,
+          ...(nextAddr ? { customerAddress: nextAddr } : {}),
+          ...(nextRep ? { representativeName: nextRep } : {}),
+          ...(nextRepTitle ? { representativeTitle: nextRepTitle } : {}),
+          ...(nextRepIdCard ? { representativeIdCard: nextRepIdCard } : {}),
+          ...(nextRepIdDate ? { representativeIdDate: nextRepIdDate } : {}),
+          ...(nextRepIdPlace ? { representativeIdPlace: nextRepIdPlace } : {}),
+          ...(nextPhone ? { customerPhone: nextPhone } : {}),
+          ...(nextEmail ? { customerEmail: nextEmail } : {}),
+          ...(nextWebsite ? { customerWebsite: nextWebsite } : {}),
+          ...(nextBankAcc ? { customerBankAccount: nextBankAcc } : {}),
+          ...(nextBankName ? { customerBankName: nextBankName } : {}),
+          ...(nextBizLic ? { businessLicenseNo: nextBizLic } : {}),
+          ...(nextAuthDoc ? { authorizationDoc: nextAuthDoc } : {}),
+          ...(nextCategory ? { customerCategory: nextCategory } : {}),
           note: incoming.note !== undefined ? incoming.note : prev.note,
           attachments: mergedAtts.slice(0, 6),
           updatedAt: nowIso,

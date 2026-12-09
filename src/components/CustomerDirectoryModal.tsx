@@ -29,6 +29,14 @@ interface CustomerDirectoryModalProps {
   onSaveCustomer: (payload: {
     customerName: string;
     taxId: string;
+    customerAddress?: string;
+    representativeName?: string;
+    representativeTitle?: string;
+    representativeIdCard?: string;
+    representativeIdDate?: string;
+    representativeIdPlace?: string;
+    customerPhone?: string;
+    customerEmail?: string;
     attachments: ContractAttachment[];
   }) => Promise<void>;
   onDeleteSavedCustomer: (customerId: string) => Promise<void>;
@@ -50,6 +58,13 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
   const [showAddPanel, setShowAddPanel] = useState(false);
   const [draftName, setDraftName] = useState('');
   const [draftTaxId, setDraftTaxId] = useState('');
+  const [draftAddress, setDraftAddress] = useState('');
+  const [draftRepName, setDraftRepName] = useState('');
+  const [draftRepTitle, setDraftRepTitle] = useState('');
+  const [draftRepIdCard, setDraftRepIdCard] = useState('');
+  const [draftRepIdDate, setDraftRepIdDate] = useState('');
+  const [draftRepIdPlace, setDraftRepIdPlace] = useState('');
+  const [draftPhone, setDraftPhone] = useState('');
   const [draftAttachments, setDraftAttachments] = useState<ContractAttachment[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -65,6 +80,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
       (c) =>
         c.customerName.toLowerCase().includes(kw) ||
         c.taxId.toLowerCase().includes(kw) ||
+        (c.customerAddress || '').toLowerCase().includes(kw) ||
+        (c.representativeName || '').toLowerCase().includes(kw) ||
         c.lastServices.some((s) => s.toLowerCase().includes(kw))
     );
   }, [directory, searchKw]);
@@ -84,10 +101,24 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
       await onSaveCustomer({
         customerName: cleanName || cleanTax,
         taxId: cleanTax,
+        customerAddress: draftAddress.trim() || undefined,
+        representativeName: draftRepName.trim() || undefined,
+        representativeTitle: draftRepTitle.trim() || undefined,
+        representativeIdCard: draftRepIdCard.trim() || undefined,
+        representativeIdDate: draftRepIdDate.trim() || undefined,
+        representativeIdPlace: draftRepIdPlace.trim() || undefined,
+        customerPhone: draftPhone.trim() || undefined,
         attachments: draftAttachments,
       });
       setDraftName('');
       setDraftTaxId('');
+      setDraftAddress('');
+      setDraftRepName('');
+      setDraftRepTitle('');
+      setDraftRepIdCard('');
+      setDraftRepIdDate('');
+      setDraftRepIdPlace('');
+      setDraftPhone('');
       setDraftAttachments([]);
       setShowAddPanel(false);
     } finally {
@@ -119,7 +150,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Lưu thông tin khách hàng từ ảnh chụp ĐKKD / CCCD / UNC để tạo hợp đồng nhanh
+                Quét ĐKKD / CCCD / UNC để lưu MST, Địa chỉ, Người đại diện và tạo hợp đồng nhanh
               </p>
             </div>
           </div>
@@ -139,7 +170,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
               type="text"
               value={searchKw}
               onChange={(e) => setSearchKw(e.target.value)}
-              placeholder="Tìm tên khách hàng, MST / CCCD..."
+              placeholder="Tìm tên khách hàng, MST / CCCD, địa chỉ..."
               className="w-full h-10 sm:h-9 pl-9 pr-8 rounded-xl border border-slate-300 bg-slate-50 text-xs"
             />
             {searchKw && (
@@ -166,7 +197,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
             ) : (
               <>
                 <Camera className="w-4 h-4" />
-                <span>Chụp / Thêm KH mới</span>
+                <span>Chụp ĐKKD / Thêm KH</span>
               </>
             )}
           </button>
@@ -179,7 +210,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
           >
             <div className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
               <Plus className="w-4 h-4 text-blue-600" />
-              <span>Chụp / Up ảnh khách hàng &amp; Link vào Danh mục</span>
+              <span>Chụp / Up ảnh ĐKKD · CCCD &amp; Tự động bóc tách thông tin</span>
             </div>
 
             <AttachmentsEditor
@@ -190,6 +221,22 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
               onExtractedCustomer={(info) => {
                 if (info.customerName) setDraftName(info.customerName);
                 if (info.taxId) setDraftTaxId(info.taxId);
+                if (info.address) setDraftAddress(info.address);
+                if (info.representativeName) setDraftRepName(info.representativeName);
+                if (info.representativeTitle) setDraftRepTitle(info.representativeTitle);
+                if (info.representativeIdCard) setDraftRepIdCard(info.representativeIdCard);
+                if (info.representativeIdDate) {
+                  const m = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/.exec(
+                    info.representativeIdDate.trim()
+                  );
+                  setDraftRepIdDate(
+                    m
+                      ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`
+                      : info.representativeIdDate
+                  );
+                }
+                if (info.representativeIdPlace) setDraftRepIdPlace(info.representativeIdPlace);
+                if (info.phone) setDraftPhone(info.phone);
               }}
               onChange={setDraftAttachments}
               showToast={showToast}
@@ -198,7 +245,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Tên khách hàng <span className="text-red-500">*</span>
+                  Tên khách hàng / Đơn vị <span className="text-red-500">*</span>
                 </label>
                 <div className="relative flex items-center">
                   <input
@@ -226,7 +273,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Mã số thuế / CCCD
+                  Mã số thuế / Số CCCD
                 </label>
                 <div className="relative flex items-center">
                   <input
@@ -250,6 +297,98 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                       <Copy className="w-3.5 h-3.5" />
                     </button>
                   )}
+                </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Địa chỉ trụ sở / Thường trú (dùng cho Hợp đồng Word)
+                </label>
+                <input
+                  type="text"
+                  value={draftAddress}
+                  onChange={(e) => setDraftAddress(e.target.value)}
+                  placeholder="Tự đọc từ ĐKKD / CCCD hoặc nhập địa chỉ..."
+                  className="w-full h-9 px-3 rounded-xl border border-slate-300 bg-white text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Người đại diện pháp luật
+                </label>
+                <input
+                  type="text"
+                  value={draftRepName}
+                  onChange={(e) => setDraftRepName(e.target.value)}
+                  placeholder="VD: Nguyễn Văn A"
+                  className="w-full h-9 px-3 rounded-xl border border-slate-300 bg-white text-xs"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Chức vụ
+                  </label>
+                  <input
+                    type="text"
+                    value={draftRepTitle}
+                    onChange={(e) => setDraftRepTitle(e.target.value)}
+                    placeholder="Giám đốc"
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    SĐT liên hệ
+                  </label>
+                  <input
+                    type="text"
+                    value={draftPhone}
+                    onChange={(e) => setDraftPhone(e.target.value)}
+                    placeholder="091..."
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Số CCCD người đại diện
+                </label>
+                <input
+                  type="text"
+                  value={draftRepIdCard}
+                  onChange={(e) => setDraftRepIdCard(e.target.value)}
+                  placeholder="094090013236"
+                  className="w-full h-9 px-3 rounded-xl border border-slate-300 bg-white text-xs font-mono tabular-nums"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Ngày cấp CCCD
+                  </label>
+                  <input
+                    type="date"
+                    value={/^\d{4}-\d{2}-\d{2}$/.test(draftRepIdDate) ? draftRepIdDate : ''}
+                    onChange={(e) => setDraftRepIdDate(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Nơi cấp CCCD
+                  </label>
+                  <input
+                    type="text"
+                    value={draftRepIdPlace}
+                    onChange={(e) => setDraftRepIdPlace(e.target.value)}
+                    placeholder="Cục CSQLHC về TTXH"
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs"
+                  />
                 </div>
               </div>
             </div>
@@ -304,6 +443,23 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                       </span>
                     )}
                   </div>
+
+                  {(item.representativeName || item.customerAddress) && (
+                    <div className="text-[11px] text-slate-600 truncate">
+                      {[
+                        item.representativeName
+                          ? `ĐD: ${item.representativeName}${
+                              item.representativeTitle ? ` (${item.representativeTitle})` : ''
+                            }`
+                          : '',
+                        item.representativeIdCard ? `CCCD: ${item.representativeIdCard}` : '',
+                        item.customerPhone ? `ĐT: ${item.customerPhone}` : '',
+                        item.customerAddress || '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  )}
 
                   {item.lastServices.length > 0 && (
                     <div className="text-[11px] text-slate-500 truncate">

@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Building2,
   Calendar,
+  Camera,
   ChevronDown,
+  ChevronUp,
   Contact,
   FileCode2,
   FilePlus2,
+  FileSignature,
   Loader2,
   Plus,
   PlusCircle,
   Save,
+  ScanText,
   Search,
   Upload,
   X,
@@ -35,8 +40,17 @@ import {
   ParsedEInvoiceData,
   inferCycleMonthsFromDescription,
   matchVnptServicesFromDescription,
+  normalizeEInvoiceDateToISO,
   parseEInvoiceFile,
 } from '../utils/invoiceParser';
+import { fileToAttachment, MAX_ATTACHMENTS_PER_RECORD } from '../utils/attachments';
+import {
+  CustomerOcrCandidate,
+  ExtractedCustomerInfo,
+  extractCustomerFromDataUrl,
+  OCR_DOC_TYPE_LABELS,
+  prepareFileForOcr,
+} from '../utils/ocr';
 import { AttachmentsEditor } from './AttachmentsEditor';
 
 interface RecordModalProps {
@@ -50,12 +64,30 @@ interface RecordModalProps {
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
   onClose: () => void;
-  onSave: (record: ContractRecord, isEdit: boolean) => Promise<void>;
+  onSave: (
+    record: ContractRecord,
+    isEdit: boolean,
+    options?: { openWordExport?: boolean }
+  ) => Promise<void>;
   onOpenCustomOption: (type: 'service' | 'docStatus') => void;
   onQuickAddService: (serviceName: string) => Promise<string>;
   onLinkCustomer?: (payload: {
     customerName: string;
     taxId: string;
+    customerAddress?: string;
+    representativeName?: string;
+    representativeTitle?: string;
+    representativeIdCard?: string;
+    representativeIdDate?: string;
+    representativeIdPlace?: string;
+    customerPhone?: string;
+    customerEmail?: string;
+    customerWebsite?: string;
+    customerBankAccount?: string;
+    customerBankName?: string;
+    businessLicenseNo?: string;
+    authorizationDoc?: string;
+    customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
     attachments: ContractAttachment[];
   }) => Promise<void> | void;
   showToast: (msg: string, type?: ToastType) => void;
@@ -85,7 +117,30 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [subscriberCode, setSubscriberCode] = useState('');
   const [taxId, setTaxId] = useState('');
   const [customerName, setCustomerName] = useState('');
+  const [customerAddress, setCustomerAddress] = useState('');
+  const [representativeName, setRepresentativeName] = useState('');
+  const [representativeTitle, setRepresentativeTitle] = useState('');
+  const [representativeIdCard, setRepresentativeIdCard] = useState('');
+  const [representativeIdDate, setRepresentativeIdDate] = useState('');
+  const [representativeIdPlace, setRepresentativeIdPlace] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [customerWebsite, setCustomerWebsite] = useState('');
+  const [customerBankAccount, setCustomerBankAccount] = useState('');
+  const [customerBankName, setCustomerBankName] = useState('');
+  const [businessLicenseNo, setBusinessLicenseNo] = useState('');
+  const [authorizationDoc, setAuthorizationDoc] = useState('');
+  const [contractNumber, setContractNumber] = useState('');
+  const [customerCategory, setCustomerCategory] = useState<'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL'>('INDIVIDUAL_IN_ORG');
+  const [registrationType, setRegistrationType] = useState<'NEW' | 'RENEW'>('NEW');
+  const [handoverContactName, setHandoverContactName] = useState('');
+  const [handoverContactTitle, setHandoverContactTitle] = useState('');
+  const [handoverContactPhone, setHandoverContactPhone] = useState('');
+  const [handoverContactEmail, setHandoverContactEmail] = useState('');
+  const [showLegalDetails, setShowLegalDetails] = useState(false);
+
   const [cycleMonths, setCycleMonths] = useState('12');
+  const [serviceQty, setServiceQty] = useState('1');
   const [packageName, setPackageName] = useState('');
   const [feePreTax, setFeePreTax] = useState('');
   const [equipmentFee, setEquipmentFee] = useState('0');
@@ -109,9 +164,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [svcDropdownOpen, setSvcDropdownOpen] = useState(false);
   const [svcSearch, setSvcSearch] = useState('');
 
-  // E-Invoice XML / PDF import state
+  // E-Invoice XML / PDF & Camera Field OCR import state
   const [invoiceParsing, setInvoiceParsing] = useState(false);
+  const [fieldOcrScanning, setFieldOcrScanning] = useState(false);
   const [appliedInvoiceInfo, setAppliedInvoiceInfo] = useState<ParsedEInvoiceData | null>(null);
+  const [appliedFieldOcrInfo, setAppliedFieldOcrInfo] = useState<ExtractedCustomerInfo | null>(null);
 
   const custDirWrapperRef = useRef<HTMLDivElement>(null);
   const multiSvcWrapperRef = useRef<HTMLDivElement>(null);
@@ -120,6 +177,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const invoiceDateRef = useRef<HTMLInputElement>(null);
   const paymentDateRef = useRef<HTMLInputElement>(null);
   const invoiceFileInputRef = useRef<HTMLInputElement>(null);
+  const fieldCameraInputRef = useRef<HTMLInputElement>(null);
   const initializedSessionKeyRef = useRef<string | null>(null);
 
   const customerDirectory = useMemo(
@@ -157,9 +215,61 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setPaymentCode(editingRecord.paymentCode || '');
       setSubscriberCode(editingRecord.subscriberCode || '');
       setSelectedServices(parseRecordServices(editingRecord));
+      const cleanTax = String(editingRecord.taxId || '').trim().toLowerCase();
+      const found = cleanTax
+        ? customerDirectory.find((c) => c.taxId && c.taxId.toLowerCase() === cleanTax)
+        : null;
+
       setTaxId(editingRecord.taxId || '');
       setCustomerName(editingRecord.customerName || '');
+      const nextAddr = editingRecord.customerAddress || found?.customerAddress || '';
+      const nextRep = editingRecord.representativeName || found?.representativeName || '';
+      const nextRepTitle = editingRecord.representativeTitle || found?.representativeTitle || '';
+      const nextRepIdCard = editingRecord.representativeIdCard || found?.representativeIdCard || '';
+      const nextRepIdDate = editingRecord.representativeIdDate || found?.representativeIdDate || '';
+      const nextRepIdPlace = editingRecord.representativeIdPlace || found?.representativeIdPlace || '';
+      const nextPhone = editingRecord.customerPhone || found?.customerPhone || '';
+      const nextEmail = editingRecord.customerEmail || found?.customerEmail || '';
+      const nextWebsite = editingRecord.customerWebsite || found?.customerWebsite || '';
+      const nextBankAcc = editingRecord.customerBankAccount || found?.customerBankAccount || '';
+      const nextBankName = editingRecord.customerBankName || found?.customerBankName || '';
+      const nextBizLic = editingRecord.businessLicenseNo || found?.businessLicenseNo || '';
+      const nextAuthDoc = editingRecord.authorizationDoc || found?.authorizationDoc || '';
+      const nextCat = editingRecord.customerCategory || found?.customerCategory || 'INDIVIDUAL_IN_ORG';
+      setCustomerAddress(nextAddr);
+      setRepresentativeName(nextRep);
+      setRepresentativeTitle(nextRepTitle);
+      setRepresentativeIdCard(nextRepIdCard);
+      setRepresentativeIdDate(nextRepIdDate);
+      setRepresentativeIdPlace(nextRepIdPlace);
+      setCustomerPhone(nextPhone);
+      setCustomerEmail(nextEmail);
+      setCustomerWebsite(nextWebsite);
+      setCustomerBankAccount(nextBankAcc);
+      setCustomerBankName(nextBankName);
+      setBusinessLicenseNo(nextBizLic);
+      setAuthorizationDoc(nextAuthDoc);
+      setContractNumber(editingRecord.contractNumber || '');
+      setCustomerCategory(nextCat);
+      setRegistrationType(editingRecord.registrationType || 'NEW');
+      setHandoverContactName(editingRecord.handoverContactName || '');
+      setHandoverContactTitle(editingRecord.handoverContactTitle || '');
+      setHandoverContactPhone(editingRecord.handoverContactPhone || '');
+      setHandoverContactEmail(editingRecord.handoverContactEmail || '');
+      setShowLegalDetails(
+        Boolean(
+          nextAddr ||
+            nextRep ||
+            nextRepIdCard ||
+            nextPhone ||
+            editingRecord.contractNumber ||
+            nextBankAcc ||
+            nextBizLic
+        )
+      );
+
       setCycleMonths(String(Number(editingRecord.cycleMonths) >= 0 ? Number(editingRecord.cycleMonths) : 12));
+      setServiceQty(String(Math.max(1, Math.round(Number(editingRecord.serviceQty) || 1))));
       setPackageName(editingRecord.packageName || '');
       setFeePreTax(String(Number(editingRecord.feePreTax) || 0));
       setEquipmentFee(String(Number(editingRecord.equipmentFee) || 0));
@@ -179,13 +289,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setNote(editingRecord.note || '');
       setAttachments(Array.isArray(editingRecord.attachments) ? editingRecord.attachments : []);
 
-      const cleanTax = String(editingRecord.taxId || '').trim().toLowerCase();
-      const found = cleanTax
-        ? customerDirectory.find((c) => c.taxId && c.taxId.toLowerCase() === cleanTax)
-        : null;
       setHistoryBadgeCount(found ? found.contractCount : null);
       setAppliedInvoiceInfo(null);
+      setAppliedFieldOcrInfo(null);
       setInvoiceParsing(false);
+      setFieldOcrScanning(false);
     } else if (prefillInvoice) {
       const invIso = prefillInvoice.invoiceDate || '';
       const matchedSvcs = matchVnptServicesFromDescription(
@@ -207,7 +315,31 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setSubscriberCode('');
       setTaxId(prefillInvoice.taxId || '');
       setCustomerName(prefillInvoice.customerName || found?.customerName || '');
+      setCustomerAddress(found?.customerAddress || '');
+      setRepresentativeName(found?.representativeName || '');
+      setRepresentativeTitle(found?.representativeTitle || '');
+      setRepresentativeIdCard(found?.representativeIdCard || '');
+      setRepresentativeIdDate(found?.representativeIdDate || '');
+      setRepresentativeIdPlace(found?.representativeIdPlace || '');
+      setCustomerPhone(found?.customerPhone || '');
+      setCustomerEmail(found?.customerEmail || '');
+      setCustomerWebsite(found?.customerWebsite || '');
+      setCustomerBankAccount(found?.customerBankAccount || '');
+      setCustomerBankName(found?.customerBankName || '');
+      setBusinessLicenseNo(found?.businessLicenseNo || '');
+      setAuthorizationDoc(found?.authorizationDoc || '');
+      setContractNumber('');
+      setCustomerCategory(found?.customerCategory || 'INDIVIDUAL_IN_ORG');
+      setRegistrationType('NEW');
+      setHandoverContactName('');
+      setHandoverContactTitle('');
+      setHandoverContactPhone('');
+      setHandoverContactEmail('');
+      setShowLegalDetails(
+        Boolean(found?.customerAddress || found?.representativeName || found?.representativeIdCard)
+      );
       setCycleMonths(String(inferredCycle ?? 12));
+      setServiceQty('1');
       setPackageName(prefillInvoice.serviceDescription || '');
       setFeePreTax(prefillInvoice.feePreTax > 0 ? String(prefillInvoice.feePreTax) : '');
       setEquipmentFee('0');
@@ -225,7 +357,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       );
       setHistoryBadgeCount(found ? found.contractCount : null);
       setAppliedInvoiceInfo(prefillInvoice);
+      setAppliedFieldOcrInfo(null);
       setInvoiceParsing(false);
+      setFieldOcrScanning(false);
     } else {
       setContractDate(getTodayISODate());
       setSelectedServices([]);
@@ -234,7 +368,37 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setSubscriberCode('');
       setTaxId(prefillCustomer?.taxId || '');
       setCustomerName(prefillCustomer?.customerName || '');
+      const nextAddr = prefillCustomer?.customerAddress || '';
+      const nextRep = prefillCustomer?.representativeName || '';
+      const nextRepTitle = prefillCustomer?.representativeTitle || '';
+      const nextRepIdCard = prefillCustomer?.representativeIdCard || '';
+      const nextRepIdDate = prefillCustomer?.representativeIdDate || '';
+      const nextRepIdPlace = prefillCustomer?.representativeIdPlace || '';
+      const nextPhone = prefillCustomer?.customerPhone || '';
+      const nextEmail = prefillCustomer?.customerEmail || '';
+      setCustomerAddress(nextAddr);
+      setRepresentativeName(nextRep);
+      setRepresentativeTitle(nextRepTitle);
+      setRepresentativeIdCard(nextRepIdCard);
+      setRepresentativeIdDate(nextRepIdDate);
+      setRepresentativeIdPlace(nextRepIdPlace);
+      setCustomerPhone(nextPhone);
+      setCustomerEmail(nextEmail);
+      setCustomerWebsite(prefillCustomer?.customerWebsite || '');
+      setCustomerBankAccount(prefillCustomer?.customerBankAccount || '');
+      setCustomerBankName(prefillCustomer?.customerBankName || '');
+      setBusinessLicenseNo(prefillCustomer?.businessLicenseNo || '');
+      setAuthorizationDoc(prefillCustomer?.authorizationDoc || '');
+      setContractNumber('');
+      setCustomerCategory(prefillCustomer?.customerCategory || 'INDIVIDUAL_IN_ORG');
+      setRegistrationType('NEW');
+      setHandoverContactName('');
+      setHandoverContactTitle('');
+      setHandoverContactPhone('');
+      setHandoverContactEmail('');
+      setShowLegalDetails(Boolean(nextAddr || nextRep || nextRepIdCard || nextPhone));
       setCycleMonths('12');
+      setServiceQty('1');
       setPackageName('');
       setFeePreTax('');
       setEquipmentFee('0');
@@ -252,7 +416,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       );
       setHistoryBadgeCount(prefillCustomer ? prefillCustomer.contractCount : null);
       setAppliedInvoiceInfo(null);
+      setAppliedFieldOcrInfo(null);
       setInvoiceParsing(false);
+      setFieldOcrScanning(false);
     }
     // Intentionally exclude customerDirectory, services, and docStatuses so background syncs or quick-adding a service never wipe in-progress typing
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -293,6 +459,30 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const handleSelectDirectoryItem = (item: CustomerDirectoryItem) => {
     if (item.taxId) setTaxId(item.taxId);
     if (item.customerName) setCustomerName(item.customerName);
+    if (item.customerAddress) setCustomerAddress(item.customerAddress);
+    if (item.representativeName) setRepresentativeName(item.representativeName);
+    if (item.representativeTitle) setRepresentativeTitle(item.representativeTitle);
+    if (item.representativeIdCard) setRepresentativeIdCard(item.representativeIdCard);
+    if (item.representativeIdDate) setRepresentativeIdDate(item.representativeIdDate);
+    if (item.representativeIdPlace) setRepresentativeIdPlace(item.representativeIdPlace);
+    if (item.customerPhone) setCustomerPhone(item.customerPhone);
+    if (item.customerEmail) setCustomerEmail(item.customerEmail);
+    if (item.customerWebsite) setCustomerWebsite(item.customerWebsite);
+    if (item.customerBankAccount) setCustomerBankAccount(item.customerBankAccount);
+    if (item.customerBankName) setCustomerBankName(item.customerBankName);
+    if (item.businessLicenseNo) setBusinessLicenseNo(item.businessLicenseNo);
+    if (item.authorizationDoc) setAuthorizationDoc(item.authorizationDoc);
+    if (item.customerCategory) setCustomerCategory(item.customerCategory);
+    if (
+      item.customerAddress ||
+      item.representativeName ||
+      item.representativeIdCard ||
+      item.customerPhone ||
+      item.customerBankAccount ||
+      item.businessLicenseNo
+    ) {
+      setShowLegalDetails(true);
+    }
     const linkedCount = item.savedAttachments?.length || 0;
     if (attachments.length === 0 && linkedCount > 0 && item.savedAttachments) {
       setAttachments([...item.savedAttachments]);
@@ -319,12 +509,233 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       if (!customerName.trim() || notifyOnMatch) {
         setCustomerName(found.customerName);
       }
+      if (found.customerAddress && !customerAddress.trim()) setCustomerAddress(found.customerAddress);
+      if (found.representativeName && !representativeName.trim()) {
+        setRepresentativeName(found.representativeName);
+      }
+      if (found.representativeTitle && !representativeTitle.trim()) {
+        setRepresentativeTitle(found.representativeTitle);
+      }
+      if (found.representativeIdCard && !representativeIdCard.trim()) {
+        setRepresentativeIdCard(found.representativeIdCard);
+      }
+      if (found.representativeIdDate && !representativeIdDate.trim()) {
+        setRepresentativeIdDate(found.representativeIdDate);
+      }
+      if (found.representativeIdPlace && !representativeIdPlace.trim()) {
+        setRepresentativeIdPlace(found.representativeIdPlace);
+      }
+      if (found.customerPhone && !customerPhone.trim()) setCustomerPhone(found.customerPhone);
+      if (found.customerEmail && !customerEmail.trim()) setCustomerEmail(found.customerEmail);
+      if (found.customerWebsite && !customerWebsite.trim()) setCustomerWebsite(found.customerWebsite);
+      if (found.customerBankAccount && !customerBankAccount.trim()) {
+        setCustomerBankAccount(found.customerBankAccount);
+      }
+      if (found.customerBankName && !customerBankName.trim()) {
+        setCustomerBankName(found.customerBankName);
+      }
+      if (found.businessLicenseNo && !businessLicenseNo.trim()) {
+        setBusinessLicenseNo(found.businessLicenseNo);
+      }
+      if (found.authorizationDoc && !authorizationDoc.trim()) {
+        setAuthorizationDoc(found.authorizationDoc);
+      }
+      if (found.customerCategory) {
+        setCustomerCategory(found.customerCategory);
+      }
       setHistoryBadgeCount(found.contractCount);
       if (notifyOnMatch && found.customerName) {
         showToast(`Tự động điền tên KH theo MST: ${found.customerName}`, 'info');
       }
     } else {
       setHistoryBadgeCount(null);
+    }
+  };
+
+  const applyFieldOcrResult = (extracted: ExtractedCustomerInfo, overwrite = true) => {
+    const isCccdScanForExistingOrg =
+      extracted.docType === 'CCCD' &&
+      taxId.trim().length > 0 &&
+      customerName.trim().length > 0 &&
+      taxId.trim() !== extracted.taxId;
+
+    if (!isCccdScanForExistingOrg && extracted.taxId && (overwrite || !taxId.trim())) {
+      setTaxId(extracted.taxId);
+      handleTaxIdLookup(extracted.taxId, false);
+    }
+    if (!isCccdScanForExistingOrg && extracted.customerName && (overwrite || !customerName.trim())) {
+      setCustomerName(extracted.customerName);
+    }
+    if (!isCccdScanForExistingOrg && extracted.address && (overwrite || !customerAddress.trim())) {
+      setCustomerAddress(extracted.address);
+      setShowLegalDetails(true);
+    }
+    if (extracted.docType === 'CCCD' && !isCccdScanForExistingOrg) {
+      setCustomerCategory('INDIVIDUAL');
+    } else if (extracted.docType === 'DKKD') {
+      setCustomerCategory('INDIVIDUAL_IN_ORG');
+    }
+    if (extracted.representativeName && (overwrite || !representativeName.trim())) {
+      if (!isCccdScanForExistingOrg || !representativeName.trim()) {
+        setRepresentativeName(extracted.representativeName);
+        setShowLegalDetails(true);
+      }
+    }
+    if (
+      extracted.representativeTitle &&
+      (!isCccdScanForExistingOrg || !representativeTitle.trim()) &&
+      (overwrite || !representativeTitle.trim())
+    ) {
+      setRepresentativeTitle(extracted.representativeTitle);
+      setShowLegalDetails(true);
+    }
+    const ocrIdCard =
+      extracted.representativeIdCard || (extracted.docType === 'CCCD' ? extracted.taxId : '');
+    if (ocrIdCard && (overwrite || !representativeIdCard.trim())) {
+      setRepresentativeIdCard(ocrIdCard);
+      setShowLegalDetails(true);
+    }
+    if (extracted.representativeIdDate && (overwrite || !representativeIdDate.trim())) {
+      const normalizedIso = normalizeEInvoiceDateToISO(extracted.representativeIdDate);
+      setRepresentativeIdDate(normalizedIso || extracted.representativeIdDate);
+      setShowLegalDetails(true);
+    }
+    if (extracted.representativeIdPlace && (overwrite || !representativeIdPlace.trim())) {
+      setRepresentativeIdPlace(extracted.representativeIdPlace);
+      setShowLegalDetails(true);
+    }
+    if (extracted.businessLicenseNo && (overwrite || !businessLicenseNo.trim())) {
+      setBusinessLicenseNo(extracted.businessLicenseNo);
+      setShowLegalDetails(true);
+    }
+    if (extracted.customerBankAccount && (overwrite || !customerBankAccount.trim())) {
+      setCustomerBankAccount(extracted.customerBankAccount);
+      setShowLegalDetails(true);
+    }
+    if (extracted.customerBankName && (overwrite || !customerBankName.trim())) {
+      setCustomerBankName(extracted.customerBankName);
+      setShowLegalDetails(true);
+    }
+    if (extracted.phone && (overwrite || !customerPhone.trim())) {
+      setCustomerPhone(extracted.phone);
+      setShowLegalDetails(true);
+    }
+    if (extracted.email && (overwrite || !customerEmail.trim())) {
+      setCustomerEmail(extracted.email);
+      setShowLegalDetails(true);
+    }
+
+    if (extracted.docType === 'INVOICE' || extracted.invoiceNo || (extracted.feePreTax && extracted.feePreTax > 0)) {
+      const invIso = extracted.invoiceDate ? normalizeEInvoiceDateToISO(extracted.invoiceDate) : '';
+      if (invIso) {
+        setInvoiceDateISO(invIso);
+        setInvoiceDateText(formatDateVN(invIso));
+      }
+      if (extracted.invoiceNo) {
+        setInvoiceNo(extracted.invoiceNo);
+      }
+      if (extracted.feePreTax && extracted.feePreTax > 0 && (!editingRecord || !(Number(feePreTax) > 0))) {
+        setFeePreTax(String(extracted.feePreTax));
+      }
+      if (extracted.serviceDescription && !packageName.trim()) {
+        setPackageName(extracted.serviceDescription);
+      }
+      if (extracted.customerCode && !paymentCode.trim()) {
+        setPaymentCode(extracted.customerCode);
+      }
+      if (selectedServices.length === 0 && extracted.serviceDescription) {
+        const matched = matchVnptServicesFromDescription(extracted.serviceDescription, services);
+        if (matched.length > 0) setSelectedServices(matched);
+      }
+      if (!editingRecord && extracted.serviceDescription) {
+        const inferred = inferCycleMonthsFromDescription(extracted.serviceDescription);
+        if (inferred !== null) setCycleMonths(String(inferred));
+      }
+    }
+  };
+
+  const applyFieldOcrCandidate = (cand: CustomerOcrCandidate) => {
+    if (cand.customerName) setCustomerName(cand.customerName);
+    if (cand.taxId) setTaxId(cand.taxId);
+    if (cand.address) {
+      setCustomerAddress(cand.address);
+      setShowLegalDetails(true);
+    }
+    if (cand.representativeName) {
+      setRepresentativeName(cand.representativeName);
+      setShowLegalDetails(true);
+    }
+    if (cand.representativeTitle) {
+      setRepresentativeTitle(cand.representativeTitle);
+    }
+    if (cand.phone) {
+      setCustomerPhone(cand.phone);
+      setShowLegalDetails(true);
+    }
+    showToast(
+      `Đã chọn ${cand.label}: ${[cand.customerName, cand.taxId ? `MST ${cand.taxId}` : ''].filter(Boolean).join(' · ')}`,
+      'success'
+    );
+  };
+
+  const handleFieldCameraOrImageSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setFieldOcrScanning(true);
+    try {
+      const dataUrl = await prepareFileForOcr(file);
+      const extracted = await extractCustomerFromDataUrl(dataUrl, file.type);
+
+      if (
+        !extracted.customerName &&
+        !extracted.taxId &&
+        !extracted.invoiceNo &&
+        !extracted.representativeIdCard &&
+        !extracted.representativeIdDate
+      ) {
+        showToast(
+          'Chưa đọc được chữ rõ nét từ ảnh này. Hãy chụp thẳng góc, đủ sáng và rõ chữ hơn.',
+          'warning'
+        );
+        return;
+      }
+
+      applyFieldOcrResult(extracted, true);
+      setAppliedFieldOcrInfo(extracted);
+
+      if (file.type.startsWith('image/') && attachments.length < MAX_ATTACHMENTS_PER_RECORD) {
+        try {
+          const cat = extracted.docType === 'UNC' ? 'UNC' : 'Hồ sơ / ĐKKD';
+          const att = await fileToAttachment(file, cat);
+          setAttachments((prev) =>
+            prev.length < MAX_ATTACHMENTS_PER_RECORD ? [...prev, att] : prev
+          );
+        } catch {
+          // Optional auto-attach; ignore if image compression fails
+        }
+      }
+
+      const kindLabel = OCR_DOC_TYPE_LABELS[extracted.docType || 'OTHER'];
+      const summaryParts = [
+        extracted.customerName,
+        extracted.taxId ? `MST/CCCD ${extracted.taxId}` : '',
+        extracted.representativeIdCard ? `CCCD ĐD ${extracted.representativeIdCard}` : '',
+        extracted.representativeIdDate ? 'Đã điền ngày cấp CCCD' : '',
+        extracted.address ? 'Đã điền địa chỉ' : '',
+      ].filter(Boolean);
+      showToast(
+        `Đã quét ${kindLabel}: ${summaryParts.join(' · ') || 'Thành công'}`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể đọc ảnh ĐKKD / CCCD / Hóa đơn.',
+        'error'
+      );
+    } finally {
+      setFieldOcrScanning(false);
     }
   };
 
@@ -480,8 +891,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     return iso;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitRecord = async (openWordExport = false) => {
     const targetContractMonth = getYearMonth(contractDate);
 
     if (isPeriodLocked(targetContractMonth, lockedPeriods)) {
@@ -547,7 +957,28 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       service: selectedServices.join(', '),
       taxId: taxId.trim(),
       customerName: customerName.trim(),
+      ...(customerAddress.trim() ? { customerAddress: customerAddress.trim() } : {}),
+      ...(representativeName.trim() ? { representativeName: representativeName.trim() } : {}),
+      ...(representativeTitle.trim() ? { representativeTitle: representativeTitle.trim() } : {}),
+      ...(representativeIdCard.trim() ? { representativeIdCard: representativeIdCard.trim() } : {}),
+      ...(representativeIdDate.trim() ? { representativeIdDate: representativeIdDate.trim() } : {}),
+      ...(representativeIdPlace.trim() ? { representativeIdPlace: representativeIdPlace.trim() } : {}),
+      ...(customerPhone.trim() ? { customerPhone: customerPhone.trim() } : {}),
+      ...(customerEmail.trim() ? { customerEmail: customerEmail.trim() } : {}),
+      ...(customerWebsite.trim() ? { customerWebsite: customerWebsite.trim() } : {}),
+      ...(customerBankAccount.trim() ? { customerBankAccount: customerBankAccount.trim() } : {}),
+      ...(customerBankName.trim() ? { customerBankName: customerBankName.trim() } : {}),
+      ...(businessLicenseNo.trim() ? { businessLicenseNo: businessLicenseNo.trim() } : {}),
+      ...(authorizationDoc.trim() ? { authorizationDoc: authorizationDoc.trim() } : {}),
+      ...(contractNumber.trim() ? { contractNumber: contractNumber.trim() } : {}),
+      customerCategory,
+      registrationType,
+      ...(handoverContactName.trim() ? { handoverContactName: handoverContactName.trim() } : {}),
+      ...(handoverContactTitle.trim() ? { handoverContactTitle: handoverContactTitle.trim() } : {}),
+      ...(handoverContactPhone.trim() ? { handoverContactPhone: handoverContactPhone.trim() } : {}),
+      ...(handoverContactEmail.trim() ? { handoverContactEmail: handoverContactEmail.trim() } : {}),
       cycleMonths: Math.max(0, Math.round(Number(cycleMonths) || 0)),
+      serviceQty: Math.max(1, Math.round(Number(serviceQty) || 1)),
       packageName: packageName.trim(),
       feePreTax: feeVal,
       equipmentFee: Math.max(0, Number(equipmentFee) || 0),
@@ -561,7 +992,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       ...(attachments.length > 0 ? { attachments } : {}),
     };
 
-    await onSave(payload, Boolean(editingRecord));
+    await onSave(payload, Boolean(editingRecord), { openWordExport });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitRecord(false);
   };
 
   const hasValidInvoice = Boolean(invoiceDateISO);
@@ -594,19 +1030,50 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {/* VNPT-Invoice XML / PDF Quick Reader */}
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Quick Field OCR Scanner (ĐKKD / CCCD / Paper Invoice) + VNPT-Invoice XML/PDF */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="min-w-0">
                 <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                  <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
-                  <span>Đọc nhanh từ Hóa đơn điện tử VNPT-Invoice (XML / PDF)</span>
+                  <ScanText className="w-4 h-4 text-[#005aab] shrink-0" />
+                  <span>Quét nhanh bằng Camera / Hóa đơn điện tử (AI OCR)</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Tự động điền Số hóa đơn, Ngày xuất HĐ, MST, Tên khách hàng và Tiền trước thuế
+                  Chụp Giấy ĐKKD, CCCD hoặc Hóa đơn giấy để điền Tên, MST, Địa chỉ, Người đại diện, hoặc đọc file .XML/.PDF
                 </p>
               </div>
-              <div className="shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <input
+                  ref={fieldCameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleFieldCameraOrImageSelected}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={fieldOcrScanning || invoiceParsing}
+                  onClick={() => fieldCameraInputRef.current?.click()}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+                    fieldOcrScanning
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-wait'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 cursor-pointer'
+                  }`}
+                >
+                  {fieldOcrScanning ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Đang quét ảnh...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Chụp ĐKKD / CCCD</span>
+                    </>
+                  )}
+                </button>
+
                 <input
                   ref={invoiceFileInputRef}
                   type="file"
@@ -616,7 +1083,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 />
                 <button
                   type="button"
-                  disabled={invoiceParsing}
+                  disabled={invoiceParsing || fieldOcrScanning}
                   onClick={() => invoiceFileInputRef.current?.click()}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
                     invoiceParsing
@@ -627,17 +1094,75 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   {invoiceParsing ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Đang đọc hóa đơn...</span>
+                      <span>Đang đọc HĐ...</span>
                     </>
                   ) : (
                     <>
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Chọn file .XML / .PDF</span>
+                      <span>File .XML / .PDF</span>
                     </>
                   )}
                 </button>
               </div>
             </div>
+
+            {appliedFieldOcrInfo && (
+              <div className="px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-emerald-950 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium">
+                    <span className="font-bold text-emerald-700">
+                      {OCR_DOC_TYPE_LABELS[appliedFieldOcrInfo.docType || 'OTHER']}:
+                    </span>
+                    {appliedFieldOcrInfo.customerName && (
+                      <span>
+                        <strong>{appliedFieldOcrInfo.customerName}</strong>
+                      </span>
+                    )}
+                    {appliedFieldOcrInfo.taxId && (
+                      <span className="tabular-nums">
+                        · MST/CCCD <strong>{appliedFieldOcrInfo.taxId}</strong>
+                      </span>
+                    )}
+                    {appliedFieldOcrInfo.representativeName && (
+                      <span>
+                        · ĐD: <strong>{appliedFieldOcrInfo.representativeName}</strong>
+                      </span>
+                    )}
+                    {appliedFieldOcrInfo.address && (
+                      <span className="truncate max-w-md">
+                        · Đ/C: {appliedFieldOcrInfo.address}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAppliedFieldOcrInfo(null)}
+                    title="Ẩn tóm tắt quét ảnh"
+                    className="text-emerald-700 hover:text-emerald-900 p-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {appliedFieldOcrInfo.candidates && appliedFieldOcrInfo.candidates.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-emerald-200/70">
+                    <span className="text-[10.5px] font-semibold text-emerald-800">
+                      Chọn đúng đơn vị trên ảnh:
+                    </span>
+                    {appliedFieldOcrInfo.candidates.map((cand, idx) => (
+                      <button
+                        key={`${cand.label}-${cand.taxId}-${idx}`}
+                        type="button"
+                        onClick={() => applyFieldOcrCandidate(cand)}
+                        className="px-2 py-0.5 rounded bg-white hover:bg-emerald-100 text-slate-800 border border-emerald-300 text-[10.5px] font-medium cursor-pointer"
+                      >
+                        {cand.label}: <strong>{cand.customerName || cand.taxId}</strong>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {appliedInvoiceInfo && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px]">
@@ -1009,7 +1534,276 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {/* Collapsible Customer Legal Details (ĐKKD / Word Merge Info) */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowLegalDetails((v) => !v)}
+              className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100/80 transition cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-[#005aab]" />
+                <span>Hồ sơ Xuất Hợp Đồng Word chuẩn VNPT (Bên A · CCCD · Ngân hàng · Đầu mối bàn giao)</span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] text-[#005aab]">
+                <span>{showLegalDetails ? 'Thu gọn' : 'Mở rộng'}</span>
+                {showLegalDetails ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </span>
+            </button>
+            {showLegalDetails && (
+              <div className="p-3 pt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 border-t border-slate-200 bg-white">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Số hợp đồng (tự điền mẫu Word)
+                  </label>
+                  <input
+                    type="text"
+                    value={contractNumber}
+                    onChange={(e) => setContractNumber(e.target.value)}
+                    placeholder="VD: 261209-56M/VNPT-VNP-CTO-NNM/HD VNPTCA"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Đối tượng KH (BM 01)
+                  </label>
+                  <select
+                    value={customerCategory}
+                    onChange={(e) =>
+                      setCustomerCategory(
+                        e.target.value as 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL'
+                      )
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white"
+                  >
+                    <option value="INDIVIDUAL_IN_ORG">Cá nhân thuộc tổ chức - DN</option>
+                    <option value="ORG">Tổ chức / Doanh nghiệp</option>
+                    <option value="INDIVIDUAL">Cá nhân riêng lẻ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Hình thức cung cấp
+                  </label>
+                  <select
+                    value={registrationType}
+                    onChange={(e) => setRegistrationType(e.target.value as 'NEW' | 'RENEW')}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] bg-white"
+                  >
+                    <option value="NEW">Cấp mới</option>
+                    <option value="RENEW">Gia hạn</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Địa chỉ trụ sở / Thường trú
+                  </label>
+                  <input
+                    type="text"
+                    value={customerAddress}
+                    onChange={(e) => setCustomerAddress(e.target.value)}
+                    placeholder="Tự điền từ ảnh ĐKKD / CCCD hoặc nhập địa chỉ..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Số GCN ĐKDN / ĐKHKD / QĐ
+                  </label>
+                  <input
+                    type="text"
+                    value={businessLicenseNo}
+                    onChange={(e) => setBusinessLicenseNo(e.target.value)}
+                    placeholder="VD: 2200822628"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Theo giấy ủy quyền số
+                  </label>
+                  <input
+                    type="text"
+                    value={authorizationDoc}
+                    onChange={(e) => setAuthorizationDoc(e.target.value)}
+                    placeholder="Để trống nếu đại diện PL ký"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Người đại diện
+                  </label>
+                  <input
+                    type="text"
+                    value={representativeName}
+                    onChange={(e) => setRepresentativeName(e.target.value)}
+                    placeholder="VD: Nguyễn Văn A"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Chức vụ
+                  </label>
+                  <input
+                    type="text"
+                    value={representativeTitle}
+                    onChange={(e) => setRepresentativeTitle(e.target.value)}
+                    placeholder="VD: Giám đốc"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Số CCCD / Hộ chiếu ĐD
+                  </label>
+                  <input
+                    type="text"
+                    value={representativeIdCard}
+                    onChange={(e) => setRepresentativeIdCard(e.target.value)}
+                    placeholder="094090013236"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Ngày cấp CCCD
+                  </label>
+                  <input
+                    type="date"
+                    value={/^\d{4}-\d{2}-\d{2}$/.test(representativeIdDate) ? representativeIdDate : ''}
+                    onChange={(e) => setRepresentativeIdDate(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Nơi cấp CCCD
+                  </label>
+                  <input
+                    type="text"
+                    list="record-id-issue-places"
+                    value={representativeIdPlace}
+                    onChange={(e) => setRepresentativeIdPlace(e.target.value)}
+                    placeholder="VD: Cục CSQLHC về TTXH"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                  />
+                  <datalist id="record-id-issue-places">
+                    <option value="Cục CSQLHC về TTXH" />
+                    <option value="Bộ Công an" />
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Số điện thoại KH
+                  </label>
+                  <input
+                    type="text"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="091..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Email giao dịch / HĐĐT
+                  </label>
+                  <input
+                    type="email"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    placeholder="ketoan@congty.vn"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Website (nếu có)
+                  </label>
+                  <input
+                    type="text"
+                    value={customerWebsite}
+                    onChange={(e) => setCustomerWebsite(e.target.value)}
+                    placeholder="congty.vn"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Số tài khoản ngân hàng Bên A
+                  </label>
+                  <input
+                    type="text"
+                    value={customerBankAccount}
+                    onChange={(e) => setCustomerBankAccount(e.target.value)}
+                    placeholder="Số tài khoản công ty / cá nhân..."
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono tabular-nums"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Tại Ngân hàng (Bên A)
+                  </label>
+                  <input
+                    type="text"
+                    value={customerBankName}
+                    onChange={(e) => setCustomerBankName(e.target.value)}
+                    placeholder="VD: Vietcombank - CN Cần Thơ"
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 lg:col-span-4 pt-1.5 border-t border-slate-100">
+                  <div className="text-[11px] font-bold text-[#005aab] mb-1.5">
+                    Mục V. Đầu mối tiếp nhận bàn giao (bỏ trống sẽ tự lấy theo Người đại diện ở trên)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={handoverContactName}
+                      onChange={(e) => setHandoverContactName(e.target.value)}
+                      placeholder="Họ tên người nhận bàn giao"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      value={handoverContactTitle}
+                      onChange={(e) => setHandoverContactTitle(e.target.value)}
+                      placeholder="Chức vụ đầu mối"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      value={handoverContactPhone}
+                      onChange={(e) => setHandoverContactPhone(e.target.value)}
+                      placeholder="SĐT đầu mối bàn giao"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] tabular-nums"
+                    />
+                    <input
+                      type="email"
+                      value={handoverContactEmail}
+                      onChange={(e) => setHandoverContactEmail(e.target.value)}
+                      placeholder="Email nhận bàn giao tài khoản"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Gói cước / Nội dung</label>
               <input
@@ -1018,6 +1812,17 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 onChange={(e) => setPackageName(e.target.value)}
                 placeholder="VD: CA-3 năm, HDDT 500 số..."
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Số lượng dịch vụ</label>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={serviceQty}
+                onChange={(e) => setServiceQty(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-semibold tabular-nums text-slate-800"
               />
             </div>
             <div>
@@ -1037,7 +1842,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Phí thiết bị (VNĐ • Không tính lương/HH)
+                Phí thiết bị (VNĐ)
               </label>
               <input
                 type="number"
@@ -1236,8 +2041,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             defaultCustomerName={customerName}
             defaultTaxId={taxId}
             onExtractedCustomer={(info) => {
-              if (info.customerName) setCustomerName(info.customerName);
-              if (info.taxId) setTaxId(info.taxId);
+              applyFieldOcrResult(info, true);
+              setAppliedFieldOcrInfo(info);
             }}
             onLinkCustomer={
               onLinkCustomer
@@ -1248,7 +2053,23 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     if (!taxId.trim() && payload.taxId) {
                       setTaxId(payload.taxId);
                     }
-                    await onLinkCustomer(payload);
+                    await onLinkCustomer({
+                      ...payload,
+                      customerAddress: customerAddress.trim() || undefined,
+                      representativeName: representativeName.trim() || undefined,
+                      representativeTitle: representativeTitle.trim() || undefined,
+                      representativeIdCard: representativeIdCard.trim() || undefined,
+                      representativeIdDate: representativeIdDate.trim() || undefined,
+                      representativeIdPlace: representativeIdPlace.trim() || undefined,
+                      customerPhone: customerPhone.trim() || undefined,
+                      customerEmail: customerEmail.trim() || undefined,
+                      customerWebsite: customerWebsite.trim() || undefined,
+                      customerBankAccount: customerBankAccount.trim() || undefined,
+                      customerBankName: customerBankName.trim() || undefined,
+                      businessLicenseNo: businessLicenseNo.trim() || undefined,
+                      authorizationDoc: authorizationDoc.trim() || undefined,
+                      customerCategory,
+                    });
                   }
                 : undefined
             }
@@ -1256,13 +2077,21 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             showToast={showToast}
           />
 
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100">
             <button
               type="button"
               onClick={onClose}
               className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
             >
               Hủy bỏ
+            </button>
+            <button
+              type="button"
+              onClick={() => void submitRecord(true)}
+              className="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <FileSignature className="w-4 h-4" />
+              <span>Lưu &amp; Xuất Hợp Đồng</span>
             </button>
             <button
               type="submit"

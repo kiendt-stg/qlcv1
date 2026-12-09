@@ -4,8 +4,10 @@ import {
   BarChart3,
   BellRing,
   Building2,
+  Check,
   ClipboardCheck,
   Layers,
+  Pencil,
   PieChart,
   RotateCcw,
   Target,
@@ -52,6 +54,8 @@ interface WorkspaceDashboardChartsProps {
   onOpenDebtModal?: () => void;
   onResetAllFilters?: () => void;
   onHideCharts?: () => void;
+  monthlyTarget?: number;
+  onUpdateMonthlyTarget?: (val: number) => void;
 }
 
 function formatCompactMoney(amount: number): string {
@@ -98,6 +102,8 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
   onOpenDebtModal,
   onResetAllFilters,
   onHideCharts,
+  monthlyTarget: controlledTarget,
+  onUpdateMonthlyTarget,
 }) => {
   const [chartTab, setChartTab] = useState<ChartViewTab>(() => {
     const saved = safeStorage.getItem(CHART_TAB_STORAGE_KEY);
@@ -106,6 +112,9 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       : 'FINANCE';
   });
   const [flashedTileKey, setFlashedTileKey] = useState<string | null>(null);
+  const [hoveredPeriodYm, setHoveredPeriodYm] = useState<string | null>(null);
+  const [editingTarget, setEditingTarget] = useState(false);
+  const [targetDraft, setTargetDraft] = useState('');
   const flashTimerRef = useRef<number | null>(null);
 
   const triggerTileFlash = (key: string) => {
@@ -145,11 +154,10 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       windowMonths = [...windowMonths.slice(0, 5), selectedPeriod].sort();
     }
 
-    const points = windowMonths.map((ym) => {
+    const computeMonthTotals = (ym: string) => {
       let revenuePreTax = 0;
       let netIncome = 0;
       let count = 0;
-
       records.forEach((rec) => {
         const m = computeRecordMetrics(rec, ym);
         const primaryMonth = m.contractMonth || m.invoiceMonth || m.paymentMonth;
@@ -165,6 +173,20 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
           count += 1;
         }
       });
+      return { revenuePreTax, netIncome, count };
+    };
+
+    const points = windowMonths.map((ym) => {
+      const { revenuePreTax, netIncome, count } = computeMonthTotals(ym);
+      const sortedIdx = sortedAsc.indexOf(ym);
+      const prevYm = sortedIdx > 0 ? sortedAsc[sortedIdx - 1] : null;
+      const prevTotals = prevYm ? computeMonthTotals(prevYm) : null;
+      const momDeltaPct =
+        prevTotals && prevTotals.revenuePreTax > 0
+          ? Math.round(
+              ((revenuePreTax - prevTotals.revenuePreTax) / prevTotals.revenuePreTax) * 100
+            )
+          : null;
 
       const [yearStr, monthStr] = ym.split('-');
       return {
@@ -175,6 +197,8 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
         revenuePreTax,
         netIncome,
         count,
+        momDeltaPct,
+        prevFullLabel: prevYm ? formatPeriodLabel(prevYm) : null,
       };
     });
 
@@ -414,7 +438,11 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       safeStorage.getItem(`vnpt_rev_target_v1_${username || 'default'}`)
     );
     const monthlyTarget =
-      Number.isFinite(targetRaw) && targetRaw > 0 ? targetRaw : 30_000_000;
+      typeof controlledTarget === 'number' && controlledTarget > 0
+        ? controlledTarget
+        : Number.isFinite(targetRaw) && targetRaw > 0
+          ? targetRaw
+          : 30_000_000;
     const targetPct =
       monthlyTarget > 0 ? Math.min(999, Math.round((serviceOnlyPreTax / monthlyTarget) * 100)) : 0;
 
@@ -448,7 +476,20 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
         { label: 'Không chu kỳ', count: cycleNone, bar: 'bg-slate-400' },
       ],
     };
-  }, [filteredRecords, selectedPeriod, monthlyTrend.points, username]);
+  }, [filteredRecords, selectedPeriod, monthlyTrend.points, username, controlledTarget]);
+
+  const hoveredPoint = hoveredPeriodYm
+    ? monthlyTrend.points.find((p) => p.ym === hoveredPeriodYm) || null
+    : null;
+
+  const handleSaveTarget = () => {
+    const cleaned = Number(targetDraft.replace(/[^\d]/g, ''));
+    if (Number.isFinite(cleaned) && cleaned > 0) {
+      safeStorage.setItem(`vnpt_rev_target_v1_${username || 'default'}`, String(cleaned));
+      if (onUpdateMonthlyTarget) onUpdateMonthlyTarget(cleaned);
+    }
+    setEditingTarget(false);
+  };
 
   const activeBucket: StatusBucketKey | null =
     filterPaymentStatus === 'PAID' && filterInvoiceStatus === 'ALL'
@@ -501,6 +542,21 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
         </div>
 
         <div className="flex items-center gap-2.5 text-[10px] text-slate-500 tabular-nums">
+          <button
+            type="button"
+            onClick={() => handleTabChange(chartTab === 'INSIGHTS' ? 'FINANCE' : 'INSIGHTS')}
+            title={`Tiến độ chỉ tiêu doanh thu dịch vụ: ${formatVND(insightsSummary.serviceOnlyPreTax)} / ${formatVND(insightsSummary.monthlyTarget)}`}
+            className="hidden sm:inline-flex items-center gap-1 hover:text-[#005aab] transition cursor-pointer"
+          >
+            <span>Mục tiêu:</span>
+            <strong
+              className={
+                insightsSummary.targetPct >= 100 ? 'text-emerald-700' : 'text-[#005aab]'
+              }
+            >
+              {insightsSummary.targetPct}%
+            </strong>
+          </button>
           <span className="hidden sm:inline">
             TB/HĐ:{' '}
             <strong className="text-[#005aab]">
@@ -547,7 +603,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       {showFinanceRow && (
         <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
           {/* PANEL 1: 6-MONTH REVENUE & INCOME TREND */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0">
+          <div className="relative px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <BarChart3 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
@@ -578,6 +634,50 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               </div>
             </div>
 
+            {hoveredPoint && (
+              <div
+                role="status"
+                className="pointer-events-none absolute left-3 right-3 -top-2 -translate-y-full z-30 rounded-lg bg-slate-900 text-white px-3 py-2 shadow-xl border border-slate-700 text-[11px] tabular-nums"
+              >
+                <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-700/80">
+                  <span className="font-bold text-sky-300">
+                    Tháng {hoveredPoint.fullLabel} · {hoveredPoint.count} HĐ
+                  </span>
+                  {hoveredPoint.momDeltaPct !== null && (
+                    <span
+                      className={`inline-flex items-center gap-0.5 font-bold ${
+                        hoveredPoint.momDeltaPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {hoveredPoint.momDeltaPct >= 0 ? (
+                        <TrendingUp className="w-3 h-3" />
+                      ) : (
+                        <TrendingDown className="w-3 h-3" />
+                      )}
+                      <span>
+                        {hoveredPoint.momDeltaPct >= 0 ? '+' : ''}
+                        {hoveredPoint.momDeltaPct}% vs T{hoveredPoint.prevFullLabel}
+                      </span>
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">DT trước thuế</span>
+                    <span className="font-bold text-white">
+                      {formatVND(hoveredPoint.revenuePreTax)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px]">Thực nhận</span>
+                    <span className="font-bold text-emerald-400">
+                      {formatVND(hoveredPoint.netIncome)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div>
               <div className="grid grid-cols-6 gap-1 items-end h-[64px] border-b border-slate-200 pb-1">
                 {monthlyTrend.points.map((pt) => {
@@ -601,13 +701,18 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                     <button
                       key={pt.ym}
                       type="button"
+                      onMouseEnter={() => setHoveredPeriodYm(pt.ym)}
+                      onMouseLeave={() =>
+                        setHoveredPeriodYm((cur) => (cur === pt.ym ? null : cur))
+                      }
+                      onFocus={() => setHoveredPeriodYm(pt.ym)}
+                      onBlur={() =>
+                        setHoveredPeriodYm((cur) => (cur === pt.ym ? null : cur))
+                      }
                       onClick={() => {
                         triggerTileFlash(`period:${pt.ym}`);
                         onSelectPeriod(isSelected ? 'ALL' : pt.ym);
                       }}
-                      title={`Tháng ${pt.fullLabel} (${pt.count} HĐ) • DT trước thuế: ${formatVND(
-                        pt.revenuePreTax
-                      )} • Thực nhận: ${formatVND(pt.netIncome)} • Nhấn để lọc`}
                       className={`group h-full flex flex-col justify-end items-center rounded px-0.5 pt-0.5 cursor-pointer interactive-tile ${
                         isSelected
                           ? 'bg-blue-50 ring-1 ring-inset ring-blue-300'
@@ -1201,10 +1306,44 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
             </div>
 
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10px] text-slate-600">
-                <span>
-                  Tiến độ mục tiêu ({formatCompactMoney(insightsSummary.monthlyTarget)})
-                </span>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-slate-600">
+                {!editingTarget ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTargetDraft(String(insightsSummary.monthlyTarget));
+                      setEditingTarget(true);
+                    }}
+                    title="Nhấn để chỉnh sửa chỉ tiêu tháng"
+                    className="inline-flex items-center gap-1 hover:text-[#005aab] cursor-pointer"
+                  >
+                    <span>
+                      Tiến độ mục tiêu ({formatCompactMoney(insightsSummary.monthlyTarget)})
+                    </span>
+                    <Pencil className="w-2.5 h-2.5 text-slate-400" />
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={targetDraft}
+                      onChange={(e) => setTargetDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSaveTarget();
+                        if (e.key === 'Escape') setEditingTarget(false);
+                      }}
+                      className="w-24 h-5 px-1.5 rounded border border-slate-300 text-[10px] font-semibold"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveTarget}
+                      className="h-5 w-5 rounded bg-[#005aab] text-white inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <Check className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                )}
                 <span
                   className={`font-bold ${
                     insightsSummary.targetPct >= 100 ? 'text-emerald-700' : 'text-[#005aab]'

@@ -157,6 +157,14 @@ table {
   background: #64748b;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .sticky-thead th {
   position: sticky;
   top: 0;
@@ -343,7 +351,7 @@ tr.data-row:hover td.sticky-col-stt {
 .dark-theme .qr-light-frame .text-emerald-700 { color: #047857 !important; }
 .dark-theme .qr-light-frame .bg-slate-100 { background-color: #f1f5f9 !important; color: #334155 !important; }
 
-/* Payslip A4 Landscape Print Styles */
+/* Payslip A4 Landscape Print Styles & Payment Notice A4 Portrait Print Styles */
 @media print {
   @page {
     size: A4 landscape;
@@ -358,12 +366,12 @@ tr.data-row:hover td.sticky-col-stt {
   body * {
     visibility: hidden !important;
   }
-  #payslipModal,
-  #payslipPrintArea,
-  #payslipPrintArea * {
+  body:not([data-print-doc="payment-notice"]) #payslipModal,
+  body:not([data-print-doc="payment-notice"]) #payslipPrintArea,
+  body:not([data-print-doc="payment-notice"]) #payslipPrintArea * {
     visibility: visible !important;
   }
-  #payslipModal {
+  body:not([data-print-doc="payment-notice"]) #payslipModal {
     position: absolute !important;
     inset: 0 !important;
     background: #ffffff !important;
@@ -373,7 +381,31 @@ tr.data-row:hover td.sticky-col-stt {
     overflow: visible !important;
     z-index: 99999 !important;
   }
-  #payslipModalDialog {
+  body:not([data-print-doc="payment-notice"]) #payslipModalDialog {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body[data-print-doc="payment-notice"] #paymentNoticeModal,
+  body[data-print-doc="payment-notice"] #paymentNoticePrintArea,
+  body[data-print-doc="payment-notice"] #paymentNoticePrintArea * {
+    visibility: visible !important;
+  }
+  body[data-print-doc="payment-notice"] #paymentNoticeModal {
+    position: absolute !important;
+    inset: 0 !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
+    overflow: visible !important;
+    z-index: 99999 !important;
+  }
+  body[data-print-doc="payment-notice"] #paymentNoticeModalDialog {
     box-shadow: none !important;
     border: none !important;
     max-width: 100% !important;
@@ -384,7 +416,8 @@ tr.data-row:hover td.sticky-col-stt {
   .no-print {
     display: none !important;
   }
-  #payslipPrintArea {
+  #payslipPrintArea,
+  #paymentNoticePrintArea {
     border: none !important;
     padding: 0 !important;
     box-shadow: none !important;
@@ -393,16 +426,20 @@ tr.data-row:hover td.sticky-col-stt {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  #payslipPrintArea .overflow-x-auto {
+  #payslipPrintArea .overflow-x-auto,
+  #paymentNoticePrintArea .overflow-x-auto {
     overflow: visible !important;
   }
-  #payslipPrintArea table {
+  #payslipPrintArea table,
+  #paymentNoticePrintArea table {
     page-break-inside: auto;
   }
-  #payslipPrintArea thead {
+  #payslipPrintArea thead,
+  #paymentNoticePrintArea thead {
     display: table-header-group;
   }
-  #payslipPrintArea tr {
+  #payslipPrintArea tr,
+  #paymentNoticePrintArea tr {
     page-break-inside: avoid;
     page-break-after: auto;
   }
@@ -884,42 +921,58 @@ body.dark-theme {
   background: #64748b;
 }
 
-/* Preserve Crisp White Paper Look Inside A4 Payslip Preview */
-.dark-theme #payslipPrintArea {
+/* Preserve Crisp White Paper Look Inside A4 Payslip & Payment Notice Previews */
+.dark-theme #payslipPrintArea,
+.dark-theme #paymentNoticePrintArea {
   background-color: #ffffff !important;
   color: #0f172a !important;
   border-color: #cbd5e1 !important;
 }
 .dark-theme #payslipPrintArea svg[aria-label="Logo VNPT"] g,
-.dark-theme #payslipPrintArea svg[aria-label="Logo VNPT"] text {
+.dark-theme #payslipPrintArea svg[aria-label="Logo VNPT"] text,
+.dark-theme #paymentNoticePrintArea svg[aria-label="Logo VNPT"] g,
+.dark-theme #paymentNoticePrintArea svg[aria-label="Logo VNPT"] text {
   fill: #005AAB !important;
 }
 .dark-theme #payslipPrintArea .text-slate-950,
 .dark-theme #payslipPrintArea .text-slate-900,
-.dark-theme #payslipPrintArea .text-slate-800 {
+.dark-theme #payslipPrintArea .text-slate-800,
+.dark-theme #paymentNoticePrintArea .text-slate-950,
+.dark-theme #paymentNoticePrintArea .text-slate-900,
+.dark-theme #paymentNoticePrintArea .text-slate-800 {
   color: #0f172a !important;
 }
 .dark-theme #payslipPrintArea .text-slate-700,
 .dark-theme #payslipPrintArea .text-slate-600,
-.dark-theme #payslipPrintArea .text-slate-500 {
+.dark-theme #payslipPrintArea .text-slate-500,
+.dark-theme #paymentNoticePrintArea .text-slate-700,
+.dark-theme #paymentNoticePrintArea .text-slate-600,
+.dark-theme #paymentNoticePrintArea .text-slate-500 {
   color: #475569 !important;
 }
-.dark-theme #payslipPrintArea .text-blue-700 {
+.dark-theme #payslipPrintArea .text-blue-700,
+.dark-theme #paymentNoticePrintArea .text-blue-700,
+.dark-theme #paymentNoticePrintArea .text-\[\#005aab\] {
   color: #1d4ed8 !important;
 }
-.dark-theme #payslipPrintArea .bg-white {
+.dark-theme #payslipPrintArea .bg-white,
+.dark-theme #paymentNoticePrintArea .bg-white {
   background-color: #ffffff !important;
   color: #0f172a !important;
 }
 .dark-theme #payslipPrintArea .bg-slate-50,
 .dark-theme #payslipPrintArea .bg-slate-50\/90,
-.dark-theme #payslipPrintArea .bg-slate-100 {
+.dark-theme #payslipPrintArea .bg-slate-100,
+.dark-theme #paymentNoticePrintArea .bg-slate-50,
+.dark-theme #paymentNoticePrintArea .bg-slate-100 {
   background-color: #f8fafc !important;
   color: #0f172a !important;
 }
 .dark-theme #payslipPrintArea .border-slate-200,
 .dark-theme #payslipPrintArea .border-slate-200\/80,
-.dark-theme #payslipPrintArea .border-slate-300 {
+.dark-theme #payslipPrintArea .border-slate-300,
+.dark-theme #paymentNoticePrintArea .border-slate-200,
+.dark-theme #paymentNoticePrintArea .border-slate-300 {
   border-color: #cbd5e1 !important;
 }
 .dark-theme #payslipPrintArea .bg-indigo-50\/70 {
@@ -934,14 +987,17 @@ body.dark-theme {
   background-color: #ecfdf5 !important;
 }
 .dark-theme #payslipPrintArea .text-emerald-800,
-.dark-theme #payslipPrintArea .text-emerald-700 {
+.dark-theme #payslipPrintArea .text-emerald-700,
+.dark-theme #paymentNoticePrintArea .text-emerald-700 {
   color: #065f46 !important;
 }
-.dark-theme #payslipPrintArea .bg-emerald-50 {
+.dark-theme #payslipPrintArea .bg-emerald-50,
+.dark-theme #paymentNoticePrintArea .bg-emerald-50 {
   background-color: #ecfdf5 !important;
   border-color: #a7f3d0 !important;
 }
-.dark-theme #payslipPrintArea .border-blue-200 {
+.dark-theme #payslipPrintArea .border-blue-200,
+.dark-theme #paymentNoticePrintArea .border-blue-200 {
   border-color: #bfdbfe !important;
 }
 .dark-theme #payslipPrintArea .bg-slate-200 {

@@ -11,6 +11,9 @@ import {
   Edit3,
   FileCheck2,
   FileCode2,
+  FileSignature,
+  FileText,
+  FolderArchive,
   Inbox,
   LayoutDashboard,
   LayoutGrid,
@@ -18,6 +21,7 @@ import {
   Lock,
   Menu,
   Moon,
+  PanelRightOpen,
   Paperclip,
   PieChart,
   PlusCircle,
@@ -38,13 +42,17 @@ import { AdminMembersModal } from './components/AdminMembersModal';
 import { AuthorInfoModal } from './components/AuthorInfoModal';
 import { AuthScreen } from './components/AuthScreen';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ConfirmModal } from './components/ConfirmModal';
+import { ContractDetailDrawer } from './components/ContractDetailDrawer';
 import { CustomerDirectoryModal } from './components/CustomerDirectoryModal';
 import { CustomOptionModal } from './components/CustomOptionModal';
 import { DebtStatusModal } from './components/DebtStatusModal';
+import { DesktopMiniRail } from './components/DesktopMiniRail';
 import { DriveModal } from './components/DriveModal';
 import { AdminPortalTab, LeftSidebarDrawer } from './components/LeftSidebarDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PaymentNoticeModal } from './components/PaymentNoticeModal';
 import { PaymentQrModal } from './components/PaymentQrModal';
 import { PayslipModal } from './components/PayslipModal';
 import { ProfileInfoModal } from './components/ProfileInfoModal';
@@ -55,6 +63,12 @@ import { RenewalCenterModal } from './components/RenewalCenterModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
+import { WordExportModal } from './components/WordExportModal';
+import { GeneratedContractsView } from './components/GeneratedContractsView';
+import {
+  GeneratedContractMeta,
+  listGeneratedContracts,
+} from './utils/generatedContractStore';
 import {
   RenewalBucketKey,
   StatusBucketKey,
@@ -335,7 +349,16 @@ export default function App() {
 
   // Popovers & Drawer
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [detailRecordId, setDetailRecordId] = useState<string | null>(null);
+  const [monthlyTarget, setMonthlyTarget] = useState<number>(() => {
+    const raw = Number(safeStorage.getItem('vnpt_rev_target_v1_default'));
+    return Number.isFinite(raw) && raw > 0 ? raw : 30_000_000;
+  });
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
+  const [workspaceMenu, setWorkspaceMenu] = useState<'records' | 'generatedContracts'>('records');
+  const [generatedContracts, setGeneratedContracts] = useState<GeneratedContractMeta[]>([]);
+  const [generatedContractsLoading, setGeneratedContractsLoading] = useState(false);
   const [kpiCustomizeOpen, setKpiCustomizeOpen] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
 
@@ -363,6 +386,8 @@ export default function App() {
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [qrRecord, setQrRecord] = useState<ContractRecord | null>(null);
+  const [noticeRecord, setNoticeRecord] = useState<ContractRecord | null>(null);
+  const [wordExportRecord, setWordExportRecord] = useState<ContractRecord | null>(null);
   const [attachmentRecord, setAttachmentRecord] = useState<ContractRecord | null>(null);
   const [customerDirModalOpen, setCustomerDirModalOpen] = useState(false);
   const [authorModalOpen, setAuthorModalOpen] = useState(false);
@@ -404,6 +429,7 @@ export default function App() {
     customerDirModalOpen ||
     changePwdModalState.open ||
     attachmentRecord !== null ||
+    detailRecordId !== null ||
     driveModalOpen;
   const isEditingModalOpenRef = useRef(isEditingModalOpen);
 
@@ -558,6 +584,8 @@ export default function App() {
 
   const performLogout = useCallback((notice?: string) => {
     setSidebarOpen(false);
+    setCommandPaletteOpen(false);
+    setDetailRecordId(null);
     setRecordModalOpen(false);
     setEditingRecord(null);
     setRenewalModalOpen(false);
@@ -569,6 +597,8 @@ export default function App() {
     setDriveModalOpen(false);
     setTrashModalOpen(false);
     setQrRecord(null);
+    setNoticeRecord(null);
+    setWordExportRecord(null);
     setAttachmentRecord(null);
     setCustomerDirModalOpen(false);
     setPrefillCustomerForModal(null);
@@ -582,6 +612,8 @@ export default function App() {
     setRecords([]);
     setTrashedRecords([]);
     setSavedCustomers([]);
+    setGeneratedContracts([]);
+    setWorkspaceMenu('records');
     setIsAdminUser(false);
     setMustChangePassword(false);
     setForcePasswordReason('');
@@ -1131,6 +1163,26 @@ export default function App() {
     ? { ...viewedMemberProfile, displayName: viewedMemberDisplayName || viewedMemberUsername }
     : { ...activeUserProfile, displayName: activeProfileName || activeUsername };
 
+  const reloadGeneratedContracts = useCallback(async () => {
+    if (!targetUsername) {
+      setGeneratedContracts([]);
+      return;
+    }
+    setGeneratedContractsLoading(true);
+    try {
+      const list = await listGeneratedContracts(targetUsername);
+      setGeneratedContracts(list);
+    } catch {
+      setGeneratedContracts([]);
+    } finally {
+      setGeneratedContractsLoading(false);
+    }
+  }, [targetUsername]);
+
+  useEffect(() => {
+    void reloadGeneratedContracts();
+  }, [reloadGeneratedContracts]);
+
   // Real-time Firestore listener + focus/visibility/online re-sync & 10-minute periodic auto-sync
   useEffect(() => {
     if (!targetUsername) return;
@@ -1370,7 +1422,11 @@ export default function App() {
   ]);
 
   // Actions: Records CRUD
-  const handleSaveRecord = async (payload: ContractRecord, isEdit: boolean) => {
+  const handleSaveRecord = async (
+    payload: ContractRecord,
+    isEdit: boolean,
+    options?: { openWordExport?: boolean }
+  ) => {
     const stampedPayload: ContractRecord = {
       ...payload,
       updatedAt: new Date().toISOString(),
@@ -1391,6 +1447,9 @@ export default function App() {
       'success'
     );
     await executeCloudMutation({ type: 'upsertRecord', record: stampedPayload });
+    if (options?.openWordExport) {
+      setWordExportRecord(stampedPayload);
+    }
   };
 
   const handleInlineFieldUpdate = async (
@@ -1523,9 +1582,112 @@ export default function App() {
     );
   };
 
+  const handleSaveCustomerLegalInfo = async (
+    recordId: string,
+    legal: {
+      customerAddress?: string;
+      representativeName?: string;
+      representativeTitle?: string;
+      representativeIdCard?: string;
+      representativeIdDate?: string;
+      representativeIdPlace?: string;
+      customerPhone?: string;
+      customerEmail?: string;
+      customerWebsite?: string;
+      customerBankAccount?: string;
+      customerBankName?: string;
+      businessLicenseNo?: string;
+      authorizationDoc?: string;
+      contractNumber?: string;
+      customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
+      registrationType?: 'NEW' | 'RENEW';
+      handoverContactName?: string;
+      handoverContactTitle?: string;
+      handoverContactPhone?: string;
+      handoverContactEmail?: string;
+      serviceQty?: number;
+    }
+  ) => {
+    const target = records.find((r) => r.id === recordId);
+    if (!target) return;
+
+    if (isRecordLocked(target, lockedPeriods)) {
+      showToast('Kỳ lương của hợp đồng này đã Chốt sổ, không thể cập nhật thông tin Bên A.', 'warning');
+      return;
+    }
+
+    const updated: ContractRecord = {
+      ...target,
+      ...(legal.customerAddress ? { customerAddress: legal.customerAddress } : {}),
+      ...(legal.representativeName ? { representativeName: legal.representativeName } : {}),
+      ...(legal.representativeTitle ? { representativeTitle: legal.representativeTitle } : {}),
+      ...(legal.representativeIdCard ? { representativeIdCard: legal.representativeIdCard } : {}),
+      ...(legal.representativeIdDate ? { representativeIdDate: legal.representativeIdDate } : {}),
+      ...(legal.representativeIdPlace ? { representativeIdPlace: legal.representativeIdPlace } : {}),
+      ...(legal.customerPhone ? { customerPhone: legal.customerPhone } : {}),
+      ...(legal.customerEmail ? { customerEmail: legal.customerEmail } : {}),
+      ...(legal.customerWebsite ? { customerWebsite: legal.customerWebsite } : {}),
+      ...(legal.customerBankAccount ? { customerBankAccount: legal.customerBankAccount } : {}),
+      ...(legal.customerBankName ? { customerBankName: legal.customerBankName } : {}),
+      ...(legal.businessLicenseNo ? { businessLicenseNo: legal.businessLicenseNo } : {}),
+      ...(legal.authorizationDoc ? { authorizationDoc: legal.authorizationDoc } : {}),
+      ...(legal.contractNumber ? { contractNumber: legal.contractNumber } : {}),
+      ...(legal.customerCategory ? { customerCategory: legal.customerCategory } : {}),
+      ...(legal.registrationType ? { registrationType: legal.registrationType } : {}),
+      ...(legal.handoverContactName ? { handoverContactName: legal.handoverContactName } : {}),
+      ...(legal.handoverContactTitle ? { handoverContactTitle: legal.handoverContactTitle } : {}),
+      ...(legal.handoverContactPhone ? { handoverContactPhone: legal.handoverContactPhone } : {}),
+      ...(legal.handoverContactEmail ? { handoverContactEmail: legal.handoverContactEmail } : {}),
+      ...(legal.serviceQty && legal.serviceQty > 0 ? { serviceQty: legal.serviceQty } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (!legal.customerAddress) delete updated.customerAddress;
+    if (!legal.representativeName) delete updated.representativeName;
+    if (!legal.representativeTitle) delete updated.representativeTitle;
+    if (!legal.representativeIdCard) delete updated.representativeIdCard;
+    if (!legal.representativeIdDate) delete updated.representativeIdDate;
+    if (!legal.representativeIdPlace) delete updated.representativeIdPlace;
+    if (!legal.customerPhone) delete updated.customerPhone;
+    if (!legal.customerEmail) delete updated.customerEmail;
+    if (!legal.customerWebsite) delete updated.customerWebsite;
+    if (!legal.customerBankAccount) delete updated.customerBankAccount;
+    if (!legal.customerBankName) delete updated.customerBankName;
+    if (!legal.businessLicenseNo) delete updated.businessLicenseNo;
+    if (!legal.authorizationDoc) delete updated.authorizationDoc;
+    if (!legal.contractNumber) delete updated.contractNumber;
+    if (!legal.handoverContactName) delete updated.handoverContactName;
+    if (!legal.handoverContactTitle) delete updated.handoverContactTitle;
+    if (!legal.handoverContactPhone) delete updated.handoverContactPhone;
+    if (!legal.handoverContactEmail) delete updated.handoverContactEmail;
+
+    const nextRecords = records
+      .map((r) => (r.id === recordId ? updated : r))
+      .sort(compareRecordsByContractDateAsc);
+
+    setRecords(nextRecords);
+    setWordExportRecord(updated);
+    await executeCloudMutation({ type: 'upsertRecord', record: updated });
+    showToast('Đã lưu thông tin pháp lý Bên A vào hợp đồng.', 'success');
+  };
+
   const handleUpsertSavedCustomer = async (payload: {
     customerName: string;
     taxId: string;
+    customerAddress?: string;
+    representativeName?: string;
+    representativeTitle?: string;
+    representativeIdCard?: string;
+    representativeIdDate?: string;
+    representativeIdPlace?: string;
+    customerPhone?: string;
+    customerEmail?: string;
+    customerWebsite?: string;
+    customerBankAccount?: string;
+    customerBankName?: string;
+    businessLicenseNo?: string;
+    authorizationDoc?: string;
+    customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
     attachments: ContractAttachment[];
   }) => {
     const cleanName = payload.customerName.trim();
@@ -1552,10 +1714,39 @@ export default function App() {
       }
     });
 
+    const nextAddress = payload.customerAddress?.trim() || existing?.customerAddress || '';
+    const nextRep = payload.representativeName?.trim() || existing?.representativeName || '';
+    const nextRepTitle = payload.representativeTitle?.trim() || existing?.representativeTitle || '';
+    const nextRepIdCard = payload.representativeIdCard?.trim() || existing?.representativeIdCard || '';
+    const nextRepIdDate = payload.representativeIdDate?.trim() || existing?.representativeIdDate || '';
+    const nextRepIdPlace = payload.representativeIdPlace?.trim() || existing?.representativeIdPlace || '';
+    const nextPhone = payload.customerPhone?.trim() || existing?.customerPhone || '';
+    const nextEmail = payload.customerEmail?.trim() || existing?.customerEmail || '';
+    const nextWebsite = payload.customerWebsite?.trim() || existing?.customerWebsite || '';
+    const nextBankAcc = payload.customerBankAccount?.trim() || existing?.customerBankAccount || '';
+    const nextBankName = payload.customerBankName?.trim() || existing?.customerBankName || '';
+    const nextBizLic = payload.businessLicenseNo?.trim() || existing?.businessLicenseNo || '';
+    const nextAuthDoc = payload.authorizationDoc?.trim() || existing?.authorizationDoc || '';
+    const nextCategory = payload.customerCategory || existing?.customerCategory;
+
     const entry: SavedCustomerEntry = {
       id: existing?.id || `cust_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       customerName: cleanName || existing?.customerName || cleanTax,
       taxId: cleanTax || existing?.taxId || '',
+      ...(nextAddress ? { customerAddress: nextAddress } : {}),
+      ...(nextRep ? { representativeName: nextRep } : {}),
+      ...(nextRepTitle ? { representativeTitle: nextRepTitle } : {}),
+      ...(nextRepIdCard ? { representativeIdCard: nextRepIdCard } : {}),
+      ...(nextRepIdDate ? { representativeIdDate: nextRepIdDate } : {}),
+      ...(nextRepIdPlace ? { representativeIdPlace: nextRepIdPlace } : {}),
+      ...(nextPhone ? { customerPhone: nextPhone } : {}),
+      ...(nextEmail ? { customerEmail: nextEmail } : {}),
+      ...(nextWebsite ? { customerWebsite: nextWebsite } : {}),
+      ...(nextBankAcc ? { customerBankAccount: nextBankAcc } : {}),
+      ...(nextBankName ? { customerBankName: nextBankName } : {}),
+      ...(nextBizLic ? { businessLicenseNo: nextBizLic } : {}),
+      ...(nextAuthDoc ? { authorizationDoc: nextAuthDoc } : {}),
+      ...(nextCategory ? { customerCategory: nextCategory } : {}),
       attachments: mergedAtts.slice(0, 6),
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
@@ -2470,6 +2661,34 @@ export default function App() {
     () => pruneExpiredTrashItems(trashedRecords).length,
     [trashedRecords]
   );
+
+  const detailRecord = useMemo(
+    () => (detailRecordId ? records.find((r) => r.id === detailRecordId) || null : null),
+    [detailRecordId, records]
+  );
+  const detailRecordFilteredIndex = useMemo(
+    () => (detailRecord ? filteredRecords.findIndex((r) => r.id === detailRecord.id) : -1),
+    [detailRecord, filteredRecords]
+  );
+
+  useEffect(() => {
+    const owner = viewedMemberUsername || activeUsername || 'default';
+    const raw = Number(safeStorage.getItem(`vnpt_rev_target_v1_${owner}`));
+    setMonthlyTarget(Number.isFinite(raw) && raw > 0 ? raw : 30_000_000);
+  }, [viewedMemberUsername, activeUsername]);
+
+  useEffect(() => {
+    if (!activeUsername || isRestoringSession || mustChangePassword) return;
+    const handleGlobalShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, [activeUsername, isRestoringSession, mustChangePassword]);
+
   useEffect(() => {
     if (displayMode !== 'table' || isAdminPortalMode || !activeUsername) return;
     const containerEl = tableScrollRef.current;
@@ -2611,6 +2830,12 @@ export default function App() {
         onOpenChangePasswordModal={() => setChangePwdModalState({ open: true, forced: false })}
         onOpenAuthorModal={() => setAuthorModalOpen(true)}
         onLogout={handleLogout}
+        monthlyTarget={monthlyTarget}
+        onUpdateMonthlyTarget={(val) => setMonthlyTarget(val)}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        workspaceMenu={workspaceMenu}
+        onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
+        generatedContractsCount={generatedContracts.length}
       />
 
       {/* Hidden Excel File Input (triggered from Left Sidebar Drawer) */}
@@ -2678,8 +2903,22 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Header Utilities (Theme, Install App, Admin Exit) */}
+          {/* Right Header Utilities (Quick Command, Theme, Install App, Admin Exit) */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="Tìm nhanh khách hàng & lệnh tắt (Ctrl + K)"
+              aria-label="Tìm nhanh và lệnh tắt"
+              className="hidden md:inline-flex h-8 items-center gap-2 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Search className="w-3.5 h-3.5 text-sky-200" />
+              <span>Tìm nhanh</span>
+              <kbd className="px-1 py-0.5 rounded bg-white/15 text-[10px] font-mono text-sky-100 leading-none">
+                Ctrl K
+              </kbd>
+            </button>
+
             <div className="sm:hidden">
               <PWAInstallButton compact />
             </div>
@@ -2756,9 +2995,60 @@ export default function App() {
         </div>
       )}
 
+      {/* MAIN WORKSPACE BODY WITH PERSISTENT DESKTOP MINI-RAIL */}
+      <div className="flex-1 flex min-w-0">
+        <DesktopMiniRail
+          visible={Boolean(activeUsername && !isRestoringSession)}
+          isAdminPortalMode={isAdminPortalMode}
+          adminActiveTab={adminPortalTab}
+          onSelectAdminTab={(tab) => setAdminPortalTab(tab)}
+          isChartsVisible={!isKpiCollapsed && dashboardChartsOpen}
+          renewalNeedActionCount={renewalNeedActionCount}
+          activeTrashCount={activeTrashCount}
+          autoSaveStatus={autoSaveStatus}
+          onOpenFullSidebar={() => setSidebarOpen(true)}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onOpenNewRecord={() => {
+            setEditingRecord(null);
+            setPrefillCustomerForModal(null);
+            setPrefillInvoiceForModal(null);
+            setRecordModalOpen(true);
+          }}
+          onTriggerQuickInvoiceImport={() => quickInvoiceInputRef.current?.click()}
+          onToggleDashboardCharts={() => {
+            if (isKpiCollapsed) {
+              setIsKpiCollapsed(false);
+              safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, 'false');
+              setDashboardChartsOpen(true);
+              safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'true');
+            } else {
+              const next = !dashboardChartsOpen;
+              setDashboardChartsOpen(next);
+              safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, String(next));
+            }
+          }}
+          onOpenDebtModal={() => setDebtModalOpen(true)}
+          onOpenRenewalModal={() => setRenewalModalOpen(true)}
+          onOpenPayslipModal={() => setPayslipModalOpen(true)}
+          onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
+          workspaceMenu={workspaceMenu}
+          onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
+          generatedContractsCount={generatedContracts.length}
+          onExportExcel={handleExportToExcel}
+          onOpenTrashModal={() => setTrashModalOpen(true)}
+          onForceCloudSync={() => {
+            if (!targetUsername) return;
+            void syncTargetFromCloud(targetUsername, true).then(() => {
+              showToast('Đã đồng bộ dữ liệu đám mây mới nhất.', 'success');
+            });
+          }}
+          onOpenProfileModal={() => setProfileModalState({ open: true, focus: 'personal' })}
+          onLogout={handleLogout}
+        />
+
       {/* MAIN DASHBOARD & TABLE CONTENT */}
       <main
-        className={`flex-1 flex flex-col max-w-[2400px] w-full mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 pt-3 sm:py-3.5 ${
+        className={`flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 pt-3 sm:py-3.5 ${
           isAdminPortalMode ? 'pb-4' : 'pb-24 sm:pb-4'
         } gap-3`}
       >
@@ -2806,6 +3096,68 @@ export default function App() {
             onTabChange={setAdminPortalTab}
             onInspectMember={handleInspectMember}
             onRequestConfirm={requestConfirm}
+            showToast={showToast}
+          />
+        ) : (
+          <>
+        {/* 0. DASHBOARD MENU STRIP */}
+        <nav
+          aria-label="Menu điều hướng Dashboard"
+          className="bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
+        >
+          <div className="flex items-center gap-1 p-0.5 rounded-md bg-slate-100 border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setWorkspaceMenu('records')}
+              className={`h-8 px-3 rounded text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                workspaceMenu === 'records'
+                  ? 'bg-white text-[#005aab] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <TableIcon className="w-3.5 h-3.5" />
+              <span>Bảng công việc</span>
+              <span className="text-[11px] opacity-75 tabular-nums">({records.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceMenu('generatedContracts')}
+              className={`h-8 px-3 rounded text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                workspaceMenu === 'generatedContracts'
+                  ? 'bg-white text-[#005aab] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <FolderArchive className="w-3.5 h-3.5" />
+              <span>Hợp đồng đã tạo</span>
+              <span className="text-[11px] opacity-75 tabular-nums">
+                ({generatedContracts.length})
+              </span>
+            </button>
+          </div>
+
+          <div className="hidden md:flex items-center gap-2 text-[11px] text-slate-500 whitespace-nowrap">
+            <span>Xuất hợp đồng xong tự động lưu vào</span>
+            <strong className="font-mono text-slate-700">yyddmm- tên khách hàng</strong>
+          </div>
+        </nav>
+
+        {workspaceMenu === 'generatedContracts' ? (
+          <GeneratedContractsView
+            contracts={generatedContracts}
+            loading={generatedContractsLoading}
+            records={records}
+            selectedPeriod={selectedPeriod}
+            onRefresh={reloadGeneratedContracts}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+            onOpenNewRecord={() => {
+              setEditingRecord(null);
+              setPrefillCustomerForModal(null);
+              setPrefillInvoiceForModal(null);
+              setRecordModalOpen(true);
+            }}
+            onReExportRecord={(rec) => setWordExportRecord(rec)}
+            onInspectRecord={(rec) => setDetailRecordId(rec.id)}
             showToast={showToast}
           />
         ) : (
@@ -3029,6 +3381,8 @@ export default function App() {
                     setDashboardChartsOpen(false);
                     safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'false');
                   }}
+                  monthlyTarget={monthlyTarget}
+                  onUpdateMonthlyTarget={(val) => setMonthlyTarget(val)}
                 />
               )}
             </>
@@ -3751,7 +4105,15 @@ export default function App() {
                             title={[rec.customerName, rec.note].filter(Boolean).join(' — ')}
                             className="sticky-col-customer px-2 py-2 2xl:px-2.5 font-semibold border-r border-slate-200 text-slate-900 min-w-[180px] max-w-[260px] leading-snug"
                           >
-                            <div className="line-clamp-2">{rec.customerName}</div>
+                            <button
+                              type="button"
+                              onClick={() => setDetailRecordId(rec.id)}
+                              title="Mở bảng chi tiết & cập nhật nhanh ở cạnh phải"
+                              className="group/cust w-full text-left flex items-start justify-between gap-1.5 cursor-pointer hover:text-[#005aab] transition-colors"
+                            >
+                              <span className="line-clamp-2 flex-1">{rec.customerName}</span>
+                              <PanelRightOpen className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400 opacity-0 group-hover/cust:opacity-100 group-hover/cust:text-[#005aab] transition-opacity" />
+                            </button>
                             {rec.note && (
                               <div className="text-[10px] font-normal text-slate-500 mt-0.5 line-clamp-1">
                                 {rec.note}
@@ -3906,6 +4268,22 @@ export default function App() {
                           </td>
                           <td className="px-2 py-2 text-center whitespace-nowrap">
                             <div className="inline-flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setNoticeRecord(rec)}
+                                title="Xuất Giấy báo phí / Đề nghị thanh toán A4"
+                                className="p-1.5 rounded-md bg-white hover:bg-[#005aab] text-[#005aab] hover:text-white border border-slate-200 transition cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setWordExportRecord(rec)}
+                                title="Xuất Hợp đồng / Biên bản bàn giao Word (.docx)"
+                                className="p-1.5 rounded-md bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white border border-slate-200 transition cursor-pointer"
+                              >
+                                <FileSignature className="w-3.5 h-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setAttachmentRecord(rec)}
@@ -4114,9 +4492,14 @@ export default function App() {
                             {locked && <Lock className="w-3 h-3 text-slate-400" />}
                           </div>
 
-                          <h4 className="text-[14px] font-semibold text-slate-900 mt-1 leading-snug">
+                          <button
+                            type="button"
+                            onClick={() => setDetailRecordId(rec.id)}
+                            title="Mở bảng chi tiết hợp đồng"
+                            className="text-left block w-full text-[14px] font-semibold text-slate-900 hover:text-[#005aab] mt-1 leading-snug cursor-pointer transition-colors"
+                          >
                             {rec.customerName}
-                          </h4>
+                          </button>
 
                           <div className="text-[11px] text-slate-500 mt-0.5 truncate">
                             {serviceSummary}
@@ -4161,6 +4544,22 @@ export default function App() {
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setNoticeRecord(rec)}
+                            title="Xuất Giấy báo phí / Đề nghị thanh toán"
+                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md bg-white text-[#005aab] hover:bg-blue-50 border border-slate-200 cursor-pointer"
+                          >
+                            <FileText className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setWordExportRecord(rec)}
+                            title="Xuất Hợp đồng / Biên bản Word (.docx)"
+                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md bg-white text-indigo-700 hover:bg-indigo-50 border border-slate-200 cursor-pointer"
+                          >
+                            <FileSignature className="w-4 h-4" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => setAttachmentRecord(rec)}
@@ -4392,6 +4791,8 @@ export default function App() {
         )}
           </>
         )}
+          </>
+        )}
 
         <footer className="py-1.5 text-center shrink-0">
           <p className="text-[11px] text-slate-500">
@@ -4408,6 +4809,7 @@ export default function App() {
           </p>
         </footer>
       </main>
+      </div>
 
       {/* MOBILE THUMB-ZONE STICKY BOTTOM ACTION BAR (Employees / Member Inspection Only) */}
       {Boolean(activeUsername && !isAdminPortalMode) && (
@@ -4606,6 +5008,30 @@ export default function App() {
         showToast={showToast}
       />
 
+      <PaymentNoticeModal
+        open={Boolean(noticeRecord)}
+        record={noticeRecord}
+        targetUsername={targetUsername}
+        targetProfile={targetProfile}
+        onClose={() => setNoticeRecord(null)}
+        showToast={showToast}
+      />
+
+      <WordExportModal
+        open={Boolean(wordExportRecord)}
+        record={wordExportRecord}
+        allRecords={records}
+        savedCustomers={savedCustomers}
+        availableServices={services}
+        targetUsername={targetUsername}
+        targetProfile={targetProfile}
+        isLocked={isRecordLocked(wordExportRecord, lockedPeriods)}
+        onSaveCustomerLegalInfo={handleSaveCustomerLegalInfo}
+        onContractGenerated={() => void reloadGeneratedContracts()}
+        onClose={() => setWordExportRecord(null)}
+        showToast={showToast}
+      />
+
       <RecordAttachmentsModal
         open={Boolean(attachmentRecord)}
         record={attachmentRecord}
@@ -4629,6 +5055,92 @@ export default function App() {
       />
 
       <AuthorInfoModal open={authorModalOpen} onClose={() => setAuthorModalOpen(false)} />
+
+      <ContractDetailDrawer
+        record={detailRecord}
+        recordIndex={detailRecordFilteredIndex}
+        totalCount={filteredRecords.length}
+        canPrev={detailRecordFilteredIndex > 0}
+        canNext={
+          detailRecordFilteredIndex >= 0 &&
+          detailRecordFilteredIndex < filteredRecords.length - 1
+        }
+        onPrev={() => {
+          if (detailRecordFilteredIndex > 0) {
+            setDetailRecordId(filteredRecords[detailRecordFilteredIndex - 1].id);
+          }
+        }}
+        onNext={() => {
+          if (
+            detailRecordFilteredIndex >= 0 &&
+            detailRecordFilteredIndex < filteredRecords.length - 1
+          ) {
+            setDetailRecordId(filteredRecords[detailRecordFilteredIndex + 1].id);
+          }
+        }}
+        selectedPeriod={selectedPeriod}
+        lockedPeriods={lockedPeriods}
+        docStatuses={docStatuses}
+        onClose={() => setDetailRecordId(null)}
+        onEditFull={handleOpenEditModal}
+        onInlineFieldUpdate={handleInlineFieldUpdate}
+        onToggleQuickPayment={handleToggleQuickPayment}
+        onOpenQr={(rec) => setQrRecord(rec)}
+        onOpenPaymentNotice={(rec) => setNoticeRecord(rec)}
+        onOpenWordExport={(rec) => setWordExportRecord(rec)}
+        onOpenAttachments={(rec) => setAttachmentRecord(rec)}
+        onDeleteRecord={handleDeleteRecord}
+        showToast={showToast}
+      />
+
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        isAdminPortalMode={isAdminPortalMode}
+        onSelectAdminTab={(tab) => setAdminPortalTab(tab)}
+        records={records}
+        selectedPeriod={selectedPeriod}
+        availablePeriods={availablePeriods}
+        lockedPeriods={lockedPeriods}
+        themeMode={themeMode}
+        displayMode={displayMode}
+        isChartsVisible={!isKpiCollapsed && dashboardChartsOpen}
+        onSelectPeriod={(ym) => setSelectedPeriod(ym)}
+        onInspectRecord={(rec) => setDetailRecordId(rec.id)}
+        onOpenNewRecord={() => {
+          setEditingRecord(null);
+          setPrefillCustomerForModal(null);
+          setPrefillInvoiceForModal(null);
+          setRecordModalOpen(true);
+        }}
+        onTriggerQuickInvoiceImport={() => quickInvoiceInputRef.current?.click()}
+        onOpenDebtModal={() => setDebtModalOpen(true)}
+        onOpenRenewalModal={() => setRenewalModalOpen(true)}
+        onOpenPayslipModal={() => setPayslipModalOpen(true)}
+        onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
+        onOpenGeneratedContracts={() => setWorkspaceMenu('generatedContracts')}
+        generatedContractsCount={generatedContracts.length}
+        onToggleDashboardCharts={() => {
+          if (isKpiCollapsed) {
+            setIsKpiCollapsed(false);
+            safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, 'false');
+            setDashboardChartsOpen(true);
+            safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'true');
+          } else {
+            const next = !dashboardChartsOpen;
+            setDashboardChartsOpen(next);
+            safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, String(next));
+          }
+        }}
+        onToggleDisplayMode={() => {
+          const next = displayMode === 'table' ? 'card' : 'table';
+          setDisplayMode(next);
+          safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, next);
+        }}
+        onToggleThemeMode={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onExportExcel={handleExportToExcel}
+        onOpenProfileModal={() => setProfileModalState({ open: true, focus: 'personal' })}
+      />
     </div>
   );
 }

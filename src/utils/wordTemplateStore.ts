@@ -1,0 +1,288 @@
+export type CustomWordDocKind = 'CONTRACT' | 'HANDOVER' | 'APPENDIX';
+
+export interface WordMergeTagItem {
+  tag: string;
+  label: string;
+  example: string;
+}
+
+export interface WordMergeTagGroup {
+  groupTitle: string;
+  items: WordMergeTagItem[];
+}
+
+export const WORD_MERGE_TAG_GROUPS: WordMergeTagGroup[] = [
+  {
+    groupTitle: 'Thông tin Bên A (Khách hàng)',
+    items: [
+      { tag: '{ten_khach_hang}', label: 'Tên khách hàng / Công ty', example: 'Công ty TNHH ABC' },
+      { tag: '{ten_khach_hang_hoa}', label: 'Tên khách hàng IN HOA', example: 'CÔNG TY TNHH ABC' },
+      { tag: '{mst}', label: 'Mã số thuế / Số CCCD', example: '1801234567' },
+      { tag: '{dia_chi}', label: 'Địa chỉ trụ sở / lắp đặt', example: 'Số 02 Nguyễn Trãi, Cần Thơ' },
+      { tag: '{nguoi_dai_dien}', label: 'Người đại diện ký', example: 'Nguyễn Văn A' },
+      { tag: '{chuc_vu}', label: 'Chức vụ người đại diện', example: 'Giám đốc' },
+      { tag: '{cccd_dai_dien}', label: 'Số CCCD / Hộ chiếu người đại diện', example: '094090013236' },
+      { tag: '{ngay_cap_cccd}', label: 'Ngày cấp CCCD người đại diện', example: '15/08/2021' },
+      { tag: '{noi_cap_cccd}', label: 'Nơi cấp CCCD người đại diện', example: 'Cục CSQLHC về TTXH' },
+      { tag: '{sdt_kh}', label: 'Số điện thoại khách hàng', example: '0918123456' },
+      { tag: '{email_kh}', label: 'Email khách hàng', example: 'ketoan@abc.vn' },
+      { tag: '{website_kh}', label: 'Website khách hàng (nếu có)', example: 'abc.vn' },
+      { tag: '{stk_kh}', label: 'Số tài khoản ngân hàng Bên A', example: '1012345678' },
+      { tag: '{ngan_hang_kh}', label: 'Tại Ngân hàng (Bên A)', example: 'Vietcombank Cần Thơ' },
+      { tag: '{so_dkdn}', label: 'Số GCN ĐKDN / ĐKHKD / QĐ thành lập', example: '2200822628' },
+      { tag: '{giay_uy_quyen}', label: 'Theo giấy ủy quyền số (nếu có)', example: '01/GUQ-2026' },
+      { tag: '{ten_dau_moi}', label: 'Mục V: Họ tên đầu mối nhận bàn giao', example: 'Nguyễn Minh Khá' },
+      { tag: '{chuc_vu_dau_moi}', label: 'Mục V: Chức vụ đầu mối bàn giao', example: 'Giám đốc' },
+      { tag: '{sdt_dau_moi}', label: 'Mục V: SĐT đầu mối bàn giao', example: '0946474939' },
+      { tag: '{email_dau_moi}', label: 'Mục V: Email nhận bàn giao tài khoản', example: 'ketoan@abc.vn' },
+    ],
+  },
+  {
+    groupTitle: 'Hợp đồng, Dịch vụ & Giá trị',
+    items: [
+      { tag: '{so_hop_dong}', label: 'Số hợp đồng / văn bản', example: '261209-56M/VNPT-VNP-CTO-NNM/HD VNPTCA' },
+      { tag: '{ngay_lap}', label: 'Ngày lập (dd/mm/yyyy)', example: '09/12/2026' },
+      { tag: '{ngay_thang_nam}', label: 'Địa danh, ngày... tháng... năm...', example: 'Cần Thơ, ngày 09 tháng 12 năm 2026' },
+      { tag: '{ngay}', label: 'Ngày (2 chữ số)', example: '09' },
+      { tag: '{thang}', label: 'Tháng (2 chữ số)', example: '12' },
+      { tag: '{nam}', label: 'Năm (4 chữ số)', example: '2026' },
+      { tag: '{dich_vu}', label: 'Tên dịch vụ đăng ký', example: 'VNPT-CA' },
+      { tag: '{goi_cuoc}', label: 'Tên gói cước', example: 'CA-12T' },
+      { tag: '{ma_thue_bao}', label: 'Mã thuê bao / User', example: 'cantho_ca_001' },
+      { tag: '{ma_thanh_toan}', label: 'Mã thanh toán', example: 'TT18012345' },
+      { tag: '{chu_ky}', label: 'Chu kỳ sử dụng', example: '12 tháng' },
+      { tag: '{ngay_het_han}', label: 'Ngày hết hạn dự kiến', example: '09/12/2027' },
+      { tag: '{tick_to_chuc}', label: 'Ô tích ☑/☐ Tổ chức (BM 01)', example: '☐' },
+      { tag: '{tick_ca_nhan_tc}', label: 'Ô tích ☑/☐ Cá nhân thuộc tổ chức (BM 01)', example: '☑' },
+      { tag: '{tick_ca_nhan}', label: 'Ô tích ☑/☐ Cá nhân (BM 01)', example: '☐' },
+      { tag: '{tick_cap_moi}', label: 'Ô tích ☑/☐ Cấp mới (BM 01)', example: '☑' },
+      { tag: '{tick_gia_han}', label: 'Ô tích ☑/☐ Gia hạn (BM 01)', example: '☐' },
+      { tag: '{tick_1_nam}', label: 'Ô tích ☑/☐ Gói 1 năm (Mục III)', example: '☑' },
+      { tag: '{tick_2_nam}', label: 'Ô tích ☑/☐ Gói 2 năm (Mục III)', example: '☐' },
+      { tag: '{tick_3_nam}', label: 'Ô tích ☑/☐ Gói 3 năm (Mục III)', example: '☐' },
+      { tag: '{tick_thang_khac}', label: 'Ô tích ☑/☐ Gói ... tháng khác', example: '☐' },
+      { tag: '{tick_vnpt_ca}', label: 'Ô tích ☑/☐ VNPT-CA (Token/HSM)', example: '☑' },
+      { tag: '{tick_smartca}', label: 'Ô tích ☑/☐ VNPT SmartCA', example: '☐' },
+      { tag: '{so_luong_dv}', label: 'Số lượng dịch vụ', example: '2' },
+      { tag: '{don_gia_dv_so}', label: 'Đơn giá dịch vụ trước thuế (chỉ số)', example: '750.000' },
+      { tag: '{tien_truoc_thue}', label: 'Thành tiền dịch vụ trước thuế (có đ)', example: '1.500.000 đ' },
+      { tag: '{tien_truoc_thue_so}', label: 'Thành tiền dịch vụ trước thuế (chỉ số)', example: '1.500.000' },
+      { tag: '{don_gia_tb_so}', label: 'Đơn giá thiết bị trước thuế (chỉ số)', example: '500.000' },
+      { tag: '{phi_thiet_bi}', label: 'Phí thiết bị trước thuế', example: '500.000 đ' },
+      { tag: '{phi_thiet_bi_so}', label: 'Phí thiết bị trước thuế (chỉ số)', example: '500.000' },
+      { tag: '{so_luong_thiet_bi}', label: 'Số lượng thiết bị / Token', example: '1' },
+      { tag: '{tien_vat_dv_so}', label: 'Tiền VAT riêng dịch vụ (chỉ số)', example: '120.000' },
+      { tag: '{tong_dv_sau_thue_so}', label: 'Cộng tiền dịch vụ sau VAT (chỉ số)', example: '1.620.000' },
+      { tag: '{tien_vat_tb_so}', label: 'Tiền VAT riêng thiết bị (chỉ số)', example: '40.000' },
+      { tag: '{tong_tb_sau_thue_so}', label: 'Cộng tiền thiết bị sau VAT (chỉ số)', example: '540.000' },
+      { tag: '{tien_vat}', label: 'Tổng tiền thuế VAT 8% (có đ)', example: '160.000 đ' },
+      { tag: '{tien_vat_so}', label: 'Tổng tiền thuế VAT 8% (chỉ số)', example: '160.000' },
+      { tag: '{tong_sau_thue}', label: 'Tổng cộng thanh toán (đã VAT)', example: '2.160.000 đ' },
+      { tag: '{tong_sau_thue_so}', label: 'Tổng cộng thanh toán (chỉ số)', example: '2.160.000' },
+      { tag: '{tien_bang_chu}', label: 'Số tiền bằng chữ', example: 'Hai triệu một trăm sáu mươi nghìn đồng chẵn./.' },
+      { tag: '{#ds_hang_muc}', label: 'Mở vòng lặp dòng bảng thanh toán (kết thúc bằng {/ds_hang_muc})', example: '{stt}, {ten}, {dvt}, {so_luong}, {don_gia}, {thanh_tien}, {tien_vat}, {cong}' },
+      { tag: '{cts_ho_ten}', label: 'BM 02: Họ tên cá nhân cấp CTS', example: 'Nguyễn Minh Khá' },
+      { tag: '{cts_cccd}', label: 'BM 02: CCCD cá nhân cấp CTS', example: '094090013236' },
+      { tag: '{cts_ngay_cap}', label: 'BM 02: Ngày cấp CCCD cá nhân CTS', example: '15/08/2021' },
+      { tag: '{cts_noi_cap}', label: 'BM 02: Nơi cấp CCCD cá nhân CTS', example: 'Cục CSQLHC về TTXH' },
+      { tag: '{so_hoa_don}', label: 'Số hóa đơn GTGT', example: '0001234' },
+      { tag: '{ngay_hoa_don}', label: 'Ngày xuất hóa đơn', example: '09/12/2026' },
+      { tag: '{noi_dung_ck}', label: 'Nội dung chuyển khoản', example: 'TT18012345 HD 0001234' },
+      { tag: '{ghi_chu}', label: 'Ghi chú hợp đồng / bàn giao', example: 'Gia hạn chữ ký số' },
+    ],
+  },
+  {
+    groupTitle: 'Thông tin Bên B (VNPT & Nhân viên)',
+    items: [
+      { tag: '{don_vi}', label: 'Tên đơn vị VNPT', example: 'VNPT CẦN THƠ' },
+      { tag: '{noi_lam_viec}', label: 'Địa chỉ giao dịch / đơn vị', example: 'Số 02 Nguyễn Trãi, Ninh Kiều' },
+      { tag: '{nguoi_ky_b}', label: 'Người đại diện ký Bên B', example: 'Trần Văn B' },
+      { tag: '{chuc_vu_ky_b}', label: 'Chức vụ người ký Bên B', example: 'Phó Giám đốc' },
+      { tag: '{nguoi_lap}', label: 'Tên chuyên viên lập hồ sơ', example: 'Lê Minh C' },
+      { tag: '{ma_nv}', label: 'Mã nhân viên', example: 'CT0123' },
+      { tag: '{chuc_danh_nv}', label: 'Chức danh nhân viên', example: 'Chuyên viên Kinh doanh' },
+      { tag: '{sdt_nv}', label: 'Số điện thoại nhân viên', example: '0912345678' },
+      { tag: '{stk_vnpt}', label: 'Số tài khoản SHB VNPT', example: '1019885655' },
+      { tag: '{ngan_hang_vnpt}', label: 'Ngân hàng thụ hưởng', example: 'SHB - Chi nhánh Cần Thơ' },
+    ],
+  },
+];
+
+export const ALL_KNOWN_MERGE_TAGS = new Set(
+  WORD_MERGE_TAG_GROUPS.flatMap((g) => g.items.map((item) => item.tag.replace(/[{}]/g, '')))
+);
+
+export interface CustomWordTemplateMeta {
+  id: string;
+  ownerUsername: string;
+  name: string;
+  serviceName: string; // 'ALL' = Tất cả dịch vụ / Mặc định, hoặc tên dịch vụ cụ thể (vd: 'VNPT-CA')
+  docKind: CustomWordDocKind;
+  fileName: string;
+  sizeBytes: number;
+  detectedTags: string[];
+  delimiterMode: 'single' | 'double' | 'none';
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StoredWordTemplateRecord extends CustomWordTemplateMeta {
+  binary: ArrayBuffer;
+}
+
+const IDB_NAME = 'vnpt_word_templates_idb';
+const IDB_VERSION = 1;
+const STORE_NAME = 'templates';
+export const MAX_WORD_TEMPLATE_BYTES = 15 * 1024 * 1024; // 15 MB
+
+function normalizeOwner(username?: string): string {
+  return String(username || 'default').trim().toLowerCase() || 'default';
+}
+
+function openTemplateDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined' || !window.indexedDB) {
+      reject(new Error('Trình duyệt không hỗ trợ IndexedDB để lưu mẫu Word.'));
+      return;
+    }
+    const request = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+        store.createIndex('ownerUsername', 'ownerUsername', { unique: false });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () =>
+      reject(request.error || new Error('Không thể mở kho lưu trữ mẫu Word.'));
+  });
+}
+
+function stripBinary(record: StoredWordTemplateRecord): CustomWordTemplateMeta {
+  const { binary: _binary, ...meta } = record;
+  return meta;
+}
+
+export async function listWordTemplates(
+  ownerUsername?: string
+): Promise<CustomWordTemplateMeta[]> {
+  const owner = normalizeOwner(ownerUsername);
+  const db = await openTemplateDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const index = store.index('ownerUsername');
+    const req = index.getAll(owner);
+    req.onsuccess = () => {
+      const rows = (req.result || []) as StoredWordTemplateRecord[];
+      const metas = rows.map(stripBinary).sort((a, b) => {
+        if (a.serviceName === 'ALL' && b.serviceName !== 'ALL') return 1;
+        if (a.serviceName !== 'ALL' && b.serviceName === 'ALL') return -1;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+      resolve(metas);
+    };
+    req.onerror = () =>
+      reject(req.error || new Error('Không thể đọc danh sách mẫu Word đã tải lên.'));
+  });
+}
+
+export async function saveWordTemplate(input: {
+  id?: string;
+  ownerUsername?: string;
+  name: string;
+  serviceName: string;
+  docKind: CustomWordDocKind;
+  fileName: string;
+  sizeBytes: number;
+  detectedTags: string[];
+  delimiterMode: 'single' | 'double' | 'none';
+  binary: ArrayBuffer;
+}): Promise<CustomWordTemplateMeta> {
+  if (input.sizeBytes > MAX_WORD_TEMPLATE_BYTES) {
+    throw new Error('File mẫu Word vượt quá giới hạn 15 MB.');
+  }
+  const now = new Date().toISOString();
+  const record: StoredWordTemplateRecord = {
+    id:
+      input.id ||
+      `wtpl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    ownerUsername: normalizeOwner(input.ownerUsername),
+    name: input.name.trim() || input.fileName.replace(/\.docx$/i, ''),
+    serviceName: input.serviceName.trim() || 'ALL',
+    docKind: input.docKind,
+    fileName: input.fileName,
+    sizeBytes: input.sizeBytes,
+    detectedTags: Array.from(new Set(input.detectedTags)),
+    delimiterMode: input.delimiterMode,
+    binary: input.binary,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const db = await openTemplateDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.put(record);
+    req.onsuccess = () => resolve(stripBinary(record));
+    req.onerror = () =>
+      reject(req.error || new Error('Không thể lưu mẫu Word vào trình duyệt.'));
+  });
+}
+
+export async function getWordTemplateBinary(
+  id: string
+): Promise<{ meta: CustomWordTemplateMeta; binary: ArrayBuffer } | null> {
+  const db = await openTemplateDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const rec = req.result as StoredWordTemplateRecord | undefined;
+      if (!rec) {
+        resolve(null);
+        return;
+      }
+      resolve({
+        meta: stripBinary(rec),
+        binary: rec.binary,
+      });
+    };
+    req.onerror = () =>
+      reject(req.error || new Error('Không thể đọc dữ liệu file mẫu Word.'));
+  });
+}
+
+export async function deleteWordTemplate(id: string): Promise<void> {
+  const db = await openTemplateDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.delete(id);
+    req.onsuccess = () => resolve();
+    req.onerror = () =>
+      reject(req.error || new Error('Không thể xóa mẫu Word.'));
+  });
+}
+
+export function findMatchingCustomTemplate(
+  templates: CustomWordTemplateMeta[],
+  recordServices: string[],
+  docKind: CustomWordDocKind
+): CustomWordTemplateMeta | null {
+  const candidates = templates.filter((t) => t.docKind === docKind);
+  if (candidates.length === 0) return null;
+
+  const normalizedServices = recordServices.map((s) => s.trim().toLowerCase());
+  const exactMatch = candidates.find(
+    (t) =>
+      t.serviceName !== 'ALL' &&
+      normalizedServices.includes(t.serviceName.trim().toLowerCase())
+  );
+  if (exactMatch) return exactMatch;
+
+  return candidates.find((t) => t.serviceName === 'ALL') || null;
+}

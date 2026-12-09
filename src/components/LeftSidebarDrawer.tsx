@@ -17,6 +17,7 @@ import {
   FileCheck2,
   FileCode2,
   FileDown,
+  FolderArchive,
   HardDrive,
   History,
   IdCard,
@@ -104,6 +105,12 @@ interface LeftSidebarDrawerProps {
   onOpenChangePasswordModal: () => void;
   onOpenAuthorModal: () => void;
   onLogout: () => void;
+  monthlyTarget?: number;
+  onUpdateMonthlyTarget?: (val: number) => void;
+  onOpenCommandPalette?: () => void;
+  workspaceMenu?: 'records' | 'generatedContracts';
+  onSelectWorkspaceMenu?: (menu: 'records' | 'generatedContracts') => void;
+  generatedContractsCount?: number;
 }
 
 export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
@@ -159,20 +166,28 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   onOpenChangePasswordModal,
   onOpenAuthorModal,
   onLogout,
+  monthlyTarget: controlledTarget,
+  onUpdateMonthlyTarget,
+  onOpenCommandPalette,
+  workspaceMenu = 'records',
+  onSelectWorkspaceMenu,
+  generatedContractsCount = 0,
 }) => {
   const targetStorageKey = `vnpt_rev_target_v1_${activeUsername || 'default'}`;
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('workspace');
-  const [monthlyTarget, setMonthlyTarget] = useState<number>(() => {
+  const [localTarget, setLocalTarget] = useState<number>(() => {
     const raw = Number(safeStorage.getItem(`vnpt_rev_target_v1_${activeUsername || 'default'}`));
     return Number.isFinite(raw) && raw > 0 ? raw : 30_000_000;
   });
+  const monthlyTarget =
+    typeof controlledTarget === 'number' && controlledTarget > 0 ? controlledTarget : localTarget;
   const [editingTarget, setEditingTarget] = useState(false);
   const [targetDraft, setTargetDraft] = useState('');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
     const raw = Number(safeStorage.getItem(targetStorageKey));
-    setMonthlyTarget(Number.isFinite(raw) && raw > 0 ? raw : 30_000_000);
+    setLocalTarget(Number.isFinite(raw) && raw > 0 ? raw : 30_000_000);
     setEditingTarget(false);
   }, [targetStorageKey]);
 
@@ -221,8 +236,9 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   const handleSaveTarget = () => {
     const cleaned = Number(targetDraft.replace(/[^\d]/g, ''));
     if (Number.isFinite(cleaned) && cleaned > 0) {
-      setMonthlyTarget(cleaned);
+      setLocalTarget(cleaned);
       safeStorage.setItem(targetStorageKey, String(cleaned));
+      if (onUpdateMonthlyTarget) onUpdateMonthlyTarget(cleaned);
     }
     setEditingTarget(false);
   };
@@ -370,6 +386,48 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
             </>
           ) : drawerTab === 'workspace' ? (
             <>
+              {/* 0. DASHBOARD MENU SWITCHER */}
+              {onSelectWorkspaceMenu && (
+                <div className="space-y-1">
+                  <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Menu Dashboard
+                  </div>
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => runAction(() => onSelectWorkspaceMenu('records'))}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                        workspaceMenu === 'records'
+                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
+                          : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Table2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Bảng công việc</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => runAction(() => onSelectWorkspaceMenu('generatedContracts'))}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                        workspaceMenu === 'generatedContracts'
+                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
+                          : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <FolderArchive className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Hợp đồng đã tạo</span>
+                      </span>
+                      <span className="text-[11px] font-bold tabular-nums">
+                        {generatedContractsCount}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* 1. COMPACT PERIOD + SNAPSHOT + TARGET */}
               <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 tabular-nums">
                 <div className="flex items-center gap-1">
@@ -851,6 +909,20 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
 
                 {shortcutsOpen && (
                   <div className="p-2 rounded-md bg-slate-50 border border-slate-200 space-y-1 text-[10px] text-slate-600">
+                    {onOpenCommandPalette && (
+                      <div className="flex items-center justify-between">
+                        <span>Tìm nhanh &amp; Lệnh</span>
+                        <button
+                          type="button"
+                          onClick={() => runAction(onOpenCommandPalette)}
+                          className="cursor-pointer"
+                        >
+                          <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[#005aab]">
+                            Ctrl + K
+                          </kbd>
+                        </button>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between">
                       <span>Cuộn ngang bảng</span>
                       <kbd className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono">

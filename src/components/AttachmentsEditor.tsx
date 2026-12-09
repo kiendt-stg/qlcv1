@@ -109,6 +109,10 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
       onExtractedCustomer({
         customerName: cand.customerName,
         taxId: cand.taxId,
+        address: cand.address,
+        representativeName: cand.representativeName,
+        representativeTitle: cand.representativeTitle,
+        phone: cand.phone,
       });
     }
     showToast(
@@ -125,15 +129,20 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
     setScanningAttId(att.id);
     try {
       const sourceDataUrl = ocrSourceMapRef.current[att.id] || att.url;
-      const extracted = await extractCustomerFromDataUrl(sourceDataUrl);
+      const extracted = await extractCustomerFromDataUrl(sourceDataUrl, att.mimeType);
       const candidates = Array.isArray(extracted.candidates)
         ? extracted.candidates
         : [];
       setOcrCandidates(candidates);
 
-      if (!extracted.customerName && !extracted.taxId) {
+      if (
+        !extracted.customerName &&
+        !extracted.taxId &&
+        !extracted.representativeIdCard &&
+        !extracted.representativeIdDate
+      ) {
         showToast(
-          'Không tìm thấy Tên khách hàng hoặc Mã số thuế rõ nét trong ảnh này.',
+          'Không tìm thấy Tên khách hàng, MST hoặc thông tin CCCD rõ nét trong ảnh này.',
           'warning'
         );
         return;
@@ -152,6 +161,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
 
       if (onExtractedCustomer) {
         onExtractedCustomer({
+          ...extracted,
           customerName: overwriteExisting ? extracted.customerName : nextName,
           taxId: overwriteExisting ? extracted.taxId : nextTax,
         });
@@ -160,6 +170,8 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
       const summaryParts = [
         extracted.customerName,
         extracted.taxId ? `MST: ${extracted.taxId}` : '',
+        extracted.representativeIdCard ? `CCCD: ${extracted.representativeIdCard}` : '',
+        extracted.representativeIdDate ? 'Ngày cấp CCCD' : '',
       ].filter(Boolean);
       showToast(`Đã đọc tự động từ ảnh: ${summaryParts.join(' · ')}`, 'success');
     } catch (err) {
