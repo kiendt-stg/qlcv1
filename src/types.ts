@@ -51,6 +51,7 @@ export interface ContractRecord {
   unitSalaryPct: number;
   commissionPct: number;
   note: string;
+  preferredTemplateId?: string;
   attachments?: ContractAttachment[];
   updatedAt?: string;
 }

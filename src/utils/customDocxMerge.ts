@@ -302,9 +302,25 @@ export function buildWordMergeData(
         : '......',
     tick_vnpt_ca: box(!isSmartCa),
     tick_smartca: box(isSmartCa),
+    tick_vnpt_tao_khoa: box(!isSmartCa),
+    tick_kh_tu_tao: box(false),
     tick_smartca_cb: box(isSmartCa && pkgLower.includes('cơ bản')),
     tick_smartca_nc: box(isSmartCa && pkgLower.includes('nâng cao')),
-    tick_smartca_1lan: box(isSmartCa && (pkgLower.includes('1 lần') || pkgLower.includes('01 lần'))),
+    tick_smartca_tc_cb: box(
+      isSmartCa && customerCategory !== 'INDIVIDUAL' && pkgLower.includes('cơ bản')
+    ),
+    tick_smartca_tc_nc: box(
+      isSmartCa && customerCategory !== 'INDIVIDUAL' && pkgLower.includes('nâng cao')
+    ),
+    tick_smartca_cn_cb: box(
+      isSmartCa && customerCategory === 'INDIVIDUAL' && pkgLower.includes('cơ bản')
+    ),
+    tick_smartca_cn_nc: box(
+      isSmartCa && customerCategory === 'INDIVIDUAL' && pkgLower.includes('nâng cao')
+    ),
+    tick_smartca_1lan: box(
+      isSmartCa && (pkgLower.includes('1 lần') || pkgLower.includes('01 lần'))
+    ),
 
     // BM 02: Cá nhân cấp chứng thư số
     cts_ho_ten: bm02Row.ho_ten,
