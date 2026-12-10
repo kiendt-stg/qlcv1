@@ -140,12 +140,12 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
       aria-label={`Chi tiết hợp đồng ${record.customerName}`}
     >
       <div
-        className="fixed inset-0 bg-slate-950/35 backdrop-blur-[1px]"
+        className="animate-modal-backdrop fixed inset-0 bg-slate-950/35 backdrop-blur-[1px]"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <aside className="relative z-10 w-full max-w-[460px] h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+      <aside className="animate-drawer-right relative z-10 w-full max-w-[460px] h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden">
         {/* Top Navigation Bar */}
         <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-1.5">

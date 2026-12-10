@@ -23,6 +23,10 @@ import {
 } from '../types';
 import { buildCustomerDirectory } from '../utils/formatters';
 import { AttachmentsEditor } from './AttachmentsEditor';
+import {
+  CCCD_ISSUE_PLACE_SUGGESTIONS,
+  DateTextWithPicker,
+} from './DateTextWithPicker';
 
 export interface SaveCustomerDirectoryPayload {
   id?: string;
@@ -287,11 +291,11 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[92] flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
+      className="animate-modal-backdrop fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[92] flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-4 sm:p-6 border border-slate-200 my-2 sm:my-auto space-y-4"
+        className="animate-modal-dialog bg-white rounded-2xl shadow-2xl max-w-4xl w-full p-4 sm:p-6 border border-slate-200 my-2 sm:my-auto space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
@@ -405,12 +409,29 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
               defaultCustomerName={draftName}
               defaultTaxId={draftTaxId}
               onExtractedCustomer={(info) => {
-                if (info.customerName) setDraftName(info.customerName);
-                if (info.taxId) setDraftTaxId(info.taxId);
-                if (info.address) setDraftAddress(info.address);
-                if (info.representativeName) setDraftRepName(info.representativeName);
-                if (info.representativeTitle) setDraftRepTitle(info.representativeTitle);
-                if (info.representativeIdCard) setDraftRepIdCard(info.representativeIdCard);
+                const isCccdForExistingOrg =
+                  info.docType === 'CCCD' &&
+                  draftTaxId.trim().length > 0 &&
+                  draftName.trim().length > 0 &&
+                  draftTaxId.trim() !== info.taxId;
+
+                if (!isCccdForExistingOrg && info.customerName) setDraftName(info.customerName);
+                if (!isCccdForExistingOrg && info.taxId) setDraftTaxId(info.taxId);
+                if (!isCccdForExistingOrg && info.address) setDraftAddress(info.address);
+                if (info.docType === 'CCCD' && !isCccdForExistingOrg) {
+                  setDraftCategory('INDIVIDUAL');
+                } else if (info.docType === 'DKKD') {
+                  setDraftCategory('INDIVIDUAL_IN_ORG');
+                }
+                if (info.representativeName && (!isCccdForExistingOrg || !draftRepName.trim())) {
+                  setDraftRepName(info.representativeName);
+                }
+                if (info.representativeTitle && (!isCccdForExistingOrg || !draftRepTitle.trim())) {
+                  setDraftRepTitle(info.representativeTitle);
+                }
+                const scannedIdCard =
+                  info.representativeIdCard || (info.docType === 'CCCD' ? info.taxId : '');
+                if (scannedIdCard) setDraftRepIdCard(scannedIdCard);
                 if (info.representativeIdDate) {
                   const m = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/.exec(
                     info.representativeIdDate.trim()
@@ -422,7 +443,17 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                   );
                 }
                 if (info.representativeIdPlace) setDraftRepIdPlace(info.representativeIdPlace);
-                if (info.phone) setDraftPhone(info.phone);
+                if (info.phone && !draftPhone.trim()) setDraftPhone(info.phone);
+                if (info.email && !draftEmail.trim()) setDraftEmail(info.email);
+                if (info.businessLicenseNo && !draftBizLicense.trim()) {
+                  setDraftBizLicense(info.businessLicenseNo);
+                }
+                if (info.customerBankAccount && !draftBankAccount.trim()) {
+                  setDraftBankAccount(info.customerBankAccount);
+                }
+                if (info.customerBankName && !draftBankName.trim()) {
+                  setDraftBankName(info.customerBankName);
+                }
               }}
               onChange={setDraftAttachments}
               showToast={showToast}
@@ -560,17 +591,17 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Ngày cấp CCCD
+                  Ngày cấp CCCD (dd/mm/yyyy hoặc chọn lịch)
                 </label>
-                <input
-                  type="date"
-                  value={/^\d{4}-\d{2}-\d{2}$/.test(draftRepIdDate) ? draftRepIdDate : ''}
-                  onChange={(e) => setDraftRepIdDate(e.target.value)}
-                  className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs tabular-nums"
+                <DateTextWithPicker
+                  value={draftRepIdDate}
+                  onChange={setDraftRepIdDate}
+                  ariaLabel="Ngày cấp CCCD"
+                  inputClassName="h-9 text-xs rounded-xl"
                 />
               </div>
 
-              <div>
+              <div className="sm:col-span-2 lg:col-span-2">
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
                   Nơi cấp CCCD
                 </label>
@@ -579,13 +610,35 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                   list="cust-dir-id-places"
                   value={draftRepIdPlace}
                   onChange={(e) => setDraftRepIdPlace(e.target.value)}
-                  placeholder="Cục CSQLHC về TTXH"
+                  placeholder="Cục CSQLHC về TTXH hoặc Bộ Công an"
                   className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs"
                 />
                 <datalist id="cust-dir-id-places">
-                  <option value="Cục CSQLHC về TTXH" />
-                  <option value="Bộ Công an" />
+                  {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => (
+                    <option key={place} value={place} />
+                  ))}
                 </datalist>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => {
+                    const active = draftRepIdPlace.trim() === place;
+                    return (
+                      <button
+                        key={place}
+                        type="button"
+                        onClick={() => setDraftRepIdPlace(place)}
+                        className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition cursor-pointer ${
+                          active
+                            ? 'bg-blue-50 border-[#005aab] text-[#005aab] font-semibold'
+                            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {place === 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư'
+                          ? 'Cục ĐKQL cư trú (cũ)'
+                          : place}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div>

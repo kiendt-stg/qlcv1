@@ -52,6 +52,11 @@ import {
   prepareFileForOcr,
 } from '../utils/ocr';
 import { AttachmentsEditor } from './AttachmentsEditor';
+import { CameraCaptureModal } from './CameraCaptureModal';
+import {
+  CCCD_ISSUE_PLACE_SUGGESTIONS,
+  DateTextWithPicker,
+} from './DateTextWithPicker';
 import {
   CustomWordTemplateMeta,
   findMatchingCustomTemplate,
@@ -177,6 +182,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   // E-Invoice XML / PDF & Camera Field OCR import state
   const [invoiceParsing, setInvoiceParsing] = useState(false);
   const [fieldOcrScanning, setFieldOcrScanning] = useState(false);
+  const [fieldCameraModalOpen, setFieldCameraModalOpen] = useState(false);
   const [appliedInvoiceInfo, setAppliedInvoiceInfo] = useState<ParsedEInvoiceData | null>(null);
   const [appliedFieldOcrInfo, setAppliedFieldOcrInfo] = useState<ExtractedCustomerInfo | null>(null);
 
@@ -187,7 +193,6 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const invoiceDateRef = useRef<HTMLInputElement>(null);
   const paymentDateRef = useRef<HTMLInputElement>(null);
   const invoiceFileInputRef = useRef<HTMLInputElement>(null);
-  const fieldCameraInputRef = useRef<HTMLInputElement>(null);
   const initializedSessionKeyRef = useRef<string | null>(null);
 
   const customerDirectory = useMemo(
@@ -337,14 +342,17 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setSubscriberCode('');
       setTaxId(prefillInvoice.taxId || '');
       setCustomerName(prefillInvoice.customerName || found?.customerName || '');
-      setCustomerAddress(found?.customerAddress || '');
+      const invAddr = prefillInvoice.customerAddress || found?.customerAddress || '';
+      const invPhone = prefillInvoice.customerPhone || found?.customerPhone || '';
+      const invEmail = prefillInvoice.customerEmail || found?.customerEmail || '';
+      setCustomerAddress(invAddr);
       setRepresentativeName(found?.representativeName || '');
       setRepresentativeTitle(found?.representativeTitle || '');
       setRepresentativeIdCard(found?.representativeIdCard || '');
       setRepresentativeIdDate(found?.representativeIdDate || '');
       setRepresentativeIdPlace(found?.representativeIdPlace || '');
-      setCustomerPhone(found?.customerPhone || '');
-      setCustomerEmail(found?.customerEmail || '');
+      setCustomerPhone(invPhone);
+      setCustomerEmail(invEmail);
       setCustomerWebsite(found?.customerWebsite || '');
       setCustomerBankAccount(found?.customerBankAccount || '');
       setCustomerBankName(found?.customerBankName || '');
@@ -358,7 +366,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHandoverContactPhone('');
       setHandoverContactEmail('');
       setShowLegalDetails(
-        Boolean(found?.customerAddress || found?.representativeName || found?.representativeIdCard)
+        Boolean(invAddr || invPhone || found?.representativeName || found?.representativeIdCard)
       );
       setCycleMonths(String(inferredCycle ?? 12));
       setServiceQty('1');
@@ -711,11 +719,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     );
   };
 
-  const handleFieldCameraOrImageSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
+  const processFieldOcrFile = async (file: File) => {
     setFieldOcrScanning(true);
     try {
       const dataUrl = await prepareFileForOcr(file);
@@ -793,6 +797,18 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     }
     if (data.customerName && (isCreateMode || !customerName.trim())) {
       setCustomerName(data.customerName);
+    }
+    if (data.customerAddress && !customerAddress.trim()) {
+      setCustomerAddress(data.customerAddress);
+      setShowLegalDetails(true);
+    }
+    if (data.customerPhone && !customerPhone.trim()) {
+      setCustomerPhone(data.customerPhone);
+      setShowLegalDetails(true);
+    }
+    if (data.customerEmail && !customerEmail.trim()) {
+      setCustomerEmail(data.customerEmail);
+      setShowLegalDetails(true);
     }
     if (data.feePreTax > 0 && (isCreateMode || !(Number(feePreTax) > 0))) {
       setFeePreTax(String(data.feePreTax));
@@ -1038,8 +1054,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const hasValidPayment = Boolean(paymentDateISO);
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full p-4 sm:p-6 border border-slate-200 my-2 sm:my-auto">
+    <div className="animate-modal-backdrop fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto">
+      <div className="animate-modal-dialog bg-white rounded-2xl shadow-2xl max-w-3xl w-full p-4 sm:p-6 border border-slate-200 my-2 sm:my-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
@@ -1077,18 +1093,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                <input
-                  ref={fieldCameraInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handleFieldCameraOrImageSelected}
-                  className="hidden"
-                />
                 <button
                   type="button"
                   disabled={fieldOcrScanning || invoiceParsing}
-                  onClick={() => fieldCameraInputRef.current?.click()}
+                  onClick={() => setFieldCameraModalOpen(true)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
                     fieldOcrScanning
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-wait'
@@ -1760,17 +1768,17 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Ngày cấp CCCD
+                    Ngày cấp CCCD (dd/mm/yyyy hoặc chọn lịch)
                   </label>
-                  <input
-                    type="date"
-                    value={/^\d{4}-\d{2}-\d{2}$/.test(representativeIdDate) ? representativeIdDate : ''}
-                    onChange={(e) => setRepresentativeIdDate(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] tabular-nums"
+                  <DateTextWithPicker
+                    value={representativeIdDate}
+                    onChange={setRepresentativeIdDate}
+                    ariaLabel="Ngày cấp CCCD"
+                    inputClassName="py-1.5 text-[11px] rounded-lg"
                   />
                 </div>
 
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                     Nơi cấp CCCD
                   </label>
@@ -1783,9 +1791,31 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
                   />
                   <datalist id="record-id-issue-places">
-                    <option value="Cục CSQLHC về TTXH" />
-                    <option value="Bộ Công an" />
+                    {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => (
+                      <option key={place} value={place} />
+                    ))}
                   </datalist>
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                    {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => {
+                      const active = representativeIdPlace.trim() === place;
+                      return (
+                        <button
+                          key={place}
+                          type="button"
+                          onClick={() => setRepresentativeIdPlace(place)}
+                          className={`px-2 py-0.5 rounded-md border text-[10px] font-medium transition cursor-pointer ${
+                            active
+                              ? 'bg-blue-50 border-[#005aab] text-[#005aab] font-semibold'
+                              : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {place === 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư'
+                            ? 'Cục ĐKQL cư trú (cũ)'
+                            : place}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -2126,7 +2156,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             defaultCustomerName={customerName}
             defaultTaxId={taxId}
             onExtractedCustomer={(info) => {
-              applyFieldOcrResult(info, true);
+              applyFieldOcrResult(info, !customerName.trim() && !taxId.trim());
               setAppliedFieldOcrInfo(info);
             }}
             onLinkCustomer={
@@ -2188,6 +2218,16 @@ export const RecordModal: React.FC<RecordModalProps> = ({
           </div>
         </form>
       </div>
+
+      <CameraCaptureModal
+        open={fieldCameraModalOpen}
+        title="Chụp ĐKKD / CCCD / Hóa đơn"
+        hint="Đưa giấy tờ vào khung sáng, giữ thẳng góc để AI tự điền thông tin."
+        onClose={() => setFieldCameraModalOpen(false)}
+        onCapture={(file) => {
+          void processFieldOcrFile(file);
+        }}
+      />
     </div>
   );
 };

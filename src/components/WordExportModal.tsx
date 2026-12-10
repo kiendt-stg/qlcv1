@@ -54,6 +54,10 @@ import {
   formatGeneratedContractName,
   saveGeneratedContract,
 } from '../utils/generatedContractStore';
+import {
+  CCCD_ISSUE_PLACE_SUGGESTIONS,
+  DateTextWithPicker,
+} from './DateTextWithPicker';
 
 const TEMPLATE_LABELS: Record<
   WordTemplateKind,
@@ -704,12 +708,12 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[96] flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
+      className="animate-modal-backdrop fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[96] flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full p-4 sm:p-6 border border-slate-200 my-auto space-y-4"
+        className="animate-modal-dialog bg-white rounded-2xl shadow-2xl max-w-5xl w-full p-4 sm:p-6 border border-slate-200 my-auto space-y-4"
       >
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
@@ -1174,11 +1178,11 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       Ngày cấp CCCD
                     </label>
-                    <input
-                      type="date"
-                      value={/^\d{4}-\d{2}-\d{2}$/.test(representativeIdDate) ? representativeIdDate : ''}
-                      onChange={(e) => setRepresentativeIdDate(e.target.value)}
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                    <DateTextWithPicker
+                      value={representativeIdDate}
+                      onChange={setRepresentativeIdDate}
+                      ariaLabel="Ngày cấp CCCD"
+                      inputClassName="h-8 text-xs rounded-md"
                     />
                   </div>
                   <div className="sm:col-span-2">
@@ -1194,10 +1198,31 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                       className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
                     />
                     <datalist id="vnpt-id-issue-places">
-                      <option value="Cục CSQLHC về TTXH" />
-                      <option value="Bộ Công an" />
-                      <option value="Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư" />
+                      {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => (
+                        <option key={place} value={place} />
+                      ))}
                     </datalist>
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => {
+                        const active = representativeIdPlace.trim() === place;
+                        return (
+                          <button
+                            key={place}
+                            type="button"
+                            onClick={() => setRepresentativeIdPlace(place)}
+                            className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition cursor-pointer ${
+                              active
+                                ? 'bg-blue-50 border-[#005aab] text-[#005aab] font-semibold'
+                                : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {place === 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư'
+                              ? 'Cục ĐKQL cư trú (cũ)'
+                              : place}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">

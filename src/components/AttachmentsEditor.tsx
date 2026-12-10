@@ -32,6 +32,7 @@ import {
   extractCustomerFromDataUrl,
   prepareFileForOcr,
 } from '../utils/ocr';
+import { CameraCaptureModal } from './CameraCaptureModal';
 
 interface AttachmentsEditorProps {
   attachments: ContractAttachment[];
@@ -80,6 +81,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
   const [linkedDone, setLinkedDone] = useState(false);
   const [scanningAttId, setScanningAttId] = useState<string | null>(null);
   const [ocrCandidates, setOcrCandidates] = useState<CustomerOcrCandidate[]>([]);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const ocrSourceMapRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
@@ -188,7 +190,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
   const uploadDisabled = compressing || remainingSlots <= 0;
 
   const handleFilesSelected = async (
-    files: FileList | null,
+    files: FileList | File[] | null,
     inputEl?: HTMLInputElement | null
   ) => {
     if (!files || files.length === 0 || readOnly) return;
@@ -234,11 +236,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
       onChange(nextList);
 
       const firstScannable = added.find((item) => canExtractFromAttachment(item));
-      if (
-        firstScannable &&
-        (onLinkCustomer || onExtractedCustomer) &&
-        (!linkCustName.trim() || !linkTaxId.trim())
-      ) {
+      if (firstScannable && (onLinkCustomer || onExtractedCustomer)) {
         void runOcrOnAttachment(firstScannable, false);
       }
     } catch (err) {
@@ -358,22 +356,17 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
               ))}
             </select>
 
-            <label
+            <button
+              type="button"
+              disabled={uploadDisabled}
+              onClick={() => setCameraModalOpen(true)}
               className={`min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition select-none ${
                 uploadDisabled ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
               }`}
             >
               <Camera className="w-3.5 h-3.5 shrink-0" />
               <span>Chụp ảnh</span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                disabled={uploadDisabled}
-                className="sr-only"
-                onChange={(e) => void handleFilesSelected(e.target.files, e.currentTarget)}
-              />
-            </label>
+            </button>
 
             <label
               className={`min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition select-none ${
@@ -591,7 +584,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
                       >
                         <ScanText className="w-3 h-3" />
                         <span>
-                          {scanningAttId === att.id ? 'Đang quét...' : 'Quét Tên & MST'}
+                          {scanningAttId === att.id ? 'Đang quét...' : 'Đọc ĐKKD / CCCD'}
                         </span>
                       </button>
                     )}
@@ -739,6 +732,15 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
           </div>
         </div>
       )}
+      <CameraCaptureModal
+        open={cameraModalOpen}
+        title="Chụp ảnh chứng từ / ĐKKD / CCCD"
+        hint="Giữ giấy tờ thẳng góc, đủ sáng để hệ thống nén nhẹ và tự động đọc thông tin."
+        onClose={() => setCameraModalOpen(false)}
+        onCapture={(file) => {
+          void handleFilesSelected([file]);
+        }}
+      />
     </div>
   );
 };

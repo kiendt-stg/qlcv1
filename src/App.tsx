@@ -3006,7 +3006,7 @@ export default function App() {
               )}
             </button>
 
-            <div className="w-9 h-9 rounded-lg bg-white border border-white/80 shadow-xs flex items-center justify-center shrink-0 p-1.5">
+            <div className="vnpt-header-logo-badge w-9 h-9 rounded-lg bg-white border border-white/80 shadow-xs flex items-center justify-center shrink-0 p-1.5">
               <VnptLogo />
             </div>
 
@@ -3215,17 +3215,19 @@ export default function App() {
             </div>
           </div>
         ) : isAdminPortalMode ? (
-          <AdminDashboard
-            adminDisplayName={activeProfileName || activeUsername}
-            adminUsername={activeUsername}
-            activeTab={adminPortalTab}
-            onTabChange={setAdminPortalTab}
-            onInspectMember={handleInspectMember}
-            onRequestConfirm={requestConfirm}
-            showToast={showToast}
-          />
+          <div key="admin-portal" className="animate-dashboard-enter flex-1 flex flex-col gap-3">
+            <AdminDashboard
+              adminDisplayName={activeProfileName || activeUsername}
+              adminUsername={activeUsername}
+              activeTab={adminPortalTab}
+              onTabChange={setAdminPortalTab}
+              onInspectMember={handleInspectMember}
+              onRequestConfirm={requestConfirm}
+              showToast={showToast}
+            />
+          </div>
         ) : (
-          <>
+          <div key="workspace-portal" className="animate-dashboard-enter flex-1 flex flex-col gap-3">
         {/* 0. UNIFIED PROFESSIONAL WORKSPACE NAVIGATION & QUICK ACTIONS */}
         <input
           ref={quickInvoiceInputRef}
@@ -3242,9 +3244,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => setWorkspaceMenu('records')}
-              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'records'
-                  ? 'bg-blue-50/90 text-[#005aab] border border-blue-200/80'
+                  ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
               }`}
             >
@@ -3256,9 +3258,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => setWorkspaceMenu('templates')}
-              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'templates'
-                  ? 'bg-blue-50/90 text-[#005aab] border border-blue-200/80'
+                  ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
               }`}
             >
@@ -3270,9 +3272,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => setWorkspaceMenu('generatedContracts')}
-              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'generatedContracts'
-                  ? 'bg-blue-50/90 text-[#005aab] border border-blue-200/80'
+                  ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
               }`}
             >
@@ -3335,6 +3337,7 @@ export default function App() {
           </div>
         </nav>
 
+        <div key={workspaceMenu} className="animate-tab-panel flex-1 flex flex-col gap-3">
         {workspaceMenu === 'templates' ? (
           <ContractTemplatesView
             targetUsername={targetUsername}
@@ -3408,7 +3411,7 @@ export default function App() {
                 </button>
 
                 {kpiCustomizeOpen && (
-                  <div className="absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-40">
+                  <div className="animate-collapse-reveal absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-40">
                     <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
                       <span className="text-[11px] font-bold text-slate-800">
                         Chọn thẻ hiển thị
@@ -3461,7 +3464,7 @@ export default function App() {
           </div>
 
           {!isKpiCollapsed && (
-            <>
+            <div className="animate-collapse-reveal">
               <div className={`grid ${kpiColsClass} -mt-px -ml-px`}>
                 {visibleKpiConfigs.map((cfg) => {
                   const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
@@ -3560,35 +3563,37 @@ export default function App() {
               </div>
 
               {dashboardChartsOpen && (
-                <WorkspaceDashboardCharts
-                  username={targetUsername}
-                  records={records}
-                  filteredRecords={filteredRecords}
-                  selectedPeriod={selectedPeriod}
-                  filterService={filterService}
-                  filterInvoiceStatus={filterInvoiceStatus}
-                  filterPaymentStatus={filterPaymentStatus}
-                  filterRenewalStatus={filterRenewalStatus}
-                  filterDocStatus={filterDocStatus}
-                  filterKeyword={filterKeyword}
-                  onSelectPeriod={(ym) => setSelectedPeriod(ym)}
-                  onSelectService={(svc) => setFilterService(svc)}
-                  onSelectStatusBucket={handleToggleStatusBucket}
-                  onSelectRenewalBucket={handleToggleRenewalBucket}
-                  onSelectDocStatus={(st) => setFilterDocStatus(st)}
-                  onFilterByCustomerKeyword={(kw) => setFilterKeyword(kw)}
-                  onOpenRenewalModal={() => setRenewalModalOpen(true)}
-                  onOpenDebtModal={() => setDebtModalOpen(true)}
-                  onResetAllFilters={resetAllFilters}
-                  onHideCharts={() => {
-                    setDashboardChartsOpen(false);
-                    safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'false');
-                  }}
-                  monthlyTarget={monthlyTarget}
-                  onUpdateMonthlyTarget={(val) => setMonthlyTarget(val)}
-                />
+                <div className="animate-collapse-reveal">
+                  <WorkspaceDashboardCharts
+                    username={targetUsername}
+                    records={records}
+                    filteredRecords={filteredRecords}
+                    selectedPeriod={selectedPeriod}
+                    filterService={filterService}
+                    filterInvoiceStatus={filterInvoiceStatus}
+                    filterPaymentStatus={filterPaymentStatus}
+                    filterRenewalStatus={filterRenewalStatus}
+                    filterDocStatus={filterDocStatus}
+                    filterKeyword={filterKeyword}
+                    onSelectPeriod={(ym) => setSelectedPeriod(ym)}
+                    onSelectService={(svc) => setFilterService(svc)}
+                    onSelectStatusBucket={handleToggleStatusBucket}
+                    onSelectRenewalBucket={handleToggleRenewalBucket}
+                    onSelectDocStatus={(st) => setFilterDocStatus(st)}
+                    onFilterByCustomerKeyword={(kw) => setFilterKeyword(kw)}
+                    onOpenRenewalModal={() => setRenewalModalOpen(true)}
+                    onOpenDebtModal={() => setDebtModalOpen(true)}
+                    onResetAllFilters={resetAllFilters}
+                    onHideCharts={() => {
+                      setDashboardChartsOpen(false);
+                      safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'false');
+                    }}
+                    monthlyTarget={monthlyTarget}
+                    onUpdateMonthlyTarget={(val) => setMonthlyTarget(val)}
+                  />
+                </div>
               )}
-            </>
+            </div>
           )}
         </section>
 
@@ -3717,7 +3722,7 @@ export default function App() {
                 </button>
 
                 {filterPopoverOpen && (
-                  <div className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:left-0 xl:left-auto xl:right-0 sm:top-auto sm:mt-2 w-auto sm:w-[440px] max-h-[75vh] overflow-y-auto bg-white rounded-xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3">
+                  <div className="animate-collapse-reveal fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:left-0 xl:left-auto xl:right-0 sm:top-auto sm:mt-2 w-auto sm:w-[440px] max-h-[75vh] overflow-y-auto bg-white rounded-xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3">
                   <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                     <span className="text-xs font-bold text-slate-800">
                       Bộ lọc dữ liệu &amp; Kỳ lương
@@ -4949,7 +4954,8 @@ export default function App() {
         )}
           </>
         )}
-          </>
+        </div>
+        </div>
         )}
 
         <footer className="py-1.5 text-center shrink-0">

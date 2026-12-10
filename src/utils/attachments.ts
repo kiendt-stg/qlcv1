@@ -42,12 +42,26 @@ function dataUrlByteLength(dataUrl: string): number {
   return Math.floor((base64.length * 3) / 4);
 }
 
-export async function compressImageToAttachment(
-  file: File,
-  category: ContractAttachment['category'] = 'UNC'
-): Promise<ContractAttachment> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Chỉ hỗ trợ tệp hình ảnh (JPG, PNG, WebP...).');
+type DecodedImage = {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+  cleanup: () => void;
+};
+
+async function decodeImageRespectingOrientation(file: File): Promise<DecodedImage> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        cleanup: () => bitmap.close(),
+      };
+    } catch {
+      // Fallback to HTMLImageElement below
+    }
   }
 
   const imageUrl = URL.createObjectURL(file);
@@ -58,18 +72,39 @@ export async function compressImageToAttachment(
       el.onerror = () => reject(new Error('Không thể đọc dữ liệu ảnh.'));
       el.src = imageUrl;
     });
+    return {
+      source: img,
+      width: img.width,
+      height: img.height,
+      cleanup: () => URL.revokeObjectURL(imageUrl),
+    };
+  } catch (err) {
+    URL.revokeObjectURL(imageUrl);
+    throw err;
+  }
+}
 
+export async function compressImageToAttachment(
+  file: File,
+  category: ContractAttachment['category'] = 'UNC'
+): Promise<ContractAttachment> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Chỉ hỗ trợ tệp hình ảnh (JPG, PNG, WebP...).');
+  }
+
+  const decoded = await decodeImageRespectingOrientation(file);
+  try {
     const maxDims = [960, 760, 600];
-    const qualities = [0.72, 0.56, 0.42];
+    const qualities = [0.78, 0.60, 0.45];
     const mimeTypes = ['image/webp', 'image/jpeg'];
 
     let bestDataUrl = '';
     let bestBytes = Infinity;
 
     for (const maxDim of maxDims) {
-      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-      const width = Math.max(1, Math.round(img.width * scale));
-      const height = Math.max(1, Math.round(img.height * scale));
+      const scale = Math.min(1, maxDim / Math.max(decoded.width, decoded.height));
+      const width = Math.max(1, Math.round(decoded.width * scale));
+      const height = Math.max(1, Math.round(decoded.height * scale));
 
       const canvas = document.createElement('canvas');
       canvas.width = width;
@@ -79,12 +114,15 @@ export async function compressImageToAttachment(
 
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
+      ctx.drawImage(decoded.source, 0, 0, width, height);
 
       for (const mime of mimeTypes) {
+        let webpSupported = true;
         for (const q of qualities) {
+          if (mime === 'image/webp' && !webpSupported) break;
           const dataUrl = canvas.toDataURL(mime, q);
-          if (!dataUrl.startsWith(`data:${mime}`) && mime === 'image/webp') {
+          if (mime === 'image/webp' && !dataUrl.startsWith('data:image/webp')) {
+            webpSupported = false;
             continue;
           }
           const sizeBytes = dataUrlByteLength(dataUrl);
@@ -121,7 +159,7 @@ export async function compressImageToAttachment(
       addedAt: new Date().toISOString(),
     };
   } finally {
-    URL.revokeObjectURL(imageUrl);
+    decoded.cleanup();
   }
 }
 

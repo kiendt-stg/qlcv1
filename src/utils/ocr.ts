@@ -43,7 +43,7 @@ export const OCR_DOC_TYPE_LABELS: Record<OcrDocumentKind, string> = {
 
 /**
  * Generates a sharper, OCR-friendly data URL from a freshly selected image File
- * (max 1600px, JPEG 0.86) without affecting the compact Firestore attachment copy.
+ * (max 1800px, EXIF orientation preserved, JPEG 0.88) without affecting the compact Firestore attachment copy.
  */
 export async function prepareFileForOcr(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
@@ -55,34 +55,94 @@ export async function prepareFileForOcr(file: File): Promise<string> {
     });
   }
 
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Không thể tải ảnh để nhận diện chữ.'));
-      el.src = objectUrl;
-    });
+  let source: CanvasImageSource | null = null;
+  let width = 0;
+  let height = 0;
+  let cleanup = () => {};
 
-    const maxDim = 1600;
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    const width = Math.max(1, Math.round(img.width * scale));
-    const height = Math.max(1, Math.round(img.height * scale));
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+      cleanup = () => bitmap.close();
+    } catch {
+      source = null;
+    }
+  }
+
+  if (!source) {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Không thể tải ảnh để nhận diện chữ.'));
+        el.src = objectUrl;
+      });
+      source = img;
+      width = img.width;
+      height = img.height;
+      cleanup = () => URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+      URL.revokeObjectURL(objectUrl);
+      throw err;
+    }
+  }
+
+  try {
+    const maxDim = 1800;
+    const scale = Math.min(1, maxDim / Math.max(width, height));
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
 
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
+    canvas.width = targetW;
+    canvas.height = targetH;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Trình duyệt không hỗ trợ xử lý ảnh.');
 
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    ctx.fillRect(0, 0, targetW, targetH);
+    try {
+      ctx.filter = 'contrast(1.08) brightness(1.02)';
+    } catch {
+      // Ignore if canvas filter unsupported
+    }
+    ctx.drawImage(source, 0, 0, targetW, targetH);
 
-    return canvas.toDataURL('image/jpeg', 0.86);
+    return canvas.toDataURL('image/jpeg', 0.88);
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    cleanup();
   }
+}
+
+function normalizeOcrIdPlace(raw: string): string | undefined {
+  const clean = String(raw || '').trim();
+  if (!clean) return undefined;
+  const lower = clean.toLowerCase();
+  if (lower.includes('csqlhc') || lower.includes('quản lý hành chính về trật tự xã hội')) {
+    return 'Cục CSQLHC về TTXH';
+  }
+  if (lower === 'bộ công an' || lower === 'bo cong an') {
+    return 'Bộ Công an';
+  }
+  if (lower.includes('đkql cư trú') || lower.includes('dlqg về dân cư')) {
+    return 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư';
+  }
+  return clean;
+}
+
+function normalizeOcrDateISO(raw: string): string | undefined {
+  const clean = String(raw || '').trim();
+  if (!clean) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  const vnMatch = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/.exec(clean);
+  if (vnMatch) {
+    return `${vnMatch[3]}-${vnMatch[2].padStart(2, '0')}-${vnMatch[1].padStart(2, '0')}`;
+  }
+  return clean;
 }
 
 export async function extractCustomerFromDataUrl(
@@ -128,15 +188,15 @@ export async function extractCustomerFromDataUrl(
     representativeName: String(payload.representativeName || '').trim() || undefined,
     representativeTitle: String(payload.representativeTitle || '').trim() || undefined,
     representativeIdCard: String(payload.representativeIdCard || '').trim() || undefined,
-    representativeIdDate: String(payload.representativeIdDate || '').trim() || undefined,
-    representativeIdPlace: String(payload.representativeIdPlace || '').trim() || undefined,
+    representativeIdDate: normalizeOcrDateISO(String(payload.representativeIdDate || '')),
+    representativeIdPlace: normalizeOcrIdPlace(String(payload.representativeIdPlace || '')),
     businessLicenseNo: String(payload.businessLicenseNo || '').trim() || undefined,
     customerBankAccount: String(payload.customerBankAccount || '').trim() || undefined,
     customerBankName: String(payload.customerBankName || '').trim() || undefined,
     phone: String(payload.phone || '').trim() || undefined,
     email: String(payload.email || '').trim() || undefined,
     invoiceNo: String(payload.invoiceNo || '').trim() || undefined,
-    invoiceDate: String(payload.invoiceDate || '').trim() || undefined,
+    invoiceDate: normalizeOcrDateISO(String(payload.invoiceDate || '')),
     feePreTax: Number(payload.feePreTax) > 0 ? Math.round(Number(payload.feePreTax)) : undefined,
     serviceDescription: String(payload.serviceDescription || '').trim() || undefined,
     customerCode: String(payload.customerCode || '').trim() || undefined,

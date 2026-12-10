@@ -470,12 +470,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       aria-label="Tìm nhanh và lệnh tắt"
     >
       <div
-        className="fixed inset-0 bg-slate-950/55 backdrop-blur-[1px]"
+        className="animate-modal-backdrop fixed inset-0 bg-slate-950/55 backdrop-blur-[1px]"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-[620px] bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[76vh]">
+      <div className="animate-modal-dialog relative z-10 w-full max-w-[620px] bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[76vh]">
         {/* Search Input Header */}
         <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center gap-2.5">
           <Search className="w-4 h-4 text-[#005aab] shrink-0" />

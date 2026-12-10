@@ -8,6 +8,9 @@ export interface ParsedEInvoiceData {
   serialNo?: string;
   customerName: string;
   taxId: string;
+  customerAddress?: string;
+  customerPhone?: string;
+  customerEmail?: string;
   feePreTax: number;
   totalAfterTax?: number;
   serviceDescription?: string;
@@ -145,6 +148,9 @@ export function parseVnptInvoiceXml(xmlText: string, fileName?: string): ParsedE
   let customerName = '';
   let taxId = '';
   let customerCode = '';
+  let customerAddress = '';
+  let customerPhone = '';
+  let customerEmail = '';
 
   if (nMua) {
     const unitName = firstTagText(nMua, ['Ten', 'TenDonVi']);
@@ -152,15 +158,19 @@ export function parseVnptInvoiceXml(xmlText: string, fileName?: string): ParsedE
     customerName = unitName || personName;
     taxId = firstTagText(nMua, ['MST', 'CCCDan', 'CMND']);
     customerCode = firstTagText(nMua, ['MKHang', 'MaKhachHang']);
+    customerAddress = firstTagText(nMua, ['DChi', 'DiaChi']);
+    customerPhone = firstTagText(nMua, ['SDThoai', 'DienThoai']);
+    customerEmail = firstTagText(nMua, ['DCTDTu', 'Email']);
   } else {
     customerName =
       firstTagText(invData, ['CusName', 'Buyer', 'BuyerName']) ||
       firstTagText(doc, ['CusName', 'Buyer']);
-    taxId = firstTagText(invData, ['CusTaxCode', 'BuyerTaxCode', 'CusCode']) || '';
     customerCode = firstTagText(invData, ['CusCode', 'PaymentCode']) || '';
-    // Avoid using CusCode as taxId if taxId actually came from CusCode and looks non-numeric
     const explicitTax = firstTagText(invData, ['CusTaxCode', 'BuyerTaxCode']);
     taxId = explicitTax;
+    customerAddress = firstTagText(invData, ['CusAddress', 'BuyerAddress']);
+    customerPhone = firstTagText(invData, ['CusPhone', 'BuyerPhone']);
+    customerEmail = firstTagText(invData, ['CusEmail', 'BuyerEmail']);
   }
 
   // Clean MST formatting
@@ -230,6 +240,9 @@ export function parseVnptInvoiceXml(xmlText: string, fileName?: string): ParsedE
     serialNo: serialNo || undefined,
     customerName: customerName.trim(),
     taxId,
+    customerAddress: customerAddress.trim() || undefined,
+    customerPhone: customerPhone.trim() || undefined,
+    customerEmail: customerEmail.trim() || undefined,
     feePreTax: Math.max(0, Math.round(feePreTax)),
     totalAfterTax: totalAfterTax > 0 ? Math.round(totalAfterTax) : undefined,
     serviceDescription: serviceDescription || undefined,
@@ -314,6 +327,9 @@ export async function parseEInvoiceFile(file: File): Promise<ParsedEInvoiceData>
     serialNo: String(payload.serialNo || '').trim() || undefined,
     customerName,
     taxId,
+    customerAddress: String(payload.customerAddress || '').trim() || undefined,
+    customerPhone: String(payload.customerPhone || '').trim() || undefined,
+    customerEmail: String(payload.customerEmail || '').trim() || undefined,
     feePreTax,
     totalAfterTax: totalAfterTax > 0 ? totalAfterTax : undefined,
     serviceDescription: String(payload.serviceDescription || '').trim() || undefined,

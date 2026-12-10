@@ -132,18 +132,13 @@ async function startServer() {
             "   - representativeIdDate: Ngày cấp CCCD/CMND của người đại diện theo chuẩn YYYY-MM-DD (nếu có).\n" +
             "   - representativeIdPlace: Nơi cấp CCCD/CMND của người đại diện (VD: 'Cục CSQLHC về TTXH', nếu có).\n" +
             "   - phone, email: Lấy nếu có in trên giấy ĐKKD.\n" +
-            "3. Nếu là CCCD/CMND:\n" +
-            "   - customerName: Họ và tên đầy đủ (viết Hoa hoặc Title Case giữ nguyên dấu tiếng Việt).\n" +
-            "   - taxId: Số định danh cá nhân / Số CCCD (12 chữ số) hoặc CMND (9 chữ số).\n" +
-            "   - address: Nơi thường trú (Place of residence) hoặc Nơi cư trú.\n" +
-            "   - representativeName: Trùng với customerName; representativeTitle: 'Cá nhân'.\n" +
-            "   - representativeIdCard: Trùng với số CCCD (12 chữ số) hoặc CMND.\n" +
-            "   - representativeIdDate: Ngày cấp in ở mặt sau theo chuẩn YYYY-MM-DD (nếu chụp mặt sau hoặc 2 mặt).\n" +
-            "   - representativeIdPlace: Cơ quan cấp in ở mặt sau (VD: 'Cục CSQLHC về TTXH' hoặc 'Bộ Công an').\n" +
+            "3. Nếu là CCCD/CMND hoặc Thẻ Căn cước mẫu 2024:\n" +
+            "   - Nếu thấy MẶT TRƯỚC: lấy customerName (Họ và tên), taxId & representativeIdCard (Số định danh cá nhân / Số CCCD 12 số hoặc CMND 9 số), address (Nơi thường trú / Nơi cư trú), representativeName (trùng customerName), representativeTitle ('Cá nhân').\n" +
+            "   - Nếu thấy MẶT SAU (hoặc ảnh chụp cả 2 mặt): đọc chính xác Ngày cấp (Date of issue) -> representativeIdDate theo chuẩn YYYY-MM-DD, và Cơ quan cấp -> representativeIdPlace (chuẩn hóa về 'Cục CSQLHC về TTXH', 'Bộ Công an', hoặc 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư' theo đúng dòng chữ in trên thẻ). Có thể đọc địa chỉ nơi cư trú ở mặt sau Thẻ Căn cước 2024 nếu in rõ.\n" +
             "4. Nếu là Hóa đơn / UNC:\n" +
-            "   - customerName & taxId: Ưu tiên bên mua / khách hàng / đối tác (KHÔNG chọn VNPT / Viễn thông Cần Thơ làm bên chính nếu có bên mua).\n" +
+            "   - customerName & taxId & address: Ưu tiên bên mua / khách hàng / đối tác (TUYỆT ĐỐI KHÔNG chọn VNPT / Viễn thông Cần Thơ làm bên mua chính).\n" +
             "   - Nếu có nhiều bên, đưa toàn bộ vào mảng candidates kèm label ('Đơn vị mua hàng', 'Đơn vị bán hàng', 'Chủ tài khoản'...).\n" +
-            "   - Nếu là Hóa đơn: lấy thêm invoiceNo (số HĐ), invoiceDate ('YYYY-MM-DD'), feePreTax (số tiền trước thuế VNĐ, số nguyên), serviceDescription (tên hàng hóa/dịch vụ chính), customerCode (mã khách hàng nếu có).\n" +
+            "   - Nếu là Hóa đơn: lấy thêm invoiceNo (số HĐ), invoiceDate ('YYYY-MM-DD'), feePreTax (số tiền trước thuế VNĐ, số nguyên), serviceDescription (tên hàng hóa/dịch vụ chính), customerCode (mã khách hàng nếu có), phone, email.\n" +
             "5. Chỉ đọc những gì nhìn thấy rõ ràng, giữ nguyên dấu tiếng Việt, không tự bịa. Trường chuỗi không thấy trả về \"\", trường số trả về 0.",
           responseMimeType: "application/json",
           responseSchema: {
@@ -425,7 +420,7 @@ async function startServer() {
               },
             },
             {
-              text: "Hãy trích xuất chính xác thông tin từ Hóa đơn điện tử Việt Nam (VNPT-Invoice / Thông tư 78): Số hóa đơn, Ký hiệu, Ngày xuất hóa đơn (YYYY-MM-DD), Tên khách hàng / Đơn vị mua hàng, Mã số thuế người mua, Tiền trước thuế (Cộng tiền hàng / Tổng tiền chưa có thuế GTGT), Tổng tiền sau thuế, Mã khách hàng / Mã thanh toán (nếu có) và Tên hàng hóa / dịch vụ chính.",
+              text: "Hãy trích xuất chính xác thông tin từ Hóa đơn điện tử Việt Nam (VNPT-Invoice / Thông tư 78): Số hóa đơn, Ký hiệu, Ngày xuất hóa đơn (YYYY-MM-DD), Tên khách hàng / Đơn vị mua hàng, Mã số thuế người mua, Địa chỉ người mua, Số điện thoại / Email người mua (nếu có), Tiền trước thuế (Cộng tiền hàng / Tổng tiền chưa có thuế GTGT), Tổng tiền sau thuế, Mã khách hàng / Mã thanh toán (nếu có) và Tên hàng hóa / dịch vụ chính.",
             },
           ],
         },
@@ -436,7 +431,7 @@ async function startServer() {
             "Quy tắc bắt buộc:\n" +
             "1. invoiceNo: Chỉ lấy phần Số hóa đơn (ví dụ '0001245' hoặc '1245'), bỏ chữ 'Số:' hoặc 'No:'.\n" +
             "2. invoiceDate: Chuyển ngày lập/xuất hóa đơn sang đúng định dạng 'YYYY-MM-DD' (ví dụ 'Ngày 05 tháng 12 năm 2026' -> '2026-12-05').\n" +
-            "3. customerName & taxId: PHẢI lấy thông tin của BÊN MUA ('Đơn vị mua hàng', 'Tên đơn vị', 'Họ tên người mua hàng' và 'Mã số thuế' bên mua). TUYỆT ĐỐI KHÔNG lấy tên hoặc MST của Đơn vị bán hàng (như Tập đoàn Bưu chính Viễn thông Việt Nam, VNPT, Viễn thông Cần Thơ, Viễn thông Sóc Trăng...).\n" +
+            "3. customerName, taxId, customerAddress, customerPhone, customerEmail: PHẢI lấy thông tin của BÊN MUA ('Đơn vị mua hàng', 'Tên đơn vị', 'Họ tên người mua hàng', 'Mã số thuế', 'Địa chỉ' bên mua). TUYỆT ĐỐI KHÔNG lấy thông tin của Đơn vị bán hàng (như Tập đoàn Bưu chính Viễn thông Việt Nam, VNPT, Viễn thông Cần Thơ, Viễn thông Sóc Trăng...).\n" +
             "4. feePreTax: PHẢI là số tiền TRƯỚC THUẾ ('Cộng tiền hàng', 'Tổng tiền chưa có thuế GTGT', 'Thành tiền' trước VAT), kiểu số nguyên VNĐ (ví dụ 2100000). Không cộng thuế GTGT vào feePreTax.\n" +
             "5. totalAfterTax: Số tiền tổng cộng thanh toán sau thuế ('Tổng cộng tiền thanh toán').\n" +
             "6. serviceDescription: Tóm tắt ngắn gọn tên hàng hóa / dịch vụ chính trên bảng kê (ví dụ 'Dịch vụ chữ ký số VNPT-CA 3 năm').\n" +
@@ -465,6 +460,18 @@ async function startServer() {
               taxId: {
                 type: Type.STRING,
                 description: "Mã số thuế hoặc CCCD của người mua hàng.",
+              },
+              customerAddress: {
+                type: Type.STRING,
+                description: "Địa chỉ của người mua hàng.",
+              },
+              customerPhone: {
+                type: Type.STRING,
+                description: "Số điện thoại người mua nếu có trên hóa đơn.",
+              },
+              customerEmail: {
+                type: Type.STRING,
+                description: "Email người mua nếu có trên hóa đơn.",
               },
               feePreTax: {
                 type: Type.NUMBER,
@@ -495,6 +502,9 @@ async function startServer() {
         serialNo?: string;
         customerName?: string;
         taxId?: string;
+        customerAddress?: string;
+        customerPhone?: string;
+        customerEmail?: string;
         feePreTax?: number;
         totalAfterTax?: number;
         serviceDescription?: string;
@@ -512,6 +522,9 @@ async function startServer() {
         serialNo: String(extracted.serialNo || "").trim(),
         customerName: String(extracted.customerName || "").trim(),
         taxId: String(extracted.taxId || "").replace(/^mst[:\s]*/i, "").trim(),
+        customerAddress: String(extracted.customerAddress || "").trim(),
+        customerPhone: String(extracted.customerPhone || "").trim(),
+        customerEmail: String(extracted.customerEmail || "").trim(),
         feePreTax: Math.max(0, Math.round(Number(extracted.feePreTax) || 0)),
         totalAfterTax: Math.max(0, Math.round(Number(extracted.totalAfterTax) || 0)),
         serviceDescription: String(extracted.serviceDescription || "").trim(),

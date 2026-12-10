@@ -253,12 +253,12 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
       aria-label="Menu điều hướng và bảng phân tích"
     >
       <div
-        className="fixed inset-0 bg-slate-950/45 backdrop-blur-[1px]"
+        className="animate-modal-backdrop fixed inset-0 bg-slate-950/45 backdrop-blur-[1px]"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <aside className="relative z-10 w-[276px] sm:w-[294px] max-w-[86vw] h-full bg-white border-r border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+      <aside className="animate-drawer-left relative z-10 w-[276px] sm:w-[294px] max-w-[86vw] h-full bg-white border-r border-slate-200 shadow-2xl flex flex-col overflow-hidden">
         {/* Ultra-Compact Header */}
         <div className="px-2.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -318,7 +318,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-2.5">
+        <div key={drawerTab} className="animate-tab-panel flex-1 overflow-y-auto px-2.5 py-2 space-y-2.5">
           {isAdminPortalMode ? (
             <>
               <div className="space-y-1">
