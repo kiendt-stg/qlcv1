@@ -47,6 +47,7 @@ import { fileToAttachment, MAX_ATTACHMENTS_PER_RECORD } from '../utils/attachmen
 import {
   CustomerOcrCandidate,
   ExtractedCustomerInfo,
+  OcrSideHint,
   extractCustomerFromDataUrl,
   OCR_DOC_TYPE_LABELS,
   prepareFileForOcr,
@@ -182,6 +183,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   // E-Invoice XML / PDF & Camera Field OCR import state
   const [invoiceParsing, setInvoiceParsing] = useState(false);
   const [fieldOcrScanning, setFieldOcrScanning] = useState(false);
+  const [fieldOcrProgress, setFieldOcrProgress] = useState('');
   const [fieldCameraModalOpen, setFieldCameraModalOpen] = useState(false);
   const [appliedInvoiceInfo, setAppliedInvoiceInfo] = useState<ParsedEInvoiceData | null>(null);
   const [appliedFieldOcrInfo, setAppliedFieldOcrInfo] = useState<ExtractedCustomerInfo | null>(null);
@@ -593,75 +595,137 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     }
   };
 
-  const applyFieldOcrResult = (extracted: ExtractedCustomerInfo, overwrite = true) => {
+  interface FieldOcrSnapshot {
+    taxId: string;
+    customerName: string;
+    customerAddress: string;
+    representativeName: string;
+    representativeTitle: string;
+    representativeIdCard: string;
+    representativeIdDate: string;
+    representativeIdPlace: string;
+    businessLicenseNo: string;
+    customerBankAccount: string;
+    customerBankName: string;
+    customerPhone: string;
+    customerEmail: string;
+    feePreTax: string;
+    packageName: string;
+    paymentCode: string;
+    selectedServicesCount: number;
+  }
+
+  const applyFieldOcrResult = (
+    extracted: ExtractedCustomerInfo,
+    overwrite = true,
+    snapshot?: FieldOcrSnapshot,
+    sideHint?: OcrSideHint
+  ): FieldOcrSnapshot => {
+    const cur: FieldOcrSnapshot = snapshot ?? {
+      taxId,
+      customerName,
+      customerAddress,
+      representativeName,
+      representativeTitle,
+      representativeIdCard,
+      representativeIdDate,
+      representativeIdPlace,
+      businessLicenseNo,
+      customerBankAccount,
+      customerBankName,
+      customerPhone,
+      customerEmail,
+      feePreTax,
+      packageName,
+      paymentCode,
+      selectedServicesCount: selectedServices.length,
+    };
+
     const isCccdScanForExistingOrg =
       extracted.docType === 'CCCD' &&
-      taxId.trim().length > 0 &&
-      customerName.trim().length > 0 &&
-      taxId.trim() !== extracted.taxId;
+      cur.taxId.trim().length > 0 &&
+      cur.customerName.trim().length > 0 &&
+      cur.taxId.trim() !== extracted.taxId;
+    const isSecondarySide =
+      sideHint === 'CCCD_BACK' || sideHint === 'GPKD_PAGE2';
+    const allowPrimaryOverwrite = overwrite && !isSecondarySide;
 
-    if (!isCccdScanForExistingOrg && extracted.taxId && (overwrite || !taxId.trim())) {
+    if (!isCccdScanForExistingOrg && extracted.taxId && (allowPrimaryOverwrite || !cur.taxId.trim())) {
+      cur.taxId = extracted.taxId;
       setTaxId(extracted.taxId);
       handleTaxIdLookup(extracted.taxId, false);
     }
-    if (!isCccdScanForExistingOrg && extracted.customerName && (overwrite || !customerName.trim())) {
+    if (!isCccdScanForExistingOrg && extracted.customerName && (allowPrimaryOverwrite || !cur.customerName.trim())) {
+      cur.customerName = extracted.customerName;
       setCustomerName(extracted.customerName);
     }
-    if (!isCccdScanForExistingOrg && extracted.address && (overwrite || !customerAddress.trim())) {
+    if (!isCccdScanForExistingOrg && extracted.address && (allowPrimaryOverwrite || !cur.customerAddress.trim())) {
+      cur.customerAddress = extracted.address;
       setCustomerAddress(extracted.address);
       setShowLegalDetails(true);
     }
-    if (extracted.docType === 'CCCD' && !isCccdScanForExistingOrg) {
+    if (extracted.docType === 'CCCD' && !isCccdScanForExistingOrg && allowPrimaryOverwrite) {
       setCustomerCategory('INDIVIDUAL');
     } else if (extracted.docType === 'DKKD') {
       setCustomerCategory('INDIVIDUAL_IN_ORG');
     }
-    if (extracted.representativeName && (overwrite || !representativeName.trim())) {
-      if (!isCccdScanForExistingOrg || !representativeName.trim()) {
+    if (extracted.representativeName && (allowPrimaryOverwrite || !cur.representativeName.trim())) {
+      if (!isCccdScanForExistingOrg || !cur.representativeName.trim()) {
+        cur.representativeName = extracted.representativeName;
         setRepresentativeName(extracted.representativeName);
         setShowLegalDetails(true);
       }
     }
     if (
       extracted.representativeTitle &&
-      (!isCccdScanForExistingOrg || !representativeTitle.trim()) &&
-      (overwrite || !representativeTitle.trim())
+      (!isCccdScanForExistingOrg || !cur.representativeTitle.trim()) &&
+      (allowPrimaryOverwrite || !cur.representativeTitle.trim())
     ) {
+      cur.representativeTitle = extracted.representativeTitle;
       setRepresentativeTitle(extracted.representativeTitle);
       setShowLegalDetails(true);
     }
     const ocrIdCard =
       extracted.representativeIdCard || (extracted.docType === 'CCCD' ? extracted.taxId : '');
-    if (ocrIdCard && (overwrite || !representativeIdCard.trim())) {
+    if (ocrIdCard && (allowPrimaryOverwrite || !cur.representativeIdCard.trim())) {
+      cur.representativeIdCard = ocrIdCard;
       setRepresentativeIdCard(ocrIdCard);
       setShowLegalDetails(true);
     }
-    if (extracted.representativeIdDate && (overwrite || !representativeIdDate.trim())) {
+    if (extracted.representativeIdDate && (overwrite || !cur.representativeIdDate.trim())) {
       const normalizedIso = normalizeEInvoiceDateToISO(extracted.representativeIdDate);
-      setRepresentativeIdDate(normalizedIso || extracted.representativeIdDate);
+      const nextDate = normalizedIso || extracted.representativeIdDate;
+      cur.representativeIdDate = nextDate;
+      setRepresentativeIdDate(nextDate);
       setShowLegalDetails(true);
     }
-    if (extracted.representativeIdPlace && (overwrite || !representativeIdPlace.trim())) {
+    if (extracted.representativeIdPlace && (overwrite || !cur.representativeIdPlace.trim())) {
+      cur.representativeIdPlace = extracted.representativeIdPlace;
       setRepresentativeIdPlace(extracted.representativeIdPlace);
       setShowLegalDetails(true);
     }
-    if (extracted.businessLicenseNo && (overwrite || !businessLicenseNo.trim())) {
+    if (extracted.businessLicenseNo && (overwrite || !cur.businessLicenseNo.trim())) {
+      cur.businessLicenseNo = extracted.businessLicenseNo;
       setBusinessLicenseNo(extracted.businessLicenseNo);
       setShowLegalDetails(true);
     }
-    if (extracted.customerBankAccount && (overwrite || !customerBankAccount.trim())) {
+    if (extracted.customerBankAccount && (overwrite || !cur.customerBankAccount.trim())) {
+      cur.customerBankAccount = extracted.customerBankAccount;
       setCustomerBankAccount(extracted.customerBankAccount);
       setShowLegalDetails(true);
     }
-    if (extracted.customerBankName && (overwrite || !customerBankName.trim())) {
+    if (extracted.customerBankName && (overwrite || !cur.customerBankName.trim())) {
+      cur.customerBankName = extracted.customerBankName;
       setCustomerBankName(extracted.customerBankName);
       setShowLegalDetails(true);
     }
-    if (extracted.phone && (overwrite || !customerPhone.trim())) {
+    if (extracted.phone && (overwrite || !cur.customerPhone.trim())) {
+      cur.customerPhone = extracted.phone;
       setCustomerPhone(extracted.phone);
       setShowLegalDetails(true);
     }
-    if (extracted.email && (overwrite || !customerEmail.trim())) {
+    if (extracted.email && (overwrite || !cur.customerEmail.trim())) {
+      cur.customerEmail = extracted.email;
       setCustomerEmail(extracted.email);
       setShowLegalDetails(true);
     }
@@ -675,24 +739,32 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       if (extracted.invoiceNo) {
         setInvoiceNo(extracted.invoiceNo);
       }
-      if (extracted.feePreTax && extracted.feePreTax > 0 && (!editingRecord || !(Number(feePreTax) > 0))) {
+      if (extracted.feePreTax && extracted.feePreTax > 0 && (!editingRecord || !(Number(cur.feePreTax) > 0))) {
+        cur.feePreTax = String(extracted.feePreTax);
         setFeePreTax(String(extracted.feePreTax));
       }
-      if (extracted.serviceDescription && !packageName.trim()) {
+      if (extracted.serviceDescription && !cur.packageName.trim()) {
+        cur.packageName = extracted.serviceDescription;
         setPackageName(extracted.serviceDescription);
       }
-      if (extracted.customerCode && !paymentCode.trim()) {
+      if (extracted.customerCode && !cur.paymentCode.trim()) {
+        cur.paymentCode = extracted.customerCode;
         setPaymentCode(extracted.customerCode);
       }
-      if (selectedServices.length === 0 && extracted.serviceDescription) {
+      if (cur.selectedServicesCount === 0 && extracted.serviceDescription) {
         const matched = matchVnptServicesFromDescription(extracted.serviceDescription, services);
-        if (matched.length > 0) setSelectedServices(matched);
+        if (matched.length > 0) {
+          cur.selectedServicesCount = matched.length;
+          setSelectedServices(matched);
+        }
       }
       if (!editingRecord && extracted.serviceDescription) {
         const inferred = inferCycleMonthsFromDescription(extracted.serviceDescription);
         if (inferred !== null) setCycleMonths(String(inferred));
       }
     }
+
+    return cur;
   };
 
   const applyFieldOcrCandidate = (cand: CustomerOcrCandidate) => {
@@ -719,51 +791,130 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     );
   };
 
-  const processFieldOcrFile = async (file: File) => {
+  const processFieldOcrFiles = async (files: File[], sideHints?: OcrSideHint[]) => {
+    if (files.length === 0) return;
     setFieldOcrScanning(true);
+    setFieldOcrProgress('');
     try {
-      const dataUrl = await prepareFileForOcr(file);
-      const extracted = await extractCustomerFromDataUrl(dataUrl, file.type);
+      let runningSnapshot: FieldOcrSnapshot = {
+        taxId,
+        customerName,
+        customerAddress,
+        representativeName,
+        representativeTitle,
+        representativeIdCard,
+        representativeIdDate,
+        representativeIdPlace,
+        businessLicenseNo,
+        customerBankAccount,
+        customerBankName,
+        customerPhone,
+        customerEmail,
+        feePreTax,
+        packageName,
+        paymentCode,
+        selectedServicesCount: selectedServices.length,
+      };
 
-      if (
-        !extracted.customerName &&
-        !extracted.taxId &&
-        !extracted.invoiceNo &&
-        !extracted.representativeIdCard &&
-        !extracted.representativeIdDate
-      ) {
+      const extractedList: ExtractedCustomerInfo[] = [];
+      const newAttachments: ContractAttachment[] = [];
+      let lastOcrError: unknown = null;
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const sideHint = sideHints?.[i];
+        setFieldOcrProgress(files.length > 1 ? `(${i + 1}/${files.length})` : '');
+        let detectedCategory: NonNullable<ContractAttachment['category']> = 'Hồ sơ / ĐKKD';
+
+        try {
+          const dataUrl = await prepareFileForOcr(file);
+          const extracted = await extractCustomerFromDataUrl(dataUrl, file.type, sideHint);
+          if (extracted.docType === 'UNC') {
+            detectedCategory = 'UNC';
+          }
+
+          const hasUsefulFields = Boolean(
+            extracted.customerName ||
+              extracted.taxId ||
+              extracted.invoiceNo ||
+              extracted.representativeName ||
+              extracted.representativeIdCard ||
+              extracted.representativeIdDate ||
+              extracted.representativeIdPlace ||
+              extracted.address ||
+              extracted.businessLicenseNo
+          );
+
+          if (hasUsefulFields) {
+            extractedList.push(extracted);
+            runningSnapshot = applyFieldOcrResult(
+              extracted,
+              i === 0 && extractedList.length === 1,
+              runningSnapshot,
+              sideHint
+            );
+          }
+        } catch (err) {
+          lastOcrError = err;
+        }
+
+        if (file.type.startsWith('image/')) {
+          try {
+            const att = await fileToAttachment(file, detectedCategory);
+            newAttachments.push(att);
+          } catch {
+            // Optional auto-attach; ignore if image compression fails
+          }
+        }
+      }
+
+      if (newAttachments.length > 0) {
+        setAttachments((prev) => {
+          const slots = Math.max(0, MAX_ATTACHMENTS_PER_RECORD - prev.length);
+          if (slots === 0) return prev;
+          return [...prev, ...newAttachments.slice(0, slots)];
+        });
+      }
+
+      if (extractedList.length === 0) {
+        if (lastOcrError) {
+          throw lastOcrError;
+        }
         showToast(
-          'Chưa đọc được chữ rõ nét từ ảnh này. Hãy chụp thẳng góc, đủ sáng và rõ chữ hơn.',
+          'Chưa đọc được chữ rõ nét từ ảnh đã chụp. Hãy chụp thẳng góc, đủ sáng và rõ chữ hơn.',
           'warning'
         );
         return;
       }
 
-      applyFieldOcrResult(extracted, true);
-      setAppliedFieldOcrInfo(extracted);
+      const combinedSummary: ExtractedCustomerInfo = {
+        ...extractedList[0],
+        customerName: runningSnapshot.customerName || extractedList[0].customerName,
+        taxId: runningSnapshot.taxId || extractedList[0].taxId,
+        representativeName:
+          runningSnapshot.representativeName || extractedList[0].representativeName,
+        representativeIdCard:
+          runningSnapshot.representativeIdCard || extractedList[0].representativeIdCard,
+        representativeIdDate:
+          runningSnapshot.representativeIdDate || extractedList[0].representativeIdDate,
+        representativeIdPlace:
+          runningSnapshot.representativeIdPlace || extractedList[0].representativeIdPlace,
+        address: runningSnapshot.customerAddress || extractedList[0].address,
+      };
+      setAppliedFieldOcrInfo(combinedSummary);
 
-      if (file.type.startsWith('image/') && attachments.length < MAX_ATTACHMENTS_PER_RECORD) {
-        try {
-          const cat = extracted.docType === 'UNC' ? 'UNC' : 'Hồ sơ / ĐKKD';
-          const att = await fileToAttachment(file, cat);
-          setAttachments((prev) =>
-            prev.length < MAX_ATTACHMENTS_PER_RECORD ? [...prev, att] : prev
-          );
-        } catch {
-          // Optional auto-attach; ignore if image compression fails
-        }
-      }
-
-      const kindLabel = OCR_DOC_TYPE_LABELS[extracted.docType || 'OTHER'];
+      const kindLabel = OCR_DOC_TYPE_LABELS[combinedSummary.docType || 'OTHER'];
       const summaryParts = [
-        extracted.customerName,
-        extracted.taxId ? `MST/CCCD ${extracted.taxId}` : '',
-        extracted.representativeIdCard ? `CCCD ĐD ${extracted.representativeIdCard}` : '',
-        extracted.representativeIdDate ? 'Đã điền ngày cấp CCCD' : '',
-        extracted.address ? 'Đã điền địa chỉ' : '',
+        combinedSummary.customerName,
+        combinedSummary.taxId ? `MST/CCCD ${combinedSummary.taxId}` : '',
+        combinedSummary.representativeIdCard ? `CCCD ĐD ${combinedSummary.representativeIdCard}` : '',
+        combinedSummary.representativeIdDate ? 'Ngày cấp CCCD' : '',
+        combinedSummary.address ? 'Địa chỉ' : '',
       ].filter(Boolean);
       showToast(
-        `Đã quét ${kindLabel}: ${summaryParts.join(' · ') || 'Thành công'}`,
+        `Đã quét ${files.length > 1 ? `${files.length} ảnh ` : ''}${kindLabel}: ${
+          summaryParts.join(' · ') || 'Thành công'
+        }`,
         'success'
       );
     } catch (err: unknown) {
@@ -773,6 +924,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       );
     } finally {
       setFieldOcrScanning(false);
+      setFieldOcrProgress('');
     }
   };
 
@@ -1082,22 +1234,22 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           {/* Quick Field OCR Scanner (ĐKKD / CCCD / Paper Invoice) + VNPT-Invoice XML/PDF */}
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
               <div className="min-w-0">
                 <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                   <ScanText className="w-4 h-4 text-[#005aab] shrink-0" />
                   <span>Quét nhanh bằng Camera / Hóa đơn điện tử (AI OCR)</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Chụp Giấy ĐKKD, CCCD hoặc Hóa đơn giấy để điền Tên, MST, Địa chỉ, Người đại diện, hoặc đọc file .XML/.PDF
+                  Chụp liên tiếp CCCD 2 mặt hoặc nhiều tờ GPKD để tự động điền thông tin, hoặc đọc file .XML/.PDF
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                 <button
                   type="button"
                   disabled={fieldOcrScanning || invoiceParsing}
                   onClick={() => setFieldCameraModalOpen(true)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+                  className={`min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border whitespace-nowrap ${
                     fieldOcrScanning
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-wait'
                       : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 cursor-pointer'
@@ -1105,12 +1257,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 >
                   {fieldOcrScanning ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Đang quét ảnh...</span>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span>Đang quét {fieldOcrProgress}</span>
                     </>
                   ) : (
                     <>
-                      <Camera className="w-3.5 h-3.5" />
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
                       <span>Chụp ĐKKD / CCCD</span>
                     </>
                   )}
@@ -1127,7 +1279,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   type="button"
                   disabled={invoiceParsing || fieldOcrScanning}
                   onClick={() => invoiceFileInputRef.current?.click()}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+                  className={`min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition border whitespace-nowrap ${
                     invoiceParsing
                       ? 'bg-slate-200 text-slate-500 border-slate-300 cursor-wait'
                       : 'bg-white hover:bg-blue-50 text-[#005aab] border-blue-200 cursor-pointer'
@@ -1135,12 +1287,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 >
                   {invoiceParsing ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                       <span>Đang đọc HĐ...</span>
                     </>
                   ) : (
                     <>
-                      <Upload className="w-3.5 h-3.5" />
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
                       <span>File .XML / .PDF</span>
                     </>
                   )}
@@ -2222,10 +2374,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       <CameraCaptureModal
         open={fieldCameraModalOpen}
         title="Chụp ĐKKD / CCCD / Hóa đơn"
-        hint="Đưa giấy tờ vào khung sáng, giữ thẳng góc để AI tự điền thông tin."
+        hint="Chọn CCCD 2 mặt hoặc GPKD để hướng dẫn chụp từng mặt / từng tờ."
+        maxShots={6}
         onClose={() => setFieldCameraModalOpen(false)}
-        onCapture={(file) => {
-          void processFieldOcrFile(file);
+        onCaptureMultiple={(files, sideHints) => {
+          void processFieldOcrFiles(files, sideHints);
         }}
       />
     </div>

@@ -281,17 +281,35 @@ export async function parseEInvoiceFile(file: File): Promise<ParsedEInvoiceData>
     throw new Error('Không thể đọc nội dung tệp hóa đơn.');
   }
 
-  let response: Response;
-  try {
-    response = await fetch('/api/ocr/invoice', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        dataUrl,
-        mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
-      }),
-    });
-  } catch {
+  let response: Response | null = null;
+  const maxAttempts = 2;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      response = await fetch('/api/ocr/invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataUrl,
+          mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
+        }),
+      });
+      if (
+        (response.status === 502 || response.status === 503 || response.status === 504) &&
+        attempt < maxAttempts - 1
+      ) {
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
+      break;
+    } catch {
+      if (attempt < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      throw new Error('Không thể kết nối máy chủ để đọc hóa đơn PDF.');
+    }
+  }
+  if (!response) {
     throw new Error('Không thể kết nối máy chủ để đọc hóa đơn PDF.');
   }
 

@@ -1,6 +1,6 @@
 {
   "name": "Quản Lý Công Việc VNPT",
   "description": "Hệ thống theo dõi hợp đồng, công nợ, nhắc gia hạn và tính lương/hoa hồng tự động VNPT.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

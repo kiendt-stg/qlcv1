@@ -415,44 +415,57 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                   draftName.trim().length > 0 &&
                   draftTaxId.trim() !== info.taxId;
 
-                if (!isCccdForExistingOrg && info.customerName) setDraftName(info.customerName);
-                if (!isCccdForExistingOrg && info.taxId) setDraftTaxId(info.taxId);
-                if (!isCccdForExistingOrg && info.address) setDraftAddress(info.address);
-                if (info.docType === 'CCCD' && !isCccdForExistingOrg) {
+                if (!isCccdForExistingOrg && info.customerName) {
+                  setDraftName((prev) => prev.trim() || info.customerName);
+                }
+                if (!isCccdForExistingOrg && info.taxId) {
+                  setDraftTaxId((prev) => prev.trim() || info.taxId);
+                }
+                if (!isCccdForExistingOrg && info.address) {
+                  setDraftAddress((prev) => prev.trim() || info.address || '');
+                }
+                const isPureIndividualCccd =
+                  info.docType === 'CCCD' &&
+                  !isCccdForExistingOrg &&
+                  (!info.representativeIdCard || !info.taxId || info.representativeIdCard === info.taxId);
+                if (isPureIndividualCccd) {
                   setDraftCategory('INDIVIDUAL');
                 } else if (info.docType === 'DKKD') {
                   setDraftCategory('INDIVIDUAL_IN_ORG');
                 }
-                if (info.representativeName && (!isCccdForExistingOrg || !draftRepName.trim())) {
-                  setDraftRepName(info.representativeName);
+                if (info.representativeName) {
+                  setDraftRepName((prev) => prev.trim() || info.representativeName || '');
                 }
-                if (info.representativeTitle && (!isCccdForExistingOrg || !draftRepTitle.trim())) {
-                  setDraftRepTitle(info.representativeTitle);
+                if (info.representativeTitle) {
+                  setDraftRepTitle((prev) => prev.trim() || info.representativeTitle || '');
                 }
                 const scannedIdCard =
                   info.representativeIdCard || (info.docType === 'CCCD' ? info.taxId : '');
-                if (scannedIdCard) setDraftRepIdCard(scannedIdCard);
+                if (scannedIdCard) {
+                  setDraftRepIdCard((prev) => prev.trim() || scannedIdCard);
+                }
                 if (info.representativeIdDate) {
                   const m = /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})$/.exec(
                     info.representativeIdDate.trim()
                   );
-                  setDraftRepIdDate(
-                    m
-                      ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`
-                      : info.representativeIdDate
-                  );
+                  const formattedDate = m
+                    ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`
+                    : info.representativeIdDate;
+                  setDraftRepIdDate((prev) => prev.trim() || formattedDate);
                 }
-                if (info.representativeIdPlace) setDraftRepIdPlace(info.representativeIdPlace);
-                if (info.phone && !draftPhone.trim()) setDraftPhone(info.phone);
-                if (info.email && !draftEmail.trim()) setDraftEmail(info.email);
-                if (info.businessLicenseNo && !draftBizLicense.trim()) {
-                  setDraftBizLicense(info.businessLicenseNo);
+                if (info.representativeIdPlace) {
+                  setDraftRepIdPlace((prev) => prev.trim() || info.representativeIdPlace || '');
                 }
-                if (info.customerBankAccount && !draftBankAccount.trim()) {
-                  setDraftBankAccount(info.customerBankAccount);
+                if (info.phone) setDraftPhone((prev) => prev.trim() || info.phone || '');
+                if (info.email) setDraftEmail((prev) => prev.trim() || info.email || '');
+                if (info.businessLicenseNo) {
+                  setDraftBizLicense((prev) => prev.trim() || info.businessLicenseNo || '');
                 }
-                if (info.customerBankName && !draftBankName.trim()) {
-                  setDraftBankName(info.customerBankName);
+                if (info.customerBankAccount) {
+                  setDraftBankAccount((prev) => prev.trim() || info.customerBankAccount || '');
+                }
+                if (info.customerBankName) {
+                  setDraftBankName((prev) => prev.trim() || info.customerBankName || '');
                 }
               }}
               onChange={setDraftAttachments}

@@ -1,4 +1,5 @@
 export type OcrDocumentKind = 'DKKD' | 'CCCD' | 'INVOICE' | 'UNC' | 'OTHER';
+export type OcrSideHint = 'CCCD_FRONT' | 'CCCD_BACK' | 'GPKD_PAGE1' | 'GPKD_PAGE2' | 'AUTO';
 
 export interface CustomerOcrCandidate {
   label: string;
@@ -147,16 +148,39 @@ function normalizeOcrDateISO(raw: string): string | undefined {
 
 export async function extractCustomerFromDataUrl(
   dataUrl: string,
-  mimeType?: string
+  mimeType?: string,
+  sideHint?: OcrSideHint
 ): Promise<ExtractedCustomerInfo> {
-  let response: Response;
-  try {
-    response = await fetch('/api/ocr/customer', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dataUrl, mimeType }),
-    });
-  } catch {
+  let response: Response | null = null;
+  const maxAttempts = 2;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      response = await fetch('/api/ocr/customer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataUrl,
+          mimeType,
+          ...(sideHint && sideHint !== 'AUTO' ? { sideHint } : {}),
+        }),
+      });
+      if (
+        (response.status === 502 || response.status === 503 || response.status === 504) &&
+        attempt < maxAttempts - 1
+      ) {
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
+      break;
+    } catch {
+      if (attempt < maxAttempts - 1) {
+        await new Promise((r) => setTimeout(r, 900));
+        continue;
+      }
+      throw new Error('Không thể kết nối máy chủ nhận diện ảnh.');
+    }
+  }
+  if (!response) {
     throw new Error('Không thể kết nối máy chủ nhận diện ảnh.');
   }
 
@@ -180,14 +204,21 @@ export async function extractCustomerFromDataUrl(
     ? (payload.docType as OcrDocumentKind)
     : 'OTHER';
 
+  const normalizeDigitsId = (raw: unknown) => {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    const compact = text.replace(/\s+/g, '');
+    return /^[0-9-]+$/.test(compact) ? compact : text;
+  };
+
   return {
     docType,
     customerName: String(payload.customerName || '').trim(),
-    taxId: String(payload.taxId || '').trim(),
+    taxId: normalizeDigitsId(payload.taxId),
     address: String(payload.address || '').trim() || undefined,
     representativeName: String(payload.representativeName || '').trim() || undefined,
     representativeTitle: String(payload.representativeTitle || '').trim() || undefined,
-    representativeIdCard: String(payload.representativeIdCard || '').trim() || undefined,
+    representativeIdCard: normalizeDigitsId(payload.representativeIdCard) || undefined,
     representativeIdDate: normalizeOcrDateISO(String(payload.representativeIdDate || '')),
     representativeIdPlace: normalizeOcrIdPlace(String(payload.representativeIdPlace || '')),
     businessLicenseNo: String(payload.businessLicenseNo || '').trim() || undefined,

@@ -30,6 +30,7 @@ import {
   CustomerOcrCandidate,
   ExtractedCustomerInfo,
   extractCustomerFromDataUrl,
+  OcrSideHint,
   prepareFileForOcr,
 } from '../utils/ocr';
 import { CameraCaptureModal } from './CameraCaptureModal';
@@ -83,13 +84,18 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
   const [ocrCandidates, setOcrCandidates] = useState<CustomerOcrCandidate[]>([]);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const ocrSourceMapRef = useRef<Record<string, string>>({});
+  const ocrSideHintMapRef = useRef<Record<string, OcrSideHint>>({});
+  const linkCustNameRef = useRef(defaultCustomerName);
+  const linkTaxIdRef = useRef(defaultTaxId);
 
   useEffect(() => {
     setLinkCustName(defaultCustomerName);
+    linkCustNameRef.current = defaultCustomerName;
   }, [defaultCustomerName]);
 
   useEffect(() => {
     setLinkTaxId(defaultTaxId);
+    linkTaxIdRef.current = defaultTaxId;
   }, [defaultTaxId]);
 
   useEffect(() => {
@@ -131,7 +137,8 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
     setScanningAttId(att.id);
     try {
       const sourceDataUrl = ocrSourceMapRef.current[att.id] || att.url;
-      const extracted = await extractCustomerFromDataUrl(sourceDataUrl, att.mimeType);
+      const sideHint = ocrSideHintMapRef.current[att.id];
+      const extracted = await extractCustomerFromDataUrl(sourceDataUrl, att.mimeType, sideHint);
       const candidates = Array.isArray(extracted.candidates)
         ? extracted.candidates
         : [];
@@ -150,13 +157,27 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
         return;
       }
 
-      const nextName = overwriteExisting
-        ? extracted.customerName || linkCustName
-        : linkCustName.trim() || extracted.customerName;
-      const nextTax = overwriteExisting
-        ? extracted.taxId || linkTaxId
-        : linkTaxId.trim() || extracted.taxId;
+      const currentName = linkCustNameRef.current;
+      const currentTax = linkTaxIdRef.current;
+      const isCccdForExistingOrg =
+        extracted.docType === 'CCCD' &&
+        currentName.trim().length > 0 &&
+        currentTax.trim().length > 0 &&
+        currentTax.trim() !== extracted.taxId;
+      const isSecondarySide =
+        sideHint === 'CCCD_BACK' || sideHint === 'GPKD_PAGE2';
 
+      const nextName =
+        overwriteExisting && !isCccdForExistingOrg && !isSecondarySide
+          ? extracted.customerName || currentName
+          : currentName.trim() || extracted.customerName;
+      const nextTax =
+        overwriteExisting && !isCccdForExistingOrg && !isSecondarySide
+          ? extracted.taxId || currentTax
+          : currentTax.trim() || extracted.taxId;
+
+      linkCustNameRef.current = nextName;
+      linkTaxIdRef.current = nextTax;
       setLinkCustName(nextName);
       setLinkTaxId(nextTax);
       setLinkedDone(false);
@@ -164,8 +185,8 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
       if (onExtractedCustomer) {
         onExtractedCustomer({
           ...extracted,
-          customerName: overwriteExisting ? extracted.customerName : nextName,
-          taxId: overwriteExisting ? extracted.taxId : nextTax,
+          customerName: overwriteExisting && !isCccdForExistingOrg ? extracted.customerName : nextName,
+          taxId: overwriteExisting && !isCccdForExistingOrg ? extracted.taxId : nextTax,
         });
       }
 
@@ -191,7 +212,8 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
 
   const handleFilesSelected = async (
     files: FileList | File[] | null,
-    inputEl?: HTMLInputElement | null
+    inputEl?: HTMLInputElement | null,
+    sideHints?: OcrSideHint[]
   ) => {
     if (!files || files.length === 0 || readOnly) return;
     if (remainingSlots <= 0) {
@@ -204,8 +226,15 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
     setCompressing(true);
     try {
       const added: ContractAttachment[] = [];
-      for (const file of picked) {
-        const att = await fileToAttachment(file, category);
+      for (let i = 0; i < picked.length; i++) {
+        const file = picked[i];
+        const hint = sideHints?.[i];
+        const effectiveCategory =
+          hint && hint !== 'AUTO' ? 'Hồ sơ / ĐKKD' : category;
+        const att = await fileToAttachment(file, effectiveCategory);
+        if (hint) {
+          ocrSideHintMapRef.current[att.id] = hint;
+        }
         if (
           (onLinkCustomer || onExtractedCustomer) &&
           (file.type.startsWith('image/') || file.type === 'application/pdf')
@@ -235,9 +264,11 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
 
       onChange(nextList);
 
-      const firstScannable = added.find((item) => canExtractFromAttachment(item));
-      if (firstScannable && (onLinkCustomer || onExtractedCustomer)) {
-        void runOcrOnAttachment(firstScannable, false);
+      const scannableItems = added.filter((item) => canExtractFromAttachment(item));
+      if (scannableItems.length > 0 && (onLinkCustomer || onExtractedCustomer)) {
+        for (const item of scannableItems) {
+          await runOcrOnAttachment(item, false);
+        }
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể xử lý tệp minh chứng.', 'error');
@@ -360,7 +391,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
               type="button"
               disabled={uploadDisabled}
               onClick={() => setCameraModalOpen(true)}
-              className={`min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition select-none ${
+              className={`min-h-[44px] sm:min-h-[34px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition select-none whitespace-nowrap ${
                 uploadDisabled ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
               }`}
             >
@@ -369,7 +400,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
             </button>
 
             <label
-              className={`min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition select-none ${
+              className={`min-h-[44px] sm:min-h-[34px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 transition select-none whitespace-nowrap ${
                 uploadDisabled ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
               }`}
             >
@@ -389,7 +420,7 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
               type="button"
               disabled={remainingSlots <= 0}
               onClick={() => setShowLinkForm((v) => !v)}
-              className="min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition cursor-pointer disabled:opacity-50"
+              className="min-h-[44px] sm:min-h-[34px] px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Link2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
               <span>Gắn Link</span>
@@ -735,10 +766,11 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
       <CameraCaptureModal
         open={cameraModalOpen}
         title="Chụp ảnh chứng từ / ĐKKD / CCCD"
-        hint="Giữ giấy tờ thẳng góc, đủ sáng để hệ thống nén nhẹ và tự động đọc thông tin."
+        hint="Chọn CCCD 2 mặt hoặc GPKD để hướng dẫn chụp từng mặt chuẩn xác."
+        maxShots={Math.max(1, remainingSlots)}
         onClose={() => setCameraModalOpen(false)}
-        onCapture={(file) => {
-          void handleFilesSelected([file]);
+        onCaptureMultiple={(files, sideHints) => {
+          void handleFilesSelected(files, null, sideHints);
         }}
       />
     </div>

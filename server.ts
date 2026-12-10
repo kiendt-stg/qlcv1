@@ -48,6 +48,124 @@ function parseDataUrl(
   };
 }
 
+function getErrorStatusCode(err: unknown): number {
+  if (typeof err === "object" && err !== null) {
+    const rec = err as { status?: unknown; code?: unknown };
+    const status = Number(rec.status ?? rec.code);
+    if (Number.isFinite(status) && status >= 400) return status;
+  }
+  const msg = err instanceof Error ? err.message : String(err || "");
+  const codeMatch = /"code"\s*:\s*(\d{3})/.exec(msg) || /\b(400|403|404|429|500|502|503|504)\b/.exec(msg);
+  return codeMatch ? Number(codeMatch[1]) : 0;
+}
+
+function isRetryableGeminiError(err: unknown): boolean {
+  const status = getErrorStatusCode(err);
+  if (status === 403 || status === 400) return false;
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const lower = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
+  if (lower.includes("api_key_invalid") || lower.includes("permission_denied")) {
+    return false;
+  }
+  return (
+    lower.includes("unavailable") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("timeout") ||
+    lower.includes("timed out") ||
+    lower.includes("econnreset") ||
+    lower.includes("fetch failed")
+  );
+}
+
+const waitMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function generateOcrWithFallback(
+  ai: GoogleGenAI,
+  contents: { parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> },
+  baseConfig: {
+    systemInstruction: string;
+    responseMimeType: string;
+    responseSchema: Record<string, unknown>;
+  }
+) {
+  const attempts: Array<{ model: string; useThinking: boolean; delayBeforeMs: number }> = [
+    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 0 },
+    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 650 },
+    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 250 },
+    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 900 },
+  ];
+
+  let lastErr: unknown = null;
+  for (const attempt of attempts) {
+    if (attempt.delayBeforeMs > 0) {
+      await waitMs(attempt.delayBeforeMs);
+    }
+    try {
+      return await ai.models.generateContent({
+        model: attempt.model,
+        contents,
+        config: attempt.useThinking
+          ? {
+              ...baseConfig,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            }
+          : baseConfig,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (!isRetryableGeminiError(err)) {
+        throw err;
+      }
+      console.warn(
+        `[OCR] ${attempt.model} transient error (status=${getErrorStatusCode(err)}), trying next attempt...`
+      );
+    }
+  }
+  throw lastErr;
+}
+
+function sendGeminiErrorResponse(
+  res: express.Response,
+  err: unknown,
+  contextLabel: string
+) {
+  const status = getErrorStatusCode(err);
+  const message = err instanceof Error ? err.message : "Lỗi máy chủ khi xử lý tài liệu.";
+  const lower = message.toLowerCase();
+
+  if (status === 403 || lower.includes("api_key_invalid") || lower.includes("permission_denied")) {
+    res.status(403).json({
+      error:
+        "Khóa Gemini API chưa hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra trong Settings > Secrets.",
+    });
+    return;
+  }
+  if (status === 429 || lower.includes("resource_exhausted")) {
+    res.status(429).json({
+      error: `${contextLabel} đang nhận quá nhiều yêu cầu. Vui lòng thử lại sau vài giây.`,
+    });
+    return;
+  }
+  if (
+    status === 503 ||
+    lower.includes("unavailable") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded")
+  ) {
+    res.status(503).json({
+      error: `${contextLabel} đang quá tải tạm thời trên máy chủ AI (503). Ảnh vẫn được lưu đính kèm, bạn có thể bấm quét lại sau vài giây.`,
+    });
+    return;
+  }
+  res.status(500).json({
+    error: `${contextLabel} gặp sự cố: ${message.slice(0, 180)}`,
+  });
+}
+
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
@@ -64,9 +182,10 @@ async function startServer() {
         return;
       }
 
-      const { dataUrl, mimeType } = (req.body || {}) as {
+      const { dataUrl, mimeType, sideHint } = (req.body || {}) as {
         dataUrl?: string;
         mimeType?: string;
+        sideHint?: string;
       };
 
       const parsed = parseDataUrl(dataUrl || "", mimeType || "image/jpeg");
@@ -94,9 +213,49 @@ async function startServer() {
         return;
       }
 
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: {
+      const cleanSideHint = String(sideHint || "").trim().toUpperCase();
+      let sideGuidance =
+        "Hãy phân loại giấy tờ (Giấy chứng nhận ĐKKD / Hộ kinh doanh, CCCD / CMND, Hóa đơn giấy / Hóa đơn GTGT, Ủy nhiệm chi) và trích xuất đầy đủ thông tin khách hàng: Tên đơn vị/cá nhân, Mã số thuế hoặc số CCCD/CMND, Địa chỉ trụ sở/thường trú, Người đại diện theo pháp luật & Chức danh, Số điện thoại, Email; nếu là Hóa đơn giấy thì trích xuất thêm Số hóa đơn, Ngày lập (YYYY-MM-DD), Tiền trước thuế và Tên dịch vụ.";
+
+      if (cleanSideHint === "CCCD_FRONT") {
+        sideGuidance =
+          "Ảnh này là MẶT TRƯỚC thẻ Căn cước công dân (CCCD gắn chip) hoặc Thẻ Căn cước 2024 / CMND Việt Nam.\n" +
+          "Hãy đọc chính xác theo đúng vị trí mẫu thẻ chuẩn:\n" +
+          "- 'Số / No.' hoặc 'Số định danh cá nhân' (12 chữ số ở phía trên bên phải ảnh chân dung) -> taxId và representativeIdCard.\n" +
+          "- 'Họ và tên / Full name' (chữ in hoa) -> customerName và representativeName.\n" +
+          "- 'Nơi thường trú / Place of residence' (2 dòng cuối cùng bên phải ở CCCD gắn chip mẫu 2021) -> address.\n" +
+          "- Đặt docType = 'CCCD', representativeTitle = 'Cá nhân'.";
+      } else if (cleanSideHint === "CCCD_BACK") {
+        sideGuidance =
+          "Ảnh này là MẶT SAU thẻ CCCD gắn chip 2021 hoặc Thẻ Căn cước 2024 Việt Nam.\n" +
+          "Hãy đọc chính xác theo đúng vị trí mẫu mặt sau chuẩn:\n" +
+          "- 'Ngày, tháng, năm cấp / Date of issue' (định dạng DD/MM/YYYY ở giữa bên trái hoặc phía trên dấu đỏ) -> chuyển sang YYYY-MM-DD gán vào representativeIdDate.\n" +
+          "- Cơ quan cấp (dòng in 'CỤC TRƯỞNG CỤC CẢNH SÁT QUẢN LÝ HÀNH CHÍNH VỀ TRẬT TỰ XÃ HỘI' hoặc 'BỘ CÔNG AN' hoặc 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư') -> chuẩn hóa gán vào representativeIdPlace.\n" +
+          "- Nếu là Thẻ Căn cước mẫu mới 2024 có dòng 'Nơi cư trú / Place of residence' ở mặt sau -> trích xuất đầy đủ gán vào address.\n" +
+          "- Đặt docType = 'CCCD'. Không tự bịa Họ tên hoặc Số CCCD nếu không đọc rõ ở mặt này.";
+      } else if (cleanSideHint === "GPKD_PAGE1") {
+        sideGuidance =
+          "Ảnh này là TỜ 1 Giấy chứng nhận đăng ký doanh nghiệp (mẫu Thông tư 01/2021/TT-BKHĐT) hoặc Giấy chứng nhận đăng ký Hộ kinh doanh.\n" +
+          "Hãy đọc chính xác theo bố cục mẫu chuẩn:\n" +
+          "- 'Mã số doanh nghiệp' / 'Mã số hộ kinh doanh' (10 hoặc 13 chữ số) -> taxId và businessLicenseNo.\n" +
+          "- Mục 1 'Tên công ty viết bằng tiếng Việt' (hoặc Tên hộ kinh doanh) -> customerName.\n" +
+          "- Mục 2 'Địa chỉ trụ sở chính' (hoặc Địa điểm kinh doanh) -> address; kèm Điện thoại -> phone, Email -> email (nếu có).\n" +
+          "- Mục 4 'Người đại diện theo pháp luật của công ty' / 'Chủ hộ kinh doanh' (nếu in trên tờ 1): Họ tên -> representativeName, Chức danh -> representativeTitle, Số giấy tờ pháp lý cá nhân -> representativeIdCard, Ngày cấp -> representativeIdDate (YYYY-MM-DD), Nơi cấp -> representativeIdPlace.\n" +
+          "- Đặt docType = 'DKKD'.";
+      } else if (cleanSideHint === "GPKD_PAGE2") {
+        sideGuidance =
+          "Ảnh này là TỜ TIẾP THEO (Trang 2+) của Giấy chứng nhận đăng ký doanh nghiệp hoặc Giấy chứng nhận đăng ký Hộ kinh doanh.\n" +
+          "Hãy tập trung đọc các mục chuyển sang trang sau (đặc biệt là mục Người đại diện theo pháp luật / Chủ hộ kinh doanh / Thành viên góp vốn):\n" +
+          "- Họ và tên người đại diện -> representativeName; Chức danh -> representativeTitle.\n" +
+          "- Số giấy tờ pháp lý cá nhân (CCCD/CMND/Hộ chiếu) -> representativeIdCard.\n" +
+          "- Ngày cấp giấy tờ cá nhân -> representativeIdDate (YYYY-MM-DD); Nơi cấp -> representativeIdPlace.\n" +
+          "- Nếu trang có Mã số doanh nghiệp hoặc Tên công ty ở đầu trang/con dấu -> bổ sung taxId, customerName nếu rõ.\n" +
+          "- Đặt docType = 'DKKD'.";
+      }
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
           parts: [
             {
               inlineData: {
@@ -105,16 +264,14 @@ async function startServer() {
               },
             },
             {
-              text:
-                "Hãy phân loại giấy tờ (Giấy chứng nhận ĐKKD / Hộ kinh doanh, CCCD / CMND, Hóa đơn giấy / Hóa đơn GTGT, Ủy nhiệm chi) và trích xuất đầy đủ thông tin khách hàng: Tên đơn vị/cá nhân, Mã số thuế hoặc số CCCD/CMND, Địa chỉ trụ sở/thường trú, Người đại diện theo pháp luật & Chức danh, Số điện thoại, Email; nếu là Hóa đơn giấy thì trích xuất thêm Số hóa đơn, Ngày lập (YYYY-MM-DD), Tiền trước thuế và Tên dịch vụ.",
+              text: sideGuidance,
             },
           ],
         },
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        {
           systemInstruction:
             "Bạn là trợ lý OCR chuyên nghiệp cho nhân viên kinh doanh viễn thông VNPT đi thị trường tại Việt Nam.\n" +
-            "Nhiệm vụ: Đọc ảnh chụp trực tiếp từ điện thoại hoặc PDF (Giấy chứng nhận đăng ký doanh nghiệp/Hộ kinh doanh, Căn cước công dân/CCCD/CMND, Hóa đơn giấy/GTGT, Ủy nhiệm chi/Biên lai, Hợp đồng) và trích xuất chính xác dữ liệu chuẩn.\n" +
+            "Nhiệm vụ: Đọc ảnh chụp trực tiếp từ điện thoại hoặc PDF (Giấy chứng nhận đăng ký doanh nghiệp mẫu TT01/2021-BKHĐT, Giấy ĐK Hộ kinh doanh, Căn cước công dân gắn chip 2021, Thẻ Căn cước mẫu 2024, CMND, Hóa đơn, Ủy nhiệm chi) và trích xuất chính xác dữ liệu chuẩn.\n" +
             "Quy tắc chi tiết:\n" +
             "1. docType:\n" +
             "   - 'DKKD': Giấy chứng nhận đăng ký doanh nghiệp, Giấy chứng nhận đăng ký hộ kinh doanh, Giấy phép kinh doanh.\n" +
@@ -122,19 +279,20 @@ async function startServer() {
             "   - 'INVOICE': Hóa đơn GTGT, hóa đơn bán hàng, biên lai thu tiền.\n" +
             "   - 'UNC': Ủy nhiệm chi, giấy chuyển tiền ngân hàng.\n" +
             "   - 'OTHER': Loại chứng từ khác.\n" +
-            "2. Nếu là DKKD:\n" +
-            "   - customerName: Tên doanh nghiệp viết bằng tiếng Việt (hoặc Tên hộ kinh doanh).\n" +
-            "   - taxId: Mã số doanh nghiệp / Mã số thuế (10 hoặc 13 chữ số, bỏ 'MST:').\n" +
-            "   - address: Địa chỉ trụ sở chính / Địa chỉ kinh doanh đầy đủ.\n" +
-            "   - representativeName: Họ và tên Người đại diện theo pháp luật / Chủ hộ kinh doanh.\n" +
-            "   - representativeTitle: Chức danh (ví dụ 'Giám đốc', 'Tổng Giám đốc', 'Chủ tịch HĐTV', 'Chủ hộ kinh doanh').\n" +
-            "   - representativeIdCard: Số giấy tờ pháp lý cá nhân (CCCD/CMND/Hộ chiếu) của người đại diện in trên ĐKKD (nếu có).\n" +
+            "2. Nếu là DKKD (theo mẫu ĐKKD chuẩn trên toàn quốc):\n" +
+            "   - customerName: Tên doanh nghiệp viết bằng tiếng Việt (hoặc Tên hộ kinh doanh) ở Mục 1.\n" +
+            "   - taxId: Mã số doanh nghiệp / Mã số thuế (10 hoặc 13 chữ số, bỏ 'MST:' và dấu cách thừa).\n" +
+            "   - address: Địa chỉ trụ sở chính / Địa điểm kinh doanh đầy đủ ở Mục 2.\n" +
+            "   - representativeName: Họ và tên Người đại diện theo pháp luật / Chủ hộ kinh doanh (ở Mục 4 tờ 1 hoặc chuyển sang tờ 2).\n" +
+            "   - representativeTitle: Chức danh (ví dụ 'Giám đốc', 'Tổng Giám đốc', 'Chủ tịch HĐTV', 'Chủ tịch HĐQT', 'Chủ hộ kinh doanh').\n" +
+            "   - representativeIdCard: Số giấy tờ pháp lý cá nhân (CCCD/CMND/Hộ chiếu) của người đại diện in trên ĐKKD.\n" +
             "   - representativeIdDate: Ngày cấp CCCD/CMND của người đại diện theo chuẩn YYYY-MM-DD (nếu có).\n" +
-            "   - representativeIdPlace: Nơi cấp CCCD/CMND của người đại diện (VD: 'Cục CSQLHC về TTXH', nếu có).\n" +
-            "   - phone, email: Lấy nếu có in trên giấy ĐKKD.\n" +
-            "3. Nếu là CCCD/CMND hoặc Thẻ Căn cước mẫu 2024:\n" +
-            "   - Nếu thấy MẶT TRƯỚC: lấy customerName (Họ và tên), taxId & representativeIdCard (Số định danh cá nhân / Số CCCD 12 số hoặc CMND 9 số), address (Nơi thường trú / Nơi cư trú), representativeName (trùng customerName), representativeTitle ('Cá nhân').\n" +
-            "   - Nếu thấy MẶT SAU (hoặc ảnh chụp cả 2 mặt): đọc chính xác Ngày cấp (Date of issue) -> representativeIdDate theo chuẩn YYYY-MM-DD, và Cơ quan cấp -> representativeIdPlace (chuẩn hóa về 'Cục CSQLHC về TTXH', 'Bộ Công an', hoặc 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư' theo đúng dòng chữ in trên thẻ). Có thể đọc địa chỉ nơi cư trú ở mặt sau Thẻ Căn cước 2024 nếu in rõ.\n" +
+            "   - representativeIdPlace: Nơi cấp CCCD/CMND của người đại diện (VD: 'Cục CSQLHC về TTXH', 'Bộ Công an', nếu có).\n" +
+            "   - businessLicenseNo: Mã số doanh nghiệp / Số giấy ĐKHKD (kèm ngày đăng ký lần đầu nếu cần).\n" +
+            "   - phone, email: Lấy nếu có in ở Mục 2 Địa chỉ trụ sở chính.\n" +
+            "3. Nếu là CCCD gắn chip 2021 hoặc Thẻ Căn cước mẫu 2024:\n" +
+            "   - MẶT TRƯỚC: đọc 'Số/No.' hoặc 'Số định danh cá nhân' (12 số) -> taxId & representativeIdCard; 'Họ và tên' -> customerName & representativeName; 'Nơi thường trú' (dòng cuối góc dưới mặt trước CCCD 2021) -> address; representativeTitle = 'Cá nhân'.\n" +
+            "   - MẶT SAU: đọc 'Ngày, tháng, năm cấp / Date of issue' -> representativeIdDate theo chuẩn YYYY-MM-DD; Cơ quan cấp -> representativeIdPlace (chuẩn hóa về 'Cục CSQLHC về TTXH', 'Bộ Công an', hoặc 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư'); với Thẻ Căn cước mẫu 2024 có dòng 'Nơi cư trú' ở mặt sau -> gán vào address.\n" +
             "4. Nếu là Hóa đơn / UNC:\n" +
             "   - customerName & taxId & address: Ưu tiên bên mua / khách hàng / đối tác (TUYỆT ĐỐI KHÔNG chọn VNPT / Viễn thông Cần Thơ làm bên mua chính).\n" +
             "   - Nếu có nhiều bên, đưa toàn bộ vào mảng candidates kèm label ('Đơn vị mua hàng', 'Đơn vị bán hàng', 'Chủ tài khoản'...).\n" +
@@ -240,8 +398,8 @@ async function startServer() {
             },
             required: ["docType", "customerName", "taxId"],
           },
-        },
-      });
+        }
+      );
 
       const rawText = (response.text || "{}").trim();
       let extracted: {
@@ -345,26 +503,7 @@ async function startServer() {
         candidates,
       });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Lỗi máy chủ khi đọc ảnh.";
-      const lower = message.toLowerCase();
-      if (lower.includes("api_key_invalid") || lower.includes("permission_denied")) {
-        res.status(403).json({
-          error:
-            "Khóa Gemini API chưa hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra trong Settings > Secrets.",
-        });
-        return;
-      }
-      if (lower.includes("resource_exhausted") || lower.includes("429")) {
-        res.status(429).json({
-          error:
-            "Hệ thống đọc ảnh đang quá tải tạm thời. Vui lòng thử lại sau vài giây.",
-        });
-        return;
-      }
-      res.status(500).json({
-        error: `Không thể đọc thông tin từ ảnh: ${message}`,
-      });
+      sendGeminiErrorResponse(res, err, "Không thể đọc thông tin từ ảnh");
     }
   });
 
@@ -409,9 +548,9 @@ async function startServer() {
         return;
       }
 
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
-        contents: {
+      const response = await generateOcrWithFallback(
+        ai,
+        {
           parts: [
             {
               inlineData: {
@@ -424,8 +563,7 @@ async function startServer() {
             },
           ],
         },
-        config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        {
           systemInstruction:
             "Bạn là chuyên gia trích xuất dữ liệu Hóa đơn điện tử (VNPT-Invoice / Nghị định 123 / Thông tư 78) tại Việt Nam.\n" +
             "Quy tắc bắt buộc:\n" +
@@ -492,8 +630,8 @@ async function startServer() {
             },
             required: ["invoiceNo", "invoiceDate", "customerName", "taxId", "feePreTax"],
           },
-        },
-      });
+        }
+      );
 
       const rawText = (response.text || "{}").trim();
       let extracted: {
@@ -531,26 +669,7 @@ async function startServer() {
         customerCode: String(extracted.customerCode || "").trim(),
       });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Lỗi máy chủ khi đọc hóa đơn PDF.";
-      const lower = message.toLowerCase();
-      if (lower.includes("api_key_invalid") || lower.includes("permission_denied")) {
-        res.status(403).json({
-          error:
-            "Khóa Gemini API chưa hợp lệ hoặc chưa được cấp quyền. Vui lòng kiểm tra trong Settings > Secrets.",
-        });
-        return;
-      }
-      if (lower.includes("resource_exhausted") || lower.includes("429")) {
-        res.status(429).json({
-          error:
-            "Hệ thống đọc hóa đơn PDF đang quá tải tạm thời. Vui lòng thử lại sau vài giây.",
-        });
-        return;
-      }
-      res.status(500).json({
-        error: `Không thể đọc hóa đơn PDF: ${message}`,
-      });
+      sendGeminiErrorResponse(res, err, "Không thể đọc hóa đơn PDF");
     }
   });
 

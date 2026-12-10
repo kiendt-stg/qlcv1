@@ -13,14 +13,14 @@ export const AuthorInfoModal: React.FC<AuthorInfoModalProps> = ({ open, onClose 
 
   return (
     <div
-      className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[120] flex items-center justify-center p-4 overflow-y-auto"
+      className="animate-modal-backdrop fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[120] flex items-center justify-center p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="author-info-title"
-        className="bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden my-auto"
+        className="animate-modal-dialog bg-white rounded-xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="bg-[#004280] text-white px-5 py-4 flex items-center justify-between gap-3">
@@ -80,8 +80,13 @@ export const AuthorInfoModal: React.FC<AuthorInfoModalProps> = ({ open, onClose 
 
           <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 text-slate-700 leading-relaxed flex items-start gap-2.5">
             <Award className="w-4 h-4 text-[#005aab] shrink-0 mt-0.5" />
-            <div className="text-[11.5px]">
-              Ứng dụng được xây dựng và tối ưu phục vụ nghiệp vụ theo dõi hợp đồng, công nợ, nhắc gia hạn và đối soát thu nhập cho đội ngũ kinh doanh VNPT.
+            <div className="text-[11.5px] space-y-1">
+              <div className="font-semibold text-slate-900">
+                Tính năng nổi bật đã nâng cấp:
+              </div>
+              <p>
+                Quét Camera AI nhiều ảnh (CCCD 2 mặt, GPKD nhiều tờ) &amp; hóa đơn XML/PDF; Kho mẫu Word theo từng dịch vụ, xuất hợp đồng tự điền biến/tích ô &amp; lưu trữ hợp đồng đã tạo; Danh mục Khách hàng xuất mẫu đi ký trước; VietQR SHB, đối soát phiếu lương A4 và đồng bộ tự động Firebase.
+              </p>
             </div>
           </div>
 

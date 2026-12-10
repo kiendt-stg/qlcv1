@@ -465,60 +465,74 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
 
             <p className="text-xs sm:text-[13px] text-sky-100/90 mt-4 leading-relaxed">
-              Quản lý hợp đồng dịch vụ số, công nợ và đối soát thu nhập theo kỳ dành cho đội ngũ VNPT.
+              Nền tảng quản lý hợp đồng dịch vụ số, quét hồ sơ AI, xuất hợp đồng Word tự động và đối soát thu nhập theo kỳ dành cho đội ngũ VNPT.
             </p>
             <p className="text-[11px] font-medium text-sky-200 mt-2.5">
               Tác giả: <span className="font-semibold text-white">Đoàn Trung Kiên (Kiendt.stg)</span> · VNPT Ngã Năm
             </p>
 
-            <div className="hidden lg:block mt-6 border-t border-white/15 divide-y divide-white/15">
-              <div className="py-3 flex items-start gap-3">
-                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
+            <div className="hidden lg:block mt-5 border-t border-white/15 divide-y divide-white/15">
+              <div className="py-2.5 flex items-start gap-3">
+                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0 tabular-nums">
                   01
                 </span>
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Đối soát doanh thu &amp; phiếu lương A4
+                    Camera AI nhiều ảnh &amp; hóa đơn XML/PDF
                   </div>
                   <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                    Tự động tính lương đơn giá, hoa hồng theo kỳ và hỗ trợ chốt sổ.
+                    Chụp liên tiếp CCCD 2 mặt, GPKD nhiều tờ hoặc đọc file XML/PDF để tự điền đủ Tên DN, MST, Địa chỉ và thông tin người đại diện.
                   </div>
                 </div>
               </div>
 
-              <div className="py-3 flex items-start gap-3">
-                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
+              <div className="py-2.5 flex items-start gap-3">
+                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0 tabular-nums">
                   02
                 </span>
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    VietQR SHB &amp; đọc hóa đơn XML/PDF
+                    Xuất Hợp đồng Word &amp; Kho mẫu theo dịch vụ
                   </div>
                   <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                    Tạo QR thanh toán nhanh và trích xuất thông tin khách hàng từ chứng từ.
+                    Lưu sẵn mẫu theo dịch vụ, tự điền biến, tích ô điều khoản, tách dòng nhiều gói và lưu trữ lịch sử hợp đồng đã tạo.
                   </div>
                 </div>
               </div>
 
-              <div className="py-3 flex items-start gap-3">
-                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0">
+              <div className="py-2.5 flex items-start gap-3">
+                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0 tabular-nums">
                   03
                 </span>
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Đồng bộ đám mây &amp; bảo mật tài khoản
+                    Danh mục Khách hàng &amp; VietQR thu tiền nhanh
                   </div>
                   <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                    Dữ liệu tách biệt theo nhân viên, nhắc gia hạn và xuất báo cáo Excel.
+                    Quản lý hồ sơ Bên A chi tiết, xuất mẫu hợp đồng đi ký trước khi tạo việc và tạo mã VietQR SHB thanh toán tức thì.
+                  </div>
+                </div>
+              </div>
+
+              <div className="py-2.5 flex items-start gap-3">
+                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0 tabular-nums">
+                  04
+                </span>
+                <div>
+                  <div className="text-[12.5px] font-semibold text-white leading-snug">
+                    Phiếu lương A4, nhắc gia hạn &amp; lưu tự động
+                  </div>
+                  <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
+                    Tự tính đơn giá/hoa hồng theo kỳ, nhắc hết hạn dịch vụ, giao diện Sáng/Tối mượt mà và đồng bộ tức thì lên đám mây Firebase.
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="hidden lg:block pt-3.5 mt-5 border-t border-white/15 text-[11px] text-sky-200/90">
+          <div className="hidden lg:block pt-3 mt-4 border-t border-white/15 text-[11px] text-sky-200/90">
             <p className="leading-relaxed">
-              Dữ liệu được lưu trữ và bảo mật trên hạ tầng đám mây Firebase.
+              Dữ liệu tự động lưu tức thì &amp; bảo mật tách biệt theo từng nhân viên trên hạ tầng đám mây Firebase.
             </p>
           </div>
         </div>
