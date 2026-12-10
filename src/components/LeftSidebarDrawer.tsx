@@ -30,6 +30,7 @@ import {
   Pencil,
   PieChart,
   PlusCircle,
+  ReceiptText,
   RefreshCw,
   RotateCcw,
   Table2,
@@ -43,7 +44,7 @@ import {
   X,
 } from 'lucide-react';
 import { safeStorage } from '../services/storage';
-import { ContractRecord, DisplayMode, KpiTotals } from '../types';
+import { ContractRecord, DisplayMode, KpiTotals, WorkspaceMenu } from '../types';
 import { computeRecordMetrics, formatPeriodLabel, formatVND, isPeriodLocked } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
 import { StatusBucketKey } from './WorkspaceDashboardCharts';
@@ -108,8 +109,9 @@ interface LeftSidebarDrawerProps {
   monthlyTarget?: number;
   onUpdateMonthlyTarget?: (val: number) => void;
   onOpenCommandPalette?: () => void;
-  workspaceMenu?: 'records' | 'templates' | 'generatedContracts';
-  onSelectWorkspaceMenu?: (menu: 'records' | 'templates' | 'generatedContracts') => void;
+  workspaceMenu?: WorkspaceMenu;
+  onSelectWorkspaceMenu?: (menu: WorkspaceMenu) => void;
+  quotesCount?: number;
   generatedContractsCount?: number;
   wordTemplatesCount?: number;
 }
@@ -172,6 +174,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   onOpenCommandPalette,
   workspaceMenu = 'records',
   onSelectWorkspaceMenu,
+  quotesCount = 0,
   generatedContractsCount = 0,
   wordTemplatesCount = 0,
 }) => {
@@ -407,6 +410,23 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                       <span className="flex items-center gap-2 min-w-0">
                         <Table2 className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">Bảng công việc</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => runAction(() => onSelectWorkspaceMenu('quotes'))}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                        workspaceMenu === 'quotes'
+                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
+                          : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <ReceiptText className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Báo giá</span>
+                      </span>
+                      <span className="text-[11px] font-bold tabular-nums">
+                        {quotesCount}
                       </span>
                     </button>
                     <button

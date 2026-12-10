@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  CheckCircle2,
   Download,
   FileSignature,
   FolderArchive,
@@ -31,6 +32,7 @@ interface GeneratedContractsViewProps {
   onOpenNewRecord: () => void;
   onReExportRecord: (record: ContractRecord) => void;
   onInspectRecord: (record: ContractRecord) => void;
+  onConvertDraftToRecord?: (item: GeneratedContractMeta) => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -67,6 +69,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
   onOpenNewRecord,
   onReExportRecord,
   onInspectRecord,
+  onConvertDraftToRecord,
   showToast,
 }) => {
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -107,6 +110,20 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
   const totalValue = useMemo(
     () => filteredContracts.reduce((sum, item) => sum + (Number(item.feeAfterTax) || 0), 0),
     [filteredContracts]
+  );
+
+  const pendingDraftCount = useMemo(
+    () =>
+      filteredContracts.filter((item) => {
+        const linked =
+          (item.convertedRecordId ? recordsById.get(item.convertedRecordId) : undefined) ||
+          recordsById.get(item.recordId);
+        return (
+          !linked &&
+          (Boolean(item.isPreSignDraft) || String(item.recordId || '').startsWith('draft_customer_'))
+        );
+      }).length,
+    [filteredContracts, recordsById]
   );
 
   const handleDownloadSaved = async (meta: GeneratedContractMeta) => {
@@ -177,6 +194,14 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
               {filteredContracts.length} văn bản
               {' · '}
               Tổng giá trị {formatVND(totalValue)}
+              {pendingDraftCount > 0 && (
+                <>
+                  {' · '}
+                  <span className="font-semibold text-emerald-700">
+                    {pendingDraftCount} HĐ đi ký chờ chốt công việc
+                  </span>
+                </>
+              )}
               {' · '}
               Tự động lưu tên chuẩn yyddmm- tên khách hàng
             </p>
@@ -351,7 +376,13 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-200">
               {filteredContracts.map((item, idx) => {
-                const linkedRecord = recordsById.get(item.recordId);
+                const linkedRecord =
+                  (item.convertedRecordId ? recordsById.get(item.convertedRecordId) : undefined) ||
+                  recordsById.get(item.recordId);
+                const isPendingDraft =
+                  !linkedRecord &&
+                  (Boolean(item.isPreSignDraft) ||
+                    String(item.recordId || '').startsWith('draft_customer_'));
                 const isEditingName = editingId === item.id;
                 const isConfirmingDel = confirmDeleteId === item.id;
 
@@ -407,6 +438,14 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
                             )}
                             <span aria-hidden="true"> · </span>
                             <span>{formatFileSize(item.sizeBytes)}</span>
+                            {isPendingDraft && (
+                              <>
+                                <span aria-hidden="true"> · </span>
+                                <span className="font-semibold text-amber-700">
+                                  Đi ký trước · Chưa chốt công việc
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
                       )}
@@ -454,6 +493,18 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
                           <Download className="w-3 h-3" />
                           <span>Tải .docx</span>
                         </button>
+
+                        {isPendingDraft && onConvertDraftToRecord && (
+                          <button
+                            type="button"
+                            onClick={() => onConvertDraftToRecord(item)}
+                            className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-2xs"
+                            title="Chốt hợp đồng đi ký này thành công việc chính thức"
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Chốt công việc</span>
+                          </button>
+                        )}
 
                         {linkedRecord && (
                           <button

@@ -15,6 +15,7 @@ import {
   PanelLeftOpen,
   PieChart,
   PlusCircle,
+  ReceiptText,
   RefreshCw,
   RotateCcw,
   Search,
@@ -22,6 +23,7 @@ import {
   Trophy,
   UserCheck,
 } from 'lucide-react';
+import { WorkspaceMenu } from '../types';
 import { AdminPortalTab } from './LeftSidebarDrawer';
 
 interface DesktopMiniRailProps {
@@ -42,8 +44,9 @@ interface DesktopMiniRailProps {
   onOpenRenewalModal: () => void;
   onOpenPayslipModal: () => void;
   onOpenCustomerDirectory: () => void;
-  workspaceMenu?: 'records' | 'templates' | 'generatedContracts';
-  onSelectWorkspaceMenu?: (menu: 'records' | 'templates' | 'generatedContracts') => void;
+  workspaceMenu?: WorkspaceMenu;
+  onSelectWorkspaceMenu?: (menu: WorkspaceMenu) => void;
+  quotesCount?: number;
   generatedContractsCount?: number;
   wordTemplatesCount?: number;
   onExportExcel: () => void;
@@ -73,6 +76,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
   onOpenCustomerDirectory,
   workspaceMenu = 'records',
   onSelectWorkspaceMenu,
+  quotesCount = 0,
   generatedContractsCount = 0,
   wordTemplatesCount = 0,
   onExportExcel,
@@ -235,6 +239,27 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
 
             {onSelectWorkspaceMenu && (
               <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectWorkspaceMenu(workspaceMenu === 'quotes' ? 'records' : 'quotes')
+                  }
+                  title={`Báo giá mẫu (${quotesCount})`}
+                  aria-label="Báo giá"
+                  aria-pressed={workspaceMenu === 'quotes'}
+                  className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
+                    workspaceMenu === 'quotes'
+                      ? 'bg-blue-50 text-[#005aab] border border-blue-200'
+                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                  }`}
+                >
+                  <ReceiptText className="w-[18px] h-[18px]" />
+                  {quotesCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-indigo-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {quotesCount > 99 ? '99+' : quotesCount}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() =>

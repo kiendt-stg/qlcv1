@@ -9,6 +9,7 @@ import {
   FileSignature,
   FileUp,
   FolderOpen,
+  Globe,
   Loader2,
   Save,
   Sparkles,
@@ -16,6 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { isEnterpriseTaxIdFormat, lookupEnterpriseByTaxId } from '../utils/taxLookup';
 import {
   ContractRecord,
   SavedCustomerEntry,
@@ -135,6 +137,7 @@ interface WordExportModalProps {
     }
   ) => Promise<void>;
   onContractGenerated?: (saved: GeneratedContractMeta) => void;
+  onConvertDraftToRecord?: (draftRecord: ContractRecord) => void;
   onTemplateLibraryChanged?: () => void;
   onClose: () => void;
   showToast: (msg: string, type?: ToastType) => void;
@@ -151,6 +154,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   isLocked = false,
   onSaveCustomerLegalInfo,
   onContractGenerated,
+  onConvertDraftToRecord,
   onTemplateLibraryChanged,
   onClose,
   showToast,
@@ -194,6 +198,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   );
   const [exporting, setExporting] = useState(false);
   const [savingLegal, setSavingLegal] = useState(false);
+  const [taxLookingUp, setTaxLookingUp] = useState(false);
 
   // Custom per-service Word templates (IndexedDB)
   const [customTemplates, setCustomTemplates] = useState<CustomWordTemplateMeta[]>([]);
@@ -498,6 +503,38 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     }
   };
 
+  const handleOnlineTaxLookup = async () => {
+    if (taxLookingUp) return;
+    if (!taxId.trim()) {
+      showToast('Vui lòng nhập Mã số thuế doanh nghiệp cần tra cứu.', 'warning');
+      return;
+    }
+    setTaxLookingUp(true);
+    try {
+      const res = await lookupEnterpriseByTaxId(taxId);
+      setTaxId(res.taxId || taxId.trim());
+      if (res.customerName) setCustomerName(res.customerName);
+      if (res.address) setCustomerAddress(res.address);
+      if (res.representativeName && !representativeName.trim()) {
+        setRepresentativeName(res.representativeName);
+      }
+      if (res.businessLicenseNo && !businessLicenseNo.trim()) {
+        setBusinessLicenseNo(res.businessLicenseNo);
+      }
+      if (customerCategory === 'INDIVIDUAL') {
+        setCustomerCategory('INDIVIDUAL_IN_ORG');
+      }
+      showToast(`Đã tra cứu MST ${res.taxId}: ${res.customerName}`, 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không tra cứu được thông tin MST này.',
+        'error'
+      );
+    } finally {
+      setTaxLookingUp(false);
+    }
+  };
+
   const handleDownloadDocx = async () => {
     if (exporting) return;
     setExporting(true);
@@ -562,6 +599,36 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           feeAfterTax: metrics.feeAfterTax,
           templateName: templateLabel,
           sizeBytes: exportedBlob.size,
+          isPreSignDraft,
+          draftSnapshot: {
+            customerAddress: formValues.customerAddress,
+            representativeName: formValues.representativeName,
+            representativeTitle: formValues.representativeTitle,
+            representativeIdCard: formValues.representativeIdCard,
+            representativeIdDate: formValues.representativeIdDate,
+            representativeIdPlace: formValues.representativeIdPlace,
+            customerPhone: formValues.customerPhone,
+            customerEmail: formValues.customerEmail,
+            customerWebsite: formValues.customerWebsite,
+            customerBankAccount: formValues.customerBankAccount,
+            customerBankName: formValues.customerBankName,
+            businessLicenseNo: formValues.businessLicenseNo,
+            authorizationDoc: formValues.authorizationDoc,
+            customerCategory: formValues.customerCategory,
+            registrationType: formValues.registrationType,
+            handoverContactName: formValues.handoverContactName,
+            handoverContactTitle: formValues.handoverContactTitle,
+            handoverContactPhone: formValues.handoverContactPhone,
+            handoverContactEmail: formValues.handoverContactEmail,
+            services,
+            serviceQty: formValues.serviceQty,
+            packageName: activeRecord.packageName || '',
+            cycleMonths: Number(activeRecord.cycleMonths) >= 0 ? Number(activeRecord.cycleMonths) : 12,
+            feePreTax: Math.max(0, Number(activeRecord.feePreTax) || 0),
+            equipmentFee: Math.max(0, Number(activeRecord.equipmentFee) || 0),
+            equipmentQty: Math.max(0, Math.round(Number(activeRecord.equipmentQty) || 0)),
+            preferredTemplateId: selectedCustomTemplate?.id || activeRecord.preferredTemplateId || '',
+          },
           binary,
         });
         savedDisplayName = savedMeta.displayName;
@@ -978,12 +1045,52 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
             {isPreSignDraft && (
               <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-indigo-900">
-                    Xuất hợp đồng mẫu đi ký trước (chưa tạo công việc vào bảng kê)
-                  </span>
-                  <span className="text-[11px] text-indigo-700">
-                    Chọn dịch vụ để tự khớp mẫu mặc định tương ứng
-                  </span>
+                  <div>
+                    <span className="font-bold text-indigo-900">
+                      Xuất hợp đồng mẫu đi ký trước (chưa tạo công việc vào bảng kê)
+                    </span>
+                    <span className="block text-[11px] text-indigo-700">
+                      Chọn dịch vụ để tự khớp mẫu mặc định; sau khi ký xong có thể chốt thành công việc ngay
+                    </span>
+                  </div>
+                  {onConvertDraftToRecord && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onConvertDraftToRecord({
+                          ...activeRecord,
+                          contractDate: formValues.documentDateISO || activeRecord.contractDate,
+                          contractNumber: formValues.documentNumber,
+                          customerName: formValues.customerName || activeRecord.customerName,
+                          taxId: formValues.taxId || activeRecord.taxId,
+                          customerAddress: formValues.customerAddress,
+                          representativeName: formValues.representativeName,
+                          representativeTitle: formValues.representativeTitle,
+                          representativeIdCard: formValues.representativeIdCard,
+                          representativeIdDate: formValues.representativeIdDate,
+                          representativeIdPlace: formValues.representativeIdPlace,
+                          customerPhone: formValues.customerPhone,
+                          customerEmail: formValues.customerEmail,
+                          customerWebsite: formValues.customerWebsite,
+                          customerBankAccount: formValues.customerBankAccount,
+                          customerBankName: formValues.customerBankName,
+                          businessLicenseNo: formValues.businessLicenseNo,
+                          authorizationDoc: formValues.authorizationDoc,
+                          customerCategory: formValues.customerCategory,
+                          registrationType: formValues.registrationType,
+                          handoverContactName: formValues.handoverContactName,
+                          handoverContactTitle: formValues.handoverContactTitle,
+                          handoverContactPhone: formValues.handoverContactPhone,
+                          handoverContactEmail: formValues.handoverContactEmail,
+                          preferredTemplateId: selectedCustomTemplate?.id || activeRecord.preferredTemplateId,
+                        });
+                      }}
+                      className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer shrink-0"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Chốt thành công việc</span>
+                    </button>
+                  )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
                   <div>
@@ -1115,12 +1222,38 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       MST / Số CCCD
                     </label>
-                    <input
-                      type="text"
-                      value={taxId}
-                      onChange={(e) => setTaxId(e.target.value)}
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono"
-                    />
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={taxId}
+                        onChange={(e) => setTaxId(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && isEnterpriseTaxIdFormat(taxId)) {
+                            e.preventDefault();
+                            void handleOnlineTaxLookup();
+                          }
+                        }}
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={taxLookingUp}
+                        onClick={() => void handleOnlineTaxLookup()}
+                        title="Tra cứu tên & địa chỉ doanh nghiệp từ cổng thuế theo MST"
+                        className={`h-8 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${
+                          isEnterpriseTaxIdFormat(taxId)
+                            ? 'bg-[#005aab] hover:bg-[#004687] text-white border-[#005aab]'
+                            : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                        }`}
+                      >
+                        {taxLookingUp ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Globe className="w-3 h-3" />
+                        )}
+                        <span>Tra</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 

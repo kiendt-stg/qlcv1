@@ -29,6 +29,7 @@ import {
   PlusCircle,
   Printer,
   QrCode,
+  ReceiptText,
   Search,
   ShieldCheck,
   Sliders,
@@ -63,7 +64,7 @@ import { PayslipModal } from './components/PayslipModal';
 import { ProfileInfoModal } from './components/ProfileInfoModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RecordAttachmentsModal } from './components/RecordAttachmentsModal';
-import { RecordModal } from './components/RecordModal';
+import { DraftConversionPrefill, RecordModal } from './components/RecordModal';
 import { RenewalCenterModal } from './components/RenewalCenterModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
@@ -71,14 +72,21 @@ import { VnptLogo } from './components/VnptLogo';
 import { WordExportModal } from './components/WordExportModal';
 import { ContractTemplatesView } from './components/ContractTemplatesView';
 import { GeneratedContractsView } from './components/GeneratedContractsView';
+import { QuotesView } from './components/QuotesView';
 import {
   GeneratedContractMeta,
   listGeneratedContracts,
+  markGeneratedContractConverted,
 } from './utils/generatedContractStore';
 import {
   CustomWordTemplateMeta,
   listWordTemplates,
 } from './utils/wordTemplateStore';
+import {
+  QuoteConversionPrefill,
+  QuoteTemplateMeta,
+  listQuotes,
+} from './utils/quoteStore';
 import {
   RenewalBucketKey,
   StatusBucketKey,
@@ -132,6 +140,7 @@ import {
   TrashedContractRecord,
   UserAccountData,
   UserProfile,
+  WorkspaceMenu,
 } from './types';
 import {
   compareRecordsByContractDateAsc,
@@ -366,9 +375,9 @@ export default function App() {
     return Number.isFinite(raw) && raw > 0 ? raw : 30_000_000;
   });
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
-  const [workspaceMenu, setWorkspaceMenu] = useState<'records' | 'templates' | 'generatedContracts'>(
-    'records'
-  );
+  const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>('records');
+  const [quotes, setQuotes] = useState<QuoteTemplateMeta[]>([]);
+  const [quotesLoading, setQuotesLoading] = useState(false);
   const [generatedContracts, setGeneratedContracts] = useState<GeneratedContractMeta[]>([]);
   const [generatedContractsLoading, setGeneratedContractsLoading] = useState(false);
   const [wordTemplates, setWordTemplates] = useState<CustomWordTemplateMeta[]>([]);
@@ -409,6 +418,10 @@ export default function App() {
     useState<CustomerDirectoryItem | null>(null);
   const [prefillInvoiceForModal, setPrefillInvoiceForModal] =
     useState<ParsedEInvoiceData | null>(null);
+  const [prefillDraftForModal, setPrefillDraftForModal] =
+    useState<DraftConversionPrefill | null>(null);
+  const [prefillQuoteForModal, setPrefillQuoteForModal] =
+    useState<QuoteConversionPrefill | null>(null);
   const [quickInvoiceParsing, setQuickInvoiceParsing] = useState(false);
 
   // Confirm Dialog & Toasts
@@ -628,6 +641,8 @@ export default function App() {
     setCustomerDirModalOpen(false);
     setPrefillCustomerForModal(null);
     setPrefillInvoiceForModal(null);
+    setPrefillDraftForModal(null);
+    setPrefillQuoteForModal(null);
     setActiveUsername('');
     setActiveProfileName('');
     setActiveUserProfile(createDefaultProfile());
@@ -637,6 +652,7 @@ export default function App() {
     setRecords([]);
     setTrashedRecords([]);
     setSavedCustomers([]);
+    setQuotes([]);
     setGeneratedContracts([]);
     setWordTemplates([]);
     setWorkspaceMenu('records');
@@ -1214,6 +1230,26 @@ export default function App() {
     void reloadWordTemplates();
   }, [reloadWordTemplates]);
 
+  const reloadQuotes = useCallback(async () => {
+    if (!targetUsername) {
+      setQuotes([]);
+      return;
+    }
+    setQuotesLoading(true);
+    try {
+      const list = await listQuotes(targetUsername);
+      setQuotes(list);
+    } catch {
+      setQuotes([]);
+    } finally {
+      setQuotesLoading(false);
+    }
+  }, [targetUsername]);
+
+  useEffect(() => {
+    void reloadQuotes();
+  }, [reloadQuotes]);
+
   // Real-time Firestore listener + focus/visibility/online re-sync & 10-minute periodic auto-sync
   useEffect(() => {
     if (!targetUsername) return;
@@ -1468,16 +1504,24 @@ export default function App() {
         : [...records, stampedPayload]
     ).sort(compareRecordsByContractDateAsc);
 
+    const convertingContractId = !isEdit ? prefillDraftForModal?.generatedContractId : undefined;
+
     setRecords(nextRecords);
     setRecordModalOpen(false);
     setEditingRecord(null);
     setPrefillCustomerForModal(null);
     setPrefillInvoiceForModal(null);
+    setPrefillDraftForModal(null);
+    setPrefillQuoteForModal(null);
     showToast(
       isEdit ? 'Đã cập nhật công việc.' : 'Đã thêm công việc mới.',
       'success'
     );
     await executeCloudMutation({ type: 'upsertRecord', record: stampedPayload });
+    if (convertingContractId) {
+      await markGeneratedContractConverted(convertingContractId, stampedPayload.id, targetUsername);
+      void reloadGeneratedContracts();
+    }
     if (options?.openWordExport) {
       setWordExportRecord(stampedPayload);
     }
@@ -1859,6 +1903,9 @@ export default function App() {
     setCustomerDirModalOpen(false);
     setEditingRecord(null);
     setPrefillCustomerForModal(item);
+    setPrefillInvoiceForModal(null);
+    setPrefillDraftForModal(null);
+    setPrefillQuoteForModal(null);
     setRecordModalOpen(true);
   };
 
@@ -1911,6 +1958,130 @@ export default function App() {
     };
     setCustomerDirModalOpen(false);
     setWordExportRecord(draftRecord);
+  };
+
+  const handleConvertGeneratedDraftToRecord = (item: GeneratedContractMeta) => {
+    const snap = item.draftSnapshot;
+    const svcs =
+      snap?.services && snap.services.length > 0
+        ? snap.services
+        : item.serviceName
+          ? item.serviceName
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [];
+
+    setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
+    setPrefillQuoteForModal(null);
+    setPrefillDraftForModal({
+      generatedContractId: item.id,
+      displayName: item.displayName,
+      contractNumber: item.contractNumber || '',
+      contractDate: item.contractDateISO || getTodayISODate(),
+      customerName: item.customerName || '',
+      taxId: item.taxId || '',
+      customerAddress: snap?.customerAddress,
+      representativeName: snap?.representativeName,
+      representativeTitle: snap?.representativeTitle,
+      representativeIdCard: snap?.representativeIdCard,
+      representativeIdDate: snap?.representativeIdDate,
+      representativeIdPlace: snap?.representativeIdPlace,
+      customerPhone: snap?.customerPhone,
+      customerEmail: snap?.customerEmail,
+      customerWebsite: snap?.customerWebsite,
+      customerBankAccount: snap?.customerBankAccount,
+      customerBankName: snap?.customerBankName,
+      businessLicenseNo: snap?.businessLicenseNo,
+      authorizationDoc: snap?.authorizationDoc,
+      customerCategory: snap?.customerCategory,
+      registrationType: snap?.registrationType,
+      handoverContactName: snap?.handoverContactName,
+      handoverContactTitle: snap?.handoverContactTitle,
+      handoverContactPhone: snap?.handoverContactPhone,
+      handoverContactEmail: snap?.handoverContactEmail,
+      services: svcs,
+      serviceQty: snap?.serviceQty,
+      packageName: snap?.packageName ?? item.packageName,
+      cycleMonths: snap?.cycleMonths,
+      feePreTax: snap?.feePreTax,
+      equipmentFee: snap?.equipmentFee,
+      equipmentQty: snap?.equipmentQty,
+      preferredTemplateId: snap?.preferredTemplateId,
+    });
+    setRecordModalOpen(true);
+  };
+
+  const handleConvertWordModalDraftToRecord = (draftRecord: ContractRecord) => {
+    setWordExportRecord(null);
+    setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
+    setPrefillQuoteForModal(null);
+    setPrefillDraftForModal({
+      displayName: draftRecord.customerName,
+      contractNumber: draftRecord.contractNumber,
+      contractDate: draftRecord.contractDate,
+      customerName: draftRecord.customerName,
+      taxId: draftRecord.taxId,
+      customerAddress: draftRecord.customerAddress,
+      representativeName: draftRecord.representativeName,
+      representativeTitle: draftRecord.representativeTitle,
+      representativeIdCard: draftRecord.representativeIdCard,
+      representativeIdDate: draftRecord.representativeIdDate,
+      representativeIdPlace: draftRecord.representativeIdPlace,
+      customerPhone: draftRecord.customerPhone,
+      customerEmail: draftRecord.customerEmail,
+      customerWebsite: draftRecord.customerWebsite,
+      customerBankAccount: draftRecord.customerBankAccount,
+      customerBankName: draftRecord.customerBankName,
+      businessLicenseNo: draftRecord.businessLicenseNo,
+      authorizationDoc: draftRecord.authorizationDoc,
+      customerCategory: draftRecord.customerCategory,
+      registrationType: draftRecord.registrationType,
+      handoverContactName: draftRecord.handoverContactName,
+      handoverContactTitle: draftRecord.handoverContactTitle,
+      handoverContactPhone: draftRecord.handoverContactPhone,
+      handoverContactEmail: draftRecord.handoverContactEmail,
+      services:
+        draftRecord.services && draftRecord.services.length > 0
+          ? draftRecord.services
+          : draftRecord.service
+            ? [draftRecord.service]
+            : [],
+      serviceQty: draftRecord.serviceQty,
+      packageName: draftRecord.packageName,
+      cycleMonths: draftRecord.cycleMonths,
+      feePreTax: draftRecord.feePreTax,
+      equipmentFee: draftRecord.equipmentFee,
+      equipmentQty: draftRecord.equipmentQty,
+      preferredTemplateId: draftRecord.preferredTemplateId,
+    });
+    setRecordModalOpen(true);
+  };
+
+  const handleCreateRecordFromQuote = (quote: QuoteTemplateMeta) => {
+    setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
+    setPrefillDraftForModal(null);
+    setPrefillQuoteForModal({
+      quoteId: quote.id,
+      name: quote.name,
+      serviceName: quote.serviceName,
+      packageName: quote.packageName,
+      cycleMonths: quote.cycleMonths,
+      feePreTax: quote.feePreTax,
+      equipmentFee: quote.equipmentFee,
+      equipmentQty: quote.equipmentQty,
+      note: quote.note,
+      fileName: quote.fileName,
+      mimeType: quote.mimeType,
+      sizeBytes: quote.sizeBytes,
+    });
+    setRecordModalOpen(true);
   };
 
   const handleSttTouchEnd = (e: React.TouchEvent, rec: ContractRecord) => {
@@ -2595,6 +2766,8 @@ export default function App() {
       const parsed = await parseEInvoiceFile(file);
       setEditingRecord(null);
       setPrefillCustomerForModal(null);
+      setPrefillDraftForModal(null);
+      setPrefillQuoteForModal(null);
       setPrefillInvoiceForModal(parsed);
       setRecordModalOpen(true);
       showToast(
@@ -2942,6 +3115,8 @@ export default function App() {
           setEditingRecord(null);
           setPrefillCustomerForModal(null);
           setPrefillInvoiceForModal(null);
+          setPrefillDraftForModal(null);
+          setPrefillQuoteForModal(null);
           setRecordModalOpen(true);
         }}
         onTriggerQuickInvoiceImport={() => quickInvoiceInputRef.current?.click()}
@@ -2973,6 +3148,7 @@ export default function App() {
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         workspaceMenu={workspaceMenu}
         onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
+        quotesCount={quotes.length}
         generatedContractsCount={generatedContracts.length}
         wordTemplatesCount={wordTemplates.length}
       />
@@ -3137,6 +3313,8 @@ export default function App() {
             setEditingRecord(null);
             setPrefillCustomerForModal(null);
             setPrefillInvoiceForModal(null);
+            setPrefillDraftForModal(null);
+            setPrefillQuoteForModal(null);
             setRecordModalOpen(true);
           }}
           onTriggerQuickInvoiceImport={() => quickInvoiceInputRef.current?.click()}
@@ -3158,6 +3336,7 @@ export default function App() {
           onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
           workspaceMenu={workspaceMenu}
           onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
+          quotesCount={quotes.length}
           generatedContractsCount={generatedContracts.length}
           wordTemplatesCount={wordTemplates.length}
           onExportExcel={handleExportToExcel}
@@ -3257,6 +3436,20 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setWorkspaceMenu('quotes')}
+              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                workspaceMenu === 'quotes'
+                  ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+              }`}
+            >
+              <ReceiptText className="w-3.5 h-3.5" />
+              <span>Báo giá</span>
+              <span className="text-[11px] opacity-75 tabular-nums">({quotes.length})</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setWorkspaceMenu('templates')}
               className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'templates'
@@ -3327,6 +3520,8 @@ export default function App() {
                 setEditingRecord(null);
                 setPrefillCustomerForModal(null);
                 setPrefillInvoiceForModal(null);
+                setPrefillDraftForModal(null);
+                setPrefillQuoteForModal(null);
                 setRecordModalOpen(true);
               }}
               className="hidden sm:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg btn-primary-vnpt text-xs font-semibold transition cursor-pointer whitespace-nowrap shadow-xs"
@@ -3338,7 +3533,18 @@ export default function App() {
         </nav>
 
         <div key={workspaceMenu} className="animate-tab-panel flex-1 flex flex-col gap-3">
-        {workspaceMenu === 'templates' ? (
+        {workspaceMenu === 'quotes' ? (
+          <QuotesView
+            targetUsername={targetUsername}
+            services={services}
+            quotes={quotes}
+            loading={quotesLoading}
+            onRefresh={reloadQuotes}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+            onCreateRecordFromQuote={handleCreateRecordFromQuote}
+            showToast={showToast}
+          />
+        ) : workspaceMenu === 'templates' ? (
           <ContractTemplatesView
             targetUsername={targetUsername}
             services={services}
@@ -3360,10 +3566,13 @@ export default function App() {
               setEditingRecord(null);
               setPrefillCustomerForModal(null);
               setPrefillInvoiceForModal(null);
+              setPrefillDraftForModal(null);
+              setPrefillQuoteForModal(null);
               setRecordModalOpen(true);
             }}
             onReExportRecord={(rec) => setWordExportRecord(rec)}
             onInspectRecord={(rec) => setDetailRecordId(rec.id)}
+            onConvertDraftToRecord={handleConvertGeneratedDraftToRecord}
             showToast={showToast}
           />
         ) : (
@@ -4118,6 +4327,8 @@ export default function App() {
                                     setEditingRecord(null);
                                     setPrefillCustomerForModal(null);
                                     setPrefillInvoiceForModal(null);
+                                    setPrefillDraftForModal(null);
+                                    setPrefillQuoteForModal(null);
                                     setRecordModalOpen(true);
                                   }}
                                   className="h-8 inline-flex items-center gap-1.5 px-3.5 rounded-md btn-primary-vnpt text-xs font-semibold cursor-pointer"
@@ -4590,6 +4801,8 @@ export default function App() {
                         setEditingRecord(null);
                         setPrefillCustomerForModal(null);
                         setPrefillInvoiceForModal(null);
+                        setPrefillDraftForModal(null);
+                        setPrefillQuoteForModal(null);
                         setRecordModalOpen(true);
                       }}
                       className="h-9 inline-flex items-center gap-1.5 px-4 rounded-md btn-primary-vnpt text-xs font-semibold cursor-pointer mt-1"
@@ -5053,19 +5266,29 @@ export default function App() {
         savedCustomers={savedCustomers}
         prefillCustomer={prefillCustomerForModal}
         prefillInvoice={prefillInvoiceForModal}
+        prefillDraft={prefillDraftForModal}
+        prefillQuote={prefillQuoteForModal}
+        targetUsername={targetUsername}
         services={services}
         docStatuses={docStatuses}
         lockedPeriods={lockedPeriods}
         wordTemplates={wordTemplates}
+        quotes={quotes}
         onOpenTemplatesMenu={() => {
           setRecordModalOpen(false);
           setWorkspaceMenu('templates');
+        }}
+        onOpenQuotesMenu={() => {
+          setRecordModalOpen(false);
+          setWorkspaceMenu('quotes');
         }}
         onClose={() => {
           setRecordModalOpen(false);
           setEditingRecord(null);
           setPrefillCustomerForModal(null);
           setPrefillInvoiceForModal(null);
+          setPrefillDraftForModal(null);
+          setPrefillQuoteForModal(null);
         }}
         onSave={handleSaveRecord}
         onOpenCustomOption={(t) => setCustomOptionModalType(t)}
@@ -5197,6 +5420,7 @@ export default function App() {
         isLocked={isRecordLocked(wordExportRecord, lockedPeriods)}
         onSaveCustomerLegalInfo={handleSaveCustomerLegalInfo}
         onContractGenerated={() => void reloadGeneratedContracts()}
+        onConvertDraftToRecord={handleConvertWordModalDraftToRecord}
         onTemplateLibraryChanged={() => void reloadWordTemplates()}
         onClose={() => setWordExportRecord(null)}
         showToast={showToast}
@@ -5282,6 +5506,8 @@ export default function App() {
           setEditingRecord(null);
           setPrefillCustomerForModal(null);
           setPrefillInvoiceForModal(null);
+          setPrefillDraftForModal(null);
+          setPrefillQuoteForModal(null);
           setRecordModalOpen(true);
         }}
         onTriggerQuickInvoiceImport={() => quickInvoiceInputRef.current?.click()}
@@ -5289,6 +5515,8 @@ export default function App() {
         onOpenRenewalModal={() => setRenewalModalOpen(true)}
         onOpenPayslipModal={() => setPayslipModalOpen(true)}
         onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
+        onOpenQuotesMenu={() => setWorkspaceMenu('quotes')}
+        quotesCount={quotes.length}
         onOpenTemplatesMenu={() => setWorkspaceMenu('templates')}
         wordTemplatesCount={wordTemplates.length}
         onOpenGeneratedContracts={() => setWorkspaceMenu('generatedContracts')}

@@ -673,6 +673,164 @@ async function startServer() {
     }
   });
 
+  app.post("/api/tax-lookup", async (req, res) => {
+    try {
+      const rawTax = String((req.body as { taxId?: string } | undefined)?.taxId || "").trim();
+      const stripped = rawTax
+        .replace(/^mst[:\s]*/i, "")
+        .replace(/\s+/g, "");
+
+      let normalizedTax = stripped;
+      if (/^\d{13}$/.test(stripped)) {
+        normalizedTax = `${stripped.slice(0, 10)}-${stripped.slice(10)}`;
+      }
+
+      if (!/^\d{10}(?:-\d{3})?$/.test(normalizedTax)) {
+        if (/^\d{12}$/.test(stripped)) {
+          res.status(400).json({
+            error:
+              "Số có 12 chữ số là CCCD cá nhân. Tra cứu online chỉ hỗ trợ Mã số thuế doanh nghiệp (10 số hoặc 13 số dạng xxxxxxxxxx-xxx).",
+          });
+          return;
+        }
+        res.status(400).json({
+          error:
+            "Mã số thuế không hợp lệ. Vui lòng nhập đúng 10 chữ số (hoặc 13 số cho chi nhánh).",
+        });
+        return;
+      }
+
+      const cleanCompanyName = (name: string) =>
+        name
+          .replace(/\s*\(Loại hình:[^)]*\)\s*$/i, "")
+          .replace(/\s+/g, " ")
+          .trim();
+
+      // 1. Primary: Official VietQR / GDT Business Registry API (fast, no API key required)
+      try {
+        const vietQrResp = await fetch(
+          `https://api.vietqr.io/v2/business/${encodeURIComponent(normalizedTax)}`,
+          {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(6500),
+          }
+        );
+
+        if (vietQrResp.ok) {
+          const body = (await vietQrResp.json().catch(() => null)) as {
+            code?: string;
+            data?: {
+              id?: string;
+              name?: string;
+              shortName?: string | null;
+              internationalName?: string | null;
+              address?: string;
+              status?: string;
+            } | null;
+            metadata?: {
+              source?: string;
+              updatedAt?: string;
+            };
+          } | null;
+
+          if (body?.code === "00" && body.data?.name) {
+            res.json({
+              found: true,
+              taxId: String(body.data.id || normalizedTax).trim(),
+              customerName: cleanCompanyName(String(body.data.name || "")),
+              shortName: String(body.data.shortName || "").trim(),
+              internationalName: String(body.data.internationalName || "").trim(),
+              address: String(body.data.address || "").trim(),
+              representativeName: "",
+              businessLicenseNo: String(body.data.id || normalizedTax).trim(),
+              status: String(body.data.status || "").trim(),
+              source: "Cổng thông tin ĐKDN / Tổng cục Thuế",
+              sourceUrl: body.metadata?.source || "https://www.gdt.gov.vn",
+            });
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn("[TaxLookup] VietQR primary lookup failed:", err);
+      }
+
+      // 2. Fallback: Gemini + Google Search Grounding (masothue / tracuuthue / dichvucong)
+      const ai = getGeminiClient();
+      if (ai) {
+        const searchPrompt =
+          `Tra cứu thông tin doanh nghiệp / hộ kinh doanh tại Việt Nam có Mã số thuế "${normalizedTax}" trên các trang công khai (tracuunnt.gdt.gov.vn, masothue.com, thuvienphapluat.vn, hosocongty.vn).\n` +
+          `Chỉ trả về đúng 1 JSON object hợp lệ (không thêm giải thích ngoài JSON) với các trường:\n` +
+          `{\n` +
+          `  "found": true/false,\n` +
+          `  "customerName": "Tên công ty viết bằng tiếng Việt đầy đủ",\n` +
+          `  "address": "Địa chỉ trụ sở chính đầy đủ",\n` +
+          `  "representativeName": "Tên người đại diện theo pháp luật nếu tìm thấy hoặc chuỗi rỗng",\n` +
+          `  "status": "Tình trạng hoạt động nếu có hoặc chuỗi rỗng"\n` +
+          `}\n` +
+          `Nếu không tìm thấy thông tin chính xác cho đúng MST ${normalizedTax}, đặt "found": false.`;
+
+        for (const model of ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]) {
+          try {
+            const aiResp = await ai.models.generateContent({
+              model,
+              contents: searchPrompt,
+              config: {
+                tools: [{ googleSearch: {} }],
+              },
+            });
+
+            const text = String(aiResp.text || "").trim();
+            const jsonMatch = /\{[\s\S]*\}/.exec(text);
+            if (jsonMatch) {
+              const parsed = JSON.parse(jsonMatch[0]) as {
+                found?: boolean;
+                customerName?: string;
+                address?: string;
+                representativeName?: string;
+                status?: string;
+              };
+              const foundName = cleanCompanyName(String(parsed.customerName || ""));
+              if (parsed.found !== false && foundName) {
+                const chunks = aiResp.candidates?.[0]?.groundingMetadata?.groundingChunks as
+                  | Array<{ web?: { uri?: string; title?: string } }>
+                  | undefined;
+                const firstWeb = chunks?.find((c) => c.web?.uri)?.web;
+                res.json({
+                  found: true,
+                  taxId: normalizedTax,
+                  customerName: foundName,
+                  shortName: "",
+                  internationalName: "",
+                  address: String(parsed.address || "").trim(),
+                  representativeName: String(parsed.representativeName || "").trim(),
+                  businessLicenseNo: normalizedTax,
+                  status: String(parsed.status || "").trim(),
+                  source: firstWeb?.title || "Tra cứu trực tuyến (Google Search)",
+                  sourceUrl: firstWeb?.uri || "",
+                });
+                return;
+              }
+            }
+            break;
+          } catch (err) {
+            if (!isRetryableGeminiError(err)) {
+              break;
+            }
+          }
+        }
+      }
+
+      res.status(404).json({
+        found: false,
+        error: `Không tìm thấy doanh nghiệp mang MST ${normalizedTax} trên hệ thống thuế công khai.`,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Lỗi máy chủ khi tra cứu MST.";
+      res.status(500).json({ error: `Không thể tra cứu MST: ${msg}` });
+    }
+  });
+
   const smsCooldownByUser = new Map<string, number>();
   const smsRequestsByIp = new Map<string, number[]>();
 

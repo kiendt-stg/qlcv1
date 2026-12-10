@@ -1,0 +1,1017 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  Download,
+  Eye,
+  FilePlus2,
+  FileSpreadsheet,
+  FileText,
+  FileUp,
+  FolderOpen,
+  Image as ImageIcon,
+  Loader2,
+  Pencil,
+  ReceiptText,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ToastType } from '../types';
+import { formatVND } from '../utils/formatters';
+import {
+  MAX_QUOTE_FILE_BYTES,
+  QuoteFileExt,
+  QuoteTemplateMeta,
+  deleteQuote,
+  getQuoteBinary,
+  saveQuote,
+  setQuoteAsDefault,
+  updateQuoteMeta,
+} from '../utils/quoteStore';
+
+interface QuotesViewProps {
+  targetUsername: string;
+  services: string[];
+  quotes: QuoteTemplateMeta[];
+  loading: boolean;
+  onRefresh: () => Promise<void> | void;
+  onBackToRecords: () => void;
+  onCreateRecordFromQuote: (quote: QuoteTemplateMeta) => void;
+  showToast: (msg: string, type?: ToastType) => void;
+}
+
+type FormatFilter = 'ALL' | 'PDF' | 'WORD' | 'OTHER';
+
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDateShortVN(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('vi-VN');
+}
+
+function triggerBlobDownload(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function getExtBadgeInfo(ext: QuoteFileExt): {
+  label: string;
+  badgeClass: string;
+  icon: React.ReactNode;
+} {
+  if (ext === 'pdf') {
+    return {
+      label: 'PDF',
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      icon: <FileText className="w-4 h-4 text-rose-600" />,
+    };
+  }
+  if (ext === 'docx' || ext === 'doc') {
+    return {
+      label: ext.toUpperCase(),
+      badgeClass: 'bg-blue-50 text-[#005aab] border-blue-200',
+      icon: <FileText className="w-4 h-4 text-[#005aab]" />,
+    };
+  }
+  if (ext === 'xlsx' || ext === 'xls') {
+    return {
+      label: ext.toUpperCase(),
+      badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600" />,
+    };
+  }
+  if (ext === 'image') {
+    return {
+      label: 'ẢNH',
+      badgeClass: 'bg-violet-50 text-violet-700 border-violet-200',
+      icon: <ImageIcon className="w-4 h-4 text-violet-600" />,
+    };
+  }
+  return {
+    label: 'FILE',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    icon: <FileText className="w-4 h-4 text-slate-600" />,
+  };
+}
+
+const ACCEPTED_QUOTE_EXTENSIONS =
+  '.doc,.docx,.pdf,.xls,.xlsx,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*';
+
+export const QuotesView: React.FC<QuotesViewProps> = ({
+  targetUsername,
+  services,
+  quotes,
+  loading,
+  onRefresh,
+  onBackToRecords,
+  onCreateRecordFromQuote,
+  showToast,
+}) => {
+  const [searchKw, setSearchKw] = useState('');
+  const [serviceFilter, setServiceFilter] = useState('ALL_FILTER');
+  const [formatFilter, setFormatFilter] = useState<FormatFilter>('ALL');
+
+  // Upload form states
+  const [uploadServiceName, setUploadServiceName] = useState('ALL');
+  const [uploadName, setUploadName] = useState('');
+  const [uploadPackageName, setUploadPackageName] = useState('');
+  const [uploadCycleMonths, setUploadCycleMonths] = useState('');
+  const [uploadFeePreTax, setUploadFeePreTax] = useState('');
+  const [uploadEquipmentFee, setUploadEquipmentFee] = useState('');
+  const [uploadNote, setUploadNote] = useState('');
+  const [setAsDefaultOnUpload, setSetAsDefaultOnUpload] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Item action states
+  const [busyQuoteId, setBusyQuoteId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editServiceName, setEditServiceName] = useState('ALL');
+  const [editPackageName, setEditPackageName] = useState('');
+  const [editCycleMonths, setEditCycleMonths] = useState('');
+  const [editFeePreTax, setEditFeePreTax] = useState('');
+  const [editEquipmentFee, setEditEquipmentFee] = useState('');
+  const [editNote, setEditNote] = useState('');
+
+  // Inline file preview modal state (PDF / Image)
+  const [previewState, setPreviewState] = useState<{
+    meta: QuoteTemplateMeta;
+    blobUrl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewState?.blobUrl) {
+        URL.revokeObjectURL(previewState.blobUrl);
+      }
+    };
+  }, [previewState]);
+
+  const serviceOptions = useMemo(() => {
+    const merged = new Set<string>();
+    services.forEach((s) => {
+      const clean = s.trim();
+      if (clean) merged.add(clean);
+    });
+    quotes.forEach((q) => {
+      if (q.serviceName && q.serviceName !== 'ALL') {
+        merged.add(q.serviceName.trim());
+      }
+    });
+    return Array.from(merged);
+  }, [services, quotes]);
+
+  const visibleQuotes = useMemo(() => {
+    const kw = searchKw.trim().toLowerCase();
+    return quotes.filter((q) => {
+      if (serviceFilter !== 'ALL_FILTER') {
+        if (q.serviceName.trim().toLowerCase() !== serviceFilter.trim().toLowerCase()) {
+          return false;
+        }
+      }
+      if (formatFilter === 'PDF' && q.fileExt !== 'pdf') return false;
+      if (formatFilter === 'WORD' && q.fileExt !== 'doc' && q.fileExt !== 'docx') return false;
+      if (
+        formatFilter === 'OTHER' &&
+        (q.fileExt === 'pdf' || q.fileExt === 'doc' || q.fileExt === 'docx')
+      ) {
+        return false;
+      }
+      if (kw) {
+        const hay = [q.name, q.fileName, q.serviceName, q.packageName, q.note]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+  }, [quotes, serviceFilter, formatFilter, searchKw]);
+
+  const handleUploadQuoteFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (fileList.length === 0) return;
+
+    setUploadError('');
+    for (const file of fileList) {
+      if (!/\.(docx?|pdf|xlsx?|png|jpe?g|webp)$/i.test(file.name)) {
+        setUploadError(
+          `File "${file.name}" chưa đúng định dạng hỗ trợ (.doc, .docx, .pdf, .xls, .xlsx hoặc ảnh).`
+        );
+        return;
+      }
+      if (file.size > MAX_QUOTE_FILE_BYTES) {
+        setUploadError(`File "${file.name}" vượt quá giới hạn 25 MB.`);
+        return;
+      }
+    }
+
+    setUploading(true);
+    try {
+      const parsedCycle =
+        uploadCycleMonths.trim() !== '' && Number.isFinite(Number(uploadCycleMonths))
+          ? Math.max(0, Math.round(Number(uploadCycleMonths)))
+          : undefined;
+      const parsedFee =
+        uploadFeePreTax.trim() !== '' && Number(uploadFeePreTax) > 0
+          ? Number(uploadFeePreTax)
+          : undefined;
+      const parsedEquipFee =
+        uploadEquipmentFee.trim() !== '' && Number(uploadEquipmentFee) > 0
+          ? Number(uploadEquipmentFee)
+          : undefined;
+
+      for (let i = 0; i < fileList.length; i++) {
+        const file = fileList[i];
+        const buffer = await file.arrayBuffer();
+        const fallbackBase = file.name.replace(/\.(docx?|pdf|xlsx?|png|jpe?g|webp)$/i, '').trim();
+        const itemName =
+          fileList.length === 1 && uploadName.trim() ? uploadName.trim() : fallbackBase || file.name;
+
+        await saveQuote({
+          ownerUsername: targetUsername,
+          name: itemName,
+          serviceName: uploadServiceName,
+          packageName: uploadPackageName.trim(),
+          cycleMonths: parsedCycle,
+          feePreTax: parsedFee,
+          equipmentFee: parsedEquipFee,
+          fileName: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          note: uploadNote.trim(),
+          isDefault: setAsDefaultOnUpload && i === 0,
+          binary: buffer,
+        });
+      }
+
+      setUploadName('');
+      setUploadPackageName('');
+      setUploadCycleMonths('');
+      setUploadFeePreTax('');
+      setUploadEquipmentFee('');
+      setUploadNote('');
+      await onRefresh();
+      showToast(
+        fileList.length > 1
+          ? `Đã lưu lâu dài ${fileList.length} báo giá mẫu.`
+          : `Đã lưu báo giá "${fileList[0].name}".`,
+        'success'
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Không thể lưu file báo giá.';
+      setUploadError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDownloadQuote = async (q: QuoteTemplateMeta) => {
+    setBusyQuoteId(q.id);
+    try {
+      const stored = await getQuoteBinary(q.id, targetUsername);
+      if (!stored) {
+        showToast(
+          'Không tìm thấy nội dung file gốc trên thiết bị này (file > 650 KB chỉ lưu cục bộ trên máy đã tải lên).',
+          'warning'
+        );
+        return;
+      }
+      const blob = new Blob([stored.binary], {
+        type: stored.meta.mimeType || 'application/octet-stream',
+      });
+      triggerBlobDownload(blob, stored.meta.fileName || stored.meta.name);
+      showToast(`Đã tải báo giá: ${stored.meta.fileName}`, 'success');
+    } catch {
+      showToast('Không thể tải file báo giá.', 'error');
+    } finally {
+      setBusyQuoteId(null);
+    }
+  };
+
+  const handlePreviewQuote = async (q: QuoteTemplateMeta) => {
+    setBusyQuoteId(q.id);
+    try {
+      const stored = await getQuoteBinary(q.id, targetUsername);
+      if (!stored) {
+        showToast('Không tìm thấy dữ liệu file để xem trước.', 'warning');
+        return;
+      }
+      const blob = new Blob([stored.binary], {
+        type: stored.meta.mimeType || 'application/pdf',
+      });
+      const url = URL.createObjectURL(blob);
+      setPreviewState((prev) => {
+        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+        return { meta: stored.meta, blobUrl: url };
+      });
+    } catch {
+      showToast('Không thể mở xem trước file này.', 'error');
+    } finally {
+      setBusyQuoteId(null);
+    }
+  };
+
+  const handleSetDefault = async (q: QuoteTemplateMeta) => {
+    setBusyQuoteId(q.id);
+    try {
+      await setQuoteAsDefault(q.id, targetUsername);
+      await onRefresh();
+      showToast(
+        `Đã đặt "${q.name}" làm báo giá mặc định cho ${
+          q.serviceName === 'ALL' ? 'Mọi dịch vụ' : q.serviceName
+        }.`,
+        'success'
+      );
+    } catch {
+      showToast('Không thể cập nhật báo giá mặc định.', 'error');
+    } finally {
+      setBusyQuoteId(null);
+    }
+  };
+
+  const startEditMeta = (q: QuoteTemplateMeta) => {
+    setEditingQuoteId(q.id);
+    setEditName(q.name);
+    setEditServiceName(q.serviceName || 'ALL');
+    setEditPackageName(q.packageName || '');
+    setEditCycleMonths(q.cycleMonths !== undefined ? String(q.cycleMonths) : '');
+    setEditFeePreTax(q.feePreTax !== undefined ? String(q.feePreTax) : '');
+    setEditEquipmentFee(q.equipmentFee !== undefined ? String(q.equipmentFee) : '');
+    setEditNote(q.note || '');
+  };
+
+  const handleSaveEditMeta = async (q: QuoteTemplateMeta) => {
+    setBusyQuoteId(q.id);
+    try {
+      await updateQuoteMeta(
+        q.id,
+        {
+          name: editName,
+          serviceName: editServiceName,
+          packageName: editPackageName,
+          cycleMonths:
+            editCycleMonths.trim() !== '' && Number.isFinite(Number(editCycleMonths))
+              ? Math.max(0, Math.round(Number(editCycleMonths)))
+              : undefined,
+          feePreTax:
+            editFeePreTax.trim() !== '' && Number(editFeePreTax) > 0
+              ? Number(editFeePreTax)
+              : undefined,
+          equipmentFee:
+            editEquipmentFee.trim() !== '' && Number(editEquipmentFee) > 0
+              ? Number(editEquipmentFee)
+              : undefined,
+          note: editNote,
+        },
+        targetUsername
+      );
+      setEditingQuoteId(null);
+      await onRefresh();
+      showToast('Đã cập nhật thông tin báo giá.', 'success');
+    } catch {
+      showToast('Không thể cập nhật thông tin báo giá.', 'error');
+    } finally {
+      setBusyQuoteId(null);
+    }
+  };
+
+  const handleConfirmDelete = async (q: QuoteTemplateMeta) => {
+    setBusyQuoteId(q.id);
+    try {
+      await deleteQuote(q.id, targetUsername);
+      setConfirmDeleteId(null);
+      await onRefresh();
+      showToast(`Đã xóa báo giá "${q.name}".`, 'info');
+    } catch {
+      showToast('Không thể xóa báo giá.', 'error');
+    } finally {
+      setBusyQuoteId(null);
+    }
+  };
+
+  return (
+    <section
+      aria-label="Kho báo giá mẫu lưu trữ lâu dài"
+      className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden flex-1 flex flex-col"
+    >
+      {/* Header */}
+      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-[#005aab] flex items-center justify-center shrink-0">
+            <ReceiptText className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900">
+              Kho Báo Giá Mẫu (.doc, .docx, .pdf, .xlsx)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Lưu trữ lâu dài các file báo giá mẫu để xem lại, tải gửi khách và chọn nhanh khi tạo công việc mới
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onBackToRecords}
+          className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto whitespace-nowrap"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Quay lại Bảng công việc</span>
+        </button>
+      </div>
+
+      {/* Main Content */}
+      <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
+        {/* Left Column: Upload Panel (4 cols) */}
+        <div className="lg:col-span-4 space-y-3">
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <FileUp className="w-4 h-4 text-[#005aab]" />
+              <span>Tải lên báo giá mới</span>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Dịch vụ áp dụng
+              </label>
+              <select
+                value={uploadServiceName}
+                onChange={(e) => setUploadServiceName(e.target.value)}
+                className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
+              >
+                <option value="ALL">Mọi dịch vụ (Báo giá chung)</option>
+                {serviceOptions.map((svc) => (
+                  <option key={svc} value={svc}>
+                    {svc}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Tên hiển thị báo giá (tùy chọn)
+              </label>
+              <input
+                type="text"
+                value={uploadName}
+                onChange={(e) => setUploadName(e.target.value)}
+                placeholder="Bỏ trống sẽ tự lấy theo tên file..."
+                className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+              />
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2">
+              <div className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500">
+                Thông số gợi ý khi tạo công việc (tùy chọn)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="col-span-2">
+                  <input
+                    type="text"
+                    value={uploadPackageName}
+                    onChange={(e) => setUploadPackageName(e.target.value)}
+                    placeholder="Gói cước gợi ý (VD: CA-3 năm / HDDT 1000 số)"
+                    className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+                  />
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  max={120}
+                  value={uploadCycleMonths}
+                  onChange={(e) => setUploadCycleMonths(e.target.value)}
+                  placeholder="Chu kỳ (tháng)"
+                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={uploadFeePreTax}
+                  onChange={(e) => setUploadFeePreTax(e.target.value)}
+                  placeholder="Phí DV trước thuế"
+                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                />
+                <div className="col-span-2">
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={uploadEquipmentFee}
+                    onChange={(e) => setUploadEquipmentFee(e.target.value)}
+                    placeholder="Phí thiết bị trước thuế (nếu có)"
+                    className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <input
+                type="text"
+                value={uploadNote}
+                onChange={(e) => setUploadNote(e.target.value)}
+                placeholder="Ghi chú ngắn cho báo giá (nếu có)..."
+                className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={setAsDefaultOnUpload}
+                onChange={(e) => setSetAsDefaultOnUpload(e.target.checked)}
+                className="w-3.5 h-3.5 rounded text-[#005aab]"
+              />
+              <span>Đặt làm báo giá mặc định cho dịch vụ này</span>
+            </label>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={ACCEPTED_QUOTE_EXTENSIONS}
+              onChange={(e) => void handleUploadQuoteFiles(e)}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full h-9 px-3 rounded-lg btn-primary-vnpt text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              {uploading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <FileUp className="w-4 h-4" />
+              )}
+              <span>Chọn file (.doc, .docx, .pdf...) để lưu</span>
+            </button>
+
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Hỗ trợ tải nhiều file cùng lúc (tối đa 25 MB/file). Báo giá được lưu cố định và đồng bộ vào tài khoản để chọn nhanh khi thêm công việc.
+            </p>
+
+            {uploadError && (
+              <div className="p-2 rounded-md bg-rose-50 border border-rose-200 text-[11px] text-rose-700 flex items-start gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{uploadError}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Column: Filter & Saved Quotes List (8 cols) */}
+        <div className="lg:col-span-8 flex flex-col gap-3">
+          {/* Toolbar */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchKw}
+                onChange={(e) => setSearchKw(e.target.value)}
+                placeholder="Tìm tên báo giá, file, gói cước, ghi chú..."
+                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-300 bg-slate-50 text-xs"
+              />
+              {searchKw && (
+                <button
+                  type="button"
+                  onClick={() => setSearchKw('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <select
+              value={serviceFilter}
+              onChange={(e) => setServiceFilter(e.target.value)}
+              className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium sm:max-w-[200px]"
+            >
+              <option value="ALL_FILTER">Tất cả dịch vụ ({quotes.length})</option>
+              <option value="ALL">Báo giá dùng chung</option>
+              {serviceOptions.map((svc) => (
+                <option key={svc} value={svc}>
+                  {svc}
+                </option>
+              ))}
+            </select>
+
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
+              {(
+                [
+                  { id: 'ALL', label: 'Tất cả' },
+                  { id: 'PDF', label: 'PDF' },
+                  { id: 'WORD', label: 'Word' },
+                  { id: 'OTHER', label: 'Khác' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFormatFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    formatFilter === tab.id
+                      ? 'bg-white text-[#005aab] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* List */}
+          {loading ? (
+            <div className="p-6 text-xs text-slate-500 flex items-center justify-center gap-2 border border-slate-200 rounded-xl">
+              <Loader2 className="w-4 h-4 animate-spin text-[#005aab]" />
+              <span>Đang tải kho báo giá...</span>
+            </div>
+          ) : visibleQuotes.length === 0 ? (
+            <div className="p-8 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 text-center space-y-2 flex-1 flex flex-col items-center justify-center">
+              <FolderOpen className="w-8 h-8 text-slate-400" />
+              <div className="text-xs font-bold text-slate-700">
+                {quotes.length === 0
+                  ? 'Chưa có file báo giá nào trong kho'
+                  : 'Không có báo giá nào khớp bộ lọc'}
+              </div>
+              <p className="text-[11px] text-slate-500 max-w-md">
+                Tải lên báo giá .doc, .docx, .pdf hoặc bảng tính ở cột bên trái để lưu trữ lâu dài và chọn nhanh khi tạo công việc.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-0.5">
+              {visibleQuotes.map((q) => {
+                const badge = getExtBadgeInfo(q.fileExt);
+                const busy = busyQuoteId === q.id;
+                const isEditing = editingQuoteId === q.id;
+                const canPreview = q.fileExt === 'pdf' || q.fileExt === 'image';
+
+                return (
+                  <div
+                    key={q.id}
+                    className={`p-3.5 rounded-xl border transition space-y-2 ${
+                      q.isDefault
+                        ? 'bg-blue-50/35 border-blue-200'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    {isEditing ? (
+                      <div className="space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                              Tên báo giá
+                            </label>
+                            <input
+                              type="text"
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-medium"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                              Dịch vụ áp dụng
+                            </label>
+                            <select
+                              value={editServiceName}
+                              onChange={(e) => setEditServiceName(e.target.value)}
+                              className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs"
+                            >
+                              <option value="ALL">Mọi dịch vụ</option>
+                              {serviceOptions.map((svc) => (
+                                <option key={svc} value={svc}>
+                                  {svc}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                              Gói cước gợi ý
+                            </label>
+                            <input
+                              type="text"
+                              value={editPackageName}
+                              onChange={(e) => setEditPackageName(e.target.value)}
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                                Chu kỳ (th)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editCycleMonths}
+                                onChange={(e) => setEditCycleMonths(e.target.value)}
+                                className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                                Phí DV
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editFeePreTax}
+                                onChange={(e) => setEditFeePreTax(e.target.value)}
+                                className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                                Phí TB
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editEquipmentFee}
+                                onChange={(e) => setEditEquipmentFee(e.target.value)}
+                                className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                              />
+                            </div>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <input
+                              type="text"
+                              value={editNote}
+                              onChange={(e) => setEditNote(e.target.value)}
+                              placeholder="Ghi chú báo giá..."
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingQuoteId(null)}
+                            className="h-7 px-3 rounded border border-slate-300 bg-white text-slate-600 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleSaveEditMeta(q)}
+                            className="h-7 px-3 rounded bg-[#005aab] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Lưu thay đổi</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold shrink-0 ${badge.badgeClass}`}
+                            >
+                              {badge.label}
+                            </span>
+                            <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                              {q.name}
+                            </span>
+                            {q.isDefault && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
+                                <span>Mặc định</span>
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                            <span className="font-medium text-slate-700">
+                              {q.serviceName === 'ALL' ? 'Mọi dịch vụ' : q.serviceName}
+                            </span>
+                            <span>·</span>
+                            <span className="truncate max-w-[240px]">{q.fileName}</span>
+                            <span>·</span>
+                            <span className="tabular-nums">{formatFileSize(q.sizeBytes)}</span>
+                            {q.updatedAt && (
+                              <>
+                                <span>·</span>
+                                <span className="tabular-nums">{formatDateShortVN(q.updatedAt)}</span>
+                              </>
+                            )}
+                          </div>
+
+                          {(q.packageName || q.cycleMonths || q.feePreTax || q.equipmentFee || q.note) && (
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-600 pt-0.5">
+                              {q.packageName && (
+                                <span>
+                                  Gói: <strong className="text-slate-800">{q.packageName}</strong>
+                                </span>
+                              )}
+                              {q.cycleMonths !== undefined && q.cycleMonths > 0 && (
+                                <span className="tabular-nums">
+                                  Chu kỳ: <strong>{q.cycleMonths} tháng</strong>
+                                </span>
+                              )}
+                              {q.feePreTax !== undefined && q.feePreTax > 0 && (
+                                <span className="tabular-nums text-[#005aab] font-semibold">
+                                  Phí DV: {formatVND(q.feePreTax)}
+                                </span>
+                              )}
+                              {q.equipmentFee !== undefined && q.equipmentFee > 0 && (
+                                <span className="tabular-nums text-purple-700 font-semibold">
+                                  Phí TB: {formatVND(q.equipmentFee)}
+                                </span>
+                              )}
+                              {q.note && <span className="italic text-slate-500">({q.note})</span>}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onCreateRecordFromQuote(q)}
+                            className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
+                          >
+                            <FilePlus2 className="w-3.5 h-3.5" />
+                            <span>Tạo công việc</span>
+                          </button>
+
+                          {canPreview && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handlePreviewQuote(q)}
+                              title="Xem nhanh nội dung báo giá"
+                              className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-[#005aab]" />
+                              <span>Xem</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDownloadQuote(q)}
+                            title="Tải file báo giá về máy"
+                            className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+
+                          {!q.isDefault && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleSetDefault(q)}
+                              title="Đặt làm báo giá mặc định cho dịch vụ"
+                              className="h-8 w-8 rounded-lg bg-white hover:bg-amber-50 text-amber-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Star className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => startEditMeta(q)}
+                            title="Sửa tên, gói cước, đơn giá gợi ý"
+                            className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+
+                          {confirmDeleteId === q.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleConfirmDelete(q)}
+                                className="h-8 px-2 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Xóa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="h-8 px-2 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(q.id)}
+                              title="Xóa báo giá"
+                              className="h-8 w-8 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Inline File Preview Modal (PDF / Image) */}
+      {previewState && (
+        <div
+          className="animate-modal-backdrop fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[95] flex items-center justify-center p-3 sm:p-6"
+          onClick={() => setPreviewState(null)}
+        >
+          <div
+            className="animate-modal-dialog bg-white rounded-2xl shadow-2xl max-w-4xl w-full h-[86vh] flex flex-col overflow-hidden border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  {previewState.meta.name}
+                </h3>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {previewState.meta.fileName} · {formatFileSize(previewState.meta.sizeBytes)}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onCreateRecordFromQuote(previewState.meta)}
+                  className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5" />
+                  <span>Tạo công việc</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadQuote(previewState.meta)}
+                  className="h-8 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Tải về</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewState(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 bg-slate-100 overflow-hidden flex items-center justify-center p-2">
+              {previewState.meta.fileExt === 'image' ? (
+                <img
+                  src={previewState.blobUrl}
+                  alt={previewState.meta.name}
+                  className="max-w-full max-h-full object-contain rounded-lg shadow-sm"
+                />
+              ) : (
+                <iframe
+                  src={previewState.blobUrl}
+                  title={previewState.meta.name}
+                  className="w-full h-full rounded-lg bg-white border border-slate-200"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};

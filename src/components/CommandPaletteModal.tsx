@@ -17,6 +17,7 @@ import {
   Moon,
   PieChart,
   PlusCircle,
+  ReceiptText,
   RotateCcw,
   Search,
   Sun,
@@ -64,6 +65,8 @@ interface CommandPaletteModalProps {
   onOpenRenewalModal: () => void;
   onOpenPayslipModal: () => void;
   onOpenCustomerDirectory: () => void;
+  onOpenQuotesMenu?: () => void;
+  quotesCount?: number;
   onOpenTemplatesMenu?: () => void;
   wordTemplatesCount?: number;
   onOpenGeneratedContracts?: () => void;
@@ -95,6 +98,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenRenewalModal,
   onOpenPayslipModal,
   onOpenCustomerDirectory,
+  onOpenQuotesMenu,
+  quotesCount = 0,
   onOpenTemplatesMenu,
   wordTemplatesCount = 0,
   onOpenGeneratedContracts,
@@ -223,6 +228,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           icon: <Contact className="w-4 h-4 text-[#005aab]" />,
           onSelect: onOpenCustomerDirectory,
         },
+        ...(onOpenQuotesMenu
+          ? [
+              {
+                id: 'cmd:quotesMenu',
+                group: 'Lệnh nhanh' as const,
+                title: `Mở kho Báo giá mẫu (${quotesCount})`,
+                subtitle: 'Xem, tải file báo giá .doc/.docx/.pdf và tạo nhanh công việc',
+                icon: <ReceiptText className="w-4 h-4 text-indigo-600" />,
+                onSelect: onOpenQuotesMenu,
+              },
+            ]
+          : []),
         ...(onOpenTemplatesMenu
           ? [
               {
@@ -409,6 +426,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onOpenDebtModal,
     onOpenRenewalModal,
     onOpenCustomerDirectory,
+    onOpenQuotesMenu,
+    quotesCount,
     onOpenTemplatesMenu,
     wordTemplatesCount,
     onOpenGeneratedContracts,

@@ -6,18 +6,22 @@ import {
   ChevronDown,
   ChevronUp,
   Contact,
+  Download,
   FileCode2,
   FilePlus2,
   FileSignature,
+  Globe,
   Loader2,
   Plus,
   PlusCircle,
+  ReceiptText,
   Save,
   ScanText,
   Search,
   Upload,
   X,
 } from 'lucide-react';
+import { isEnterpriseTaxIdFormat, lookupEnterpriseByTaxId } from '../utils/taxLookup';
 import {
   ContractAttachment,
   ContractRecord,
@@ -62,6 +66,48 @@ import {
   CustomWordTemplateMeta,
   findMatchingCustomTemplate,
 } from '../utils/wordTemplateStore';
+import {
+  QuoteConversionPrefill,
+  QuoteTemplateMeta,
+  getQuoteBinary,
+  sortQuotesForServices,
+} from '../utils/quoteStore';
+
+export interface DraftConversionPrefill {
+  generatedContractId?: string;
+  displayName?: string;
+  contractNumber?: string;
+  contractDate?: string;
+  customerName: string;
+  taxId: string;
+  customerAddress?: string;
+  representativeName?: string;
+  representativeTitle?: string;
+  representativeIdCard?: string;
+  representativeIdDate?: string;
+  representativeIdPlace?: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerWebsite?: string;
+  customerBankAccount?: string;
+  customerBankName?: string;
+  businessLicenseNo?: string;
+  authorizationDoc?: string;
+  customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
+  registrationType?: 'NEW' | 'RENEW';
+  handoverContactName?: string;
+  handoverContactTitle?: string;
+  handoverContactPhone?: string;
+  handoverContactEmail?: string;
+  services?: string[];
+  serviceQty?: number;
+  packageName?: string;
+  cycleMonths?: number;
+  feePreTax?: number;
+  equipmentFee?: number;
+  equipmentQty?: number;
+  preferredTemplateId?: string;
+}
 
 interface RecordModalProps {
   open: boolean;
@@ -70,11 +116,16 @@ interface RecordModalProps {
   savedCustomers?: SavedCustomerEntry[];
   prefillCustomer?: CustomerDirectoryItem | null;
   prefillInvoice?: ParsedEInvoiceData | null;
+  prefillDraft?: DraftConversionPrefill | null;
+  prefillQuote?: QuoteConversionPrefill | null;
+  targetUsername?: string;
   services: string[];
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
   wordTemplates?: CustomWordTemplateMeta[];
+  quotes?: QuoteTemplateMeta[];
   onOpenTemplatesMenu?: () => void;
+  onOpenQuotesMenu?: () => void;
   onClose: () => void;
   onSave: (
     record: ContractRecord,
@@ -112,11 +163,16 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   savedCustomers = [],
   prefillCustomer = null,
   prefillInvoice = null,
+  prefillDraft = null,
+  prefillQuote = null,
+  targetUsername = '',
   services,
   docStatuses,
   lockedPeriods,
   wordTemplates = [],
+  quotes = [],
   onOpenTemplatesMenu,
+  onOpenQuotesMenu,
   onClose,
   onSave,
   onOpenCustomOption,
@@ -169,6 +225,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [note, setNote] = useState('');
   const [attachments, setAttachments] = useState<ContractAttachment[]>([]);
   const [preferredTemplateId, setPreferredTemplateId] = useState('');
+  const [selectedQuoteId, setSelectedQuoteId] = useState('');
+  const [appliedQuoteBanner, setAppliedQuoteBanner] = useState<{
+    id: string;
+    name: string;
+    fileName: string;
+  } | null>(null);
+  const [quoteActionBusy, setQuoteActionBusy] = useState(false);
   const manualTemplateOverrideRef = useRef(false);
 
   // Directory lookup state
@@ -182,6 +245,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
 
   // E-Invoice XML / PDF & Camera Field OCR import state
   const [invoiceParsing, setInvoiceParsing] = useState(false);
+  const [taxOnlineLookingUp, setTaxOnlineLookingUp] = useState(false);
   const [fieldOcrScanning, setFieldOcrScanning] = useState(false);
   const [fieldOcrProgress, setFieldOcrProgress] = useState('');
   const [fieldCameraModalOpen, setFieldCameraModalOpen] = useState(false);
@@ -210,11 +274,15 @@ export const RecordModal: React.FC<RecordModalProps> = ({
 
     const sessionKey = editingRecord
       ? `edit:${editingRecord.id}`
-      : prefillInvoice
-        ? `inv:${prefillInvoice.fileName || ''}:${prefillInvoice.invoiceNo || ''}:${prefillInvoice.taxId || ''}`
-        : prefillCustomer
-          ? `cust:${prefillCustomer.taxId || ''}:${prefillCustomer.customerName || ''}`
-          : 'new';
+      : prefillDraft
+        ? `draft:${prefillDraft.generatedContractId || ''}:${prefillDraft.taxId || ''}:${prefillDraft.customerName || ''}`
+        : prefillQuote
+          ? `quote:${prefillQuote.quoteId}`
+          : prefillInvoice
+            ? `inv:${prefillInvoice.fileName || ''}:${prefillInvoice.invoiceNo || ''}:${prefillInvoice.taxId || ''}`
+            : prefillCustomer
+              ? `cust:${prefillCustomer.taxId || ''}:${prefillCustomer.customerName || ''}`
+              : 'new';
 
     if (initializedSessionKeyRef.current === sessionKey) {
       return;
@@ -321,6 +389,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHistoryBadgeCount(found ? found.contractCount : null);
       setAppliedInvoiceInfo(null);
       setAppliedFieldOcrInfo(null);
+      setSelectedQuoteId('');
+      setAppliedQuoteBanner(null);
       setInvoiceParsing(false);
       setFieldOcrScanning(false);
     } else if (prefillInvoice) {
@@ -393,6 +463,193 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHistoryBadgeCount(found ? found.contractCount : null);
       setAppliedInvoiceInfo(prefillInvoice);
       setAppliedFieldOcrInfo(null);
+      setSelectedQuoteId('');
+      setAppliedQuoteBanner(null);
+      setInvoiceParsing(false);
+      setFieldOcrScanning(false);
+    } else if (prefillDraft) {
+      const cleanTax = String(prefillDraft.taxId || '').trim().toLowerCase();
+      const found = cleanTax
+        ? customerDirectory.find((c) => c.taxId && c.taxId.toLowerCase() === cleanTax)
+        : customerDirectory.find(
+            (c) =>
+              c.customerName &&
+              prefillDraft.customerName &&
+              c.customerName.trim().toLowerCase() === prefillDraft.customerName.trim().toLowerCase()
+          );
+
+      const matchedSvcs =
+        Array.isArray(prefillDraft.services) && prefillDraft.services.length > 0
+          ? prefillDraft.services.filter(Boolean)
+          : found?.lastServices?.slice(0, 1) || [];
+
+      setContractDate(prefillDraft.contractDate || getTodayISODate());
+      setSelectedServices(matchedSvcs);
+      setDocStatus(docStatuses[0] || 'Đủ hồ sơ');
+      setPaymentCode('');
+      setSubscriberCode('');
+      setTaxId(prefillDraft.taxId || found?.taxId || '');
+      setCustomerName(prefillDraft.customerName || found?.customerName || '');
+      const nextAddr = prefillDraft.customerAddress || found?.customerAddress || '';
+      const nextRep = prefillDraft.representativeName || found?.representativeName || '';
+      const nextRepTitle = prefillDraft.representativeTitle || found?.representativeTitle || '';
+      const nextRepIdCard = prefillDraft.representativeIdCard || found?.representativeIdCard || '';
+      const nextRepIdDate = prefillDraft.representativeIdDate || found?.representativeIdDate || '';
+      const nextRepIdPlace = prefillDraft.representativeIdPlace || found?.representativeIdPlace || '';
+      const nextPhone = prefillDraft.customerPhone || found?.customerPhone || '';
+      const nextEmail = prefillDraft.customerEmail || found?.customerEmail || '';
+      setCustomerAddress(nextAddr);
+      setRepresentativeName(nextRep);
+      setRepresentativeTitle(nextRepTitle);
+      setRepresentativeIdCard(nextRepIdCard);
+      setRepresentativeIdDate(nextRepIdDate);
+      setRepresentativeIdPlace(nextRepIdPlace);
+      setCustomerPhone(nextPhone);
+      setCustomerEmail(nextEmail);
+      setCustomerWebsite(prefillDraft.customerWebsite || found?.customerWebsite || '');
+      setCustomerBankAccount(prefillDraft.customerBankAccount || found?.customerBankAccount || '');
+      setCustomerBankName(prefillDraft.customerBankName || found?.customerBankName || '');
+      setBusinessLicenseNo(prefillDraft.businessLicenseNo || found?.businessLicenseNo || '');
+      setAuthorizationDoc(prefillDraft.authorizationDoc || found?.authorizationDoc || '');
+      setContractNumber(prefillDraft.contractNumber || '');
+      setCustomerCategory(prefillDraft.customerCategory || found?.customerCategory || 'INDIVIDUAL_IN_ORG');
+      setRegistrationType(prefillDraft.registrationType || 'NEW');
+      setHandoverContactName(prefillDraft.handoverContactName || found?.handoverContactName || '');
+      setHandoverContactTitle(prefillDraft.handoverContactTitle || found?.handoverContactTitle || '');
+      setHandoverContactPhone(prefillDraft.handoverContactPhone || found?.handoverContactPhone || '');
+      setHandoverContactEmail(prefillDraft.handoverContactEmail || found?.handoverContactEmail || '');
+      setShowLegalDetails(
+        Boolean(
+          nextAddr ||
+            nextRep ||
+            nextRepIdCard ||
+            nextPhone ||
+            prefillDraft.contractNumber ||
+            prefillDraft.businessLicenseNo
+        )
+      );
+      setCycleMonths(
+        String(
+          typeof prefillDraft.cycleMonths === 'number' && prefillDraft.cycleMonths >= 0
+            ? prefillDraft.cycleMonths
+            : 12
+        )
+      );
+      setServiceQty(String(Math.max(1, Math.round(Number(prefillDraft.serviceQty) || 1))));
+      setPackageName(prefillDraft.packageName || '');
+      setFeePreTax(
+        prefillDraft.feePreTax && prefillDraft.feePreTax > 0 ? String(prefillDraft.feePreTax) : ''
+      );
+      setEquipmentFee(
+        String(prefillDraft.equipmentFee && prefillDraft.equipmentFee > 0 ? prefillDraft.equipmentFee : 0)
+      );
+      setEquipmentQty(
+        String(
+          prefillDraft.equipmentQty && prefillDraft.equipmentQty > 0
+            ? Math.round(prefillDraft.equipmentQty)
+            : 0
+        )
+      );
+      setInvoiceDateText('');
+      setInvoiceDateISO('');
+      setInvoiceNo('');
+      setPaymentDateText('');
+      setPaymentDateISO('');
+      setUnitSalaryPct('10');
+      setCommissionPct('0');
+      setNote('');
+      setAttachments(
+        found?.savedAttachments ? [...found.savedAttachments] : []
+      );
+      if (prefillDraft.preferredTemplateId) {
+        setPreferredTemplateId(prefillDraft.preferredTemplateId);
+        manualTemplateOverrideRef.current = true;
+      } else {
+        const autoDraftTpl = findMatchingCustomTemplate(wordTemplates, matchedSvcs, 'CONTRACT');
+        setPreferredTemplateId(autoDraftTpl ? autoDraftTpl.id : '');
+        manualTemplateOverrideRef.current = false;
+      }
+      setHistoryBadgeCount(found ? found.contractCount : null);
+      setAppliedInvoiceInfo(null);
+      setAppliedFieldOcrInfo(null);
+      setSelectedQuoteId('');
+      setAppliedQuoteBanner(null);
+      setInvoiceParsing(false);
+      setFieldOcrScanning(false);
+    } else if (prefillQuote) {
+      const matchedSvcs =
+        prefillQuote.serviceName && prefillQuote.serviceName !== 'ALL'
+          ? [prefillQuote.serviceName]
+          : [];
+      setContractDate(getTodayISODate());
+      setSelectedServices(matchedSvcs);
+      setDocStatus(docStatuses[0] || 'Đủ hồ sơ');
+      setPaymentCode('');
+      setSubscriberCode('');
+      setTaxId('');
+      setCustomerName('');
+      setCustomerAddress('');
+      setRepresentativeName('');
+      setRepresentativeTitle('');
+      setRepresentativeIdCard('');
+      setRepresentativeIdDate('');
+      setRepresentativeIdPlace('');
+      setCustomerPhone('');
+      setCustomerEmail('');
+      setCustomerWebsite('');
+      setCustomerBankAccount('');
+      setCustomerBankName('');
+      setBusinessLicenseNo('');
+      setAuthorizationDoc('');
+      setContractNumber('');
+      setCustomerCategory('INDIVIDUAL_IN_ORG');
+      setRegistrationType('NEW');
+      setHandoverContactName('');
+      setHandoverContactTitle('');
+      setHandoverContactPhone('');
+      setHandoverContactEmail('');
+      setShowLegalDetails(false);
+      setCycleMonths(
+        prefillQuote.cycleMonths !== undefined && prefillQuote.cycleMonths >= 0
+          ? String(prefillQuote.cycleMonths)
+          : '12'
+      );
+      setServiceQty('1');
+      setPackageName(prefillQuote.packageName || '');
+      setFeePreTax(
+        prefillQuote.feePreTax && prefillQuote.feePreTax > 0 ? String(prefillQuote.feePreTax) : ''
+      );
+      setEquipmentFee(
+        prefillQuote.equipmentFee && prefillQuote.equipmentFee > 0
+          ? String(prefillQuote.equipmentFee)
+          : '0'
+      );
+      setEquipmentQty(
+        prefillQuote.equipmentQty && prefillQuote.equipmentQty > 0
+          ? String(Math.round(prefillQuote.equipmentQty))
+          : '0'
+      );
+      setInvoiceDateText('');
+      setInvoiceDateISO('');
+      setInvoiceNo('');
+      setPaymentDateText('');
+      setPaymentDateISO('');
+      setUnitSalaryPct('10');
+      setCommissionPct('0');
+      setNote(prefillQuote.note || '');
+      setAttachments([]);
+      const autoQuoteTpl = findMatchingCustomTemplate(wordTemplates, matchedSvcs, 'CONTRACT');
+      setPreferredTemplateId(autoQuoteTpl ? autoQuoteTpl.id : '');
+      manualTemplateOverrideRef.current = false;
+      setHistoryBadgeCount(null);
+      setAppliedInvoiceInfo(null);
+      setAppliedFieldOcrInfo(null);
+      setSelectedQuoteId(prefillQuote.quoteId);
+      setAppliedQuoteBanner({
+        id: prefillQuote.quoteId,
+        name: prefillQuote.name,
+        fileName: prefillQuote.fileName,
+      });
       setInvoiceParsing(false);
       setFieldOcrScanning(false);
     } else {
@@ -454,12 +711,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHistoryBadgeCount(prefillCustomer ? prefillCustomer.contractCount : null);
       setAppliedInvoiceInfo(null);
       setAppliedFieldOcrInfo(null);
+      setSelectedQuoteId('');
+      setAppliedQuoteBanner(null);
       setInvoiceParsing(false);
       setFieldOcrScanning(false);
     }
     // Intentionally exclude customerDirectory, services, and docStatuses so background syncs or quick-adding a service never wipe in-progress typing
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editingRecord, prefillCustomer, prefillInvoice]);
+  }, [open, editingRecord, prefillCustomer, prefillInvoice, prefillDraft, prefillQuote]);
 
   useEffect(() => {
     if (!open || manualTemplateOverrideRef.current) return;
@@ -592,6 +851,52 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       }
     } else {
       setHistoryBadgeCount(null);
+    }
+  };
+
+  const handleOnlineTaxLookup = async () => {
+    if (taxOnlineLookingUp) return;
+    if (!taxId.trim()) {
+      showToast('Vui lòng nhập Mã số thuế doanh nghiệp cần tra cứu.', 'warning');
+      return;
+    }
+    setTaxOnlineLookingUp(true);
+    try {
+      const res = await lookupEnterpriseByTaxId(taxId);
+      setTaxId(res.taxId || taxId.trim());
+      if (res.customerName) {
+        setCustomerName(res.customerName);
+      }
+      if (res.address) {
+        setCustomerAddress(res.address);
+        setShowLegalDetails(true);
+      }
+      if (res.representativeName && !representativeName.trim()) {
+        setRepresentativeName(res.representativeName);
+        setShowLegalDetails(true);
+      }
+      if (res.businessLicenseNo && !businessLicenseNo.trim()) {
+        setBusinessLicenseNo(res.businessLicenseNo);
+      }
+      if (customerCategory === 'INDIVIDUAL') {
+        setCustomerCategory('INDIVIDUAL_IN_ORG');
+      }
+      const lowerStatus = (res.status || '').toLowerCase();
+      if (lowerStatus.includes('ngừng') || lowerStatus.includes('tạm') || lowerStatus.includes('khóa')) {
+        showToast(
+          `Đã điền "${res.customerName}". Lưu ý trạng thái thuế: ${res.status}`,
+          'warning'
+        );
+      } else {
+        showToast(`Đã tra cứu MST ${res.taxId}: ${res.customerName}`, 'success');
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không tra cứu được thông tin MST này.',
+        'error'
+      );
+    } finally {
+      setTaxOnlineLookingUp(false);
     }
   };
 
@@ -1074,6 +1379,85 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     return iso;
   };
 
+  const sortedQuotes = sortQuotesForServices(quotes, selectedServices);
+
+  const handleApplyQuote = async (quoteId: string) => {
+    setSelectedQuoteId(quoteId);
+    if (!quoteId) {
+      setAppliedQuoteBanner(null);
+      return;
+    }
+    const target = quotes.find((q) => q.id === quoteId);
+    if (!target) return;
+
+    if (target.serviceName && target.serviceName !== 'ALL') {
+      if (selectedServices.length === 0) {
+        setSelectedServices([target.serviceName]);
+      } else if (!selectedServices.includes(target.serviceName)) {
+        setSelectedServices((prev) => [...prev, target.serviceName]);
+      }
+    }
+    if (target.packageName) setPackageName(target.packageName);
+    if (target.cycleMonths !== undefined && target.cycleMonths >= 0) {
+      setCycleMonths(String(target.cycleMonths));
+    }
+    if (target.feePreTax !== undefined && target.feePreTax > 0) {
+      setFeePreTax(String(target.feePreTax));
+    }
+    if (target.equipmentFee !== undefined && target.equipmentFee >= 0) {
+      setEquipmentFee(String(target.equipmentFee));
+    }
+    if (target.equipmentQty !== undefined && target.equipmentQty >= 0) {
+      setEquipmentQty(String(Math.round(target.equipmentQty)));
+    }
+    if (target.note && !note.trim()) {
+      setNote(target.note);
+    }
+    setAppliedQuoteBanner({
+      id: target.id,
+      name: target.name,
+      fileName: target.fileName,
+    });
+
+    const appliedParts = [
+      target.serviceName !== 'ALL' ? target.serviceName : '',
+      target.packageName || '',
+      target.feePreTax && target.feePreTax > 0 ? formatVND(target.feePreTax) : '',
+    ].filter(Boolean);
+    showToast(
+      `Đã chọn báo giá "${target.name}"${appliedParts.length ? ` (${appliedParts.join(' · ')})` : ''}.`,
+      'success'
+    );
+  };
+
+  const handleDownloadSelectedQuote = async (quoteId: string) => {
+    if (!quoteId || quoteActionBusy) return;
+    setQuoteActionBusy(true);
+    try {
+      const stored = await getQuoteBinary(quoteId, targetUsername);
+      if (!stored) {
+        showToast('Không tìm thấy dữ liệu file báo giá để tải về.', 'warning');
+        return;
+      }
+      const blob = new Blob([stored.binary], {
+        type: stored.meta.mimeType || 'application/octet-stream',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = stored.meta.fileName || stored.meta.name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Đã tải file báo giá: ${stored.meta.fileName}`, 'success');
+    } catch {
+      showToast('Không thể tải file báo giá.', 'error');
+    } finally {
+      setQuoteActionBusy(false);
+    }
+  };
+
   const validatePaymentDate = (showAlertOnInvalid: boolean): string | null => {
     const raw = paymentDateText.trim();
     if (!raw) {
@@ -1232,6 +1616,41 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {prefillDraft && !editingRecord && (
+            <div className="px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileSignature className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>
+                  Đang chốt từ hợp đồng đi ký trước{' '}
+                  <strong>{prefillDraft.displayName || prefillDraft.customerName}</strong> — kiểm tra
+                  lại dịch vụ, gói cước, phí trước thuế và bấm <strong>Lưu hợp đồng</strong> để đưa
+                  vào bảng công việc.
+                </span>
+              </div>
+            </div>
+          )}
+
+          {appliedQuoteBanner && !editingRecord && (
+            <div className="px-3 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ReceiptText className="w-4 h-4 text-[#005aab] shrink-0" />
+                <span className="truncate">
+                  Đang áp dụng báo giá: <strong>{appliedQuoteBanner.name}</strong>{' '}
+                  <span className="text-slate-500">({appliedQuoteBanner.fileName})</span>
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={quoteActionBusy}
+                onClick={() => void handleDownloadSelectedQuote(appliedQuoteBanner.id)}
+                className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-blue-200 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>Tải file báo giá</span>
+              </button>
+            </div>
+          )}
+
           {/* Quick Field OCR Scanner (ĐKKD / CCCD / Paper Invoice) + VNPT-Invoice XML/PDF */}
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
@@ -1654,54 +2073,114 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             </div>
           </div>
 
-          {/* Service Default Word Template Selector */}
-          <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
-              <FileSignature className="w-3.5 h-3.5 text-[#005aab]" />
-              <span>Mẫu hợp đồng áp dụng:</span>
-            </div>
-            <div className="flex items-center gap-2 flex-1 sm:max-w-md">
-              <select
-                value={preferredTemplateId}
-                onChange={(e) => {
-                  setPreferredTemplateId(e.target.value);
-                  manualTemplateOverrideRef.current = e.target.value !== '';
-                }}
-                className="flex-1 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
-              >
-                <option value="">
-                  {(() => {
-                    const auto = findMatchingCustomTemplate(
-                      wordTemplates,
-                      selectedServices,
-                      'CONTRACT'
-                    );
-                    return auto
-                      ? `Tự chọn mặc định (${auto.name})`
-                      : 'Mẫu hệ thống VNPT tích hợp sẵn';
-                  })()}
-                </option>
-                {wordTemplates
-                  .filter((t) => t.docKind === 'CONTRACT')
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.isDefault ? '★ ' : ''}
-                      {t.name} ({t.serviceName === 'ALL' ? 'Mọi DV' : t.serviceName})
-                    </option>
-                  ))}
-              </select>
-              {onOpenTemplatesMenu && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenTemplatesMenu();
-                  }}
-                  className="h-8 px-2.5 rounded-lg bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+          {/* Quick Quote & Service Word Template Bar */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            {/* Quote Picker Row */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
+                <ReceiptText className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Chọn nhanh Báo giá mẫu:</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-1 sm:max-w-md">
+                <select
+                  value={selectedQuoteId}
+                  onChange={(e) => void handleApplyQuote(e.target.value)}
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
                 >
-                  Quản lý mẫu
-                </button>
-              )}
+                  <option value="">
+                    {sortedQuotes.length > 0
+                      ? `-- Chọn báo giá đã lưu (${sortedQuotes.length}) --`
+                      : 'Chưa có file báo giá nào trong kho'}
+                  </option>
+                  {sortedQuotes.map((q) => {
+                    const priceHint = q.feePreTax ? ` · ${formatVND(q.feePreTax)}` : '';
+                    const pkgHint = q.packageName ? ` · ${q.packageName}` : '';
+                    return (
+                      <option key={q.id} value={q.id}>
+                        {q.isDefault ? '★ ' : ''}
+                        {q.name} ({q.fileExt.toUpperCase()} · {q.serviceName === 'ALL' ? 'Mọi DV' : q.serviceName}
+                        {pkgHint}
+                        {priceHint})
+                      </option>
+                    );
+                  })}
+                </select>
+                {selectedQuoteId && (
+                  <button
+                    type="button"
+                    disabled={quoteActionBusy}
+                    onClick={() => void handleDownloadSelectedQuote(selectedQuoteId)}
+                    title="Tải file báo giá đang chọn"
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>Tải</span>
+                  </button>
+                )}
+                {onOpenQuotesMenu && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenQuotesMenu();
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-indigo-50 border border-slate-300 text-indigo-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    Kho báo giá
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Word Template Picker Row */}
+            <div className="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
+                <FileSignature className="w-3.5 h-3.5 text-[#005aab]" />
+                <span>Mẫu hợp đồng áp dụng:</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-1 sm:max-w-md">
+                <select
+                  value={preferredTemplateId}
+                  onChange={(e) => {
+                    setPreferredTemplateId(e.target.value);
+                    manualTemplateOverrideRef.current = e.target.value !== '';
+                  }}
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
+                >
+                  <option value="">
+                    {(() => {
+                      const auto = findMatchingCustomTemplate(
+                        wordTemplates,
+                        selectedServices,
+                        'CONTRACT'
+                      );
+                      return auto
+                        ? `Tự chọn mặc định (${auto.name})`
+                        : 'Mẫu hệ thống VNPT tích hợp sẵn';
+                    })()}
+                  </option>
+                  {wordTemplates
+                    .filter((t) => t.docKind === 'CONTRACT')
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.isDefault ? '★ ' : ''}
+                        {t.name} ({t.serviceName === 'ALL' ? 'Mọi DV' : t.serviceName})
+                      </option>
+                    ))}
+                </select>
+                {onOpenTemplatesMenu && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenTemplatesMenu();
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    Quản lý mẫu
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1734,19 +2213,45 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                MST / Số CCCD (Tự điền tên KH)
+                MST / Số CCCD (Tự điền hoặc Tra online)
               </label>
-              <input
-                type="text"
-                value={taxId}
-                onChange={(e) => {
-                  setTaxId(e.target.value);
-                  handleTaxIdLookup(e.target.value, false);
-                }}
-                onBlur={(e) => handleTaxIdLookup(e.target.value, true)}
-                placeholder="VD: 1801234567"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={taxId}
+                  onChange={(e) => {
+                    setTaxId(e.target.value);
+                    handleTaxIdLookup(e.target.value, false);
+                  }}
+                  onBlur={(e) => handleTaxIdLookup(e.target.value, true)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && isEnterpriseTaxIdFormat(taxId)) {
+                      e.preventDefault();
+                      void handleOnlineTaxLookup();
+                    }
+                  }}
+                  placeholder="VD: 1801234567"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 text-[11px] font-medium tabular-nums"
+                />
+                <button
+                  type="button"
+                  disabled={taxOnlineLookingUp}
+                  onClick={() => void handleOnlineTaxLookup()}
+                  title="Tra cứu tên & địa chỉ doanh nghiệp từ cổng thuế theo MST"
+                  className={`h-[34px] px-2.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition cursor-pointer disabled:opacity-60 ${
+                    isEnterpriseTaxIdFormat(taxId)
+                      ? 'bg-[#005aab] hover:bg-[#004687] text-white border-[#005aab]'
+                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                  }`}
+                >
+                  {taxOnlineLookingUp ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Globe className="w-3.5 h-3.5" />
+                  )}
+                  <span>Tra MST</span>
+                </button>
+              </div>
             </div>
           </div>
 

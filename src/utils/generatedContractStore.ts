@@ -9,6 +9,36 @@ import {
 } from '../services/storage';
 import { CustomWordDocKind } from './wordTemplateStore';
 
+export interface DraftContractSnapshot {
+  customerAddress?: string;
+  representativeName?: string;
+  representativeTitle?: string;
+  representativeIdCard?: string;
+  representativeIdDate?: string;
+  representativeIdPlace?: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerWebsite?: string;
+  customerBankAccount?: string;
+  customerBankName?: string;
+  businessLicenseNo?: string;
+  authorizationDoc?: string;
+  customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
+  registrationType?: 'NEW' | 'RENEW';
+  handoverContactName?: string;
+  handoverContactTitle?: string;
+  handoverContactPhone?: string;
+  handoverContactEmail?: string;
+  services?: string[];
+  serviceQty?: number;
+  packageName?: string;
+  cycleMonths?: number;
+  feePreTax?: number;
+  equipmentFee?: number;
+  equipmentQty?: number;
+  preferredTemplateId?: string;
+}
+
 export interface GeneratedContractMeta {
   id: string;
   ownerUsername: string;
@@ -25,6 +55,9 @@ export interface GeneratedContractMeta {
   feeAfterTax: number;
   templateName: string;
   sizeBytes: number;
+  isPreSignDraft?: boolean;
+  convertedRecordId?: string;
+  draftSnapshot?: DraftContractSnapshot;
   createdAt: string;
   updatedAt: string;
 }
@@ -141,6 +174,9 @@ function stripBinary(record: StoredGeneratedContractRecord | CloudGeneratedContr
     feeAfterTax: Number.isFinite(Number(rec.feeAfterTax)) ? Number(rec.feeAfterTax) : 0,
     templateName: String(rec.templateName || 'Mẫu hệ thống VNPT'),
     sizeBytes: Number(rec.sizeBytes) || 0,
+    ...(rec.isPreSignDraft ? { isPreSignDraft: true } : {}),
+    ...(rec.convertedRecordId ? { convertedRecordId: String(rec.convertedRecordId) } : {}),
+    ...(rec.draftSnapshot ? { draftSnapshot: rec.draftSnapshot } : {}),
     createdAt: String(rec.createdAt || new Date().toISOString()),
     updatedAt: String(rec.updatedAt || rec.createdAt || new Date().toISOString()),
   };
@@ -322,6 +358,9 @@ export async function saveGeneratedContract(input: {
   feeAfterTax: number;
   templateName: string;
   sizeBytes: number;
+  isPreSignDraft?: boolean;
+  convertedRecordId?: string;
+  draftSnapshot?: DraftContractSnapshot;
   binary: ArrayBuffer;
 }): Promise<GeneratedContractMeta> {
   if (input.sizeBytes > MAX_GENERATED_CONTRACT_BYTES) {
@@ -370,6 +409,11 @@ export async function saveGeneratedContract(input: {
     feeAfterTax: Number.isFinite(input.feeAfterTax) ? input.feeAfterTax : 0,
     templateName: input.templateName || 'Mẫu hệ thống VNPT',
     sizeBytes: input.sizeBytes,
+    ...(input.isPreSignDraft ?? isDraftCustomer ? { isPreSignDraft: true } : {}),
+    ...(input.convertedRecordId || existingForSameRecord?.convertedRecordId
+      ? { convertedRecordId: input.convertedRecordId || existingForSameRecord?.convertedRecordId }
+      : {}),
+    ...(input.draftSnapshot ? { draftSnapshot: input.draftSnapshot } : {}),
     createdAt: existingForSameRecord?.createdAt || now,
     updatedAt: now,
   };
@@ -466,6 +510,42 @@ export async function renameGeneratedContract(
     ...targetMeta,
     displayName: cleanName,
     fileName: `${cleanName}.docx`,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (existing) {
+    await idbPutRecord({ ...updatedMeta, binary: existing.binary });
+  }
+  const nextList = localList.some((m) => m.id === id)
+    ? localList.map((m) => (m.id === id ? updatedMeta : m))
+    : [updatedMeta, ...localList];
+  writeLocalMetaList(owner, nextList);
+
+  if (owner && owner !== 'default') {
+    await Promise.all([
+      saveUserSubDoc(owner, 'generatedContracts', id, updatedMeta as unknown as Record<string, unknown>),
+      syncUserCloudMetaArray(owner, 'generatedContractsMeta', nextList),
+    ]);
+  }
+
+  return updatedMeta;
+}
+
+export async function markGeneratedContractConverted(
+  id: string,
+  officialRecordId: string,
+  ownerUsername?: string
+): Promise<GeneratedContractMeta | null> {
+  if (!id || !officialRecordId) return null;
+  const existing = await idbGetById(id);
+  const owner = normalizeOwner(ownerUsername || existing?.ownerUsername);
+  const localList = readLocalMetaList(owner);
+  const targetMeta = existing ? stripBinary(existing) : localList.find((m) => m.id === id) || null;
+  if (!targetMeta) return null;
+
+  const updatedMeta: GeneratedContractMeta = {
+    ...targetMeta,
+    convertedRecordId: officialRecordId,
     updatedAt: new Date().toISOString(),
   };
 

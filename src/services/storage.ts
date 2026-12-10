@@ -1706,7 +1706,7 @@ export async function getOrCreateDemoAccount(): Promise<UserAccountData> {
   return d;
 }
 
-export type UserCloudSubcollection = 'generatedContracts' | 'wordTemplates';
+export type UserCloudSubcollection = 'generatedContracts' | 'wordTemplates' | 'quotes';
 
 export async function saveUserSubDoc(
   username: string,
@@ -1783,7 +1783,7 @@ export async function deleteUserSubDoc(
 
 export async function syncUserCloudMetaArray<T>(
   username: string,
-  fieldName: 'generatedContractsMeta' | 'wordTemplatesMeta',
+  fieldName: 'generatedContractsMeta' | 'wordTemplatesMeta' | 'quotesMeta',
   items: T[]
 ): Promise<boolean> {
   const uname = username.trim().toLowerCase();
@@ -1800,7 +1800,7 @@ export async function syncUserCloudMetaArray<T>(
 
 export async function getUserCloudMetaArray<T>(
   username: string,
-  fieldName: 'generatedContractsMeta' | 'wordTemplatesMeta'
+  fieldName: 'generatedContractsMeta' | 'wordTemplatesMeta' | 'quotesMeta'
 ): Promise<T[] | null> {
   const uname = username.trim().toLowerCase();
   if (!db || !uname) return null;
