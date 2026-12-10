@@ -1,0 +1,728 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  CheckSquare,
+  Copy,
+  Download,
+  FileCode,
+  FileUp,
+  FolderOpen,
+  Layers,
+  Loader2,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ToastType } from '../types';
+import {
+  ALL_KNOWN_MERGE_TAGS,
+  CustomWordDocKind,
+  CustomWordTemplateMeta,
+  MAX_WORD_TEMPLATE_BYTES,
+  WORD_MERGE_TAG_GROUPS,
+  deleteWordTemplate,
+  saveWordTemplate,
+  setWordTemplateAsDefault,
+  getWordTemplateBinary,
+} from '../utils/wordTemplateStore';
+
+interface ContractTemplatesViewProps {
+  targetUsername: string;
+  services: string[];
+  templates: CustomWordTemplateMeta[];
+  loading: boolean;
+  onRefresh: () => Promise<void> | void;
+  onBackToRecords: () => void;
+  showToast: (msg: string, type?: ToastType) => void;
+}
+
+const DOC_KIND_LABELS: Record<CustomWordDocKind, string> = {
+  CONTRACT: 'Hợp đồng dịch vụ',
+  HANDOVER: 'Biên bản bàn giao',
+  APPENDIX: 'Phụ lục gia hạn',
+};
+
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function triggerBlobDownload(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
+  targetUsername,
+  services,
+  templates,
+  loading,
+  onRefresh,
+  onBackToRecords,
+  showToast,
+}) => {
+  const [selectedServiceFilter, setSelectedServiceFilter] = useState<string>('ALL_FILTER');
+  const [uploadServiceName, setUploadServiceName] = useState<string>('ALL');
+  const [uploadDocKind, setUploadDocKind] = useState<CustomWordDocKind>('CONTRACT');
+  const [uploadTemplateName, setUploadTemplateName] = useState('');
+  const [setAsDefaultOnUpload, setSetAsDefaultOnUpload] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [downloadingStarter, setDownloadingStarter] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState('');
+  const [copiedTag, setCopiedTag] = useState<string | null>(null);
+  const [busyTemplateId, setBusyTemplateId] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const serviceOptions = useMemo(() => {
+    const merged = new Set<string>();
+    services.forEach((s) => {
+      const clean = s.trim();
+      if (clean) merged.add(clean);
+    });
+    templates.forEach((t) => {
+      if (t.serviceName && t.serviceName !== 'ALL') {
+        merged.add(t.serviceName.trim());
+      }
+    });
+    return Array.from(merged);
+  }, [services, templates]);
+
+  const templatesByServiceMap = useMemo(() => {
+    const map = new Map<string, CustomWordTemplateMeta[]>();
+    templates.forEach((tpl) => {
+      const key = tpl.serviceName || 'ALL';
+      const arr = map.get(key) || [];
+      arr.push(tpl);
+      map.set(key, arr);
+    });
+    return map;
+  }, [templates]);
+
+  const visibleTemplates = useMemo(() => {
+    if (selectedServiceFilter === 'ALL_FILTER') return templates;
+    return templates.filter(
+      (t) => t.serviceName.trim().toLowerCase() === selectedServiceFilter.trim().toLowerCase()
+    );
+  }, [templates, selectedServiceFilter]);
+
+  const filteredTagGroups = useMemo(() => {
+    const q = tagFilter.trim().toLowerCase();
+    if (!q) return WORD_MERGE_TAG_GROUPS;
+    return WORD_MERGE_TAG_GROUPS.map((g) => ({
+      ...g,
+      items: g.items.filter(
+        (item) =>
+          item.tag.toLowerCase().includes(q) ||
+          item.label.toLowerCase().includes(q) ||
+          item.example.toLowerCase().includes(q)
+      ),
+    })).filter((g) => g.items.length > 0);
+  }, [tagFilter]);
+
+  const handleSelectServiceChip = (svc: string) => {
+    setSelectedServiceFilter(svc);
+    if (svc === 'ALL_FILTER') {
+      setUploadServiceName('ALL');
+    } else {
+      setUploadServiceName(svc);
+    }
+  };
+
+  const handleUploadTemplateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadError('');
+    if (!/\.docx$/i.test(file.name)) {
+      setUploadError('Chỉ hỗ trợ file Microsoft Word chuẩn .docx (không hỗ trợ .doc cũ).');
+      return;
+    }
+    if (file.size > MAX_WORD_TEMPLATE_BYTES) {
+      setUploadError('Dung lượng file mẫu vượt quá giới hạn 15 MB.');
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
+      const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
+
+      const cleanName =
+        uploadTemplateName.trim() ||
+        `${DOC_KIND_LABELS[uploadDocKind]}${
+          uploadServiceName !== 'ALL' ? ` - ${uploadServiceName}` : ' chuẩn VNPT'
+        } (${file.name.replace(/\.docx$/i, '')})`;
+
+      const saved = await saveWordTemplate({
+        ownerUsername: targetUsername,
+        name: cleanName,
+        serviceName: uploadServiceName,
+        docKind: uploadDocKind,
+        fileName: file.name,
+        sizeBytes: file.size,
+        detectedTags,
+        delimiterMode,
+        isDefault: setAsDefaultOnUpload,
+        binary: arrayBuffer,
+      });
+
+      setUploadTemplateName('');
+      await onRefresh();
+      showToast(
+        detectedTags.length > 0
+          ? `Đã lưu mẫu "${saved.name}" (${detectedTags.length} biến trộn).`
+          : `Đã lưu mẫu "${saved.name}". Chưa phát hiện biến {ten_bien} trong file.`,
+        detectedTags.length > 0 ? 'success' : 'warning'
+      );
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể đọc hoặc lưu file mẫu .docx.';
+      setUploadError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSetDefault = async (tpl: CustomWordTemplateMeta) => {
+    setBusyTemplateId(tpl.id);
+    try {
+      await setWordTemplateAsDefault(tpl.id, targetUsername);
+      await onRefresh();
+      showToast(
+        `Đã đặt "${tpl.name}" làm mẫu mặc định cho ${
+          tpl.serviceName === 'ALL' ? 'Mọi dịch vụ' : tpl.serviceName
+        }.`,
+        'success'
+      );
+    } catch {
+      showToast('Không thể cập nhật mẫu mặc định.', 'error');
+    } finally {
+      setBusyTemplateId(null);
+    }
+  };
+
+  const handleDownloadOriginal = async (tpl: CustomWordTemplateMeta) => {
+    setBusyTemplateId(tpl.id);
+    try {
+      const stored = await getWordTemplateBinary(tpl.id, targetUsername);
+      if (!stored) {
+        showToast('Không tìm thấy dữ liệu file mẫu để tải lại.', 'error');
+        return;
+      }
+      const blob = new Blob([stored.binary], {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      triggerBlobDownload(blob, stored.meta.fileName || `${stored.meta.name}.docx`);
+      showToast(`Đã tải file mẫu gốc: ${stored.meta.fileName}`, 'success');
+    } catch {
+      showToast('Không thể tải file mẫu gốc.', 'error');
+    } finally {
+      setBusyTemplateId(null);
+    }
+  };
+
+  const handleConfirmDelete = async (tpl: CustomWordTemplateMeta) => {
+    setBusyTemplateId(tpl.id);
+    try {
+      await deleteWordTemplate(tpl.id, targetUsername);
+      setConfirmDeleteId(null);
+      await onRefresh();
+      showToast(`Đã xóa mẫu "${tpl.name}".`, 'info');
+    } catch {
+      showToast('Không thể xóa mẫu Word.', 'error');
+    } finally {
+      setBusyTemplateId(null);
+    }
+  };
+
+  const handleDownloadStarter = async () => {
+    if (downloadingStarter) return;
+    setDownloadingStarter(true);
+    try {
+      const { generateStarterPlaceholderDocx } = await import('../utils/customDocxMerge');
+      const svcLabel = uploadServiceName !== 'ALL' ? uploadServiceName : 'VNPT-CA';
+      const { blob, fileName } = await generateStarterPlaceholderDocx(svcLabel);
+      triggerBlobDownload(blob, fileName);
+      showToast(`Đã tải mẫu có sẵn biến trộn: ${fileName}`, 'success');
+    } catch {
+      showToast('Không thể tạo file mẫu khởi tạo.', 'error');
+    } finally {
+      setDownloadingStarter(false);
+    }
+  };
+
+  const handleCopyTag = async (tag: string) => {
+    try {
+      await navigator.clipboard.writeText(tag);
+      setCopiedTag(tag);
+      showToast(`Đã chép ${tag} — dán trực tiếp vào file Word VNPT của bạn.`, 'success');
+      window.setTimeout(() => {
+        setCopiedTag((cur) => (cur === tag ? null : cur));
+      }, 1400);
+    } catch {
+      showToast(`Hãy chép thủ công: ${tag}`, 'info');
+    }
+  };
+
+  return (
+    <section
+      aria-label="Kho hợp đồng mẫu theo dịch vụ"
+      className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden flex-1 flex flex-col"
+    >
+      {/* Top Header */}
+      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-[#005aab] flex items-center justify-center shrink-0">
+            <Layers className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900">
+              Hợp đồng mẫu theo từng dịch vụ
+            </h2>
+            <p className="text-xs text-slate-500">
+              Tải mẫu chuẩn VNPT (.docx) và đặt làm mặc định cho từng dịch vụ — khi tạo công việc hoặc xuất hợp đồng sẽ tự chọn mẫu tương ứng
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={downloadingStarter}
+            onClick={() => void handleDownloadStarter()}
+            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            {downloadingStarter ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5 text-[#005aab]" />
+            )}
+            <span>Tải mẫu khởi tạo có biến</span>
+          </button>
+          <button
+            type="button"
+            onClick={onBackToRecords}
+            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Quay lại Bảng công việc</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main Content Grid */}
+      <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
+        {/* Column 1: Service Directory (3 cols) */}
+        <div className="lg:col-span-3 space-y-2">
+          <div className="text-xs font-bold text-slate-800 px-1">
+            Chọn dịch vụ để xem &amp; tải mẫu
+          </div>
+          <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 overflow-hidden bg-slate-50/40 max-h-[520px] overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => handleSelectServiceChip('ALL_FILTER')}
+              className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                selectedServiceFilter === 'ALL_FILTER'
+                  ? 'bg-blue-50 text-[#005aab] font-bold'
+                  : 'hover:bg-slate-50 text-slate-700 font-medium'
+              }`}
+            >
+              <span className="truncate">Tất cả mẫu đã lưu</span>
+              <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold tabular-nums">
+                {templates.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleSelectServiceChip('ALL')}
+              className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                selectedServiceFilter === 'ALL'
+                  ? 'bg-blue-50 text-[#005aab] font-bold'
+                  : 'hover:bg-slate-50 text-slate-700 font-medium'
+              }`}
+            >
+              <span className="truncate">Mẫu dùng chung (Mọi DV)</span>
+              <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold tabular-nums">
+                {(templatesByServiceMap.get('ALL') || []).length}
+              </span>
+            </button>
+
+            {serviceOptions.map((svc) => {
+              const svcTemplates = templatesByServiceMap.get(svc) || [];
+              const hasDefault = svcTemplates.some((t) => t.isDefault);
+              const active = selectedServiceFilter === svc;
+              return (
+                <button
+                  key={svc}
+                  type="button"
+                  onClick={() => handleSelectServiceChip(svc)}
+                  className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                    active
+                      ? 'bg-blue-50 text-[#005aab] font-bold'
+                      : 'hover:bg-slate-50 text-slate-700 font-medium'
+                  }`}
+                >
+                  <span className="truncate flex items-center gap-1.5 min-w-0">
+                    <span className="truncate">{svc}</span>
+                    {hasDefault && (
+                      <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" />
+                    )}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded border text-[10px] font-bold tabular-nums shrink-0 ${
+                      svcTemplates.length > 0
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-white text-slate-400 border-slate-200'
+                    }`}
+                  >
+                    {svcTemplates.length}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Column 2: Upload & Template Cards (5 cols) */}
+        <div className="lg:col-span-5 space-y-3">
+          {/* Upload Panel */}
+          <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <FileUp className="w-4 h-4 text-[#005aab]" />
+              <span>Tải mẫu Word mới (.docx)</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Dịch vụ áp dụng
+                </label>
+                <select
+                  value={uploadServiceName}
+                  onChange={(e) => setUploadServiceName(e.target.value)}
+                  className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-medium"
+                >
+                  <option value="ALL">Mọi dịch vụ (Mẫu dùng chung)</option>
+                  {serviceOptions.map((svc) => (
+                    <option key={svc} value={svc}>
+                      {svc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Loại văn bản
+                </label>
+                <select
+                  value={uploadDocKind}
+                  onChange={(e) => setUploadDocKind(e.target.value as CustomWordDocKind)}
+                  className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-medium"
+                >
+                  <option value="CONTRACT">Hợp đồng dịch vụ</option>
+                  <option value="HANDOVER">Biên bản bàn giao</option>
+                  <option value="APPENDIX">Phụ lục gia hạn</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Tên hiển thị (tùy chọn)
+              </label>
+              <input
+                type="text"
+                value={uploadTemplateName}
+                onChange={(e) => setUploadTemplateName(e.target.value)}
+                placeholder={`VD: Mẫu ${uploadServiceName === 'ALL' ? 'VNPT chuẩn' : uploadServiceName} 2026`}
+                className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={setAsDefaultOnUpload}
+                onChange={(e) => setSetAsDefaultOnUpload(e.target.checked)}
+                className="w-3.5 h-3.5 rounded text-[#005aab]"
+              />
+              <span>Đặt làm mẫu mặc định cho dịch vụ này</span>
+            </label>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              onChange={(e) => void handleUploadTemplateFile(e)}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full h-9 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
+              <span>Chọn file Word (.docx) để tải lên &amp; lưu</span>
+            </button>
+
+            {uploadError && (
+              <div className="p-2 rounded-md bg-rose-50 border border-rose-200 text-[11px] text-rose-700 flex items-start gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{uploadError}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Saved Templates List */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-xs font-bold text-slate-800">
+                {selectedServiceFilter === 'ALL_FILTER'
+                  ? `Tất cả mẫu đã lưu (${visibleTemplates.length})`
+                  : selectedServiceFilter === 'ALL'
+                  ? `Mẫu dùng chung (${visibleTemplates.length})`
+                  : `Mẫu cho dịch vụ ${selectedServiceFilter} (${visibleTemplates.length})`}
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="p-4 text-xs text-slate-500 flex items-center gap-2 border border-slate-200 rounded-lg">
+                <Loader2 className="w-4 h-4 animate-spin text-[#005aab]" />
+                <span>Đang tải danh sách mẫu...</span>
+              </div>
+            ) : visibleTemplates.length === 0 ? (
+              <div className="p-6 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 text-center space-y-2">
+                <FolderOpen className="w-7 h-7 text-slate-400 mx-auto" />
+                <div className="text-xs font-semibold text-slate-700">
+                  Chưa có mẫu riêng nào cho mục này
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Hãy chọn file .docx chuẩn của VNPT ở khung trên để lưu và đặt làm mặc định cho dịch vụ.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[360px] overflow-y-auto pr-0.5">
+                {visibleTemplates.map((tpl) => {
+                  const recognizedCount = tpl.detectedTags.filter((t) =>
+                    ALL_KNOWN_MERGE_TAGS.has(t)
+                  ).length;
+                  const busy = busyTemplateId === tpl.id;
+                  return (
+                    <div
+                      key={tpl.id}
+                      className={`p-3 rounded-lg border transition space-y-2 ${
+                        tpl.isDefault
+                          ? 'bg-blue-50/40 border-blue-200'
+                          : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-bold text-slate-900 truncate">
+                              {tpl.name}
+                            </span>
+                            {tpl.isDefault && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
+                                <span>Mặc định</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {tpl.fileName} · {formatFileSize(tpl.sizeBytes)}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!tpl.isDefault && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleSetDefault(tpl)}
+                              className="h-7 px-2 rounded bg-white hover:bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold cursor-pointer"
+                              title="Đặt làm mẫu mặc định cho dịch vụ này"
+                            >
+                              Đặt mặc định
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleDownloadOriginal(tpl)}
+                            title="Tải về file mẫu gốc"
+                            className="w-7 h-7 rounded bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                          {confirmDeleteId === tpl.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleConfirmDelete(tpl)}
+                                className="h-7 px-2 rounded bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Xóa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="h-7 px-2 rounded bg-white border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(tpl.id)}
+                              title="Xóa mẫu này"
+                              className="w-7 h-7 rounded bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
+                          {tpl.serviceName === 'ALL' ? 'Mọi dịch vụ' : tpl.serviceName}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-white text-slate-600 border border-slate-200">
+                          {DOC_KIND_LABELS[tpl.docKind]}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded border tabular-nums ${
+                            recognizedCount > 0
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                          }`}
+                        >
+                          {recognizedCount > 0
+                            ? `${recognizedCount} biến chuẩn`
+                            : 'Chưa gắn biến trộn'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Column 3: Checkbox Guide & 1-Click Copy Variables (4 cols) */}
+        <div className="lg:col-span-4 flex flex-col gap-3">
+          {/* Quick guide for auto checkbox */}
+          <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-200 space-y-1.5 text-[11px]">
+            <div className="font-bold text-[#005aab] flex items-center gap-1.5">
+              <CheckSquare className="w-3.5 h-3.5" />
+              <span>Cách tích ô tự động ☑ / ☐ trong Word</span>
+            </div>
+            <ol className="list-decimal list-inside space-y-1 text-slate-700 leading-relaxed">
+              <li>
+                Mở file Word mẫu VNPT, <strong>xóa ký tự ô vuông ☐</strong> tại mục cần tích (VD: Tổ chức, Cấp mới, 1 năm).
+              </li>
+              <li>
+                Bấm sao chép mã tương ứng bên dưới (như <code className="font-mono font-bold text-[#005aab]">{'{tick_to_chuc}'}</code>, <code className="font-mono font-bold text-[#005aab]">{'{tick_cap_moi}'}</code>, <code className="font-mono font-bold text-[#005aab]">{'{tick_1_nam}'}</code>) rồi dán vào đúng vị trí đó.
+              </li>
+              <li>
+                Khi xuất hợp đồng, hệ thống tự điền <strong>☑</strong> vào mục được chọn và <strong>☐</strong> cho các ô còn lại.
+              </li>
+            </ol>
+          </div>
+
+          {/* Searchable Variable Dictionary */}
+          <div className="p-3 rounded-lg bg-white border border-slate-200 flex-1 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                <FileCode className="w-3.5 h-3.5 text-[#005aab]" />
+                <span>Bảng mã biến (bấm để copy)</span>
+              </div>
+              <div className="relative w-40">
+                <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={tagFilter}
+                  onChange={(e) => setTagFilter(e.target.value)}
+                  placeholder="Tìm biến..."
+                  className="w-full h-7 pl-6 pr-6 rounded border border-slate-300 bg-slate-50 text-[11px]"
+                />
+                {tagFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setTagFilter('')}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-0.5">
+              {filteredTagGroups.map((group) => (
+                <div key={group.groupTitle} className="space-y-1">
+                  <div className="text-[10.5px] font-bold text-[#005aab] uppercase tracking-wide sticky top-0 bg-white py-0.5">
+                    {group.groupTitle}
+                  </div>
+                  <div className="space-y-1">
+                    {group.items.map((item) => {
+                      const isCopied = copiedTag === item.tag;
+                      return (
+                        <button
+                          key={item.tag}
+                          type="button"
+                          onClick={() => void handleCopyTag(item.tag)}
+                          className={`w-full px-2.5 py-1.5 rounded border text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                            isCopied
+                              ? 'bg-emerald-50 border-emerald-400'
+                              : 'bg-slate-50/70 hover:bg-blue-50/60 border-slate-200'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-mono font-bold text-slate-900 truncate">
+                              {item.tag}
+                            </div>
+                            <div className="text-[10.5px] text-slate-600 truncate">
+                              {item.label}
+                            </div>
+                          </div>
+                          {isCopied ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

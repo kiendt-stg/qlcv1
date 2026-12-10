@@ -113,9 +113,9 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
     if (downloadingId) return;
     setDownloadingId(meta.id);
     try {
-      const stored = await getGeneratedContractBinary(meta.id);
+      const stored = await getGeneratedContractBinary(meta.id, meta.ownerUsername);
       if (!stored) {
-        showToast('Không tìm thấy dữ liệu file đã lưu trong trình duyệt.', 'error');
+        showToast('Không tìm thấy dữ liệu file đã lưu. Hãy bấm "Xuất lại" để tạo bản mới.', 'error');
         return;
       }
       const blob = new Blob([stored.binary], {
@@ -136,8 +136,9 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
       setEditingId(null);
       return;
     }
+    const targetItem = contracts.find((c) => c.id === id);
     try {
-      await renameGeneratedContract(id, next);
+      await renameGeneratedContract(id, next, targetItem?.ownerUsername);
       await onRefresh();
       setEditingId(null);
       showToast('Đã cập nhật tên hợp đồng.', 'success');
@@ -148,7 +149,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
 
   const handleConfirmDelete = async (item: GeneratedContractMeta) => {
     try {
-      await deleteGeneratedContract(item.id);
+      await deleteGeneratedContract(item.id, item.ownerUsername);
       setConfirmDeleteId(null);
       await onRefresh();
       showToast(`Đã xóa "${item.displayName}" khỏi danh sách đã tạo.`, 'info');

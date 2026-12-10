@@ -108,9 +108,10 @@ interface LeftSidebarDrawerProps {
   monthlyTarget?: number;
   onUpdateMonthlyTarget?: (val: number) => void;
   onOpenCommandPalette?: () => void;
-  workspaceMenu?: 'records' | 'generatedContracts';
-  onSelectWorkspaceMenu?: (menu: 'records' | 'generatedContracts') => void;
+  workspaceMenu?: 'records' | 'templates' | 'generatedContracts';
+  onSelectWorkspaceMenu?: (menu: 'records' | 'templates' | 'generatedContracts') => void;
   generatedContractsCount?: number;
+  wordTemplatesCount?: number;
 }
 
 export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
@@ -172,6 +173,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   workspaceMenu = 'records',
   onSelectWorkspaceMenu,
   generatedContractsCount = 0,
+  wordTemplatesCount = 0,
 }) => {
   const targetStorageKey = `vnpt_rev_target_v1_${activeUsername || 'default'}`;
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('workspace');
@@ -405,6 +407,23 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                       <span className="flex items-center gap-2 min-w-0">
                         <Table2 className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">Bảng công việc</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => runAction(() => onSelectWorkspaceMenu('templates'))}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                        workspaceMenu === 'templates'
+                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
+                          : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Hợp đồng mẫu</span>
+                      </span>
+                      <span className="text-[11px] font-bold tabular-nums">
+                        {wordTemplatesCount}
                       </span>
                     </button>
                     <button
@@ -817,13 +836,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     onClick={() => runAction(onForceCloudSync)}
                     className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
                   >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        autoSaveStatus === 'saving'
-                          ? 'animate-spin text-amber-600'
-                          : 'text-[#005aab]'
-                      }`}
-                    />
+                    <RefreshCw className="w-3.5 h-3.5 shrink-0 text-[#005aab]" />
                     <span className="truncate">Đồng bộ</span>
                   </button>
                 </div>

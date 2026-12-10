@@ -216,6 +216,10 @@ export interface SavedCustomerEntry {
   businessLicenseNo?: string;
   authorizationDoc?: string;
   customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
+  handoverContactName?: string;
+  handoverContactTitle?: string;
+  handoverContactPhone?: string;
+  handoverContactEmail?: string;
   note?: string;
   attachments?: ContractAttachment[];
   createdAt: string;
@@ -240,6 +244,11 @@ export interface CustomerDirectoryItem {
   businessLicenseNo?: string;
   authorizationDoc?: string;
   customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
+  handoverContactName?: string;
+  handoverContactTitle?: string;
+  handoverContactPhone?: string;
+  handoverContactEmail?: string;
+  note?: string;
   contractCount: number;
   lastDate: string;
   lastServices: string[];

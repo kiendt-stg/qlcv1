@@ -1705,3 +1705,114 @@ export async function getOrCreateDemoAccount(): Promise<UserAccountData> {
   setLocalUsersStore(store);
   return d;
 }
+
+export type UserCloudSubcollection = 'generatedContracts' | 'wordTemplates';
+
+export async function saveUserSubDoc(
+  username: string,
+  subcollection: UserCloudSubcollection,
+  docId: string,
+  payload: Record<string, unknown>
+): Promise<boolean> {
+  const uname = username.trim().toLowerCase();
+  if (!db || !uname || !docId) return false;
+  try {
+    await ensureAuthSignedIn();
+    const ref = doc(db, 'artifacts', appId, 'public', 'data', 'users', uname, subcollection, docId);
+    await setDoc(ref, payload, { merge: true });
+    return true;
+  } catch (err) {
+    console.warn(`Firestore saveUserSubDoc (${subcollection}/${docId}) fallback:`, err);
+    return false;
+  }
+}
+
+export async function listUserSubDocs<T>(
+  username: string,
+  subcollection: UserCloudSubcollection
+): Promise<T[] | null> {
+  const uname = username.trim().toLowerCase();
+  if (!db || !uname) return null;
+  try {
+    await ensureAuthSignedIn();
+    const colRef = collection(db, 'artifacts', appId, 'public', 'data', 'users', uname, subcollection);
+    const snap = await getDocsFresh(colRef);
+    return snap.docs.map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id } as T));
+  } catch (err) {
+    console.warn(`Firestore listUserSubDocs (${subcollection}) fallback:`, err);
+    return null;
+  }
+}
+
+export async function getUserSubDoc<T>(
+  username: string,
+  subcollection: UserCloudSubcollection,
+  docId: string
+): Promise<T | null> {
+  const uname = username.trim().toLowerCase();
+  if (!db || !uname || !docId) return null;
+  try {
+    await ensureAuthSignedIn();
+    const ref = doc(db, 'artifacts', appId, 'public', 'data', 'users', uname, subcollection, docId);
+    const snap = await getDocFresh(ref);
+    if (!snap.exists()) return null;
+    return { ...(snap.data() as Record<string, unknown>), id: snap.id } as T;
+  } catch (err) {
+    console.warn(`Firestore getUserSubDoc (${subcollection}/${docId}) fallback:`, err);
+    return null;
+  }
+}
+
+export async function deleteUserSubDoc(
+  username: string,
+  subcollection: UserCloudSubcollection,
+  docId: string
+): Promise<boolean> {
+  const uname = username.trim().toLowerCase();
+  if (!db || !uname || !docId) return false;
+  try {
+    await ensureAuthSignedIn();
+    const ref = doc(db, 'artifacts', appId, 'public', 'data', 'users', uname, subcollection, docId);
+    await deleteDoc(ref);
+    return true;
+  } catch (err) {
+    console.warn(`Firestore deleteUserSubDoc (${subcollection}/${docId}) fallback:`, err);
+    return false;
+  }
+}
+
+export async function syncUserCloudMetaArray<T>(
+  username: string,
+  fieldName: 'generatedContractsMeta' | 'wordTemplatesMeta',
+  items: T[]
+): Promise<boolean> {
+  const uname = username.trim().toLowerCase();
+  if (!db || !uname) return false;
+  try {
+    await ensureAuthSignedIn();
+    await setDoc(getUserDocRef(uname), { [fieldName]: items }, { merge: true });
+    return true;
+  } catch (err) {
+    console.warn(`Firestore syncUserCloudMetaArray (${fieldName}) fallback:`, err);
+    return false;
+  }
+}
+
+export async function getUserCloudMetaArray<T>(
+  username: string,
+  fieldName: 'generatedContractsMeta' | 'wordTemplatesMeta'
+): Promise<T[] | null> {
+  const uname = username.trim().toLowerCase();
+  if (!db || !uname) return null;
+  try {
+    await ensureAuthSignedIn();
+    const snap = await getDocFresh(getUserDocRef(uname));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    return Array.isArray(data?.[fieldName]) ? (data[fieldName] as T[]) : [];
+  } catch (err) {
+    console.warn(`Firestore getUserCloudMetaArray (${fieldName}) fallback:`, err);
+    return null;
+  }
+}
+

@@ -12,6 +12,7 @@ import {
   FolderArchive,
   History,
   IdCard,
+  Layers,
   LayoutGrid,
   Moon,
   PieChart,
@@ -63,6 +64,8 @@ interface CommandPaletteModalProps {
   onOpenRenewalModal: () => void;
   onOpenPayslipModal: () => void;
   onOpenCustomerDirectory: () => void;
+  onOpenTemplatesMenu?: () => void;
+  wordTemplatesCount?: number;
   onOpenGeneratedContracts?: () => void;
   generatedContractsCount?: number;
   onToggleDashboardCharts: () => void;
@@ -92,6 +95,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenRenewalModal,
   onOpenPayslipModal,
   onOpenCustomerDirectory,
+  onOpenTemplatesMenu,
+  wordTemplatesCount = 0,
   onOpenGeneratedContracts,
   generatedContractsCount = 0,
   onToggleDashboardCharts,
@@ -218,6 +223,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           icon: <Contact className="w-4 h-4 text-[#005aab]" />,
           onSelect: onOpenCustomerDirectory,
         },
+        ...(onOpenTemplatesMenu
+          ? [
+              {
+                id: 'cmd:templatesMenu',
+                group: 'Lệnh nhanh' as const,
+                title: `Mở Hợp đồng mẫu theo dịch vụ (${wordTemplatesCount})`,
+                subtitle: 'Quản lý mẫu Word mặc định cho từng dịch vụ VNPT và bảng biến trộn',
+                icon: <Layers className="w-4 h-4 text-emerald-600" />,
+                onSelect: onOpenTemplatesMenu,
+              },
+            ]
+          : []),
         ...(onOpenGeneratedContracts
           ? [
               {
@@ -392,6 +409,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onOpenDebtModal,
     onOpenRenewalModal,
     onOpenCustomerDirectory,
+    onOpenTemplatesMenu,
+    wordTemplatesCount,
+    onOpenGeneratedContracts,
+    generatedContractsCount,
     onToggleDashboardCharts,
     onToggleDisplayMode,
     onExportExcel,

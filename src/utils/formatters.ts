@@ -443,6 +443,11 @@ export function buildCustomerDirectory(
         businessLicenseNo: sc.businessLicenseNo?.trim() || undefined,
         authorizationDoc: sc.authorizationDoc?.trim() || undefined,
         customerCategory: sc.customerCategory || undefined,
+        handoverContactName: sc.handoverContactName?.trim() || undefined,
+        handoverContactTitle: sc.handoverContactTitle?.trim() || undefined,
+        handoverContactPhone: sc.handoverContactPhone?.trim() || undefined,
+        handoverContactEmail: sc.handoverContactEmail?.trim() || undefined,
+        note: sc.note?.trim() || undefined,
         contractCount: 0,
         lastDate,
         lastServices: [],
@@ -495,6 +500,21 @@ export function buildCustomerDirectory(
       if (sc.customerCategory && !existing.customerCategory) {
         existing.customerCategory = sc.customerCategory;
       }
+      if (sc.handoverContactName?.trim() && !existing.handoverContactName) {
+        existing.handoverContactName = sc.handoverContactName.trim();
+      }
+      if (sc.handoverContactTitle?.trim() && !existing.handoverContactTitle) {
+        existing.handoverContactTitle = sc.handoverContactTitle.trim();
+      }
+      if (sc.handoverContactPhone?.trim() && !existing.handoverContactPhone) {
+        existing.handoverContactPhone = sc.handoverContactPhone.trim();
+      }
+      if (sc.handoverContactEmail?.trim() && !existing.handoverContactEmail) {
+        existing.handoverContactEmail = sc.handoverContactEmail.trim();
+      }
+      if (sc.note?.trim() && !existing.note) {
+        existing.note = sc.note.trim();
+      }
       if (scAttachments.length > 0) {
         const merged = [...(existing.savedAttachments || [])];
         scAttachments.forEach((att) => {
@@ -533,6 +553,10 @@ export function buildCustomerDirectory(
         businessLicenseNo: r.businessLicenseNo?.trim() || undefined,
         authorizationDoc: r.authorizationDoc?.trim() || undefined,
         customerCategory: r.customerCategory || undefined,
+        handoverContactName: r.handoverContactName?.trim() || undefined,
+        handoverContactTitle: r.handoverContactTitle?.trim() || undefined,
+        handoverContactPhone: r.handoverContactPhone?.trim() || undefined,
+        handoverContactEmail: r.handoverContactEmail?.trim() || undefined,
         contractCount: 1,
         lastDate: r.contractDate || '',
         lastServices: svcs,
@@ -584,6 +608,18 @@ export function buildCustomerDirectory(
       }
       if (r.customerCategory && (!existing.customerCategory || (r.contractDate || '') >= existing.lastDate)) {
         existing.customerCategory = r.customerCategory;
+      }
+      if (r.handoverContactName?.trim() && (!existing.handoverContactName || (r.contractDate || '') >= existing.lastDate)) {
+        existing.handoverContactName = r.handoverContactName.trim();
+      }
+      if (r.handoverContactTitle?.trim() && (!existing.handoverContactTitle || (r.contractDate || '') >= existing.lastDate)) {
+        existing.handoverContactTitle = r.handoverContactTitle.trim();
+      }
+      if (r.handoverContactPhone?.trim() && (!existing.handoverContactPhone || (r.contractDate || '') >= existing.lastDate)) {
+        existing.handoverContactPhone = r.handoverContactPhone.trim();
+      }
+      if (r.handoverContactEmail?.trim() && (!existing.handoverContactEmail || (r.contractDate || '') >= existing.lastDate)) {
+        existing.handoverContactEmail = r.handoverContactEmail.trim();
       }
       if ((r.contractDate || '') >= existing.lastDate) {
         existing.lastDate = r.contractDate || '';

@@ -52,6 +52,10 @@ import {
   prepareFileForOcr,
 } from '../utils/ocr';
 import { AttachmentsEditor } from './AttachmentsEditor';
+import {
+  CustomWordTemplateMeta,
+  findMatchingCustomTemplate,
+} from '../utils/wordTemplateStore';
 
 interface RecordModalProps {
   open: boolean;
@@ -63,6 +67,8 @@ interface RecordModalProps {
   services: string[];
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
+  wordTemplates?: CustomWordTemplateMeta[];
+  onOpenTemplatesMenu?: () => void;
   onClose: () => void;
   onSave: (
     record: ContractRecord,
@@ -103,6 +109,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   services,
   docStatuses,
   lockedPeriods,
+  wordTemplates = [],
+  onOpenTemplatesMenu,
   onClose,
   onSave,
   onOpenCustomOption,
@@ -154,6 +162,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [commissionPct, setCommissionPct] = useState('0');
   const [note, setNote] = useState('');
   const [attachments, setAttachments] = useState<ContractAttachment[]>([]);
+  const [preferredTemplateId, setPreferredTemplateId] = useState('');
+  const manualTemplateOverrideRef = useRef(false);
 
   // Directory lookup state
   const [custDirSearch, setCustDirSearch] = useState('');
@@ -288,6 +298,18 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setCommissionPct(String(Number(editingRecord.commissionPct) || 0));
       setNote(editingRecord.note || '');
       setAttachments(Array.isArray(editingRecord.attachments) ? editingRecord.attachments : []);
+      if (editingRecord.preferredTemplateId) {
+        setPreferredTemplateId(editingRecord.preferredTemplateId);
+        manualTemplateOverrideRef.current = true;
+      } else {
+        const autoTpl = findMatchingCustomTemplate(
+          wordTemplates,
+          parseRecordServices(editingRecord),
+          'CONTRACT'
+        );
+        setPreferredTemplateId(autoTpl ? autoTpl.id : '');
+        manualTemplateOverrideRef.current = false;
+      }
 
       setHistoryBadgeCount(found ? found.contractCount : null);
       setAppliedInvoiceInfo(null);
@@ -355,6 +377,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setAttachments(
         found?.savedAttachments ? [...found.savedAttachments] : []
       );
+      const autoInvTpl = findMatchingCustomTemplate(wordTemplates, matchedSvcs, 'CONTRACT');
+      setPreferredTemplateId(autoInvTpl ? autoInvTpl.id : '');
+      manualTemplateOverrideRef.current = false;
       setHistoryBadgeCount(found ? found.contractCount : null);
       setAppliedInvoiceInfo(prefillInvoice);
       setAppliedFieldOcrInfo(null);
@@ -414,6 +439,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setAttachments(
         prefillCustomer?.savedAttachments ? [...prefillCustomer.savedAttachments] : []
       );
+      setPreferredTemplateId('');
+      manualTemplateOverrideRef.current = false;
       setHistoryBadgeCount(prefillCustomer ? prefillCustomer.contractCount : null);
       setAppliedInvoiceInfo(null);
       setAppliedFieldOcrInfo(null);
@@ -423,6 +450,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     // Intentionally exclude customerDirectory, services, and docStatuses so background syncs or quick-adding a service never wipe in-progress typing
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingRecord, prefillCustomer, prefillInvoice]);
+
+  useEffect(() => {
+    if (!open || manualTemplateOverrideRef.current) return;
+    const autoTpl = findMatchingCustomTemplate(wordTemplates, selectedServices, 'CONTRACT');
+    setPreferredTemplateId(autoTpl ? autoTpl.id : '');
+  }, [open, selectedServices, wordTemplates]);
 
   useEffect(() => {
     if (!open) return;
@@ -989,6 +1022,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       unitSalaryPct: Math.max(0, Number(unitSalaryPct) || 0),
       commissionPct: Math.max(0, Number(commissionPct) || 0),
       note: note.trim(),
+      ...(preferredTemplateId ? { preferredTemplateId } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     };
 
@@ -1457,6 +1491,57 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* Service Default Word Template Selector */}
+          <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
+              <FileSignature className="w-3.5 h-3.5 text-[#005aab]" />
+              <span>Mẫu hợp đồng áp dụng:</span>
+            </div>
+            <div className="flex items-center gap-2 flex-1 sm:max-w-md">
+              <select
+                value={preferredTemplateId}
+                onChange={(e) => {
+                  setPreferredTemplateId(e.target.value);
+                  manualTemplateOverrideRef.current = e.target.value !== '';
+                }}
+                className="flex-1 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
+              >
+                <option value="">
+                  {(() => {
+                    const auto = findMatchingCustomTemplate(
+                      wordTemplates,
+                      selectedServices,
+                      'CONTRACT'
+                    );
+                    return auto
+                      ? `Tự chọn mặc định (${auto.name})`
+                      : 'Mẫu hệ thống VNPT tích hợp sẵn';
+                  })()}
+                </option>
+                {wordTemplates
+                  .filter((t) => t.docKind === 'CONTRACT')
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.isDefault ? '★ ' : ''}
+                      {t.name} ({t.serviceName === 'ALL' ? 'Mọi DV' : t.serviceName})
+                    </option>
+                  ))}
+              </select>
+              {onOpenTemplatesMenu && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenTemplatesMenu();
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Quản lý mẫu
+                </button>
+              )}
             </div>
           </div>
 

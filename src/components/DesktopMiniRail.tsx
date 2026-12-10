@@ -10,6 +10,7 @@ import {
   FolderArchive,
   History,
   IdCard,
+  Layers,
   LogOut,
   PanelLeftOpen,
   PieChart,
@@ -41,9 +42,10 @@ interface DesktopMiniRailProps {
   onOpenRenewalModal: () => void;
   onOpenPayslipModal: () => void;
   onOpenCustomerDirectory: () => void;
-  workspaceMenu?: 'records' | 'generatedContracts';
-  onSelectWorkspaceMenu?: (menu: 'records' | 'generatedContracts') => void;
+  workspaceMenu?: 'records' | 'templates' | 'generatedContracts';
+  onSelectWorkspaceMenu?: (menu: 'records' | 'templates' | 'generatedContracts') => void;
   generatedContractsCount?: number;
+  wordTemplatesCount?: number;
   onExportExcel: () => void;
   onOpenTrashModal: () => void;
   onForceCloudSync: () => void;
@@ -72,6 +74,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
   workspaceMenu = 'records',
   onSelectWorkspaceMenu,
   generatedContractsCount = 0,
+  wordTemplatesCount = 0,
   onExportExcel,
   onOpenTrashModal,
   onForceCloudSync,
@@ -231,29 +234,52 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
             </button>
 
             {onSelectWorkspaceMenu && (
-              <button
-                type="button"
-                onClick={() =>
-                  onSelectWorkspaceMenu(
-                    workspaceMenu === 'generatedContracts' ? 'records' : 'generatedContracts'
-                  )
-                }
-                title={`Hợp đồng đã tạo (${generatedContractsCount})`}
-                aria-label="Hợp đồng đã tạo"
-                aria-pressed={workspaceMenu === 'generatedContracts'}
-                className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
-                  workspaceMenu === 'generatedContracts'
-                    ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                    : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
-                }`}
-              >
-                <FolderArchive className="w-[18px] h-[18px]" />
-                {generatedContractsCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                    {generatedContractsCount > 99 ? '99+' : generatedContractsCount}
-                  </span>
-                )}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectWorkspaceMenu(workspaceMenu === 'templates' ? 'records' : 'templates')
+                  }
+                  title={`Hợp đồng mẫu theo dịch vụ (${wordTemplatesCount})`}
+                  aria-label="Hợp đồng mẫu"
+                  aria-pressed={workspaceMenu === 'templates'}
+                  className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
+                    workspaceMenu === 'templates'
+                      ? 'bg-blue-50 text-[#005aab] border border-blue-200'
+                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                  }`}
+                >
+                  <Layers className="w-[18px] h-[18px]" />
+                  {wordTemplatesCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {wordTemplatesCount > 99 ? '99+' : wordTemplatesCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectWorkspaceMenu(
+                      workspaceMenu === 'generatedContracts' ? 'records' : 'generatedContracts'
+                    )
+                  }
+                  title={`Hợp đồng đã tạo (${generatedContractsCount})`}
+                  aria-label="Hợp đồng đã tạo"
+                  aria-pressed={workspaceMenu === 'generatedContracts'}
+                  className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
+                    workspaceMenu === 'generatedContracts'
+                      ? 'bg-blue-50 text-[#005aab] border border-blue-200'
+                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                  }`}
+                >
+                  <FolderArchive className="w-[18px] h-[18px]" />
+                  {generatedContractsCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {generatedContractsCount > 99 ? '99+' : generatedContractsCount}
+                    </span>
+                  )}
+                </button>
+              </>
             )}
 
             <div className="w-6 h-px bg-slate-200 my-0.5" aria-hidden="true" />
@@ -294,11 +320,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
               aria-label="Đồng bộ đám mây"
               className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-600 hover:text-[#005aab] hover:bg-blue-50 transition cursor-pointer interactive-tile"
             >
-              <RefreshCw
-                className={`w-[17px] h-[17px] ${
-                  autoSaveStatus === 'saving' ? 'animate-spin text-amber-600' : ''
-                }`}
-              />
+              <RefreshCw className="w-[17px] h-[17px]" />
             </button>
           </>
         )}

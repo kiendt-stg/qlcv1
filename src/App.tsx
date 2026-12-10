@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Contact,
   Edit3,
   FileCheck2,
   FileCode2,
@@ -15,6 +16,7 @@ import {
   FileText,
   FolderArchive,
   Inbox,
+  Layers,
   LayoutDashboard,
   LayoutGrid,
   Loader2,
@@ -45,7 +47,10 @@ import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ContractDetailDrawer } from './components/ContractDetailDrawer';
-import { CustomerDirectoryModal } from './components/CustomerDirectoryModal';
+import {
+  CustomerDirectoryModal,
+  SaveCustomerDirectoryPayload,
+} from './components/CustomerDirectoryModal';
 import { CustomOptionModal } from './components/CustomOptionModal';
 import { DebtStatusModal } from './components/DebtStatusModal';
 import { DesktopMiniRail } from './components/DesktopMiniRail';
@@ -64,11 +69,16 @@ import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
 import { WordExportModal } from './components/WordExportModal';
+import { ContractTemplatesView } from './components/ContractTemplatesView';
 import { GeneratedContractsView } from './components/GeneratedContractsView';
 import {
   GeneratedContractMeta,
   listGeneratedContracts,
 } from './utils/generatedContractStore';
+import {
+  CustomWordTemplateMeta,
+  listWordTemplates,
+} from './utils/wordTemplateStore';
 import {
   RenewalBucketKey,
   StatusBucketKey,
@@ -356,9 +366,13 @@ export default function App() {
     return Number.isFinite(raw) && raw > 0 ? raw : 30_000_000;
   });
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
-  const [workspaceMenu, setWorkspaceMenu] = useState<'records' | 'generatedContracts'>('records');
+  const [workspaceMenu, setWorkspaceMenu] = useState<'records' | 'templates' | 'generatedContracts'>(
+    'records'
+  );
   const [generatedContracts, setGeneratedContracts] = useState<GeneratedContractMeta[]>([]);
   const [generatedContractsLoading, setGeneratedContractsLoading] = useState(false);
+  const [wordTemplates, setWordTemplates] = useState<CustomWordTemplateMeta[]>([]);
+  const [wordTemplatesLoading, setWordTemplatesLoading] = useState(false);
   const [kpiCustomizeOpen, setKpiCustomizeOpen] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
 
@@ -415,8 +429,6 @@ export default function App() {
   const quickInvoiceInputRef = useRef<HTMLInputElement>(null);
   const cloudWriteCountRef = useRef(0);
   const missedRemoteSnapshotRef = useRef(false);
-  const lastCloudWarnAtRef = useRef(0);
-  const lastRemoteSyncToastAtRef = useRef(0);
   const lastAutoSyncAtRef = useRef(0);
   const lastActivityAtRef = useRef(Date.now());
   const lastSttTapRef = useRef<{ id: string; time: number } | null>(null);
@@ -569,18 +581,31 @@ export default function App() {
     setLocalUsersStore(store);
   }, []);
 
+  const flushOnUnloadOrHide = useCallback(() => {
+    persistLocalSnapshot();
+    const cur = latestWorkspaceRef.current;
+    const targetUser =
+      cur.isAdminUser && cur.viewedMemberUsername ? cur.viewedMemberUsername : cur.activeUsername;
+    if (targetUser && hasPendingWorkspaceMutations(targetUser)) {
+      void flushPendingWorkspaceMutations(targetUser);
+    }
+  }, [persistLocalSnapshot]);
+
   useEffect(() => {
-    const onBeforeUnload = () => persistLocalSnapshot();
+    const onBeforeUnload = () => flushOnUnloadOrHide();
+    const onPageHide = () => flushOnUnloadOrHide();
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') persistLocalSnapshot();
+      if (document.visibilityState === 'hidden') flushOnUnloadOrHide();
     };
     window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [persistLocalSnapshot]);
+  }, [flushOnUnloadOrHide]);
 
   const performLogout = useCallback((notice?: string) => {
     setSidebarOpen(false);
@@ -613,6 +638,7 @@ export default function App() {
     setTrashedRecords([]);
     setSavedCustomers([]);
     setGeneratedContracts([]);
+    setWordTemplates([]);
     setWorkspaceMenu('records');
     setIsAdminUser(false);
     setMustChangePassword(false);
@@ -626,6 +652,7 @@ export default function App() {
   }, []);
 
   const handleLogout = useCallback(() => {
+    flushOnUnloadOrHide();
     const cur = latestWorkspaceRef.current;
     if (cur.activeUsername) {
       void appendAuditLog(cur.activeUsername, {
@@ -640,7 +667,7 @@ export default function App() {
     }
     setIdleLogoutNotice('');
     performLogout();
-  }, [performLogout]);
+  }, [flushOnUnloadOrHide, performLogout]);
 
   const applyRemoteUserData = useCallback(
     (
@@ -772,14 +799,6 @@ export default function App() {
           setActiveProfileName(nextProfileName);
           setActiveUserProfile(nextProfile);
         }
-
-        if (options.notifyOnChange) {
-          const now = Date.now();
-          if (now - lastRemoteSyncToastAtRef.current > 2500) {
-            lastRemoteSyncToastAtRef.current = now;
-            showToast('Đã tự động đồng bộ dữ liệu mới nhất.', 'info');
-          }
-        }
       }
 
       if (!hasPendingWorkspaceMutations(expectedUsername)) {
@@ -853,24 +872,16 @@ export default function App() {
           setAutoSaveStatus('saved');
         } else {
           setAutoSaveStatus('local-only');
-          const now = Date.now();
-          if (now - lastCloudWarnAtRef.current > 15000) {
-            lastCloudWarnAtRef.current = now;
-            showToast(
-              'Chưa đồng bộ được lên Firebase (tạm lưu trên máy). Hệ thống sẽ tự đồng bộ lại khi có mạng.',
-              'warning'
-            );
-          }
         }
       } finally {
         cloudWriteCountRef.current = Math.max(0, cloudWriteCountRef.current - 1);
         if (cloudWriteCountRef.current === 0 && missedRemoteSnapshotRef.current) {
           missedRemoteSnapshotRef.current = false;
-          void syncTargetFromCloud(targetUser, true);
+          void syncTargetFromCloud(targetUser, false);
         }
       }
     },
-    [applyRemoteUserData, showToast, syncTargetFromCloud]
+    [applyRemoteUserData, syncTargetFromCloud]
   );
 
   // Presence heartbeat every 45 seconds
@@ -1183,6 +1194,26 @@ export default function App() {
     void reloadGeneratedContracts();
   }, [reloadGeneratedContracts]);
 
+  const reloadWordTemplates = useCallback(async () => {
+    if (!targetUsername) {
+      setWordTemplates([]);
+      return;
+    }
+    setWordTemplatesLoading(true);
+    try {
+      const list = await listWordTemplates(targetUsername);
+      setWordTemplates(list);
+    } catch {
+      setWordTemplates([]);
+    } finally {
+      setWordTemplatesLoading(false);
+    }
+  }, [targetUsername]);
+
+  useEffect(() => {
+    void reloadWordTemplates();
+  }, [reloadWordTemplates]);
+
   // Real-time Firestore listener + focus/visibility/online re-sync & 10-minute periodic auto-sync
   useEffect(() => {
     if (!targetUsername) return;
@@ -1443,7 +1474,7 @@ export default function App() {
     setPrefillCustomerForModal(null);
     setPrefillInvoiceForModal(null);
     showToast(
-      isEdit ? 'Đã cập nhật hợp đồng & tự động đồng bộ.' : 'Đã thêm hợp đồng mới & tự động đồng bộ.',
+      isEdit ? 'Đã cập nhật công việc.' : 'Đã thêm công việc mới.',
       'success'
     );
     await executeCloudMutation({ type: 'upsertRecord', record: stampedPayload });
@@ -1608,6 +1639,65 @@ export default function App() {
       serviceQty?: number;
     }
   ) => {
+    if (recordId.startsWith('draft_customer_')) {
+      const baseDraft = wordExportRecord && wordExportRecord.id === recordId ? wordExportRecord : null;
+      const updatedDraft: ContractRecord | null = baseDraft
+        ? {
+            ...baseDraft,
+            customerAddress: legal.customerAddress || '',
+            representativeName: legal.representativeName || '',
+            representativeTitle: legal.representativeTitle || '',
+            representativeIdCard: legal.representativeIdCard || '',
+            representativeIdDate: legal.representativeIdDate || '',
+            representativeIdPlace: legal.representativeIdPlace || '',
+            customerPhone: legal.customerPhone || '',
+            customerEmail: legal.customerEmail || '',
+            customerWebsite: legal.customerWebsite || '',
+            customerBankAccount: legal.customerBankAccount || '',
+            customerBankName: legal.customerBankName || '',
+            businessLicenseNo: legal.businessLicenseNo || '',
+            authorizationDoc: legal.authorizationDoc || '',
+            contractNumber: legal.contractNumber || '',
+            customerCategory: legal.customerCategory || baseDraft.customerCategory,
+            registrationType: legal.registrationType || baseDraft.registrationType,
+            handoverContactName: legal.handoverContactName || '',
+            handoverContactTitle: legal.handoverContactTitle || '',
+            handoverContactPhone: legal.handoverContactPhone || '',
+            handoverContactEmail: legal.handoverContactEmail || '',
+            serviceQty: legal.serviceQty && legal.serviceQty > 0 ? legal.serviceQty : 1,
+            updatedAt: new Date().toISOString(),
+          }
+        : null;
+      if (updatedDraft) {
+        setWordExportRecord(updatedDraft);
+      }
+      await handleUpsertSavedCustomer({
+        replaceEmptyFields: true,
+        customerName: baseDraft?.customerName || '',
+        taxId: baseDraft?.taxId || '',
+        customerAddress: legal.customerAddress,
+        representativeName: legal.representativeName,
+        representativeTitle: legal.representativeTitle,
+        representativeIdCard: legal.representativeIdCard,
+        representativeIdDate: legal.representativeIdDate,
+        representativeIdPlace: legal.representativeIdPlace,
+        customerPhone: legal.customerPhone,
+        customerEmail: legal.customerEmail,
+        customerWebsite: legal.customerWebsite,
+        customerBankAccount: legal.customerBankAccount,
+        customerBankName: legal.customerBankName,
+        businessLicenseNo: legal.businessLicenseNo,
+        authorizationDoc: legal.authorizationDoc,
+        customerCategory: legal.customerCategory,
+        handoverContactName: legal.handoverContactName,
+        handoverContactTitle: legal.handoverContactTitle,
+        handoverContactPhone: legal.handoverContactPhone,
+        handoverContactEmail: legal.handoverContactEmail,
+        attachments: baseDraft?.attachments || [],
+      });
+      return;
+    }
+
     const target = records.find((r) => r.id === recordId);
     if (!target) return;
 
@@ -1671,25 +1761,7 @@ export default function App() {
     showToast('Đã lưu thông tin pháp lý Bên A vào hợp đồng.', 'success');
   };
 
-  const handleUpsertSavedCustomer = async (payload: {
-    customerName: string;
-    taxId: string;
-    customerAddress?: string;
-    representativeName?: string;
-    representativeTitle?: string;
-    representativeIdCard?: string;
-    representativeIdDate?: string;
-    representativeIdPlace?: string;
-    customerPhone?: string;
-    customerEmail?: string;
-    customerWebsite?: string;
-    customerBankAccount?: string;
-    customerBankName?: string;
-    businessLicenseNo?: string;
-    authorizationDoc?: string;
-    customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
-    attachments: ContractAttachment[];
-  }) => {
+  const handleUpsertSavedCustomer = async (payload: SaveCustomerDirectoryPayload) => {
     const cleanName = payload.customerName.trim();
     const cleanTax = payload.taxId.trim();
     if (!cleanName && !cleanTax) {
@@ -1702,31 +1774,42 @@ export default function App() {
     const normName = cleanName.toLowerCase();
     const existing = savedCustomers.find(
       (c) =>
+        (payload.id && c.id === payload.id) ||
         (normTax && c.taxId.trim().toLowerCase() === normTax) ||
         (!normTax && normName && c.customerName.trim().toLowerCase() === normName)
     );
 
     const prevAtts = existing && Array.isArray(existing.attachments) ? existing.attachments : [];
-    const mergedAtts = [...prevAtts];
-    (payload.attachments || []).forEach((att) => {
-      if (!mergedAtts.some((m) => m.id === att.id)) {
-        mergedAtts.push(att);
-      }
-    });
+    const mergedAtts = payload.replaceEmptyFields ? [...(payload.attachments || [])] : [...prevAtts];
+    if (!payload.replaceEmptyFields) {
+      (payload.attachments || []).forEach((att) => {
+        if (!mergedAtts.some((m) => m.id === att.id)) {
+          mergedAtts.push(att);
+        }
+      });
+    }
 
-    const nextAddress = payload.customerAddress?.trim() || existing?.customerAddress || '';
-    const nextRep = payload.representativeName?.trim() || existing?.representativeName || '';
-    const nextRepTitle = payload.representativeTitle?.trim() || existing?.representativeTitle || '';
-    const nextRepIdCard = payload.representativeIdCard?.trim() || existing?.representativeIdCard || '';
-    const nextRepIdDate = payload.representativeIdDate?.trim() || existing?.representativeIdDate || '';
-    const nextRepIdPlace = payload.representativeIdPlace?.trim() || existing?.representativeIdPlace || '';
-    const nextPhone = payload.customerPhone?.trim() || existing?.customerPhone || '';
-    const nextEmail = payload.customerEmail?.trim() || existing?.customerEmail || '';
-    const nextWebsite = payload.customerWebsite?.trim() || existing?.customerWebsite || '';
-    const nextBankAcc = payload.customerBankAccount?.trim() || existing?.customerBankAccount || '';
-    const nextBankName = payload.customerBankName?.trim() || existing?.customerBankName || '';
-    const nextBizLic = payload.businessLicenseNo?.trim() || existing?.businessLicenseNo || '';
-    const nextAuthDoc = payload.authorizationDoc?.trim() || existing?.authorizationDoc || '';
+    const pickVal = (nextVal: string | undefined, prevVal: string | undefined) =>
+      payload.replaceEmptyFields ? (nextVal || '').trim() : (nextVal || '').trim() || prevVal || '';
+
+    const nextAddress = pickVal(payload.customerAddress, existing?.customerAddress);
+    const nextRep = pickVal(payload.representativeName, existing?.representativeName);
+    const nextRepTitle = pickVal(payload.representativeTitle, existing?.representativeTitle);
+    const nextRepIdCard = pickVal(payload.representativeIdCard, existing?.representativeIdCard);
+    const nextRepIdDate = pickVal(payload.representativeIdDate, existing?.representativeIdDate);
+    const nextRepIdPlace = pickVal(payload.representativeIdPlace, existing?.representativeIdPlace);
+    const nextPhone = pickVal(payload.customerPhone, existing?.customerPhone);
+    const nextEmail = pickVal(payload.customerEmail, existing?.customerEmail);
+    const nextWebsite = pickVal(payload.customerWebsite, existing?.customerWebsite);
+    const nextBankAcc = pickVal(payload.customerBankAccount, existing?.customerBankAccount);
+    const nextBankName = pickVal(payload.customerBankName, existing?.customerBankName);
+    const nextBizLic = pickVal(payload.businessLicenseNo, existing?.businessLicenseNo);
+    const nextAuthDoc = pickVal(payload.authorizationDoc, existing?.authorizationDoc);
+    const nextHandoverName = pickVal(payload.handoverContactName, existing?.handoverContactName);
+    const nextHandoverTitle = pickVal(payload.handoverContactTitle, existing?.handoverContactTitle);
+    const nextHandoverPhone = pickVal(payload.handoverContactPhone, existing?.handoverContactPhone);
+    const nextHandoverEmail = pickVal(payload.handoverContactEmail, existing?.handoverContactEmail);
+    const nextNote = pickVal(payload.note, existing?.note);
     const nextCategory = payload.customerCategory || existing?.customerCategory;
 
     const entry: SavedCustomerEntry = {
@@ -1747,10 +1830,14 @@ export default function App() {
       ...(nextBizLic ? { businessLicenseNo: nextBizLic } : {}),
       ...(nextAuthDoc ? { authorizationDoc: nextAuthDoc } : {}),
       ...(nextCategory ? { customerCategory: nextCategory } : {}),
+      ...(nextHandoverName ? { handoverContactName: nextHandoverName } : {}),
+      ...(nextHandoverTitle ? { handoverContactTitle: nextHandoverTitle } : {}),
+      ...(nextHandoverPhone ? { handoverContactPhone: nextHandoverPhone } : {}),
+      ...(nextHandoverEmail ? { handoverContactEmail: nextHandoverEmail } : {}),
       attachments: mergedAtts.slice(0, 6),
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
-      ...(existing?.note ? { note: existing.note } : {}),
+      ...(nextNote ? { note: nextNote } : {}),
     };
 
     const nextSaved = existing
@@ -1759,7 +1846,7 @@ export default function App() {
 
     setSavedCustomers(nextSaved);
     await executeCloudMutation({ type: 'upsertSavedCustomer', customer: entry });
-    showToast('Đã link khách hàng và ảnh chứng từ vào Danh mục KH.', 'success');
+    showToast('Đã lưu thông tin khách hàng vào Danh bạ KH.', 'success');
   };
 
   const handleDeleteSavedCustomer = async (customerId: string) => {
@@ -1773,6 +1860,57 @@ export default function App() {
     setEditingRecord(null);
     setPrefillCustomerForModal(item);
     setRecordModalOpen(true);
+  };
+
+  const handleExportDraftContractForCustomer = (item: CustomerDirectoryItem) => {
+    const defaultService =
+      (item.lastServices && item.lastServices.length > 0 ? item.lastServices[0] : services[0]) ||
+      'VNPT-CA';
+    const draftRecord: ContractRecord = {
+      id: `draft_customer_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      contractDate: getTodayISODate(),
+      paymentCode: '',
+      subscriberCode: '',
+      taxId: item.taxId || '',
+      customerName: item.customerName || '',
+      customerAddress: item.customerAddress || '',
+      representativeName: item.representativeName || '',
+      representativeTitle: item.representativeTitle || '',
+      representativeIdCard: item.representativeIdCard || '',
+      representativeIdDate: item.representativeIdDate || '',
+      representativeIdPlace: item.representativeIdPlace || '',
+      customerPhone: item.customerPhone || '',
+      customerEmail: item.customerEmail || '',
+      customerWebsite: item.customerWebsite || '',
+      customerBankAccount: item.customerBankAccount || '',
+      customerBankName: item.customerBankName || '',
+      businessLicenseNo: item.businessLicenseNo || '',
+      authorizationDoc: item.authorizationDoc || '',
+      customerCategory: item.customerCategory || 'ORG',
+      registrationType: 'NEW',
+      handoverContactName: item.handoverContactName || '',
+      handoverContactTitle: item.handoverContactTitle || '',
+      handoverContactPhone: item.handoverContactPhone || '',
+      handoverContactEmail: item.handoverContactEmail || '',
+      service: defaultService,
+      services: [defaultService],
+      serviceQty: 1,
+      packageName: '',
+      cycleMonths: 12,
+      feePreTax: 0,
+      equipmentFee: 0,
+      equipmentQty: 0,
+      invoiceDate: '',
+      invoiceNo: '',
+      paymentDate: '',
+      docStatus: docStatuses[0] || 'Chờ ký',
+      unitSalaryPct: 10,
+      commissionPct: 0,
+      note: item.note || '',
+      attachments: item.savedAttachments || [],
+    };
+    setCustomerDirModalOpen(false);
+    setWordExportRecord(draftRecord);
   };
 
   const handleSttTouchEnd = (e: React.TouchEvent, rec: ContractRecord) => {
@@ -2836,6 +2974,7 @@ export default function App() {
         workspaceMenu={workspaceMenu}
         onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
         generatedContractsCount={generatedContracts.length}
+        wordTemplatesCount={wordTemplates.length}
       />
 
       {/* Hidden Excel File Input (triggered from Left Sidebar Drawer) */}
@@ -2876,29 +3015,15 @@ export default function App() {
                 Quản Lý Công Việc VNPT
               </h1>
               <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-sky-100 whitespace-nowrap">
-                <span className="truncate max-w-[110px] sm:max-w-[180px] font-medium text-white">
+                <span className="truncate max-w-[130px] sm:max-w-[200px] font-medium text-white">
                   {activeProfileName || activeUsername || 'Tài khoản'}
                 </span>
                 <span className="text-sky-300" aria-hidden="true">·</span>
-                {isAdminPortalMode ? (
-                  <span className="text-amber-300 font-semibold">Quản trị hệ thống</span>
-                ) : (
-                  <span
-                    className={
-                      autoSaveStatus === 'saving'
-                        ? 'text-amber-300 font-semibold'
-                        : autoSaveStatus === 'local-only'
-                          ? 'text-rose-300 font-semibold'
-                          : 'text-emerald-300 font-semibold'
-                    }
-                  >
-                    {autoSaveStatus === 'saving'
-                      ? 'Đang lưu...'
-                      : autoSaveStatus === 'local-only'
-                        ? 'Lưu máy'
-                        : 'Đã đồng bộ'}
-                  </span>
-                )}
+                <span className="text-sky-100/90 truncate max-w-[130px] sm:max-w-[200px]">
+                  {isAdminPortalMode
+                    ? 'Quản trị hệ thống'
+                    : targetProfile.jobTitle || 'Chuyên viên kinh doanh'}
+                </span>
               </div>
             </div>
           </div>
@@ -3034,6 +3159,7 @@ export default function App() {
           workspaceMenu={workspaceMenu}
           onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
           generatedContractsCount={generatedContracts.length}
+          wordTemplatesCount={wordTemplates.length}
           onExportExcel={handleExportToExcel}
           onOpenTrashModal={() => setTrashModalOpen(true)}
           onForceCloudSync={() => {
@@ -3100,32 +3226,54 @@ export default function App() {
           />
         ) : (
           <>
-        {/* 0. DASHBOARD MENU STRIP */}
+        {/* 0. UNIFIED PROFESSIONAL WORKSPACE NAVIGATION & QUICK ACTIONS */}
+        <input
+          ref={quickInvoiceInputRef}
+          type="file"
+          accept=".xml,text/xml,application/xml,.pdf,application/pdf,image/*"
+          onChange={handleQuickInvoiceFileImport}
+          className="hidden"
+        />
         <nav
           aria-label="Menu điều hướng Dashboard"
-          className="bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
+          className="bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
         >
-          <div className="flex items-center gap-1 p-0.5 rounded-md bg-slate-100 border border-slate-200">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
             <button
               type="button"
               onClick={() => setWorkspaceMenu('records')}
-              className={`h-8 px-3 rounded text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'records'
-                  ? 'bg-white text-[#005aab] shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-blue-50/90 text-[#005aab] border border-blue-200/80'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
               }`}
             >
               <TableIcon className="w-3.5 h-3.5" />
               <span>Bảng công việc</span>
               <span className="text-[11px] opacity-75 tabular-nums">({records.length})</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setWorkspaceMenu('templates')}
+              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                workspaceMenu === 'templates'
+                  ? 'bg-blue-50/90 text-[#005aab] border border-blue-200/80'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Hợp đồng mẫu</span>
+              <span className="text-[11px] opacity-75 tabular-nums">({wordTemplates.length})</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setWorkspaceMenu('generatedContracts')}
-              className={`h-8 px-3 rounded text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'generatedContracts'
-                  ? 'bg-white text-[#005aab] shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-blue-50/90 text-[#005aab] border border-blue-200/80'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
               }`}
             >
               <FolderArchive className="w-3.5 h-3.5" />
@@ -3136,13 +3284,68 @@ export default function App() {
             </button>
           </div>
 
-          <div className="hidden md:flex items-center gap-2 text-[11px] text-slate-500 whitespace-nowrap">
-            <span>Xuất hợp đồng xong tự động lưu vào</span>
-            <strong className="font-mono text-slate-700">yyddmm- tên khách hàng</strong>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCustomerDirModalOpen(true)}
+              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+            >
+              <Contact className="w-3.5 h-3.5 text-[#005aab]" />
+              <span className="hidden sm:inline">Danh bạ KH</span>
+              <span className="sm:hidden">Khách hàng</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={quickInvoiceParsing}
+              onClick={() => quickInvoiceInputRef.current?.click()}
+              title="Đọc nhanh Hóa đơn điện tử VNPT-Invoice (.XML / .PDF) để tạo công việc"
+              className={`hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg border text-xs font-semibold transition whitespace-nowrap ${
+                quickInvoiceParsing
+                  ? 'bg-slate-100 text-slate-400 border-slate-300 cursor-wait'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200 cursor-pointer'
+              }`}
+            >
+              {quickInvoiceParsing ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#005aab]" />
+                  <span>Đang đọc...</span>
+                </>
+              ) : (
+                <>
+                  <FileCode2 className="w-3.5 h-3.5 text-[#005aab]" />
+                  <span>Đọc XML/PDF</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingRecord(null);
+                setPrefillCustomerForModal(null);
+                setPrefillInvoiceForModal(null);
+                setRecordModalOpen(true);
+              }}
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg btn-primary-vnpt text-xs font-semibold transition cursor-pointer whitespace-nowrap shadow-xs"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>Thêm Công Việc</span>
+            </button>
           </div>
         </nav>
 
-        {workspaceMenu === 'generatedContracts' ? (
+        {workspaceMenu === 'templates' ? (
+          <ContractTemplatesView
+            targetUsername={targetUsername}
+            services={services}
+            templates={wordTemplates}
+            loading={wordTemplatesLoading}
+            onRefresh={reloadWordTemplates}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+            showToast={showToast}
+          />
+        ) : workspaceMenu === 'generatedContracts' ? (
           <GeneratedContractsView
             contracts={generatedContracts}
             loading={generatedContractsLoading}
@@ -3389,56 +3592,11 @@ export default function App() {
           )}
         </section>
 
-        {/* 2. COMPACT ACTION BAR & DIRECT SEARCH */}
-        <section className="bg-white px-3.5 py-2.5 rounded-lg border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0">
-          {/* Group 1: Primary Creation, Quick Import, Search & Period */}
+        {/* 2. CLEAN SEARCH, PERIOD & DISPLAY BAR */}
+        <section className="bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0">
+          {/* Group 1: Search & Period */}
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full xl:w-auto xl:flex-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                setEditingRecord(null);
-                setPrefillCustomerForModal(null);
-                setPrefillInvoiceForModal(null);
-                setRecordModalOpen(true);
-              }}
-              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-3 rounded-md btn-primary-vnpt text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <PlusCircle className="w-3.5 h-3.5" />
-              <span>Thêm Công Việc</span>
-            </button>
-
-            <input
-              ref={quickInvoiceInputRef}
-              type="file"
-              accept=".xml,text/xml,application/xml,.pdf,application/pdf,image/*"
-              onChange={handleQuickInvoiceFileImport}
-              className="hidden"
-            />
-            <button
-              type="button"
-              disabled={quickInvoiceParsing}
-              onClick={() => quickInvoiceInputRef.current?.click()}
-              title="Đọc nhanh Hóa đơn điện tử VNPT-Invoice (.XML / .PDF) để tạo hợp đồng"
-              className={`hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md border text-xs font-medium transition whitespace-nowrap shrink-0 ${
-                quickInvoiceParsing
-                  ? 'bg-slate-100 text-slate-400 border-slate-300 cursor-wait'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300 cursor-pointer'
-              }`}
-            >
-              {quickInvoiceParsing ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#005aab]" />
-                  <span>Đang đọc HĐ...</span>
-                </>
-              ) : (
-                <>
-                  <FileCode2 className="w-3.5 h-3.5 text-[#005aab]" />
-                  <span>Đọc XML/PDF</span>
-                </>
-              )}
-            </button>
-
-            <div className="relative flex items-center w-full sm:w-auto sm:flex-1 min-w-[150px] xl:max-w-[300px] 2xl:max-w-[420px]">
+            <div className="relative flex items-center w-full sm:w-auto sm:flex-1 min-w-[180px] xl:max-w-[380px] 2xl:max-w-[460px]">
               <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 sm:left-2.5 pointer-events-none" />
               <input
                 type="text"
@@ -4892,6 +5050,11 @@ export default function App() {
         services={services}
         docStatuses={docStatuses}
         lockedPeriods={lockedPeriods}
+        wordTemplates={wordTemplates}
+        onOpenTemplatesMenu={() => {
+          setRecordModalOpen(false);
+          setWorkspaceMenu('templates');
+        }}
         onClose={() => {
           setRecordModalOpen(false);
           setEditingRecord(null);
@@ -5028,6 +5191,7 @@ export default function App() {
         isLocked={isRecordLocked(wordExportRecord, lockedPeriods)}
         onSaveCustomerLegalInfo={handleSaveCustomerLegalInfo}
         onContractGenerated={() => void reloadGeneratedContracts()}
+        onTemplateLibraryChanged={() => void reloadWordTemplates()}
         onClose={() => setWordExportRecord(null)}
         showToast={showToast}
       />
@@ -5051,6 +5215,7 @@ export default function App() {
         onSaveCustomer={handleUpsertSavedCustomer}
         onDeleteSavedCustomer={handleDeleteSavedCustomer}
         onCreateContractFromCustomer={handleCreateContractFromCustomer}
+        onExportDraftContractForCustomer={handleExportDraftContractForCustomer}
         showToast={showToast}
       />
 
@@ -5118,6 +5283,8 @@ export default function App() {
         onOpenRenewalModal={() => setRenewalModalOpen(true)}
         onOpenPayslipModal={() => setPayslipModalOpen(true)}
         onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
+        onOpenTemplatesMenu={() => setWorkspaceMenu('templates')}
+        wordTemplatesCount={wordTemplates.length}
         onOpenGeneratedContracts={() => setWorkspaceMenu('generatedContracts')}
         generatedContractsCount={generatedContracts.length}
         onToggleDashboardCharts={() => {

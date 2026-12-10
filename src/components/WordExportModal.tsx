@@ -12,6 +12,7 @@ import {
   Loader2,
   Save,
   Sparkles,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import {
   getWordTemplateBinary,
   listWordTemplates,
   saveWordTemplate,
+  setWordTemplateAsDefault,
 } from '../utils/wordTemplateStore';
 import {
   GeneratedContractMeta,
@@ -103,6 +105,8 @@ interface WordExportModalProps {
   onSaveCustomerLegalInfo?: (
     recordId: string,
     legal: {
+      customerName?: string;
+      taxId?: string;
       customerAddress?: string;
       representativeName?: string;
       representativeTitle?: string;
@@ -127,6 +131,7 @@ interface WordExportModalProps {
     }
   ) => Promise<void>;
   onContractGenerated?: (saved: GeneratedContractMeta) => void;
+  onTemplateLibraryChanged?: () => void;
   onClose: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
@@ -142,6 +147,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   isLocked = false,
   onSaveCustomerLegalInfo,
   onContractGenerated,
+  onTemplateLibraryChanged,
   onClose,
   showToast,
 }) => {
@@ -173,6 +179,12 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [handoverContactEmail, setHandoverContactEmail] = useState('');
   const [showExtraContractFields, setShowExtraContractFields] = useState(false);
   const [serviceQty, setServiceQty] = useState('1');
+  const [draftService, setDraftService] = useState('VNPT-CA');
+  const [draftPackageName, setDraftPackageName] = useState('');
+  const [draftCycleMonths, setDraftCycleMonths] = useState('12');
+  const [draftFeePreTax, setDraftFeePreTax] = useState('0');
+  const [draftEquipmentFee, setDraftEquipmentFee] = useState('0');
+  const [draftEquipmentQty, setDraftEquipmentQty] = useState('0');
   const [handoverNote, setHandoverNote] = useState(
     'Hệ thống đã kích hoạt đầy đủ, khách hàng kiểm tra truy cập và ký biên bản nghiệm thu.'
   );
@@ -199,10 +211,46 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     [allRecords, savedCustomers]
   );
 
-  const services = useMemo(
-    () => (record ? parseRecordServices(record) : []),
-    [record]
-  );
+  const isPreSignDraft = Boolean(record?.id?.startsWith('draft_customer_'));
+
+  const services = useMemo(() => {
+    if (!record) return [];
+    if (isPreSignDraft && draftService.trim()) {
+      return [draftService.trim()];
+    }
+    return parseRecordServices(record);
+  }, [record, isPreSignDraft, draftService]);
+
+  const effectiveRecord = useMemo<ContractRecord | null>(() => {
+    if (!record) return null;
+    if (!isPreSignDraft) return record;
+    const cleanSvc = draftService.trim() || record.service || 'VNPT-CA';
+    return {
+      ...record,
+      service: cleanSvc,
+      services: [cleanSvc],
+      packageName: draftPackageName.trim(),
+      cycleMonths: Math.max(0, Math.round(Number(draftCycleMonths) || 0)),
+      serviceQty: Math.max(1, Math.round(Number(serviceQty) || 1)),
+      feePreTax: Math.max(0, Number(draftFeePreTax) || 0),
+      equipmentFee: Math.max(0, Number(draftEquipmentFee) || 0),
+      equipmentQty: Math.max(0, Math.round(Number(draftEquipmentQty) || 0)),
+      customerName: customerName.trim() || record.customerName,
+      taxId: taxId.trim() || record.taxId,
+    };
+  }, [
+    record,
+    isPreSignDraft,
+    draftService,
+    draftPackageName,
+    draftCycleMonths,
+    serviceQty,
+    draftFeePreTax,
+    draftEquipmentFee,
+    draftEquipmentQty,
+    customerName,
+    taxId,
+  ]);
 
   const selectableServiceNames = useMemo(() => {
     const merged = new Set<string>();
@@ -229,7 +277,12 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       if (preferredTemplateId && list.some((t) => t.id === preferredTemplateId)) {
         setSelectedCustomTemplateId(preferredTemplateId);
       } else {
-        const matched = findMatchingCustomTemplate(list, currentServices, kind);
+        const matched = findMatchingCustomTemplate(
+          list,
+          currentServices,
+          kind,
+          record?.preferredTemplateId
+        );
         setSelectedCustomTemplateId(matched ? matched.id : 'BUILTIN');
       }
     } catch {
@@ -285,25 +338,34 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     setAuthorizationDoc(record.authorizationDoc || matchedCust?.authorizationDoc || '');
     setCustomerCategory(record.customerCategory || matchedCust?.customerCategory || 'INDIVIDUAL_IN_ORG');
     setRegistrationType(record.registrationType || 'NEW');
-    setHandoverContactName(record.handoverContactName || '');
-    setHandoverContactTitle(record.handoverContactTitle || '');
-    setHandoverContactPhone(record.handoverContactPhone || '');
-    setHandoverContactEmail(record.handoverContactEmail || '');
+    setHandoverContactName(record.handoverContactName || matchedCust?.handoverContactName || '');
+    setHandoverContactTitle(record.handoverContactTitle || matchedCust?.handoverContactTitle || '');
+    setHandoverContactPhone(record.handoverContactPhone || matchedCust?.handoverContactPhone || '');
+    setHandoverContactEmail(record.handoverContactEmail || matchedCust?.handoverContactEmail || '');
     setShowExtraContractFields(false);
     setServiceQty(String(Math.max(1, Math.round(Number(record.serviceQty) || 1))));
+    setDraftService(recordServices[0] || availableServices[0] || 'VNPT-CA');
+    setDraftPackageName(record.packageName || '');
+    setDraftCycleMonths(String(Number(record.cycleMonths) >= 0 ? Number(record.cycleMonths) : 12));
+    setDraftFeePreTax(String(Number(record.feePreTax) || 0));
+    setDraftEquipmentFee(String(Number(record.equipmentFee) || 0));
+    setDraftEquipmentQty(String(Number(record.equipmentQty) || 0));
 
-    void reloadTemplates(recordServices, 'CONTRACT');
+    void reloadTemplates(recordServices, 'CONTRACT', record.preferredTemplateId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, record, fallbackDir, targetUsername]);
 
-  // Re-evaluate best matching custom template whenever templateKind changes
+  // Re-evaluate best matching custom template whenever templateKind or draftService changes
   useEffect(() => {
     if (!open || !record) return;
-    const current = customTemplates.find((t) => t.id === selectedCustomTemplateId);
-    if (current && current.docKind === templateKind) return;
-    const matched = findMatchingCustomTemplate(customTemplates, services, templateKind);
+    const matched = findMatchingCustomTemplate(
+      customTemplates,
+      services,
+      templateKind,
+      record.preferredTemplateId
+    );
     setSelectedCustomTemplateId(matched ? matched.id : 'BUILTIN');
-  }, [templateKind, open, record, customTemplates, services, selectedCustomTemplateId]);
+  }, [templateKind, draftService, open, record, customTemplates, services]);
 
   useEffect(() => {
     if (!open) return;
@@ -315,12 +377,12 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   }, [open, onClose]);
 
   const metrics = useMemo(
-    () => (record ? computeRecordMetrics(record, 'ALL') : null),
-    [record]
+    () => (effectiveRecord ? computeRecordMetrics(effectiveRecord, 'ALL') : null),
+    [effectiveRecord]
   );
   const renewalInfo = useMemo(
-    () => (record ? computeRenewalInfo(record) : null),
-    [record]
+    () => (effectiveRecord ? computeRenewalInfo(effectiveRecord) : null),
+    [effectiveRecord]
   );
 
   const templatesForActiveKind = useMemo(() => {
@@ -396,11 +458,15 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     handoverNote: handoverNote.trim(),
   };
 
+  const activeRecord = effectiveRecord || record;
+
   const handleSaveLegalToRecord = async () => {
-    if (!onSaveCustomerLegalInfo || isLocked) return;
+    if (!onSaveCustomerLegalInfo || (isLocked && !isPreSignDraft)) return;
     setSavingLegal(true);
     try {
-      await onSaveCustomerLegalInfo(record.id, {
+      await onSaveCustomerLegalInfo(activeRecord.id, {
+        customerName: customerName.trim() || undefined,
+        taxId: taxId.trim() || undefined,
         customerAddress: customerAddress.trim() || undefined,
         representativeName: representativeName.trim() || undefined,
         representativeTitle: representativeTitle.trim() || undefined,
@@ -437,7 +503,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       let templateLabel: string;
 
       if (selectedCustomTemplate) {
-        const stored = await getWordTemplateBinary(selectedCustomTemplate.id);
+        const stored = await getWordTemplateBinary(selectedCustomTemplate.id, targetUsername);
         if (!stored) {
           throw new Error(
             'Không tìm thấy dữ liệu file mẫu đã tải lên. Vui lòng chọn lại hoặc tải lại file mẫu.'
@@ -446,7 +512,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         const { mergeCustomDocxTemplate } = await import('../utils/customDocxMerge');
         const { blob, fileName } = await mergeCustomDocxTemplate(
           stored.binary,
-          record,
+          activeRecord,
           targetProfile,
           targetUsername,
           formValues,
@@ -458,7 +524,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       } else {
         const { generateVnptWordBlob } = await import('../utils/docxExport');
         const { blob, fileName } = await generateVnptWordBlob(
-          record,
+          activeRecord,
           targetProfile,
           targetUsername,
           formValues
@@ -472,23 +538,23 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
       // Tự động lưu bản Word đã tạo vào menu "Hợp đồng đã tạo" với tên yyddmm- tên khách hàng
       let savedDisplayName = formatGeneratedContractName(
-        formValues.documentDateISO || record.contractDate,
-        formValues.customerName || record.customerName
+        formValues.documentDateISO || activeRecord.contractDate,
+        formValues.customerName || activeRecord.customerName
       );
       try {
         const binary = await exportedBlob.arrayBuffer();
         const savedMeta = await saveGeneratedContract({
           ownerUsername: targetUsername,
-          recordId: record.id,
+          recordId: activeRecord.id,
           displayName: savedDisplayName,
           fileName: exportedFileName,
           docKind: formValues.templateKind,
-          contractDateISO: formValues.documentDateISO || record.contractDate,
+          contractDateISO: formValues.documentDateISO || activeRecord.contractDate,
           contractNumber: formValues.documentNumber,
-          customerName: formValues.customerName || record.customerName,
-          taxId: formValues.taxId || record.taxId,
-          serviceName: services.join(', ') || record.service || '',
-          packageName: record.packageName || '',
+          customerName: formValues.customerName || activeRecord.customerName,
+          taxId: formValues.taxId || activeRecord.taxId,
+          serviceName: services.join(', ') || activeRecord.service || '',
+          packageName: activeRecord.packageName || '',
           feeAfterTax: metrics.feeAfterTax,
           templateName: templateLabel,
           sizeBytes: exportedBlob.size,
@@ -554,6 +620,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
       setUploadTemplateName('');
       await reloadTemplates(services, templateKind, savedMeta.id);
+      onTemplateLibraryChanged?.();
 
       if (detectedTags.length > 0) {
         showToast(
@@ -576,15 +643,27 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     }
   };
 
+  const handleSetTemplateDefault = async (tpl: CustomWordTemplateMeta) => {
+    try {
+      await setWordTemplateAsDefault(tpl.id, targetUsername);
+      await reloadTemplates(services, templateKind, tpl.id);
+      onTemplateLibraryChanged?.();
+      showToast(`Đã đặt "${tpl.name}" làm mẫu mặc định.`, 'success');
+    } catch {
+      showToast('Không thể cập nhật mẫu mặc định.', 'error');
+    }
+  };
+
   const handleDeleteTemplate = async (tpl: CustomWordTemplateMeta) => {
     try {
-      await deleteWordTemplate(tpl.id);
+      await deleteWordTemplate(tpl.id, targetUsername);
       setConfirmDeleteId(null);
       await reloadTemplates(
         services,
         templateKind,
         selectedCustomTemplateId === tpl.id ? 'BUILTIN' : selectedCustomTemplateId
       );
+      onTemplateLibraryChanged?.();
       showToast(`Đã xóa mẫu "${tpl.name}".`, 'info');
     } catch {
       showToast('Không thể xóa mẫu Word khỏi trình duyệt.', 'error');
@@ -649,7 +728,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {activeTab === 'export' && onSaveCustomerLegalInfo && !isLocked && (
+            {activeTab === 'export' && onSaveCustomerLegalInfo && (!isLocked || isPreSignDraft) && (
               <button
                 type="button"
                 disabled={savingLegal}
@@ -661,7 +740,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                 ) : (
                   <Save className="w-3.5 h-3.5 text-[#005aab]" />
                 )}
-                <span>Lưu thông tin Bên A</span>
+                <span>{isPreSignDraft ? 'Lưu vào Danh bạ KH' : 'Lưu thông tin Bên A'}</span>
               </button>
             )}
             {activeTab === 'export' && (
@@ -829,6 +908,11 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                           )}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                          {tpl.isDefault && (
+                            <span className="px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200 font-bold">
+                              Mặc định
+                            </span>
+                          )}
                           <span
                             className={`px-1.5 py-0.5 rounded border font-semibold ${
                               isServiceMatch
@@ -839,13 +923,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                             {tpl.serviceName === 'ALL'
                               ? 'Mọi dịch vụ'
                               : isServiceMatch
-                              ? `Khớp dịch vụ: ${tpl.serviceName}`
-                              : `Dịch vụ: ${tpl.serviceName}`}
+                              ? `Khớp: ${tpl.serviceName}`
+                              : `DV: ${tpl.serviceName}`}
                           </span>
                           <span className="text-slate-500 tabular-nums">
                             {tpl.detectedTags.length > 0
-                              ? `${tpl.detectedTags.length} biến trộn`
-                              : 'Chưa gắn biến trộn'}
+                              ? `${tpl.detectedTags.length} biến`
+                              : 'Chưa gắn biến'}
                           </span>
                         </div>
                       </button>
@@ -885,6 +969,86 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Pre-sign customer draft service & pricing box */}
+            {isPreSignDraft && (
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-indigo-900">
+                    Xuất hợp đồng mẫu đi ký trước (chưa tạo công việc vào bảng kê)
+                  </span>
+                  <span className="text-[11px] text-indigo-700">
+                    Chọn dịch vụ để tự khớp mẫu mặc định tương ứng
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Dịch vụ VNPT
+                    </label>
+                    <select
+                      value={draftService}
+                      onChange={(e) => setDraftService(e.target.value)}
+                      className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold"
+                    >
+                      {selectableServiceNames.map((svc) => (
+                        <option key={svc} value={svc}>
+                          {svc}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Gói cước dự kiến
+                    </label>
+                    <input
+                      type="text"
+                      value={draftPackageName}
+                      onChange={(e) => setDraftPackageName(e.target.value)}
+                      placeholder="VD: CA-12T, Hóa đơn ĐT..."
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Chu kỳ (tháng)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={draftCycleMonths}
+                      onChange={(e) => setDraftCycleMonths(e.target.value)}
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Phí DV (trước VAT)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={draftFeePreTax}
+                      onChange={(e) => setDraftFeePreTax(e.target.value)}
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Phí TB (trước VAT)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={draftEquipmentFee}
+                      onChange={(e) => setDraftEquipmentFee(e.target.value)}
+                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Editable Mail-Merge Fields + Live Preview */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1325,8 +1489,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                     {services.length > 0 ? services.join(', ') : 'Dịch vụ VNPT'}
                     {parsedServiceQty > 1 ? ` × ${parsedServiceQty}` : ''}
                   </div>
-                  {record.packageName && (
-                    <div className="text-slate-600">Gói: {record.packageName}</div>
+                  {activeRecord.packageName && (
+                    <div className="text-slate-600">Gói: {activeRecord.packageName}</div>
                   )}
                   {parsedServiceQty > 1 && (
                     <div className="text-slate-600">
@@ -1334,12 +1498,12 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                     </div>
                   )}
                   <div className="text-slate-600">
-                    Mã TB: <span className="font-mono">{record.subscriberCode || '—'}</span> · Mã TT:{' '}
-                    <span className="font-mono">{record.paymentCode || '—'}</span>
+                    Mã TB: <span className="font-mono">{activeRecord.subscriberCode || '—'}</span> · Mã TT:{' '}
+                    <span className="font-mono">{activeRecord.paymentCode || '—'}</span>
                   </div>
                   {renewalInfo?.hasCycle && (
                     <div className="text-slate-600">
-                      Chu kỳ: {record.cycleMonths} tháng (đến {renewalInfo.expiryVN})
+                      Chu kỳ: {activeRecord.cycleMonths} tháng (đến {renewalInfo.expiryVN})
                     </div>
                   )}
                   <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between font-bold text-[#005aab]">
@@ -1356,8 +1520,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                   <strong className="text-[#005aab]">Hợp đồng đã tạo</strong> với tên:{' '}
                   <span className="font-mono text-slate-700">
                     {formatGeneratedContractName(
-                      documentDateISO || record.contractDate,
-                      customerName || record.customerName
+                      documentDateISO || activeRecord.contractDate,
+                      customerName || activeRecord.customerName
                     )}
                   </span>
                 </div>
@@ -1512,6 +1676,17 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0">
+                              {!tpl.isDefault && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSetTemplateDefault(tpl)}
+                                  className="h-7 px-2 rounded bg-white hover:bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  title="Đặt làm mặc định cho dịch vụ"
+                                >
+                                  <Star className="w-3 h-3" />
+                                  <span>Mặc định</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {

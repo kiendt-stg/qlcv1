@@ -125,6 +125,16 @@ export const ALL_KNOWN_MERGE_TAGS = new Set(
   WORD_MERGE_TAG_GROUPS.flatMap((g) => g.items.map((item) => item.tag.replace(/[{}]/g, '')))
 );
 
+import {
+  deleteUserSubDoc,
+  getUserCloudMetaArray,
+  getUserSubDoc,
+  listUserSubDocs,
+  safeStorage,
+  saveUserSubDoc,
+  syncUserCloudMetaArray,
+} from '../services/storage';
+
 export interface CustomWordTemplateMeta {
   id: string;
   ownerUsername: string;
@@ -135,6 +145,7 @@ export interface CustomWordTemplateMeta {
   sizeBytes: number;
   detectedTags: string[];
   delimiterMode: 'single' | 'double' | 'none';
+  isDefault?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -143,13 +154,41 @@ interface StoredWordTemplateRecord extends CustomWordTemplateMeta {
   binary: ArrayBuffer;
 }
 
+interface CloudWordTemplateDoc extends CustomWordTemplateMeta {
+  binaryBase64?: string;
+}
+
 const IDB_NAME = 'vnpt_word_templates_idb';
 const IDB_VERSION = 1;
 const STORE_NAME = 'templates';
+const META_STORAGE_PREFIX = 'vnpt_wtpl_meta_v1_';
+const BIN_STORAGE_PREFIX = 'vnpt_wtpl_bin_v1_';
 export const MAX_WORD_TEMPLATE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_INLINE_CLOUD_BIN_BYTES = 650 * 1024; // ~888 KB base64
 
 function normalizeOwner(username?: string): string {
   return String(username || 'default').trim().toLowerCase() || 'default';
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
 }
 
 function openTemplateDb(): Promise<IDBDatabase> {
@@ -172,33 +211,184 @@ function openTemplateDb(): Promise<IDBDatabase> {
   });
 }
 
-function stripBinary(record: StoredWordTemplateRecord): CustomWordTemplateMeta {
-  const { binary: _binary, ...meta } = record;
-  return meta;
+function stripBinary(record: StoredWordTemplateRecord | CloudWordTemplateDoc | CustomWordTemplateMeta): CustomWordTemplateMeta {
+  const rec = record as Partial<StoredWordTemplateRecord & CloudWordTemplateDoc>;
+  return {
+    id: String(rec.id || ''),
+    ownerUsername: normalizeOwner(rec.ownerUsername),
+    name: String(rec.name || ''),
+    serviceName: String(rec.serviceName || 'ALL'),
+    docKind: (rec.docKind || 'CONTRACT') as CustomWordDocKind,
+    fileName: String(rec.fileName || ''),
+    sizeBytes: Number(rec.sizeBytes) || 0,
+    detectedTags: Array.isArray(rec.detectedTags) ? rec.detectedTags : [],
+    delimiterMode: (rec.delimiterMode || 'none') as 'single' | 'double' | 'none',
+    isDefault: Boolean(rec.isDefault),
+    createdAt: String(rec.createdAt || new Date().toISOString()),
+    updatedAt: String(rec.updatedAt || rec.createdAt || new Date().toISOString()),
+  };
+}
+
+function sortTemplateMetas(metas: CustomWordTemplateMeta[]): CustomWordTemplateMeta[] {
+  return [...metas].sort((a, b) => {
+    if (a.isDefault && !b.isDefault) return -1;
+    if (!a.isDefault && b.isDefault) return 1;
+    if (a.serviceName === 'ALL' && b.serviceName !== 'ALL') return 1;
+    if (a.serviceName !== 'ALL' && b.serviceName === 'ALL') return -1;
+    return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+  });
+}
+
+function readLocalMetaList(owner: string): CustomWordTemplateMeta[] {
+  try {
+    const raw = safeStorage.getItem(`${META_STORAGE_PREFIX}${owner}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((m) => stripBinary(m)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalMetaList(owner: string, list: CustomWordTemplateMeta[]): void {
+  try {
+    safeStorage.setItem(`${META_STORAGE_PREFIX}${owner}`, JSON.stringify(sortTemplateMetas(list)));
+  } catch {
+    // ignore quota issues
+  }
+}
+
+function writeLocalBinary(id: string, binary: ArrayBuffer): void {
+  if (binary.byteLength > MAX_INLINE_CLOUD_BIN_BYTES) return;
+  try {
+    safeStorage.setItem(`${BIN_STORAGE_PREFIX}${id}`, arrayBufferToBase64(binary));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function readLocalBinary(id: string): ArrayBuffer | null {
+  try {
+    const b64 = safeStorage.getItem(`${BIN_STORAGE_PREFIX}${id}`);
+    if (!b64) return null;
+    return base64ToArrayBuffer(b64);
+  } catch {
+    return null;
+  }
+}
+
+async function idbGetAllByOwner(owner: string): Promise<StoredWordTemplateRecord[]> {
+  try {
+    const db = await openTemplateDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const index = store.index('ownerUsername');
+      const req = index.getAll(owner);
+      req.onsuccess = () => resolve((req.result || []) as StoredWordTemplateRecord[]);
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function idbGetById(id: string): Promise<StoredWordTemplateRecord | null> {
+  try {
+    const db = await openTemplateDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(id);
+      req.onsuccess = () => resolve((req.result as StoredWordTemplateRecord | undefined) || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function idbPutRecord(record: StoredWordTemplateRecord): Promise<void> {
+  try {
+    const db = await openTemplateDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.put(record);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
+
+async function idbDeleteById(id: string): Promise<void> {
+  try {
+    const db = await openTemplateDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.delete(id);
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
 }
 
 export async function listWordTemplates(
   ownerUsername?: string
 ): Promise<CustomWordTemplateMeta[]> {
   const owner = normalizeOwner(ownerUsername);
-  const db = await openTemplateDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const index = store.index('ownerUsername');
-    const req = index.getAll(owner);
-    req.onsuccess = () => {
-      const rows = (req.result || []) as StoredWordTemplateRecord[];
-      const metas = rows.map(stripBinary).sort((a, b) => {
-        if (a.serviceName === 'ALL' && b.serviceName !== 'ALL') return 1;
-        if (a.serviceName !== 'ALL' && b.serviceName === 'ALL') return -1;
-        return b.updatedAt.localeCompare(a.updatedAt);
-      });
-      resolve(metas);
-    };
-    req.onerror = () =>
-      reject(req.error || new Error('Không thể đọc danh sách mẫu Word đã tải lên.'));
-  });
+  const merged = new Map<string, CustomWordTemplateMeta>();
+
+  const upsertIntoMap = (meta: CustomWordTemplateMeta) => {
+    const prev = merged.get(meta.id);
+    if (!prev || (meta.updatedAt || meta.createdAt) >= (prev.updatedAt || prev.createdAt)) {
+      merged.set(meta.id, meta);
+    }
+  };
+
+  readLocalMetaList(owner).forEach(upsertIntoMap);
+
+  const idbRows = await idbGetAllByOwner(owner);
+  idbRows.forEach((row) => upsertIntoMap(stripBinary(row)));
+
+  if (owner && owner !== 'default') {
+    const [cloudDocs, cloudMetaArray] = await Promise.all([
+      listUserSubDocs<CloudWordTemplateDoc>(owner, 'wordTemplates'),
+      getUserCloudMetaArray<CustomWordTemplateMeta>(owner, 'wordTemplatesMeta'),
+    ]);
+
+    if (Array.isArray(cloudMetaArray)) {
+      cloudMetaArray.forEach((m) => upsertIntoMap(stripBinary(m)));
+    }
+
+    if (Array.isArray(cloudDocs)) {
+      for (const cd of cloudDocs) {
+        const cleanMeta = stripBinary(cd);
+        upsertIntoMap(cleanMeta);
+        if (cd.binaryBase64) {
+          const existingIdb = idbRows.find((r) => r.id === cd.id);
+          if (!existingIdb) {
+            try {
+              const binary = base64ToArrayBuffer(cd.binaryBase64);
+              writeLocalBinary(cd.id, binary);
+              await idbPutRecord({ ...cleanMeta, binary });
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const sorted = sortTemplateMetas(Array.from(merged.values()));
+  writeLocalMetaList(owner, sorted);
+  return sorted;
 }
 
 export async function saveWordTemplate(input: {
@@ -211,91 +401,236 @@ export async function saveWordTemplate(input: {
   sizeBytes: number;
   detectedTags: string[];
   delimiterMode: 'single' | 'double' | 'none';
+  isDefault?: boolean;
   binary: ArrayBuffer;
 }): Promise<CustomWordTemplateMeta> {
   if (input.sizeBytes > MAX_WORD_TEMPLATE_BYTES) {
     throw new Error('File mẫu Word vượt quá giới hạn 15 MB.');
   }
+  const owner = normalizeOwner(input.ownerUsername);
   const now = new Date().toISOString();
-  const record: StoredWordTemplateRecord = {
+  const cleanService = input.serviceName.trim() || 'ALL';
+  const existingMetas = await listWordTemplates(owner);
+  const sameScopeHasDefault = existingMetas.some(
+    (m) =>
+      m.docKind === input.docKind &&
+      m.serviceName.trim().toLowerCase() === cleanService.toLowerCase() &&
+      m.isDefault
+  );
+  const shouldBeDefault = input.isDefault ?? !sameScopeHasDefault;
+
+  const meta: CustomWordTemplateMeta = {
     id:
       input.id ||
       `wtpl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    ownerUsername: normalizeOwner(input.ownerUsername),
+    ownerUsername: owner,
     name: input.name.trim() || input.fileName.replace(/\.docx$/i, ''),
-    serviceName: input.serviceName.trim() || 'ALL',
+    serviceName: cleanService,
     docKind: input.docKind,
     fileName: input.fileName,
     sizeBytes: input.sizeBytes,
     detectedTags: Array.from(new Set(input.detectedTags)),
     delimiterMode: input.delimiterMode,
-    binary: input.binary,
+    isDefault: shouldBeDefault,
     createdAt: now,
     updatedAt: now,
   };
 
-  const db = await openTemplateDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.put(record);
-    req.onsuccess = () => resolve(stripBinary(record));
-    req.onerror = () =>
-      reject(req.error || new Error('Không thể lưu mẫu Word vào trình duyệt.'));
+  // Clear previous default in same service + docKind if this one is default
+  const updatedMetas: CustomWordTemplateMeta[] = existingMetas
+    .filter((m) => m.id !== meta.id)
+    .map((m) => {
+      if (
+        shouldBeDefault &&
+        m.isDefault &&
+        m.docKind === meta.docKind &&
+        m.serviceName.trim().toLowerCase() === cleanService.toLowerCase()
+      ) {
+        return { ...m, isDefault: false, updatedAt: now };
+      }
+      return m;
+    });
+
+  // Update IDB for cleared defaults
+  for (const m of updatedMetas) {
+    const prev = existingMetas.find((p) => p.id === m.id);
+    if (prev && prev.isDefault !== m.isDefault) {
+      const full = await idbGetById(m.id);
+      if (full) {
+        await idbPutRecord({ ...full, isDefault: m.isDefault, updatedAt: m.updatedAt });
+      }
+      if (owner && owner !== 'default') {
+        await saveUserSubDoc(owner, 'wordTemplates', m.id, m as unknown as Record<string, unknown>);
+      }
+    }
+  }
+
+  await idbPutRecord({ ...meta, binary: input.binary });
+  writeLocalBinary(meta.id, input.binary);
+
+  const finalList = sortTemplateMetas([meta, ...updatedMetas]);
+  writeLocalMetaList(owner, finalList);
+
+  if (owner && owner !== 'default') {
+    const cloudPayload: Record<string, unknown> = {
+      ...meta,
+      ...(input.binary.byteLength <= MAX_INLINE_CLOUD_BIN_BYTES
+        ? { binaryBase64: arrayBufferToBase64(input.binary) }
+        : {}),
+    };
+    await Promise.all([
+      saveUserSubDoc(owner, 'wordTemplates', meta.id, cloudPayload),
+      syncUserCloudMetaArray(owner, 'wordTemplatesMeta', finalList),
+    ]);
+  }
+
+  return meta;
+}
+
+export async function setWordTemplateAsDefault(
+  id: string,
+  ownerUsername?: string
+): Promise<CustomWordTemplateMeta | null> {
+  const owner = normalizeOwner(ownerUsername);
+  const allMetas = await listWordTemplates(owner);
+  const target = allMetas.find((m) => m.id === id);
+  if (!target) return null;
+
+  const now = new Date().toISOString();
+  const normService = target.serviceName.trim().toLowerCase();
+  let updatedTarget: CustomWordTemplateMeta = { ...target, isDefault: true, updatedAt: now };
+
+  const nextMetas = allMetas.map((m) => {
+    if (m.id === id) {
+      updatedTarget = { ...m, isDefault: true, updatedAt: now };
+      return updatedTarget;
+    }
+    if (
+      m.docKind === target.docKind &&
+      m.serviceName.trim().toLowerCase() === normService &&
+      m.isDefault
+    ) {
+      return { ...m, isDefault: false, updatedAt: now };
+    }
+    return m;
   });
+
+  for (const m of nextMetas) {
+    const prev = allMetas.find((p) => p.id === m.id);
+    if (!prev || prev.isDefault !== m.isDefault) {
+      const full = await idbGetById(m.id);
+      if (full) {
+        await idbPutRecord({ ...full, isDefault: m.isDefault, updatedAt: m.updatedAt });
+      }
+      if (owner && owner !== 'default') {
+        await saveUserSubDoc(owner, 'wordTemplates', m.id, m as unknown as Record<string, unknown>);
+      }
+    }
+  }
+
+  const sorted = sortTemplateMetas(nextMetas);
+  writeLocalMetaList(owner, sorted);
+  if (owner && owner !== 'default') {
+    await syncUserCloudMetaArray(owner, 'wordTemplatesMeta', sorted);
+  }
+  return updatedTarget;
 }
 
 export async function getWordTemplateBinary(
-  id: string
+  id: string,
+  ownerUsername?: string
 ): Promise<{ meta: CustomWordTemplateMeta; binary: ArrayBuffer } | null> {
-  const db = await openTemplateDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.get(id);
-    req.onsuccess = () => {
-      const rec = req.result as StoredWordTemplateRecord | undefined;
-      if (!rec) {
-        resolve(null);
-        return;
-      }
-      resolve({
-        meta: stripBinary(rec),
-        binary: rec.binary,
-      });
+  const idbRec = await idbGetById(id);
+  if (idbRec && idbRec.binary) {
+    return {
+      meta: stripBinary(idbRec),
+      binary: idbRec.binary,
     };
-    req.onerror = () =>
-      reject(req.error || new Error('Không thể đọc dữ liệu file mẫu Word.'));
-  });
+  }
+
+  const normalizedOwnerHint = ownerUsername ? normalizeOwner(ownerUsername) : '';
+  const localMeta = normalizedOwnerHint
+    ? readLocalMetaList(normalizedOwnerHint).find((m) => m.id === id) || null
+    : null;
+  const resolvedOwner = normalizedOwnerHint || localMeta?.ownerUsername || '';
+
+  const localBin = readLocalBinary(id);
+  if (localBin && localMeta) {
+    await idbPutRecord({ ...localMeta, binary: localBin });
+    return { meta: localMeta, binary: localBin };
+  }
+
+  if (resolvedOwner && resolvedOwner !== 'default') {
+    const cloudDoc = await getUserSubDoc<CloudWordTemplateDoc>(
+      resolvedOwner,
+      'wordTemplates',
+      id
+    );
+    if (cloudDoc && cloudDoc.binaryBase64) {
+      const binary = base64ToArrayBuffer(cloudDoc.binaryBase64);
+      const cleanMeta = stripBinary(cloudDoc);
+      await idbPutRecord({ ...cleanMeta, binary });
+      writeLocalBinary(id, binary);
+      return { meta: cleanMeta, binary };
+    }
+  }
+
+  return null;
 }
 
-export async function deleteWordTemplate(id: string): Promise<void> {
-  const db = await openTemplateDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = () =>
-      reject(req.error || new Error('Không thể xóa mẫu Word.'));
-  });
+export async function deleteWordTemplate(
+  id: string,
+  ownerUsername?: string
+): Promise<void> {
+  const existing = await idbGetById(id);
+  const owner = normalizeOwner(ownerUsername || existing?.ownerUsername);
+
+  await idbDeleteById(id);
+  try {
+    safeStorage.removeItem(`${BIN_STORAGE_PREFIX}${id}`);
+  } catch {
+    // ignore
+  }
+
+  const nextList = readLocalMetaList(owner).filter((m) => m.id !== id);
+  writeLocalMetaList(owner, nextList);
+
+  if (owner && owner !== 'default') {
+    await Promise.all([
+      deleteUserSubDoc(owner, 'wordTemplates', id),
+      syncUserCloudMetaArray(owner, 'wordTemplatesMeta', nextList),
+    ]);
+  }
 }
 
 export function findMatchingCustomTemplate(
   templates: CustomWordTemplateMeta[],
   recordServices: string[],
-  docKind: CustomWordDocKind
+  docKind: CustomWordDocKind,
+  preferredTemplateId?: string
 ): CustomWordTemplateMeta | null {
   const candidates = templates.filter((t) => t.docKind === docKind);
   if (candidates.length === 0) return null;
 
+  if (preferredTemplateId) {
+    const preferred = candidates.find((t) => t.id === preferredTemplateId);
+    if (preferred) return preferred;
+  }
+
   const normalizedServices = recordServices.map((s) => s.trim().toLowerCase());
-  const exactMatch = candidates.find(
+  const exactMatches = candidates.filter(
     (t) =>
       t.serviceName !== 'ALL' &&
       normalizedServices.includes(t.serviceName.trim().toLowerCase())
   );
-  if (exactMatch) return exactMatch;
+  if (exactMatches.length > 0) {
+    return exactMatches.find((t) => t.isDefault) || exactMatches[0];
+  }
 
-  return candidates.find((t) => t.serviceName === 'ALL') || null;
+  const allMatches = candidates.filter((t) => t.serviceName === 'ALL');
+  if (allMatches.length > 0) {
+    return allMatches.find((t) => t.isDefault) || allMatches[0];
+  }
+
+  return null;
 }
