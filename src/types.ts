@@ -37,6 +37,8 @@ export interface ContractRecord {
   registrationType?: 'NEW' | 'RENEW';
   handoverContactName?: string;
   handoverContactTitle?: string;
+  handoverContactIdCard?: string;
+  handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
   cycleMonths: number;
@@ -219,6 +221,8 @@ export interface SavedCustomerEntry {
   customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
   handoverContactName?: string;
   handoverContactTitle?: string;
+  handoverContactIdCard?: string;
+  handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
   note?: string;
@@ -247,6 +251,8 @@ export interface CustomerDirectoryItem {
   customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
   handoverContactName?: string;
   handoverContactTitle?: string;
+  handoverContactIdCard?: string;
+  handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
   note?: string;

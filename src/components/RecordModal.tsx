@@ -3,6 +3,7 @@ import {
   Building2,
   Calendar,
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Contact,
@@ -18,6 +19,7 @@ import {
   Save,
   ScanText,
   Search,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -39,6 +41,7 @@ import {
   isPeriodLocked,
   parseRecordServices,
   parseVNDateInputToISO,
+  suggestNextContractNumber,
 } from '../utils/formatters';
 import {
   ParsedEInvoiceData,
@@ -68,10 +71,15 @@ import {
 } from '../utils/wordTemplateStore';
 import {
   QuoteConversionPrefill,
+  QuotePackageItem,
   QuoteTemplateMeta,
+  SuggestedQuotePackage,
+  collectSuggestedPackages,
   getQuoteBinary,
+  getQuotePackages,
   sortQuotesForServices,
 } from '../utils/quoteStore';
+import { GeneratedContractMeta } from '../utils/generatedContractStore';
 
 export interface DraftConversionPrefill {
   generatedContractId?: string;
@@ -99,6 +107,8 @@ export interface DraftConversionPrefill {
   handoverContactTitle?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
+  handoverContactIdCard?: string;
+  handoverContactIdDate?: string;
   services?: string[];
   serviceQty?: number;
   packageName?: string;
@@ -113,6 +123,7 @@ interface RecordModalProps {
   open: boolean;
   editingRecord: ContractRecord | null;
   allRecords: ContractRecord[];
+  generatedContracts?: GeneratedContractMeta[];
   savedCustomers?: SavedCustomerEntry[];
   prefillCustomer?: CustomerDirectoryItem | null;
   prefillInvoice?: ParsedEInvoiceData | null;
@@ -151,6 +162,12 @@ interface RecordModalProps {
     businessLicenseNo?: string;
     authorizationDoc?: string;
     customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
+    handoverContactName?: string;
+    handoverContactTitle?: string;
+    handoverContactPhone?: string;
+    handoverContactEmail?: string;
+    handoverContactIdCard?: string;
+    handoverContactIdDate?: string;
     attachments: ContractAttachment[];
   }) => Promise<void> | void;
   showToast: (msg: string, type?: ToastType) => void;
@@ -160,6 +177,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   open,
   editingRecord,
   allRecords,
+  generatedContracts = [],
   savedCustomers = [],
   prefillCustomer = null,
   prefillInvoice = null,
@@ -207,6 +225,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [handoverContactTitle, setHandoverContactTitle] = useState('');
   const [handoverContactPhone, setHandoverContactPhone] = useState('');
   const [handoverContactEmail, setHandoverContactEmail] = useState('');
+  const [handoverContactIdCard, setHandoverContactIdCard] = useState('');
+  const [handoverContactIdDate, setHandoverContactIdDate] = useState('');
   const [showLegalDetails, setShowLegalDetails] = useState(false);
 
   const [cycleMonths, setCycleMonths] = useState('12');
@@ -232,7 +252,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     fileName: string;
   } | null>(null);
   const [quoteActionBusy, setQuoteActionBusy] = useState(false);
+  const [pkgQuickFilter, setPkgQuickFilter] = useState('');
+  const [showAllQuickPackages, setShowAllQuickPackages] = useState(false);
   const manualTemplateOverrideRef = useRef(false);
+  const manualContractNumberRef = useRef(false);
 
   // Directory lookup state
   const [custDirSearch, setCustDirSearch] = useState('');
@@ -277,7 +300,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       : prefillDraft
         ? `draft:${prefillDraft.generatedContractId || ''}:${prefillDraft.taxId || ''}:${prefillDraft.customerName || ''}`
         : prefillQuote
-          ? `quote:${prefillQuote.quoteId}`
+          ? `quote:${prefillQuote.quoteId}:${prefillQuote.selectedPackageId || prefillQuote.packageName || ''}`
           : prefillInvoice
             ? `inv:${prefillInvoice.fileName || ''}:${prefillInvoice.invoiceNo || ''}:${prefillInvoice.taxId || ''}`
             : prefillCustomer
@@ -337,10 +360,17 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setContractNumber(editingRecord.contractNumber || '');
       setCustomerCategory(nextCat);
       setRegistrationType(editingRecord.registrationType || 'NEW');
-      setHandoverContactName(editingRecord.handoverContactName || '');
-      setHandoverContactTitle(editingRecord.handoverContactTitle || '');
-      setHandoverContactPhone(editingRecord.handoverContactPhone || '');
-      setHandoverContactEmail(editingRecord.handoverContactEmail || '');
+      setHandoverContactName(editingRecord.handoverContactName || found?.handoverContactName || '');
+      setHandoverContactTitle(editingRecord.handoverContactTitle || found?.handoverContactTitle || '');
+      setHandoverContactPhone(editingRecord.handoverContactPhone || found?.handoverContactPhone || '');
+      setHandoverContactEmail(editingRecord.handoverContactEmail || found?.handoverContactEmail || '');
+      setHandoverContactIdCard(
+        editingRecord.handoverContactIdCard || found?.handoverContactIdCard || ''
+      );
+      setHandoverContactIdDate(
+        editingRecord.handoverContactIdDate || found?.handoverContactIdDate || ''
+      );
+      manualContractNumberRef.current = Boolean(editingRecord.contractNumber?.trim());
       setShowLegalDetails(
         Boolean(
           nextAddr ||
@@ -433,10 +463,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setContractNumber('');
       setCustomerCategory(found?.customerCategory || 'INDIVIDUAL_IN_ORG');
       setRegistrationType('NEW');
-      setHandoverContactName('');
-      setHandoverContactTitle('');
-      setHandoverContactPhone('');
-      setHandoverContactEmail('');
+      setHandoverContactName(found?.handoverContactName || '');
+      setHandoverContactTitle(found?.handoverContactTitle || '');
+      setHandoverContactPhone(found?.handoverContactPhone || '');
+      setHandoverContactEmail(found?.handoverContactEmail || '');
+      setHandoverContactIdCard(found?.handoverContactIdCard || '');
+      setHandoverContactIdDate(found?.handoverContactIdDate || '');
+      manualContractNumberRef.current = false;
       setShowLegalDetails(
         Boolean(invAddr || invPhone || found?.representativeName || found?.representativeIdCard)
       );
@@ -518,6 +551,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHandoverContactTitle(prefillDraft.handoverContactTitle || found?.handoverContactTitle || '');
       setHandoverContactPhone(prefillDraft.handoverContactPhone || found?.handoverContactPhone || '');
       setHandoverContactEmail(prefillDraft.handoverContactEmail || found?.handoverContactEmail || '');
+      setHandoverContactIdCard(
+        prefillDraft.handoverContactIdCard || found?.handoverContactIdCard || ''
+      );
+      setHandoverContactIdDate(
+        prefillDraft.handoverContactIdDate || found?.handoverContactIdDate || ''
+      );
+      manualContractNumberRef.current = Boolean(prefillDraft.contractNumber?.trim());
       setShowLegalDetails(
         Boolean(
           nextAddr ||
@@ -601,13 +641,18 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setCustomerBankName('');
       setBusinessLicenseNo('');
       setAuthorizationDoc('');
-      setContractNumber('');
+      setContractNumber(
+        suggestNextContractNumber(matchedSvcs, getTodayISODate(), allRecords, generatedContracts)
+      );
       setCustomerCategory('INDIVIDUAL_IN_ORG');
       setRegistrationType('NEW');
       setHandoverContactName('');
       setHandoverContactTitle('');
       setHandoverContactPhone('');
       setHandoverContactEmail('');
+      setHandoverContactIdCard('');
+      setHandoverContactIdDate('');
+      manualContractNumberRef.current = false;
       setShowLegalDetails(false);
       setCycleMonths(
         prefillQuote.cycleMonths !== undefined && prefillQuote.cycleMonths >= 0
@@ -684,10 +729,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setContractNumber('');
       setCustomerCategory(prefillCustomer?.customerCategory || 'INDIVIDUAL_IN_ORG');
       setRegistrationType('NEW');
-      setHandoverContactName('');
-      setHandoverContactTitle('');
-      setHandoverContactPhone('');
-      setHandoverContactEmail('');
+      setHandoverContactName(prefillCustomer?.handoverContactName || '');
+      setHandoverContactTitle(prefillCustomer?.handoverContactTitle || '');
+      setHandoverContactPhone(prefillCustomer?.handoverContactPhone || '');
+      setHandoverContactEmail(prefillCustomer?.handoverContactEmail || '');
+      setHandoverContactIdCard(prefillCustomer?.handoverContactIdCard || '');
+      setHandoverContactIdDate(prefillCustomer?.handoverContactIdDate || '');
+      manualContractNumberRef.current = false;
       setShowLegalDetails(Boolean(nextAddr || nextRep || nextRepIdCard || nextPhone));
       setCycleMonths('12');
       setServiceQty('1');
@@ -713,12 +761,29 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setAppliedFieldOcrInfo(null);
       setSelectedQuoteId('');
       setAppliedQuoteBanner(null);
+      setPkgQuickFilter('');
+      setShowAllQuickPackages(false);
       setInvoiceParsing(false);
       setFieldOcrScanning(false);
     }
     // Intentionally exclude customerDirectory, services, and docStatuses so background syncs or quick-adding a service never wipe in-progress typing
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingRecord, prefillCustomer, prefillInvoice, prefillDraft, prefillQuote]);
+
+  useEffect(() => {
+    if (!open || editingRecord || manualContractNumberRef.current) return;
+    if (selectedServices.length === 0) {
+      setContractNumber('');
+      return;
+    }
+    const nextNum = suggestNextContractNumber(
+      selectedServices,
+      contractDate,
+      allRecords,
+      generatedContracts
+    );
+    setContractNumber(nextNum);
+  }, [open, editingRecord, selectedServices, contractDate, allRecords, generatedContracts]);
 
   useEffect(() => {
     if (!open || manualTemplateOverrideRef.current) return;
@@ -775,6 +840,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     if (item.businessLicenseNo) setBusinessLicenseNo(item.businessLicenseNo);
     if (item.authorizationDoc) setAuthorizationDoc(item.authorizationDoc);
     if (item.customerCategory) setCustomerCategory(item.customerCategory);
+    if (item.handoverContactName) setHandoverContactName(item.handoverContactName);
+    if (item.handoverContactTitle) setHandoverContactTitle(item.handoverContactTitle);
+    if (item.handoverContactPhone) setHandoverContactPhone(item.handoverContactPhone);
+    if (item.handoverContactEmail) setHandoverContactEmail(item.handoverContactEmail);
+    if (item.handoverContactIdCard) setHandoverContactIdCard(item.handoverContactIdCard);
+    if (item.handoverContactIdDate) setHandoverContactIdDate(item.handoverContactIdDate);
     if (
       item.customerAddress ||
       item.representativeName ||
@@ -844,6 +915,24 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       }
       if (found.customerCategory) {
         setCustomerCategory(found.customerCategory);
+      }
+      if (found.handoverContactName && !handoverContactName.trim()) {
+        setHandoverContactName(found.handoverContactName);
+      }
+      if (found.handoverContactTitle && !handoverContactTitle.trim()) {
+        setHandoverContactTitle(found.handoverContactTitle);
+      }
+      if (found.handoverContactPhone && !handoverContactPhone.trim()) {
+        setHandoverContactPhone(found.handoverContactPhone);
+      }
+      if (found.handoverContactEmail && !handoverContactEmail.trim()) {
+        setHandoverContactEmail(found.handoverContactEmail);
+      }
+      if (found.handoverContactIdCard && !handoverContactIdCard.trim()) {
+        setHandoverContactIdCard(found.handoverContactIdCard);
+      }
+      if (found.handoverContactIdDate && !handoverContactIdDate.trim()) {
+        setHandoverContactIdDate(found.handoverContactIdDate);
       }
       setHistoryBadgeCount(found.contractCount);
       if (notifyOnMatch && found.customerName) {
@@ -1381,7 +1470,134 @@ export const RecordModal: React.FC<RecordModalProps> = ({
 
   const sortedQuotes = sortQuotesForServices(quotes, selectedServices);
 
-  const handleApplyQuote = async (quoteId: string) => {
+  const selectedQuoteObj = selectedQuoteId
+    ? quotes.find((q) => q.id === selectedQuoteId) || null
+    : null;
+
+  const selectedQuotePackages = selectedQuoteObj ? getQuotePackages(selectedQuoteObj) : [];
+
+  const suggestedPackages: SuggestedQuotePackage[] = collectSuggestedPackages(
+    quotes,
+    selectedServices,
+    pkgQuickFilter
+  );
+
+  const quickPackageCards: Array<{
+    key: string;
+    quote: QuoteTemplateMeta;
+    pkg: QuotePackageItem;
+    serviceLabel: string;
+  }> = (() => {
+    const kw = pkgQuickFilter.trim().toLowerCase();
+    if (selectedQuoteObj && selectedQuotePackages.length > 0) {
+      return selectedQuotePackages
+        .filter((pkg) => {
+          if (!kw) return true;
+          const hay = [pkg.packageName, pkg.serviceName, pkg.note]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(kw);
+        })
+        .map((pkg, idx) => ({
+          key: `${selectedQuoteObj.id}-${pkg.id || idx}`,
+          quote: selectedQuoteObj,
+          pkg,
+          serviceLabel:
+            pkg.serviceName && pkg.serviceName !== 'ALL'
+              ? pkg.serviceName
+              : selectedQuoteObj.serviceName && selectedQuoteObj.serviceName !== 'ALL'
+              ? selectedQuoteObj.serviceName
+              : '',
+        }));
+    }
+
+    const out: Array<{
+      key: string;
+      quote: QuoteTemplateMeta;
+      pkg: QuotePackageItem;
+      serviceLabel: string;
+    }> = [];
+    for (let i = 0; i < suggestedPackages.length; i += 1) {
+      const sug = suggestedPackages[i];
+      const q = quotes.find((item) => item.id === sug.quoteId);
+      if (!q) continue;
+      out.push({
+        key: `${sug.quoteId}-${sug.pkg.id || i}`,
+        quote: q,
+        pkg: sug.pkg,
+        serviceLabel: sug.resolvedServiceName || '',
+      });
+    }
+    return out;
+  })();
+
+  const totalQuickPackageCount = selectedQuoteObj
+    ? selectedQuotePackages.length
+    : collectSuggestedPackages(quotes, selectedServices, '').length;
+  const visibleQuickPackageCards = showAllQuickPackages
+    ? quickPackageCards
+    : quickPackageCards.slice(0, 6);
+
+  const applyQuotePackageSelection = (
+    quote: QuoteTemplateMeta,
+    pkg?: QuotePackageItem
+  ) => {
+    const resolvedService =
+      pkg?.serviceName && pkg.serviceName !== 'ALL'
+        ? pkg.serviceName
+        : quote.serviceName && quote.serviceName !== 'ALL'
+          ? quote.serviceName
+          : '';
+    if (resolvedService) {
+      if (selectedServices.length === 0) {
+        setSelectedServices([resolvedService]);
+      } else if (!selectedServices.includes(resolvedService)) {
+        setSelectedServices((prev) => [...prev, resolvedService]);
+      }
+    }
+    const nextPkgName = pkg?.packageName || quote.packageName || '';
+    const nextCycle = pkg?.cycleMonths ?? quote.cycleMonths;
+    const nextFee = pkg?.feePreTax ?? quote.feePreTax;
+    const nextEquipFee = pkg?.equipmentFee ?? quote.equipmentFee;
+    const nextEquipQty = pkg?.equipmentQty ?? quote.equipmentQty;
+    const nextNote = pkg?.note || quote.note || '';
+
+    if (nextPkgName) setPackageName(nextPkgName);
+    if (nextCycle !== undefined && nextCycle >= 0) {
+      setCycleMonths(String(nextCycle));
+    }
+    if (nextFee !== undefined && nextFee > 0) {
+      setFeePreTax(String(nextFee));
+    }
+    if (nextEquipFee !== undefined && nextEquipFee >= 0) {
+      setEquipmentFee(String(nextEquipFee));
+    }
+    if (nextEquipQty !== undefined && nextEquipQty >= 0) {
+      setEquipmentQty(String(Math.round(nextEquipQty)));
+    }
+    if (nextNote && !note.trim()) {
+      setNote(nextNote);
+    }
+    setSelectedQuoteId(quote.id);
+    setAppliedQuoteBanner({
+      id: quote.id,
+      name: quote.name,
+      fileName: quote.fileName,
+    });
+
+    const appliedParts = [
+      resolvedService || '',
+      nextPkgName,
+      nextFee && nextFee > 0 ? formatVND(nextFee) : '',
+    ].filter(Boolean);
+    showToast(
+      `Đã áp dụng gói "${nextPkgName || quote.name}"${appliedParts.length ? ` (${appliedParts.join(' · ')})` : ''}.`,
+      'success'
+    );
+  };
+
+  const handleApplyQuote = async (quoteId: string, specificPkg?: QuotePackageItem) => {
     setSelectedQuoteId(quoteId);
     if (!quoteId) {
       setAppliedQuoteBanner(null);
@@ -1390,44 +1606,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     const target = quotes.find((q) => q.id === quoteId);
     if (!target) return;
 
-    if (target.serviceName && target.serviceName !== 'ALL') {
-      if (selectedServices.length === 0) {
-        setSelectedServices([target.serviceName]);
-      } else if (!selectedServices.includes(target.serviceName)) {
-        setSelectedServices((prev) => [...prev, target.serviceName]);
-      }
-    }
-    if (target.packageName) setPackageName(target.packageName);
-    if (target.cycleMonths !== undefined && target.cycleMonths >= 0) {
-      setCycleMonths(String(target.cycleMonths));
-    }
-    if (target.feePreTax !== undefined && target.feePreTax > 0) {
-      setFeePreTax(String(target.feePreTax));
-    }
-    if (target.equipmentFee !== undefined && target.equipmentFee >= 0) {
-      setEquipmentFee(String(target.equipmentFee));
-    }
-    if (target.equipmentQty !== undefined && target.equipmentQty >= 0) {
-      setEquipmentQty(String(Math.round(target.equipmentQty)));
-    }
-    if (target.note && !note.trim()) {
-      setNote(target.note);
-    }
-    setAppliedQuoteBanner({
-      id: target.id,
-      name: target.name,
-      fileName: target.fileName,
-    });
-
-    const appliedParts = [
-      target.serviceName !== 'ALL' ? target.serviceName : '',
-      target.packageName || '',
-      target.feePreTax && target.feePreTax > 0 ? formatVND(target.feePreTax) : '',
-    ].filter(Boolean);
-    showToast(
-      `Đã chọn báo giá "${target.name}"${appliedParts.length ? ` (${appliedParts.join(' · ')})` : ''}.`,
-      'success'
-    );
+    const firstPkg = specificPkg || getQuotePackages(target)[0];
+    applyQuotePackageSelection(target, firstPkg);
   };
 
   const handleDownloadSelectedQuote = async (quoteId: string) => {
@@ -1562,6 +1742,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       ...(handoverContactTitle.trim() ? { handoverContactTitle: handoverContactTitle.trim() } : {}),
       ...(handoverContactPhone.trim() ? { handoverContactPhone: handoverContactPhone.trim() } : {}),
       ...(handoverContactEmail.trim() ? { handoverContactEmail: handoverContactEmail.trim() } : {}),
+      ...(handoverContactIdCard.trim() ? { handoverContactIdCard: handoverContactIdCard.trim() } : {}),
+      ...(handoverContactIdDate.trim() ? { handoverContactIdDate: handoverContactIdDate.trim() } : {}),
       cycleMonths: Math.max(0, Math.round(Number(cycleMonths) || 0)),
       serviceQty: Math.max(1, Math.round(Number(serviceQty) || 1)),
       packageName: packageName.trim(),
@@ -1631,23 +1813,33 @@ export const RecordModal: React.FC<RecordModalProps> = ({
           )}
 
           {appliedQuoteBanner && !editingRecord && (
-            <div className="px-3 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div className="px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs text-slate-800 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <ReceiptText className="w-4 h-4 text-[#005aab] shrink-0" />
                 <span className="truncate">
-                  Đang áp dụng báo giá: <strong>{appliedQuoteBanner.name}</strong>{' '}
+                  Báo giá đang chọn: <strong>{appliedQuoteBanner.name}</strong>{' '}
                   <span className="text-slate-500">({appliedQuoteBanner.fileName})</span>
                 </span>
               </div>
-              <button
-                type="button"
-                disabled={quoteActionBusy}
-                onClick={() => void handleDownloadSelectedQuote(appliedQuoteBanner.id)}
-                className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-blue-200 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                <Download className="w-3 h-3" />
-                <span>Tải file báo giá</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={quoteActionBusy}
+                  onClick={() => void handleDownloadSelectedQuote(appliedQuoteBanner.id)}
+                  className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-blue-200 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Tải file</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAppliedQuoteBanner(null)}
+                  title="Ẩn thông báo"
+                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           )}
 
@@ -2073,79 +2265,97 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             </div>
           </div>
 
-          {/* Quick Quote & Service Word Template Bar */}
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            {/* Quote Picker Row */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
-                <ReceiptText className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Chọn nhanh Báo giá mẫu:</span>
-              </div>
-              <div className="flex items-center gap-1.5 flex-1 sm:max-w-md">
+          {/* Compact Quick Quote, Package Picker & Word Template Bar */}
+          <div className="p-3 rounded-xl bg-slate-50/90 border border-slate-200 space-y-2.5">
+            {/* Slim 2-Column Quote & Word Template Row */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                    <ReceiptText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>Báo giá tham chiếu</span>
+                  </label>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    {selectedQuoteId && (
+                      <button
+                        type="button"
+                        disabled={quoteActionBusy}
+                        onClick={() => void handleDownloadSelectedQuote(selectedQuoteId)}
+                        className="font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Tải</span>
+                      </button>
+                    )}
+                    {onOpenQuotesMenu && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenQuotesMenu();
+                        }}
+                        className="font-semibold text-indigo-600 hover:underline cursor-pointer"
+                      >
+                        Kho báo giá
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <select
                   value={selectedQuoteId}
-                  onChange={(e) => void handleApplyQuote(e.target.value)}
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
+                  onChange={(e) => {
+                    setPkgQuickFilter('');
+                    setShowAllQuickPackages(false);
+                    void handleApplyQuote(e.target.value);
+                  }}
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
                 >
                   <option value="">
                     {sortedQuotes.length > 0
-                      ? `-- Chọn báo giá đã lưu (${sortedQuotes.length}) --`
-                      : 'Chưa có file báo giá nào trong kho'}
+                      ? `Tất cả gói gợi ý (${sortedQuotes.length} báo giá)`
+                      : 'Chưa có báo giá trong kho'}
                   </option>
                   {sortedQuotes.map((q) => {
-                    const priceHint = q.feePreTax ? ` · ${formatVND(q.feePreTax)}` : '';
-                    const pkgHint = q.packageName ? ` · ${q.packageName}` : '';
+                    const pkgs = getQuotePackages(q);
+                    const pkgCountHint = pkgs.length > 1 ? ` · ${pkgs.length} gói` : '';
+                    const priceHint = !pkgCountHint && q.feePreTax ? ` · ${formatVND(q.feePreTax)}` : '';
                     return (
                       <option key={q.id} value={q.id}>
                         {q.isDefault ? '★ ' : ''}
-                        {q.name} ({q.fileExt.toUpperCase()} · {q.serviceName === 'ALL' ? 'Mọi DV' : q.serviceName}
-                        {pkgHint}
-                        {priceHint})
+                        {q.name} ({q.serviceName === 'ALL' ? 'Mọi DV' : q.serviceName}
+                        {pkgCountHint || priceHint})
                       </option>
                     );
                   })}
                 </select>
-                {selectedQuoteId && (
-                  <button
-                    type="button"
-                    disabled={quoteActionBusy}
-                    onClick={() => void handleDownloadSelectedQuote(selectedQuoteId)}
-                    title="Tải file báo giá đang chọn"
-                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>Tải</span>
-                  </button>
-                )}
-                {onOpenQuotesMenu && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenQuotesMenu();
-                    }}
-                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-indigo-50 border border-slate-300 text-indigo-700 text-[11px] font-semibold whitespace-nowrap cursor-pointer shrink-0"
-                  >
-                    Kho báo giá
-                  </button>
-                )}
               </div>
-            </div>
 
-            {/* Word Template Picker Row */}
-            <div className="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 shrink-0">
-                <FileSignature className="w-3.5 h-3.5 text-[#005aab]" />
-                <span>Mẫu hợp đồng áp dụng:</span>
-              </div>
-              <div className="flex items-center gap-1.5 flex-1 sm:max-w-md">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                    <FileSignature className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <span>Mẫu hợp đồng Word</span>
+                  </label>
+                  {onOpenTemplatesMenu && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenTemplatesMenu();
+                      }}
+                      className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer"
+                    >
+                      Quản lý mẫu
+                    </button>
+                  )}
+                </div>
                 <select
                   value={preferredTemplateId}
                   onChange={(e) => {
                     setPreferredTemplateId(e.target.value);
                     manualTemplateOverrideRef.current = e.target.value !== '';
                   }}
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
                 >
                   <option value="">
                     {(() => {
@@ -2168,20 +2378,152 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       </option>
                     ))}
                 </select>
-                {onOpenTemplatesMenu && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenTemplatesMenu();
-                    }}
-                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold whitespace-nowrap cursor-pointer shrink-0"
-                  >
-                    Quản lý mẫu
-                  </button>
-                )}
               </div>
             </div>
+
+            {/* Clean Visual Package Grid */}
+            {totalQuickPackageCount > 0 && (
+              <div className="pt-2.5 border-t border-slate-200/80 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-800">
+                      <Sparkles className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                      <span>Chọn nhanh gói cước</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                      ({quickPackageCards.length} gói)
+                    </span>
+                    {selectedQuoteObj && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedQuoteId('');
+                          setPkgQuickFilter('');
+                          setShowAllQuickPackages(false);
+                        }}
+                        className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-md px-1.5 py-0.5 cursor-pointer"
+                        title="Hiển thị lại gói gợi ý từ tất cả báo giá"
+                      >
+                        <span className="truncate max-w-[140px]">{selectedQuoteObj.name}</span>
+                        <X className="w-3 h-3 shrink-0" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {totalQuickPackageCount > 4 && (
+                      <div className="relative">
+                        <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={pkgQuickFilter}
+                          onChange={(e) => setPkgQuickFilter(e.target.value)}
+                          placeholder="Tìm gói..."
+                          className="w-32 sm:w-40 h-7 pl-6 pr-6 rounded-md border border-slate-300 bg-white text-[11px]"
+                        />
+                        {pkgQuickFilter && (
+                          <button
+                            type="button"
+                            onClick={() => setPkgQuickFilter('')}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {quickPackageCards.length > 6 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllQuickPackages((v) => !v)}
+                        className="h-7 px-2 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
+                      >
+                        {showAllQuickPackages
+                          ? 'Thu gọn'
+                          : `Xem hết (${quickPackageCards.length})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {visibleQuickPackageCards.length === 0 ? (
+                  <div className="px-3 py-2 rounded-lg bg-white border border-dashed border-slate-300 text-[11px] text-slate-500 text-center">
+                    Không có gói cước khớp từ khóa "{pkgQuickFilter.trim()}".
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                    {visibleQuickPackageCards.map((item) => {
+                      const { pkg, quote, serviceLabel } = item;
+                      const sameName =
+                        packageName.trim() !== '' &&
+                        packageName.trim().toLowerCase() === pkg.packageName.trim().toLowerCase();
+                      const sameFee =
+                        !pkg.feePreTax ||
+                        !feePreTax ||
+                        Number(feePreTax) === Number(pkg.feePreTax);
+                      const isActive = sameName && sameFee;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => applyQuotePackageSelection(quote, pkg)}
+                          title={`${pkg.packageName} — Báo giá: ${quote.name}`}
+                          className={`px-2.5 py-2 rounded-lg border text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                            isActive
+                              ? 'bg-blue-50/90 border-[#005aab] ring-1 ring-[#005aab] shadow-2xs'
+                              : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-blue-50/30'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className={`text-[11.5px] font-bold truncate ${
+                                isActive ? 'text-[#005aab]' : 'text-slate-900'
+                              }`}
+                            >
+                              {pkg.packageName}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500 truncate mt-0.5 tabular-nums">
+                              {pkg.cycleMonths !== undefined && pkg.cycleMonths > 0 && (
+                                <span className="font-medium text-slate-600">
+                                  {pkg.cycleMonths} tháng
+                                </span>
+                              )}
+                              {serviceLabel && (
+                                <>
+                                  {pkg.cycleMonths ? <span>·</span> : null}
+                                  <span className="truncate">{serviceLabel}</span>
+                                </>
+                              )}
+                              {pkg.equipmentFee !== undefined && pkg.equipmentFee > 0 && (
+                                <>
+                                  <span>·</span>
+                                  <span className="text-purple-700 font-medium">+TB</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`text-[11.5px] font-bold tabular-nums ${
+                                isActive ? 'text-[#005aab]' : 'text-slate-800'
+                              }`}
+                            >
+                              {pkg.feePreTax ? formatVND(pkg.feePreTax) : 'Tùy chọn'}
+                            </span>
+                            {isActive && (
+                              <span className="w-4 h-4 rounded-full bg-[#005aab] text-white inline-flex items-center justify-center shrink-0">
+                                <Check className="w-2.5 h-2.5 stroke-[3]" />
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -2307,14 +2649,44 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             {showLegalDetails && (
               <div className="p-3 pt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 border-t border-slate-200 bg-white">
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Số hợp đồng (tự điền mẫu Word)
-                  </label>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-700">
+                      Số hợp đồng (tự gợi ý +1 theo dịch vụ)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        manualContractNumberRef.current = false;
+                        const suggested = suggestNextContractNumber(
+                          selectedServices,
+                          contractDate,
+                          allRecords,
+                          generatedContracts
+                        );
+                        if (suggested) {
+                          setContractNumber(suggested);
+                          showToast(`Đã gợi ý số HĐ tiếp theo: ${suggested}`, 'info');
+                        } else {
+                          showToast(
+                            'Hãy chọn dịch vụ đã có hợp đồng mẫu trước đó để hệ thống tự tăng +1.',
+                            'info'
+                          );
+                        }
+                      }}
+                      className="text-[10.5px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Gợi ý số</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={contractNumber}
-                    onChange={(e) => setContractNumber(e.target.value)}
-                    placeholder="VD: 261209-56M/VNPT-VNP-CTO-NNM/HD VNPTCA"
+                    onChange={(e) => {
+                      manualContractNumberRef.current = true;
+                      setContractNumber(e.target.value);
+                    }}
+                    placeholder="VD: 261211-02/VNPT VNP-CTO-NNM/HD VNPT CA"
                     className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono"
                   />
                 </div>
@@ -2540,7 +2912,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   <div className="text-[11px] font-bold text-[#005aab] mb-1.5">
                     Mục V. Đầu mối tiếp nhận bàn giao (bỏ trống sẽ tự lấy theo Người đại diện ở trên)
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     <input
                       type="text"
                       value={handoverContactName}
@@ -2568,6 +2940,20 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       onChange={(e) => setHandoverContactEmail(e.target.value)}
                       placeholder="Email nhận bàn giao tài khoản"
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      value={handoverContactIdCard}
+                      onChange={(e) => setHandoverContactIdCard(e.target.value)}
+                      placeholder="Số CCCD đầu mối bàn giao"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-[11px] font-mono tabular-nums"
+                    />
+                    <DateTextWithPicker
+                      value={handoverContactIdDate}
+                      onChange={setHandoverContactIdDate}
+                      ariaLabel="Ngày cấp CCCD đầu mối bàn giao"
+                      placeholder="Ngày cấp CCCD đầu mối"
+                      inputClassName="py-1.5 text-[11px] rounded-lg"
                     />
                   </div>
                 </div>
@@ -2841,6 +3227,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       businessLicenseNo: businessLicenseNo.trim() || undefined,
                       authorizationDoc: authorizationDoc.trim() || undefined,
                       customerCategory,
+                      handoverContactName: handoverContactName.trim() || undefined,
+                      handoverContactTitle: handoverContactTitle.trim() || undefined,
+                      handoverContactPhone: handoverContactPhone.trim() || undefined,
+                      handoverContactEmail: handoverContactEmail.trim() || undefined,
+                      handoverContactIdCard: handoverContactIdCard.trim() || undefined,
+                      handoverContactIdDate: handoverContactIdDate.trim() || undefined,
+                      attachments: payload.attachments,
                     });
                   }
                 : undefined

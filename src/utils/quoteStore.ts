@@ -10,6 +10,17 @@ import {
 
 export type QuoteFileExt = 'pdf' | 'docx' | 'doc' | 'xlsx' | 'xls' | 'image' | 'other';
 
+export interface QuotePackageItem {
+  id: string;
+  packageName: string;
+  serviceName?: string;
+  cycleMonths?: number;
+  feePreTax?: number;
+  equipmentFee?: number;
+  equipmentQty?: number;
+  note?: string;
+}
+
 export interface QuoteTemplateMeta {
   id: string;
   ownerUsername: string;
@@ -20,6 +31,9 @@ export interface QuoteTemplateMeta {
   feePreTax?: number;
   equipmentFee?: number;
   equipmentQty?: number;
+  packages?: QuotePackageItem[];
+  aiParsedAt?: string;
+  aiSummary?: string;
   fileName: string;
   mimeType: string;
   fileExt: QuoteFileExt;
@@ -32,6 +46,7 @@ export interface QuoteTemplateMeta {
 
 export interface QuoteConversionPrefill {
   quoteId: string;
+  selectedPackageId?: string;
   name: string;
   serviceName: string;
   packageName: string;
@@ -39,6 +54,7 @@ export interface QuoteConversionPrefill {
   feePreTax?: number;
   equipmentFee?: number;
   equipmentQty?: number;
+  packages?: QuotePackageItem[];
   note?: string;
   fileName: string;
   mimeType: string;
@@ -145,28 +161,73 @@ function openQuotesDb(): Promise<IDBDatabase> {
   });
 }
 
+function normalizePackageItems(raw: unknown): QuotePackageItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, idx) => {
+      if (!item || typeof item !== 'object') return null;
+      const p = item as Partial<QuotePackageItem>;
+      const packageName = String(p.packageName || '').trim();
+      if (!packageName) return null;
+      return {
+        id: String(p.id || `pkg_${idx}_${packageName.slice(0, 8)}`).trim(),
+        packageName,
+        ...(String(p.serviceName || '').trim()
+          ? { serviceName: String(p.serviceName || '').trim() }
+          : {}),
+        ...(p.cycleMonths !== undefined && Number.isFinite(Number(p.cycleMonths)) && Number(p.cycleMonths) > 0
+          ? { cycleMonths: Math.round(Number(p.cycleMonths)) }
+          : {}),
+        ...(p.feePreTax !== undefined && Number.isFinite(Number(p.feePreTax)) && Number(p.feePreTax) > 0
+          ? { feePreTax: Math.round(Number(p.feePreTax)) }
+          : {}),
+        ...(p.equipmentFee !== undefined && Number.isFinite(Number(p.equipmentFee)) && Number(p.equipmentFee) > 0
+          ? { equipmentFee: Math.round(Number(p.equipmentFee)) }
+          : {}),
+        ...(p.equipmentQty !== undefined && Number.isFinite(Number(p.equipmentQty)) && Number(p.equipmentQty) > 0
+          ? { equipmentQty: Math.round(Number(p.equipmentQty)) }
+          : {}),
+        ...(String(p.note || '').trim() ? { note: String(p.note || '').trim() } : {}),
+      };
+    })
+    .filter((x): x is QuotePackageItem => Boolean(x));
+}
+
 function stripBinary(record: StoredQuoteRecord | CloudQuoteDoc | QuoteTemplateMeta): QuoteTemplateMeta {
   const rec = record as Partial<StoredQuoteRecord & CloudQuoteDoc>;
   const fileName = String(rec.fileName || '');
   const mimeType = guessQuoteMimeType(fileName, String(rec.mimeType || ''));
+  const normalizedPackages = normalizePackageItems(rec.packages);
+  const firstPkg = normalizedPackages[0];
   return {
     id: String(rec.id || ''),
     ownerUsername: normalizeOwner(rec.ownerUsername),
     name: String(rec.name || fileName || 'Báo giá mẫu'),
     serviceName: String(rec.serviceName || 'ALL'),
-    packageName: String(rec.packageName || ''),
+    packageName: String(rec.packageName || firstPkg?.packageName || ''),
     ...(rec.cycleMonths !== undefined && Number.isFinite(Number(rec.cycleMonths))
       ? { cycleMonths: Math.max(0, Math.round(Number(rec.cycleMonths))) }
+      : firstPkg?.cycleMonths !== undefined
+      ? { cycleMonths: firstPkg.cycleMonths }
       : {}),
     ...(rec.feePreTax !== undefined && Number.isFinite(Number(rec.feePreTax)) && Number(rec.feePreTax) > 0
       ? { feePreTax: Number(rec.feePreTax) }
+      : firstPkg?.feePreTax !== undefined
+      ? { feePreTax: firstPkg.feePreTax }
       : {}),
     ...(rec.equipmentFee !== undefined && Number.isFinite(Number(rec.equipmentFee)) && Number(rec.equipmentFee) > 0
       ? { equipmentFee: Number(rec.equipmentFee) }
+      : firstPkg?.equipmentFee !== undefined
+      ? { equipmentFee: firstPkg.equipmentFee }
       : {}),
     ...(rec.equipmentQty !== undefined && Number.isFinite(Number(rec.equipmentQty)) && Number(rec.equipmentQty) > 0
       ? { equipmentQty: Math.round(Number(rec.equipmentQty)) }
+      : firstPkg?.equipmentQty !== undefined
+      ? { equipmentQty: firstPkg.equipmentQty }
       : {}),
+    ...(normalizedPackages.length > 0 ? { packages: normalizedPackages } : {}),
+    ...(rec.aiParsedAt ? { aiParsedAt: String(rec.aiParsedAt) } : {}),
+    ...(rec.aiSummary ? { aiSummary: String(rec.aiSummary) } : {}),
     fileName,
     mimeType,
     fileExt: rec.fileExt || detectQuoteFileExt(fileName, mimeType),
@@ -345,6 +406,9 @@ export async function saveQuote(input: {
   feePreTax?: number;
   equipmentFee?: number;
   equipmentQty?: number;
+  packages?: QuotePackageItem[];
+  aiParsedAt?: string;
+  aiSummary?: string;
   fileName: string;
   mimeType?: string;
   sizeBytes: number;
@@ -369,25 +433,39 @@ export async function saveQuote(input: {
   const cleanService = input.serviceName.trim() || 'ALL';
   const cleanName =
     input.name.trim() || cleanFileName.replace(/\.(docx?|pdf|xlsx?|png|jpe?g|webp)$/i, '').trim() || cleanFileName;
+  const cleanPackages = normalizePackageItems(input.packages);
+  const firstPkg = cleanPackages[0];
+  const resolvedPackageName = (input.packageName || firstPkg?.packageName || '').trim();
+  const resolvedCycle =
+    input.cycleMonths !== undefined && Number.isFinite(input.cycleMonths) && input.cycleMonths >= 0
+      ? Math.round(input.cycleMonths)
+      : firstPkg?.cycleMonths;
+  const resolvedFee =
+    input.feePreTax !== undefined && Number.isFinite(input.feePreTax) && input.feePreTax > 0
+      ? input.feePreTax
+      : firstPkg?.feePreTax;
+  const resolvedEquipFee =
+    input.equipmentFee !== undefined && Number.isFinite(input.equipmentFee) && input.equipmentFee > 0
+      ? input.equipmentFee
+      : firstPkg?.equipmentFee;
+  const resolvedEquipQty =
+    input.equipmentQty !== undefined && Number.isFinite(input.equipmentQty) && input.equipmentQty > 0
+      ? Math.round(input.equipmentQty)
+      : firstPkg?.equipmentQty;
 
   const meta: QuoteTemplateMeta = {
     id: input.id || `quote_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     ownerUsername: owner,
     name: cleanName,
     serviceName: cleanService,
-    packageName: (input.packageName || '').trim(),
-    ...(input.cycleMonths !== undefined && Number.isFinite(input.cycleMonths) && input.cycleMonths >= 0
-      ? { cycleMonths: Math.round(input.cycleMonths) }
-      : {}),
-    ...(input.feePreTax !== undefined && Number.isFinite(input.feePreTax) && input.feePreTax > 0
-      ? { feePreTax: input.feePreTax }
-      : {}),
-    ...(input.equipmentFee !== undefined && Number.isFinite(input.equipmentFee) && input.equipmentFee > 0
-      ? { equipmentFee: input.equipmentFee }
-      : {}),
-    ...(input.equipmentQty !== undefined && Number.isFinite(input.equipmentQty) && input.equipmentQty > 0
-      ? { equipmentQty: Math.round(input.equipmentQty) }
-      : {}),
+    packageName: resolvedPackageName,
+    ...(resolvedCycle !== undefined ? { cycleMonths: resolvedCycle } : {}),
+    ...(resolvedFee !== undefined && resolvedFee > 0 ? { feePreTax: resolvedFee } : {}),
+    ...(resolvedEquipFee !== undefined && resolvedEquipFee > 0 ? { equipmentFee: resolvedEquipFee } : {}),
+    ...(resolvedEquipQty !== undefined && resolvedEquipQty > 0 ? { equipmentQty: resolvedEquipQty } : {}),
+    ...(cleanPackages.length > 0 ? { packages: cleanPackages } : {}),
+    ...(input.aiParsedAt ? { aiParsedAt: input.aiParsedAt } : {}),
+    ...(input.aiSummary?.trim() ? { aiSummary: input.aiSummary.trim() } : {}),
     fileName: cleanFileName,
     mimeType: cleanMime,
     fileExt: cleanExt,
@@ -443,13 +521,16 @@ export async function saveQuote(input: {
 export async function updateQuoteMeta(
   id: string,
   patch: {
-    name: string;
-    serviceName: string;
+    name?: string;
+    serviceName?: string;
     packageName?: string;
     cycleMonths?: number;
     feePreTax?: number;
     equipmentFee?: number;
     equipmentQty?: number;
+    packages?: QuotePackageItem[];
+    aiParsedAt?: string;
+    aiSummary?: string;
     note?: string;
   },
   ownerUsername?: string
@@ -460,28 +541,49 @@ export async function updateQuoteMeta(
   const targetMeta = existing ? stripBinary(existing) : localList.find((m) => m.id === id) || null;
   if (!targetMeta) return null;
 
+  const nextPackages =
+    patch.packages !== undefined
+      ? normalizePackageItems(patch.packages)
+      : targetMeta.packages;
+  const firstPkg = nextPackages && nextPackages.length > 0 ? nextPackages[0] : undefined;
+
   const updatedMeta: QuoteTemplateMeta = stripBinary({
     ...targetMeta,
-    name: patch.name.trim() || targetMeta.name,
-    serviceName: patch.serviceName.trim() || 'ALL',
-    packageName: (patch.packageName || '').trim(),
+    name: patch.name !== undefined ? patch.name.trim() || targetMeta.name : targetMeta.name,
+    serviceName:
+      patch.serviceName !== undefined ? patch.serviceName.trim() || 'ALL' : targetMeta.serviceName,
+    packageName:
+      patch.packageName !== undefined
+        ? patch.packageName.trim()
+        : firstPkg?.packageName || targetMeta.packageName,
     cycleMonths:
-      patch.cycleMonths !== undefined && Number.isFinite(patch.cycleMonths) && patch.cycleMonths >= 0
-        ? Math.round(patch.cycleMonths)
-        : undefined,
+      patch.cycleMonths !== undefined
+        ? Number.isFinite(patch.cycleMonths) && patch.cycleMonths >= 0
+          ? Math.round(patch.cycleMonths)
+          : undefined
+        : firstPkg?.cycleMonths ?? targetMeta.cycleMonths,
     feePreTax:
-      patch.feePreTax !== undefined && Number.isFinite(patch.feePreTax) && patch.feePreTax > 0
-        ? patch.feePreTax
-        : undefined,
+      patch.feePreTax !== undefined
+        ? Number.isFinite(patch.feePreTax) && patch.feePreTax > 0
+          ? patch.feePreTax
+          : undefined
+        : firstPkg?.feePreTax ?? targetMeta.feePreTax,
     equipmentFee:
-      patch.equipmentFee !== undefined && Number.isFinite(patch.equipmentFee) && patch.equipmentFee > 0
-        ? patch.equipmentFee
-        : undefined,
+      patch.equipmentFee !== undefined
+        ? Number.isFinite(patch.equipmentFee) && patch.equipmentFee > 0
+          ? patch.equipmentFee
+          : undefined
+        : firstPkg?.equipmentFee ?? targetMeta.equipmentFee,
     equipmentQty:
-      patch.equipmentQty !== undefined && Number.isFinite(patch.equipmentQty) && patch.equipmentQty > 0
-        ? Math.round(patch.equipmentQty)
-        : undefined,
-    note: patch.note?.trim() || undefined,
+      patch.equipmentQty !== undefined
+        ? Number.isFinite(patch.equipmentQty) && patch.equipmentQty > 0
+          ? Math.round(patch.equipmentQty)
+          : undefined
+        : firstPkg?.equipmentQty ?? targetMeta.equipmentQty,
+    packages: nextPackages,
+    ...(patch.aiParsedAt !== undefined ? { aiParsedAt: patch.aiParsedAt } : {}),
+    ...(patch.aiSummary !== undefined ? { aiSummary: patch.aiSummary } : {}),
+    note: patch.note !== undefined ? patch.note.trim() || undefined : targetMeta.note,
     updatedAt: new Date().toISOString(),
   });
 
@@ -618,5 +720,111 @@ export function sortQuotesForServices(
     if (aRank !== bRank) return bRank - aRank;
     if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
     return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+  });
+}
+
+export function getQuotePackages(quote: QuoteTemplateMeta): QuotePackageItem[] {
+  if (Array.isArray(quote.packages) && quote.packages.length > 0) {
+    return quote.packages;
+  }
+  if (quote.packageName || (quote.feePreTax && quote.feePreTax > 0)) {
+    return [
+      {
+        id: `${quote.id}_pkg0`,
+        packageName: quote.packageName || quote.name,
+        ...(quote.serviceName && quote.serviceName !== 'ALL'
+          ? { serviceName: quote.serviceName }
+          : {}),
+        ...(quote.cycleMonths !== undefined ? { cycleMonths: quote.cycleMonths } : {}),
+        ...(quote.feePreTax !== undefined ? { feePreTax: quote.feePreTax } : {}),
+        ...(quote.equipmentFee !== undefined ? { equipmentFee: quote.equipmentFee } : {}),
+        ...(quote.equipmentQty !== undefined ? { equipmentQty: quote.equipmentQty } : {}),
+        ...(quote.note ? { note: quote.note } : {}),
+      },
+    ];
+  }
+  return [];
+}
+
+export interface SuggestedQuotePackage {
+  pkg: QuotePackageItem;
+  quoteId: string;
+  quoteName: string;
+  quoteFileName: string;
+  quoteServiceName: string;
+  isDefaultQuote: boolean;
+  resolvedServiceName: string;
+  score: number;
+}
+
+export function collectSuggestedPackages(
+  quotes: QuoteTemplateMeta[],
+  selectedServices: string[],
+  searchQuery = ''
+): SuggestedQuotePackage[] {
+  const normSvcs = selectedServices.map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const kw = searchQuery.trim().toLowerCase();
+  const out: SuggestedQuotePackage[] = [];
+
+  for (const quote of quotes) {
+    const pkgs = getQuotePackages(quote);
+    for (const pkg of pkgs) {
+      const resolvedServiceName =
+        pkg.serviceName && pkg.serviceName !== 'ALL'
+          ? pkg.serviceName
+          : quote.serviceName && quote.serviceName !== 'ALL'
+          ? quote.serviceName
+          : '';
+      const pkgSvcLower = resolvedServiceName.trim().toLowerCase();
+      const hay = [
+        pkg.packageName,
+        pkg.note,
+        resolvedServiceName,
+        quote.name,
+        quote.fileName,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+
+      if (kw && !hay.includes(kw)) {
+        continue;
+      }
+
+      let score = 0;
+      if (normSvcs.length > 0) {
+        if (pkgSvcLower && normSvcs.includes(pkgSvcLower)) {
+          score += 50;
+        } else if (
+          pkgSvcLower &&
+          normSvcs.some((s) => pkgSvcLower.includes(s) || s.includes(pkgSvcLower))
+        ) {
+          score += 35;
+        } else if (quote.serviceName === 'ALL' && !pkgSvcLower) {
+          score += 15;
+        } else {
+          // If user already picked specific services, still allow keyword search to find others
+          if (!kw) continue;
+        }
+      }
+      if (quote.isDefault) score += 10;
+      if (kw && pkg.packageName.toLowerCase().includes(kw)) score += 12;
+
+      out.push({
+        pkg,
+        quoteId: quote.id,
+        quoteName: quote.name,
+        quoteFileName: quote.fileName,
+        quoteServiceName: quote.serviceName,
+        isDefaultQuote: quote.isDefault,
+        resolvedServiceName,
+        score,
+      });
+    }
+  }
+
+  return out.sort((a, b) => {
+    if (a.score !== b.score) return b.score - a.score;
+    return (a.pkg.packageName || '').localeCompare(b.pkg.packageName || '', 'vi');
   });
 }

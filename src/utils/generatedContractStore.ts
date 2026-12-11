@@ -27,6 +27,8 @@ export interface DraftContractSnapshot {
   registrationType?: 'NEW' | 'RENEW';
   handoverContactName?: string;
   handoverContactTitle?: string;
+  handoverContactIdCard?: string;
+  handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
   services?: string[];
@@ -58,6 +60,8 @@ export interface GeneratedContractMeta {
   isPreSignDraft?: boolean;
   convertedRecordId?: string;
   draftSnapshot?: DraftContractSnapshot;
+  driveFileId?: string;
+  driveWebViewLink?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -177,6 +181,8 @@ function stripBinary(record: StoredGeneratedContractRecord | CloudGeneratedContr
     ...(rec.isPreSignDraft ? { isPreSignDraft: true } : {}),
     ...(rec.convertedRecordId ? { convertedRecordId: String(rec.convertedRecordId) } : {}),
     ...(rec.draftSnapshot ? { draftSnapshot: rec.draftSnapshot } : {}),
+    ...(rec.driveFileId ? { driveFileId: String(rec.driveFileId) } : {}),
+    ...(rec.driveWebViewLink ? { driveWebViewLink: String(rec.driveWebViewLink) } : {}),
     createdAt: String(rec.createdAt || new Date().toISOString()),
     updatedAt: String(rec.updatedAt || rec.createdAt || new Date().toISOString()),
   };
@@ -361,6 +367,8 @@ export async function saveGeneratedContract(input: {
   isPreSignDraft?: boolean;
   convertedRecordId?: string;
   draftSnapshot?: DraftContractSnapshot;
+  driveFileId?: string;
+  driveWebViewLink?: string;
   binary: ArrayBuffer;
 }): Promise<GeneratedContractMeta> {
   if (input.sizeBytes > MAX_GENERATED_CONTRACT_BYTES) {
@@ -390,6 +398,10 @@ export async function saveGeneratedContract(input: {
     formatGeneratedContractName(input.contractDateISO, input.customerName);
   const cleanFileName = input.fileName.trim() || `${cleanDisplay}.docx`;
 
+  const resolvedDriveFileId = input.driveFileId || existingForSameRecord?.driveFileId;
+  const resolvedDriveWebViewLink =
+    input.driveWebViewLink || existingForSameRecord?.driveWebViewLink;
+
   const meta: GeneratedContractMeta = {
     id:
       input.id ||
@@ -414,6 +426,8 @@ export async function saveGeneratedContract(input: {
       ? { convertedRecordId: input.convertedRecordId || existingForSameRecord?.convertedRecordId }
       : {}),
     ...(input.draftSnapshot ? { draftSnapshot: input.draftSnapshot } : {}),
+    ...(resolvedDriveFileId ? { driveFileId: resolvedDriveFileId } : {}),
+    ...(resolvedDriveWebViewLink ? { driveWebViewLink: resolvedDriveWebViewLink } : {}),
     createdAt: existingForSameRecord?.createdAt || now,
     updatedAt: now,
   };
@@ -546,6 +560,43 @@ export async function markGeneratedContractConverted(
   const updatedMeta: GeneratedContractMeta = {
     ...targetMeta,
     convertedRecordId: officialRecordId,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (existing) {
+    await idbPutRecord({ ...updatedMeta, binary: existing.binary });
+  }
+  const nextList = localList.some((m) => m.id === id)
+    ? localList.map((m) => (m.id === id ? updatedMeta : m))
+    : [updatedMeta, ...localList];
+  writeLocalMetaList(owner, nextList);
+
+  if (owner && owner !== 'default') {
+    await Promise.all([
+      saveUserSubDoc(owner, 'generatedContracts', id, updatedMeta as unknown as Record<string, unknown>),
+      syncUserCloudMetaArray(owner, 'generatedContractsMeta', nextList),
+    ]);
+  }
+
+  return updatedMeta;
+}
+
+export async function updateGeneratedContractDriveInfo(
+  id: string,
+  driveInfo: { driveFileId: string; driveWebViewLink: string },
+  ownerUsername?: string
+): Promise<GeneratedContractMeta | null> {
+  if (!id || !driveInfo.driveFileId) return null;
+  const existing = await idbGetById(id);
+  const owner = normalizeOwner(ownerUsername || existing?.ownerUsername);
+  const localList = readLocalMetaList(owner);
+  const targetMeta = existing ? stripBinary(existing) : localList.find((m) => m.id === id) || null;
+  if (!targetMeta) return null;
+
+  const updatedMeta: GeneratedContractMeta = {
+    ...targetMeta,
+    driveFileId: driveInfo.driveFileId,
+    driveWebViewLink: driveInfo.driveWebViewLink,
     updatedAt: new Date().toISOString(),
   };
 

@@ -3,9 +3,13 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Download,
+  ExternalLink,
   FileSignature,
   FolderArchive,
+  Loader2,
   Pencil,
   PlusCircle,
   Search,
@@ -19,14 +23,18 @@ import {
   deleteGeneratedContract,
   getGeneratedContractBinary,
   renameGeneratedContract,
+  updateGeneratedContractDriveInfo,
 } from '../utils/generatedContractStore';
 import { CustomWordDocKind } from '../utils/wordTemplateStore';
+import { isDriveConnected, uploadBlobToVnptDrive } from '../services/googleDrive';
 
 interface GeneratedContractsViewProps {
   contracts: GeneratedContractMeta[];
   loading: boolean;
   records: ContractRecord[];
   selectedPeriod: string;
+  driveConnected?: boolean;
+  onOpenDriveModal?: () => void;
   onRefresh: () => Promise<void> | void;
   onBackToRecords: () => void;
   onOpenNewRecord: () => void;
@@ -64,6 +72,8 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
   loading,
   records,
   selectedPeriod,
+  driveConnected = false,
+  onOpenDriveModal,
   onRefresh,
   onBackToRecords,
   onOpenNewRecord,
@@ -73,9 +83,10 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
   showToast,
 }) => {
   const [searchKeyword, setSearchKeyword] = useState('');
-  const [docKindFilter, setDocKindFilter] = useState<'ALL' | CustomWordDocKind>('ALL');
+  const [docKindFilter, setDocKindFilter] = useState<'ALL' | 'PENDING_DRAFT' | CustomWordDocKind>('ALL');
   const [respectPeriod, setRespectPeriod] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [syncingDriveId, setSyncingDriveId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -89,7 +100,18 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
   const filteredContracts = useMemo(() => {
     const q = searchKeyword.trim().toLowerCase();
     return contracts.filter((item) => {
-      if (docKindFilter !== 'ALL' && item.docKind !== docKindFilter) return false;
+      if (docKindFilter === 'PENDING_DRAFT') {
+        const linked =
+          (item.convertedRecordId ? recordsById.get(item.convertedRecordId) : undefined) ||
+          recordsById.get(item.recordId);
+        const isPending =
+          !linked &&
+          (Boolean(item.isPreSignDraft) ||
+            String(item.recordId || '').startsWith('draft_customer_'));
+        if (!isPending) return false;
+      } else if (docKindFilter !== 'ALL' && item.docKind !== docKindFilter) {
+        return false;
+      }
       if (respectPeriod && selectedPeriod !== 'ALL') {
         const ym = getYearMonth(item.contractDateISO);
         if (ym !== selectedPeriod) return false;
@@ -105,7 +127,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
         item.templateName.toLowerCase().includes(q)
       );
     });
-  }, [contracts, docKindFilter, respectPeriod, selectedPeriod, searchKeyword]);
+  }, [contracts, docKindFilter, respectPeriod, selectedPeriod, searchKeyword, recordsById]);
 
   const totalValue = useMemo(
     () => filteredContracts.reduce((sum, item) => sum + (Number(item.feeAfterTax) || 0), 0),
@@ -175,6 +197,44 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
     }
   };
 
+  const handleUploadToDrive = async (item: GeneratedContractMeta) => {
+    if (!isDriveConnected()) {
+      showToast('Hãy kết nối Google Drive trước để lưu hợp đồng vào thư mục VNPT.', 'info');
+      onOpenDriveModal?.();
+      return;
+    }
+    if (syncingDriveId) return;
+    setSyncingDriveId(item.id);
+    try {
+      const stored = await getGeneratedContractBinary(item.id, item.ownerUsername);
+      if (!stored) {
+        showToast('Không tìm thấy dữ liệu file .docx để đẩy lên Drive.', 'error');
+        return;
+      }
+      const blob = new Blob([stored.binary], {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      const res = await uploadBlobToVnptDrive({
+        blob,
+        fileName: stored.meta.fileName || `${stored.meta.displayName}.docx`,
+      });
+      await updateGeneratedContractDriveInfo(
+        item.id,
+        { driveFileId: res.fileId, driveWebViewLink: res.webViewLink },
+        item.ownerUsername
+      );
+      await onRefresh();
+      showToast(`Đã lưu lên thư mục "VNPT" Google Drive: ${stored.meta.fileName}`, 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể lưu hợp đồng lên Google Drive.',
+        'error'
+      );
+    } finally {
+      setSyncingDriveId(null);
+    }
+  };
+
   return (
     <section
       aria-label="Danh sách hợp đồng đã tạo"
@@ -193,29 +253,45 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
             <p className="text-xs text-slate-500 tabular-nums">
               {filteredContracts.length} văn bản
               {' · '}
-              Tổng giá trị {formatVND(totalValue)}
+              {formatVND(totalValue)}
               {pendingDraftCount > 0 && (
                 <>
                   {' · '}
                   <span className="font-semibold text-emerald-700">
-                    {pendingDraftCount} HĐ đi ký chờ chốt công việc
+                    {pendingDraftCount} chờ chốt
                   </span>
                 </>
               )}
-              {' · '}
-              Tự động lưu tên chuẩn yyddmm- tên khách hàng
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onOpenDriveModal && (
+            <button
+              type="button"
+              onClick={onOpenDriveModal}
+              className={`h-8 px-2.5 rounded-md border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                driveConnected
+                  ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                  : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'
+              }`}
+            >
+              {driveConnected ? (
+                <Cloud className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <CloudOff className="w-3.5 h-3.5 text-slate-400" />
+              )}
+              <span>{driveConnected ? 'Drive: VNPT' : 'Kết nối Drive'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onBackToRecords}
-            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            className="h-8 px-2.5 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Quay lại Bảng công việc</span>
+            <span>Quay lại</span>
           </button>
           <button
             type="button"
@@ -270,7 +346,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
         </div>
 
         <div
-          className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 self-start md:self-auto"
+          className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 self-start md:self-auto"
           role="group"
           aria-label="Lọc loại văn bản"
         >
@@ -280,6 +356,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
               { id: 'CONTRACT', label: 'Hợp đồng' },
               { id: 'HANDOVER', label: 'BB Bàn giao' },
               { id: 'APPENDIX', label: 'Phụ lục' },
+              { id: 'PENDING_DRAFT', label: 'Chờ chốt' },
             ] as const
           ).map((tab) => (
             <button
@@ -442,7 +519,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
                               <>
                                 <span aria-hidden="true"> · </span>
                                 <span className="font-semibold text-amber-700">
-                                  Đi ký trước · Chưa chốt công việc
+                                  Chờ chốt
                                 </span>
                               </>
                             )}
@@ -482,27 +559,56 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
                     </td>
 
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      <div className="flex items-center justify-center gap-1.5">
+                      <div className="flex items-center justify-center gap-1">
                         <button
                           type="button"
                           disabled={downloadingId === item.id}
                           onClick={() => void handleDownloadSaved(item)}
-                          className="h-7 px-2.5 rounded-md btn-primary-vnpt text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                          className="h-7 px-2 rounded-md btn-primary-vnpt text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                           title={`Tải lại ${item.fileName}`}
                         >
                           <Download className="w-3 h-3" />
-                          <span>Tải .docx</span>
+                          <span>Tải</span>
                         </button>
+
+                        {item.driveWebViewLink ? (
+                          <a
+                            href={item.driveWebViewLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Mở file trên Google Drive (thư mục VNPT)"
+                            className="h-7 px-2 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Cloud className="w-3 h-3" />
+                            <span>Drive</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={syncingDriveId === item.id}
+                            onClick={() => void handleUploadToDrive(item)}
+                            title='Lưu file .docx vào thư mục "VNPT" trên Google Drive'
+                            className="h-7 px-2 rounded-md bg-white hover:bg-blue-50 text-slate-700 hover:text-[#005aab] border border-slate-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                          >
+                            {syncingDriveId === item.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Cloud className="w-3 h-3 text-[#005aab]" />
+                            )}
+                            <span>Drive</span>
+                          </button>
+                        )}
 
                         {isPendingDraft && onConvertDraftToRecord && (
                           <button
                             type="button"
                             onClick={() => onConvertDraftToRecord(item)}
                             className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shadow-2xs"
-                            title="Chốt hợp đồng đi ký này thành công việc chính thức"
+                            title="Bấm Đã chốt để tạo công việc nhanh với đầy đủ dịch vụ đã tạo ở hợp đồng"
                           >
                             <CheckCircle2 className="w-3 h-3" />
-                            <span>Chốt công việc</span>
+                            <span>Đã chốt</span>
                           </button>
                         )}
 

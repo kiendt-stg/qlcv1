@@ -13,20 +13,25 @@ import {
   Image as ImageIcon,
   Loader2,
   Pencil,
+  Plus,
   ReceiptText,
   Search,
+  Sparkles,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
 import { ToastType } from '../types';
 import { formatVND } from '../utils/formatters';
+import { parseQuoteFileWithAI } from '../utils/quoteParser';
 import {
   MAX_QUOTE_FILE_BYTES,
   QuoteFileExt,
+  QuotePackageItem,
   QuoteTemplateMeta,
   deleteQuote,
   getQuoteBinary,
+  getQuotePackages,
   saveQuote,
   setQuoteAsDefault,
   updateQuoteMeta,
@@ -39,7 +44,7 @@ interface QuotesViewProps {
   loading: boolean;
   onRefresh: () => Promise<void> | void;
   onBackToRecords: () => void;
-  onCreateRecordFromQuote: (quote: QuoteTemplateMeta) => void;
+  onCreateRecordFromQuote: (quote: QuoteTemplateMeta, selectedPkg?: QuotePackageItem) => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -127,7 +132,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('ALL');
 
   // Upload form states
-  const [uploadServiceName, setUploadServiceName] = useState('ALL');
+  const [uploadServiceName, setUploadServiceName] = useState('AUTO');
   const [uploadName, setUploadName] = useState('');
   const [uploadPackageName, setUploadPackageName] = useState('');
   const [uploadCycleMonths, setUploadCycleMonths] = useState('');
@@ -136,11 +141,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   const [uploadNote, setUploadNote] = useState('');
   const [setAsDefaultOnUpload, setSetAsDefaultOnUpload] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgressText, setUploadProgressText] = useState('');
   const [uploadError, setUploadError] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Item action states
   const [busyQuoteId, setBusyQuoteId] = useState<string | null>(null);
+  const [reParsingQuoteId, setReParsingQuoteId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -149,7 +156,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   const [editCycleMonths, setEditCycleMonths] = useState('');
   const [editFeePreTax, setEditFeePreTax] = useState('');
   const [editEquipmentFee, setEditEquipmentFee] = useState('');
+  const [editPackages, setEditPackages] = useState<QuotePackageItem[]>([]);
   const [editNote, setEditNote] = useState('');
+  const [expandedPkgQuoteIds, setExpandedPkgQuoteIds] = useState<Record<string, boolean>>({});
 
   // Inline file preview modal state (PDF / Image)
   const [previewState, setPreviewState] = useState<{
@@ -196,7 +205,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         return false;
       }
       if (kw) {
-        const hay = [q.name, q.fileName, q.serviceName, q.packageName, q.note]
+        const pkgHay = getQuotePackages(q)
+          .map((p) => `${p.packageName} ${p.serviceName || ''} ${p.note || ''}`)
+          .join(' ');
+        const hay = [q.name, q.fileName, q.serviceName, q.packageName, q.note, q.aiSummary, pkgHay]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -205,6 +217,18 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       return true;
     });
   }, [quotes, serviceFilter, formatFilter, searchKw]);
+
+  const resolveServiceOption = (candidate: string): string => {
+    const clean = String(candidate || '').trim();
+    if (!clean || clean.toUpperCase() === 'ALL') return 'ALL';
+    const lower = clean.toLowerCase();
+    const exact = serviceOptions.find((s) => s.toLowerCase() === lower);
+    if (exact) return exact;
+    const partial = serviceOptions.find(
+      (s) => s.toLowerCase().includes(lower) || lower.includes(s.toLowerCase())
+    );
+    return partial || clean;
+  };
 
   const handleUploadQuoteFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files ? Array.from(e.target.files) : [];
@@ -226,6 +250,10 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     }
 
     setUploading(true);
+    setUploadProgressText('');
+    let totalExtractedPackages = 0;
+    let aiFailureCount = 0;
+
     try {
       const parsedCycle =
         uploadCycleMonths.trim() !== '' && Number.isFinite(Number(uploadCycleMonths))
@@ -242,23 +270,71 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
       for (let i = 0; i < fileList.length; i++) {
         const file = fileList[i];
+        setUploadProgressText(
+          `AI đang đọc & bóc tách gói cước (${i + 1}/${fileList.length}): ${file.name}`
+        );
         const buffer = await file.arrayBuffer();
         const fallbackBase = file.name.replace(/\.(docx?|pdf|xlsx?|png|jpe?g|webp)$/i, '').trim();
+
+        let aiResult: Awaited<ReturnType<typeof parseQuoteFileWithAI>> | null = null;
+        try {
+          aiResult = await parseQuoteFileWithAI({
+            fileName: file.name,
+            mimeType: file.type,
+            buffer: buffer.slice(0),
+            availableServices: serviceOptions,
+          });
+        } catch {
+          aiFailureCount += 1;
+        }
+
+        const aiPackages = aiResult?.packages || [];
+        totalExtractedPackages += aiPackages.length;
+
+        const manualHasData = Boolean(uploadPackageName.trim() || parsedFee);
+        const manualPkg: QuotePackageItem | null = manualHasData
+          ? {
+              id: `pkg_manual_${Date.now()}_${i}`,
+              packageName: uploadPackageName.trim() || fallbackBase || file.name,
+              ...(uploadServiceName !== 'AUTO' && uploadServiceName !== 'ALL'
+                ? { serviceName: uploadServiceName }
+                : {}),
+              ...(parsedCycle !== undefined ? { cycleMonths: parsedCycle } : {}),
+              ...(parsedFee !== undefined ? { feePreTax: parsedFee } : {}),
+              ...(parsedEquipFee !== undefined ? { equipmentFee: parsedEquipFee } : {}),
+              ...(uploadNote.trim() ? { note: uploadNote.trim() } : {}),
+            }
+          : null;
+
+        const combinedPackages = manualPkg ? [manualPkg, ...aiPackages] : aiPackages;
+        const firstPkg = combinedPackages[0];
+
+        const resolvedService =
+          uploadServiceName === 'AUTO'
+            ? resolveServiceOption(aiResult?.detectedServiceName || firstPkg?.serviceName || 'ALL')
+            : uploadServiceName;
+
         const itemName =
-          fileList.length === 1 && uploadName.trim() ? uploadName.trim() : fallbackBase || file.name;
+          fileList.length === 1 && uploadName.trim()
+            ? uploadName.trim()
+            : aiResult?.quoteTitle || fallbackBase || file.name;
 
         await saveQuote({
           ownerUsername: targetUsername,
           name: itemName,
-          serviceName: uploadServiceName,
-          packageName: uploadPackageName.trim(),
-          cycleMonths: parsedCycle,
-          feePreTax: parsedFee,
-          equipmentFee: parsedEquipFee,
+          serviceName: resolvedService,
+          packageName: uploadPackageName.trim() || firstPkg?.packageName || '',
+          cycleMonths: parsedCycle ?? firstPkg?.cycleMonths,
+          feePreTax: parsedFee ?? firstPkg?.feePreTax,
+          equipmentFee: parsedEquipFee ?? firstPkg?.equipmentFee,
+          equipmentQty: firstPkg?.equipmentQty,
+          packages: combinedPackages,
+          aiParsedAt: aiResult ? new Date().toISOString() : undefined,
+          aiSummary: aiResult?.summaryNote || undefined,
           fileName: file.name,
           mimeType: file.type,
           sizeBytes: file.size,
-          note: uploadNote.trim(),
+          note: uploadNote.trim() || aiResult?.summaryNote || '',
           isDefault: setAsDefaultOnUpload && i === 0,
           binary: buffer,
         });
@@ -271,18 +347,94 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       setUploadEquipmentFee('');
       setUploadNote('');
       await onRefresh();
-      showToast(
-        fileList.length > 1
-          ? `Đã lưu lâu dài ${fileList.length} báo giá mẫu.`
-          : `Đã lưu báo giá "${fileList[0].name}".`,
-        'success'
-      );
+
+      if (totalExtractedPackages > 0) {
+        showToast(
+          `Đã lưu ${fileList.length} báo giá và AI bóc tách tự động ${totalExtractedPackages} gói cước gợi ý!`,
+          'success'
+        );
+      } else if (aiFailureCount > 0) {
+        showToast(
+          `Đã lưu file báo giá, nhưng AI chưa tách được bảng gói (bạn có thể bấm "Đọc lại AI" hoặc sửa tay).`,
+          'warning'
+        );
+      } else {
+        showToast(
+          fileList.length > 1
+            ? `Đã lưu lâu dài ${fileList.length} báo giá mẫu.`
+            : `Đã lưu báo giá "${fileList[0].name}".`,
+          'success'
+        );
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Không thể lưu file báo giá.';
       setUploadError(msg);
       showToast(msg, 'error');
     } finally {
       setUploading(false);
+      setUploadProgressText('');
+    }
+  };
+
+  const handleReParseQuote = async (q: QuoteTemplateMeta) => {
+    if (reParsingQuoteId || busyQuoteId) return;
+    setReParsingQuoteId(q.id);
+    try {
+      const stored = await getQuoteBinary(q.id, targetUsername);
+      if (!stored) {
+        showToast('Không tìm thấy dữ liệu file gốc trên máy để AI đọc lại.', 'warning');
+        return;
+      }
+      const parsed = await parseQuoteFileWithAI({
+        fileName: stored.meta.fileName || stored.meta.name,
+        mimeType: stored.meta.mimeType,
+        buffer: stored.binary.slice(0),
+        availableServices: serviceOptions,
+      });
+
+      const firstPkg = parsed.packages[0];
+      const nextService =
+        q.serviceName === 'ALL' && parsed.detectedServiceName && parsed.detectedServiceName !== 'ALL'
+          ? resolveServiceOption(parsed.detectedServiceName)
+          : q.serviceName;
+
+      await updateQuoteMeta(
+        q.id,
+        {
+          serviceName: nextService,
+          packages: parsed.packages,
+          aiParsedAt: new Date().toISOString(),
+          aiSummary: parsed.summaryNote || q.aiSummary,
+          ...(firstPkg && !q.packageName ? { packageName: firstPkg.packageName } : {}),
+          ...(firstPkg?.cycleMonths !== undefined && !q.cycleMonths
+            ? { cycleMonths: firstPkg.cycleMonths }
+            : {}),
+          ...(firstPkg?.feePreTax && !q.feePreTax ? { feePreTax: firstPkg.feePreTax } : {}),
+          ...(firstPkg?.equipmentFee && !q.equipmentFee
+            ? { equipmentFee: firstPkg.equipmentFee }
+            : {}),
+        },
+        targetUsername
+      );
+      await onRefresh();
+      if (parsed.packages.length > 0) {
+        showToast(
+          `AI đã bóc tách ${parsed.packages.length} gói cước từ "${q.name}".`,
+          'success'
+        );
+      } else {
+        showToast(
+          `AI chưa tìm thấy bảng giá rõ ràng trong "${q.name}". Bạn có thể bấm Sửa để tự thêm gói.`,
+          'warning'
+        );
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể đọc lại file báo giá bằng AI.',
+        'error'
+      );
+    } finally {
+      setReParsingQuoteId(null);
     }
   };
 
@@ -358,37 +510,61 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
     setEditCycleMonths(q.cycleMonths !== undefined ? String(q.cycleMonths) : '');
     setEditFeePreTax(q.feePreTax !== undefined ? String(q.feePreTax) : '');
     setEditEquipmentFee(q.equipmentFee !== undefined ? String(q.equipmentFee) : '');
+    setEditPackages(getQuotePackages(q).map((p) => ({ ...p })));
     setEditNote(q.note || '');
   };
 
   const handleSaveEditMeta = async (q: QuoteTemplateMeta) => {
     setBusyQuoteId(q.id);
     try {
+      const cleanPackages = editPackages
+        .map((p, idx) => ({
+          ...p,
+          id: p.id || `pkg_${Date.now()}_${idx}`,
+          packageName: (p.packageName || '').trim(),
+          cycleMonths:
+            p.cycleMonths !== undefined && Number(p.cycleMonths) >= 0
+              ? Math.round(Number(p.cycleMonths))
+              : undefined,
+          feePreTax:
+            p.feePreTax !== undefined && Number(p.feePreTax) > 0
+              ? Math.round(Number(p.feePreTax))
+              : undefined,
+          equipmentFee:
+            p.equipmentFee !== undefined && Number(p.equipmentFee) > 0
+              ? Math.round(Number(p.equipmentFee))
+              : undefined,
+        }))
+        .filter((p) => p.packageName);
+
+      const firstEdited = cleanPackages[0];
+
       await updateQuoteMeta(
         q.id,
         {
           name: editName,
           serviceName: editServiceName,
-          packageName: editPackageName,
+          packageName: editPackageName.trim() || firstEdited?.packageName || '',
           cycleMonths:
             editCycleMonths.trim() !== '' && Number.isFinite(Number(editCycleMonths))
               ? Math.max(0, Math.round(Number(editCycleMonths)))
-              : undefined,
+              : firstEdited?.cycleMonths,
           feePreTax:
             editFeePreTax.trim() !== '' && Number(editFeePreTax) > 0
               ? Number(editFeePreTax)
-              : undefined,
+              : firstEdited?.feePreTax,
           equipmentFee:
             editEquipmentFee.trim() !== '' && Number(editEquipmentFee) > 0
               ? Number(editEquipmentFee)
-              : undefined,
+              : firstEdited?.equipmentFee,
+          packages: cleanPackages,
           note: editNote,
         },
         targetUsername
       );
       setEditingQuoteId(null);
       await onRefresh();
-      showToast('Đã cập nhật thông tin báo giá.', 'success');
+      showToast('Đã cập nhật thông tin & danh sách gói cước.', 'success');
     } catch {
       showToast('Không thể cập nhật thông tin báo giá.', 'error');
     } finally {
@@ -460,6 +636,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 onChange={(e) => setUploadServiceName(e.target.value)}
                 className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
               >
+                <option value="AUTO">✨ Tự nhận diện bằng AI theo nội dung file</option>
                 <option value="ALL">Mọi dịch vụ (Báo giá chung)</option>
                 {serviceOptions.map((svc) => (
                   <option key={svc} value={svc}>
@@ -477,14 +654,17 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 type="text"
                 value={uploadName}
                 onChange={(e) => setUploadName(e.target.value)}
-                placeholder="Bỏ trống sẽ tự lấy theo tên file..."
+                placeholder="Bỏ trống AI sẽ đặt theo tiêu đề báo giá..."
                 className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
               />
             </div>
 
             <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2">
-              <div className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500">
-                Thông số gợi ý khi tạo công việc (tùy chọn)
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500">
+                  Thông số bổ sung (bỏ trống AI tự đọc)
+                </span>
+                <Sparkles className="w-3.5 h-3.5 text-[#005aab]" />
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="col-span-2">
@@ -492,7 +672,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     type="text"
                     value={uploadPackageName}
                     onChange={(e) => setUploadPackageName(e.target.value)}
-                    placeholder="Gói cước gợi ý (VD: CA-3 năm / HDDT 1000 số)"
+                    placeholder="Gói cước bổ sung (nếu muốn ghim thêm)"
                     className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
                   />
                 </div>
@@ -566,13 +746,22 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
               {uploading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <FileUp className="w-4 h-4" />
+                <Sparkles className="w-4 h-4" />
               )}
-              <span>Chọn file (.doc, .docx, .pdf...) để lưu</span>
+              <span>
+                {uploading ? 'Đang bóc tách & lưu báo giá...' : 'Chọn file báo giá (AI tự tách gói)'}
+              </span>
             </button>
 
+            {uploadProgressText && (
+              <div className="p-2 rounded-md bg-blue-50 border border-blue-200 text-[11px] text-[#005aab] font-medium flex items-center gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span className="truncate">{uploadProgressText}</span>
+              </div>
+            )}
+
             <p className="text-[11px] text-slate-500 leading-relaxed">
-              Hỗ trợ tải nhiều file cùng lúc (tối đa 25 MB/file). Báo giá được lưu cố định và đồng bộ vào tài khoản để chọn nhanh khi thêm công việc.
+              Khi tải file (.doc, .docx, .pdf, .xlsx, ảnh), hệ thống tự động đọc nội dung, bóc tách từng gói cước &amp; đơn giá để gợi ý chọn nhanh khi tạo công việc/hợp đồng.
             </p>
 
             {uploadError && (
@@ -669,14 +858,16 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-0.5">
               {visibleQuotes.map((q) => {
                 const badge = getExtBadgeInfo(q.fileExt);
-                const busy = busyQuoteId === q.id;
+                const busy = busyQuoteId === q.id || reParsingQuoteId === q.id;
+                const isReParsing = reParsingQuoteId === q.id;
                 const isEditing = editingQuoteId === q.id;
                 const canPreview = q.fileExt === 'pdf' || q.fileExt === 'image';
+                const quotePackages = getQuotePackages(q);
 
                 return (
                   <div
                     key={q.id}
-                    className={`p-3.5 rounded-xl border transition space-y-2 ${
+                    className={`p-3.5 rounded-xl border transition space-y-2.5 ${
                       q.isDefault
                         ? 'bg-blue-50/35 border-blue-200'
                         : 'bg-white border-slate-200 hover:border-slate-300'
@@ -715,7 +906,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                           </div>
                           <div>
                             <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
-                              Gói cước gợi ý
+                              Gói cước mặc định
                             </label>
                             <input
                               type="text"
@@ -772,6 +963,138 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             />
                           </div>
                         </div>
+
+                        {/* Extracted packages editor */}
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-slate-700">
+                              Danh sách các gói cước bóc tách ({editPackages.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditPackages((prev) => [
+                                  ...prev,
+                                  {
+                                    id: `pkg_${Date.now()}_${prev.length}`,
+                                    packageName: '',
+                                    cycleMonths: 12,
+                                  },
+                                ])
+                              }
+                              className="h-6 px-2 rounded bg-white hover:bg-blue-50 border border-blue-200 text-[#005aab] text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Thêm gói</span>
+                            </button>
+                          </div>
+
+                          {editPackages.length > 0 && (
+                            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                              {editPackages.map((pkg, pIdx) => (
+                                <div
+                                  key={pkg.id || pIdx}
+                                  className="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded border border-slate-200"
+                                >
+                                  <input
+                                    type="text"
+                                    value={pkg.packageName}
+                                    onChange={(e) =>
+                                      setEditPackages((prev) =>
+                                        prev.map((item, idx) =>
+                                          idx === pIdx
+                                            ? { ...item, packageName: e.target.value }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="Tên gói cước"
+                                    className="col-span-5 h-7 px-2 rounded border border-slate-300 text-[11px]"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={pkg.cycleMonths ?? ''}
+                                    onChange={(e) =>
+                                      setEditPackages((prev) =>
+                                        prev.map((item, idx) =>
+                                          idx === pIdx
+                                            ? {
+                                                ...item,
+                                                cycleMonths:
+                                                  e.target.value === ''
+                                                    ? undefined
+                                                    : Number(e.target.value),
+                                              }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="Tháng"
+                                    className="col-span-2 h-7 px-1.5 rounded border border-slate-300 text-[11px] tabular-nums"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={pkg.feePreTax ?? ''}
+                                    onChange={(e) =>
+                                      setEditPackages((prev) =>
+                                        prev.map((item, idx) =>
+                                          idx === pIdx
+                                            ? {
+                                                ...item,
+                                                feePreTax:
+                                                  e.target.value === ''
+                                                    ? undefined
+                                                    : Number(e.target.value),
+                                              }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="Phí DV"
+                                    className="col-span-2 h-7 px-1.5 rounded border border-slate-300 text-[11px] tabular-nums"
+                                  />
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={pkg.equipmentFee ?? ''}
+                                    onChange={(e) =>
+                                      setEditPackages((prev) =>
+                                        prev.map((item, idx) =>
+                                          idx === pIdx
+                                            ? {
+                                                ...item,
+                                                equipmentFee:
+                                                  e.target.value === ''
+                                                    ? undefined
+                                                    : Number(e.target.value),
+                                              }
+                                            : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="Phí TB"
+                                    className="col-span-2 h-7 px-1.5 rounded border border-slate-300 text-[11px] tabular-nums"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditPackages((prev) =>
+                                        prev.filter((_, idx) => idx !== pIdx)
+                                      )
+                                    }
+                                    title="Xóa dòng gói này"
+                                    className="col-span-1 h-7 rounded bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
                         <div className="flex justify-end gap-1.5">
                           <button
                             type="button"
@@ -792,153 +1115,224 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold shrink-0 ${badge.badgeClass}`}
-                            >
-                              {badge.label}
-                            </span>
-                            <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                              {q.name}
-                            </span>
-                            {q.isDefault && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
-                                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
-                                <span>Mặc định</span>
+                      <>
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold shrink-0 ${badge.badgeClass}`}
+                              >
+                                {badge.label}
                               </span>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
-                            <span className="font-medium text-slate-700">
-                              {q.serviceName === 'ALL' ? 'Mọi dịch vụ' : q.serviceName}
-                            </span>
-                            <span>·</span>
-                            <span className="truncate max-w-[240px]">{q.fileName}</span>
-                            <span>·</span>
-                            <span className="tabular-nums">{formatFileSize(q.sizeBytes)}</span>
-                            {q.updatedAt && (
-                              <>
-                                <span>·</span>
-                                <span className="tabular-nums">{formatDateShortVN(q.updatedAt)}</span>
-                              </>
-                            )}
-                          </div>
-
-                          {(q.packageName || q.cycleMonths || q.feePreTax || q.equipmentFee || q.note) && (
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-600 pt-0.5">
-                              {q.packageName && (
-                                <span>
-                                  Gói: <strong className="text-slate-800">{q.packageName}</strong>
+                              <span className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                                {q.name}
+                              </span>
+                              {q.isDefault && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                  <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />
+                                  <span>Mặc định</span>
                                 </span>
                               )}
-                              {q.cycleMonths !== undefined && q.cycleMonths > 0 && (
-                                <span className="tabular-nums">
-                                  Chu kỳ: <strong>{q.cycleMonths} tháng</strong>
+                              {quotePackages.length > 0 && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold tabular-nums">
+                                  <Sparkles className="w-2.5 h-2.5" />
+                                  <span>{quotePackages.length} gói gợi ý</span>
                                 </span>
                               )}
-                              {q.feePreTax !== undefined && q.feePreTax > 0 && (
-                                <span className="tabular-nums text-[#005aab] font-semibold">
-                                  Phí DV: {formatVND(q.feePreTax)}
-                                </span>
-                              )}
-                              {q.equipmentFee !== undefined && q.equipmentFee > 0 && (
-                                <span className="tabular-nums text-purple-700 font-semibold">
-                                  Phí TB: {formatVND(q.equipmentFee)}
-                                </span>
-                              )}
-                              {q.note && <span className="italic text-slate-500">({q.note})</span>}
                             </div>
-                          )}
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => onCreateRecordFromQuote(q)}
-                            className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
-                          >
-                            <FilePlus2 className="w-3.5 h-3.5" />
-                            <span>Tạo công việc</span>
-                          </button>
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                              <span className="font-medium text-slate-700">
+                                {q.serviceName === 'ALL' ? 'Mọi dịch vụ' : q.serviceName}
+                              </span>
+                              <span>·</span>
+                              <span className="truncate max-w-[240px]">{q.fileName}</span>
+                              <span>·</span>
+                              <span className="tabular-nums">{formatFileSize(q.sizeBytes)}</span>
+                              {q.updatedAt && (
+                                <>
+                                  <span>·</span>
+                                  <span className="tabular-nums">
+                                    {formatDateShortVN(q.updatedAt)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
 
-                          {canPreview && (
+                            {(q.aiSummary || q.note) && (
+                              <p className="text-[11px] text-slate-600 italic">
+                                {q.note || q.aiSummary}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onCreateRecordFromQuote(q, quotePackages[0])}
+                              className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
+                            >
+                              <FilePlus2 className="w-3.5 h-3.5" />
+                              <span>Tạo công việc</span>
+                            </button>
+
                             <button
                               type="button"
                               disabled={busy}
-                              onClick={() => void handlePreviewQuote(q)}
-                              title="Xem nhanh nội dung báo giá"
-                              className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                              onClick={() => void handleReParseQuote(q)}
+                              title="Cho AI đọc lại file để bóc tách danh sách gói cước"
+                              className="h-8 px-2 rounded-lg bg-white hover:bg-blue-50 text-[#005aab] border border-blue-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
                             >
-                              <Eye className="w-3.5 h-3.5 text-[#005aab]" />
-                              <span>Xem</span>
+                              {isReParsing ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="w-3.5 h-3.5" />
+                              )}
+                              <span>{isReParsing ? 'Đang đọc...' : 'Đọc lại AI'}</span>
                             </button>
-                          )}
 
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleDownloadQuote(q)}
-                            title="Tải file báo giá về máy"
-                            className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </button>
-
-                          {!q.isDefault && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleSetDefault(q)}
-                              title="Đặt làm báo giá mặc định cho dịch vụ"
-                              className="h-8 w-8 rounded-lg bg-white hover:bg-amber-50 text-amber-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
-                            >
-                              <Star className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => startEditMeta(q)}
-                            title="Sửa tên, gói cước, đơn giá gợi ý"
-                            className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-
-                          {confirmDeleteId === q.id ? (
-                            <div className="flex items-center gap-1">
+                            {canPreview && (
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void handleConfirmDelete(q)}
-                                className="h-8 px-2 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                onClick={() => void handlePreviewQuote(q)}
+                                title="Xem nhanh nội dung báo giá"
+                                className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                               >
-                                Xóa
+                                <Eye className="w-3.5 h-3.5 text-[#005aab]" />
+                                <span>Xem</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="h-8 px-2 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
-                              >
-                                Hủy
-                              </button>
-                            </div>
-                          ) : (
+                            )}
+
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(q.id)}
-                              title="Xóa báo giá"
-                              className="h-8 w-8 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                              disabled={busy}
+                              onClick={() => void handleDownloadQuote(q)}
+                              title="Tải file báo giá về máy"
+                              className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Download className="w-3.5 h-3.5" />
                             </button>
-                          )}
+
+                            {!q.isDefault && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleSetDefault(q)}
+                                title="Đặt làm báo giá mặc định cho dịch vụ"
+                                className="h-8 w-8 rounded-lg bg-white hover:bg-amber-50 text-amber-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Star className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => startEditMeta(q)}
+                              title="Sửa tên, gói cước, đơn giá gợi ý"
+                              className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+
+                            {confirmDeleteId === q.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleConfirmDelete(q)}
+                                  className="h-8 px-2 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Xóa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="h-8 px-2 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
+                                >
+                                  Hủy
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(q.id)}
+                                title="Xóa báo giá"
+                                className="h-8 w-8 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
+
+                        {quotePackages.length > 0 && (() => {
+                          const isExpanded = Boolean(expandedPkgQuoteIds[q.id]);
+                          const visiblePkgs = isExpanded
+                            ? quotePackages
+                            : quotePackages.slice(0, 4);
+                          return (
+                            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {visiblePkgs.map((pkg, idx) => (
+                                  <button
+                                    key={pkg.id || idx}
+                                    type="button"
+                                    onClick={() => onCreateRecordFromQuote(q, pkg)}
+                                    title="Bấm để tạo công việc với gói cước này"
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-50/80 hover:bg-blue-50/70 border border-slate-200 hover:border-[#005aab] flex items-center justify-between gap-2 text-left transition cursor-pointer group"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-[11.5px] font-bold text-slate-800 group-hover:text-[#005aab] truncate">
+                                        {pkg.packageName}
+                                      </div>
+                                      <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500 tabular-nums mt-0.5">
+                                        <span>
+                                          {pkg.cycleMonths !== undefined && pkg.cycleMonths > 0
+                                            ? `${pkg.cycleMonths} tháng`
+                                            : 'Theo gói'}
+                                        </span>
+                                        {pkg.equipmentFee !== undefined && pkg.equipmentFee > 0 && (
+                                          <span className="text-purple-700 font-medium">
+                                            · TB {formatVND(pkg.equipmentFee)}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      {pkg.feePreTax !== undefined && pkg.feePreTax > 0 && (
+                                        <span className="text-[11.5px] font-bold text-[#005aab] tabular-nums">
+                                          {formatVND(pkg.feePreTax)}
+                                        </span>
+                                      )}
+                                      <span className="px-1.5 py-0.5 rounded bg-white group-hover:bg-[#005aab] text-emerald-700 group-hover:text-white border border-emerald-200 group-hover:border-[#005aab] text-[10px] font-bold transition whitespace-nowrap">
+                                        Chọn
+                                      </span>
+                                    </div>
+                                  </button>
+                                ))}
+                              </div>
+                              {quotePackages.length > 4 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedPkgQuoteIds((prev) => ({
+                                      ...prev,
+                                      [q.id]: !prev[q.id],
+                                    }))
+                                  }
+                                  className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer"
+                                >
+                                  {isExpanded
+                                    ? 'Thu gọn danh sách gói'
+                                    : `Xem thêm ${quotePackages.length - 4} gói khác...`}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </>
                     )}
                   </div>
                 );
@@ -970,7 +1364,12 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => onCreateRecordFromQuote(previewState.meta)}
+                  onClick={() =>
+                    onCreateRecordFromQuote(
+                      previewState.meta,
+                      getQuotePackages(previewState.meta)[0]
+                    )
+                  }
                   className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <FilePlus2 className="w-3.5 h-3.5" />

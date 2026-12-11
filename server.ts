@@ -169,7 +169,7 @@ function sendGeminiErrorResponse(
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: "15mb" }));
+  app.use(express.json({ limit: "35mb" }));
 
   app.post("/api/ocr/customer", async (req, res) => {
     try {
@@ -670,6 +670,214 @@ async function startServer() {
       });
     } catch (err: unknown) {
       sendGeminiErrorResponse(res, err, "Không thể đọc hóa đơn PDF");
+    }
+  });
+
+  app.post("/api/quote/parse", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để tự động đọc file báo giá.",
+        });
+        return;
+      }
+
+      const {
+        fileName,
+        mimeType,
+        dataUrl,
+        extractedText,
+        availableServices,
+      } = (req.body || {}) as {
+        fileName?: string;
+        mimeType?: string;
+        dataUrl?: string;
+        extractedText?: string;
+        availableServices?: string[];
+      };
+
+      const cleanFileName = String(fileName || "BaoGia").trim();
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 60)
+        : [];
+      const textBody = String(extractedText || "").trim();
+
+      const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
+
+      if (textBody.length > 0) {
+        const clippedText = textBody.slice(0, 80000);
+        parts.push({
+          text:
+            `Tên file báo giá: "${cleanFileName}".\n` +
+            (cleanServices.length > 0
+              ? `Danh sách tên dịch vụ VNPT hiện có trong hệ thống (hãy ưu tiên khớp đúng tên trong danh sách này nếu phù hợp): ${cleanServices.join(", ")}.\n`
+              : "") +
+            `\nNội dung trích xuất từ file báo giá:\n---\n${clippedText}\n---`,
+        });
+      } else {
+        const parsed = parseDataUrl(dataUrl || "", mimeType || "application/pdf");
+        if (!parsed || !parsed.base64Data) {
+          res.status(400).json({ error: "Thiếu dữ liệu file báo giá để phân tích gói cước." });
+          return;
+        }
+        const allowedMimes = new Set([
+          "application/pdf",
+          "image/jpeg",
+          "image/jpg",
+          "image/png",
+          "image/webp",
+          "image/gif",
+          "image/heic",
+          "image/heif",
+        ]);
+        const normalizedMime =
+          parsed.mimeType === "image/jpg" ? "image/jpeg" : parsed.mimeType;
+        if (!allowedMimes.has(normalizedMime)) {
+          res.status(400).json({
+            error: `Định dạng "${normalizedMime}" chưa hỗ trợ đọc trực tiếp trên máy chủ.`,
+          });
+          return;
+        }
+        parts.push({
+          inlineData: {
+            mimeType: normalizedMime,
+            data: parsed.base64Data,
+          },
+        });
+        parts.push({
+          text:
+            `Hãy đọc toàn bộ bảng báo giá / bảng giá dịch vụ trong tài liệu "${cleanFileName}" và trích xuất tất cả các gói cước.\n` +
+            (cleanServices.length > 0
+              ? `Danh sách tên dịch vụ VNPT hiện có trong hệ thống (ưu tiên khớp đúng tên trong danh sách này nếu phù hợp): ${cleanServices.join(", ")}.`
+              : ""),
+        });
+      }
+
+      const response = await generateOcrWithFallback(
+        ai,
+        { parts },
+        {
+          systemInstruction:
+            "Bạn là chuyên gia phân tích bảng báo giá dịch vụ viễn thông & CNTT VNPT tại Việt Nam.\n" +
+            "Nhiệm vụ: Đọc kỹ nội dung file báo giá (PDF, ảnh chụp bảng giá, Word, Excel) và trích xuất DANH SÁCH CÁC GÓI CƯỚC để gợi ý cho nhân viên kinh doanh khi lập hợp đồng.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. quoteTitle: Đặt tên ngắn gọn, rõ ràng cho tài liệu báo giá (ví dụ 'Bảng giá Chữ ký số VNPT-CA 2026').\n" +
+            "2. detectedServiceName: Tên dịch vụ chính của bảng giá, ưu tiên chọn khớp chính xác 1 tên trong danh sách dịch vụ hệ thống cung cấp; nếu bảng giá gồm nhiều dịch vụ khác nhau hoặc không chắc thì trả về 'ALL'.\n" +
+            "3. packages: Trích xuất tối đa 40 gói cước / hạng mục tiêu biểu trong bảng giá. Với mỗi gói:\n" +
+            "   - packageName: Tên gói cước đầy đủ, dễ phân biệt (VD: 'VNPT-CA Tổ chức Cấp mới 3 năm (gồm Token)', 'HĐĐT 1.000 hóa đơn').\n" +
+            "   - serviceName: Tên dịch vụ khớp với danh sách hệ thống (hoặc chuỗi rỗng nếu không xác định).\n" +
+            "   - cycleMonths: Chu kỳ sử dụng tính bằng THÁNG (số nguyên: 1 năm = 12, 2 năm = 24, 3 năm = 36, 4 năm = 48, 6 tháng = 6; gói dùng 1 lần/theo số lượng hóa đơn không theo tháng thì để 0).\n" +
+            "   - feePreTax: Phí dịch vụ TRƯỚC THUẾ tính bằng VNĐ (số nguyên dương, VD: 1800000). Nếu bảng giá ghi đơn giá theo nghìn đồng (VD '1.800' trong cột ĐVT nghìn đồng) hãy quy đổi ra VNĐ. Nếu bảng giá chỉ có giá trọn gói đã gồm VAT hoặc không tách riêng, hãy ghi rõ trong note.\n" +
+            "   - equipmentFee: Phí thiết bị / USB Token / khởi tạo tách riêng trước thuế bằng VNĐ (0 nếu không có).\n" +
+            "   - equipmentQty: Số lượng thiết bị đi kèm mặc định (1 nếu gói có kèm Token/thiết bị, 0 nếu không có).\n" +
+            "   - note: Tóm tắt ngắn điểm cần lưu ý (VD: 'Chưa VAT 10%', 'Tặng 6 tháng', 'Áp dụng cấp mới', số lượng HĐ/dung lượng).\n" +
+            "4. summaryNote: Tóm tắt ngắn 1 câu điều kiện chung của bảng báo giá (VAT, khuyến mãi, hiệu lực nếu có).\n" +
+            "5. Chỉ trích xuất các gói thực sự xuất hiện trong tài liệu, tuyệt đối không tự bịa số tiền.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              quoteTitle: {
+                type: Type.STRING,
+                description: "Tên tài liệu báo giá.",
+              },
+              detectedServiceName: {
+                type: Type.STRING,
+                description: "Tên dịch vụ chính hoặc 'ALL'.",
+              },
+              summaryNote: {
+                type: Type.STRING,
+                description: "Ghi chú điều kiện chung của bảng báo giá.",
+              },
+              packages: {
+                type: Type.ARRAY,
+                description: "Danh sách các gói cước đọc được từ báo giá.",
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    packageName: { type: Type.STRING },
+                    serviceName: { type: Type.STRING },
+                    cycleMonths: { type: Type.INTEGER },
+                    feePreTax: { type: Type.NUMBER },
+                    equipmentFee: { type: Type.NUMBER },
+                    equipmentQty: { type: Type.INTEGER },
+                    note: { type: Type.STRING },
+                  },
+                  required: ["packageName", "feePreTax"],
+                },
+              },
+            },
+            required: ["quoteTitle", "packages"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsedJson: {
+        quoteTitle?: string;
+        detectedServiceName?: string;
+        summaryNote?: string;
+        packages?: Array<{
+          packageName?: string;
+          serviceName?: string;
+          cycleMonths?: number;
+          feePreTax?: number;
+          equipmentFee?: number;
+          equipmentQty?: number;
+          note?: string;
+        }>;
+      } = {};
+      try {
+        parsedJson = JSON.parse(rawText) as typeof parsedJson;
+      } catch {
+        parsedJson = {};
+      }
+
+      const packages = (Array.isArray(parsedJson.packages) ? parsedJson.packages : [])
+        .map((pkg, idx) => {
+          const packageName = String(pkg?.packageName || "").trim();
+          if (!packageName) return null;
+          const feePreTax = Math.max(0, Math.round(Number(pkg?.feePreTax) || 0));
+          const equipmentFee = Math.max(0, Math.round(Number(pkg?.equipmentFee) || 0));
+          const equipmentQty = Math.max(0, Math.round(Number(pkg?.equipmentQty) || 0));
+          const cycleMonths = Math.max(0, Math.round(Number(pkg?.cycleMonths) || 0));
+          const rawSvc = String(pkg?.serviceName || "").trim();
+          const matchedSvc =
+            cleanServices.find((s) => s.toLowerCase() === rawSvc.toLowerCase()) ||
+            rawSvc;
+          return {
+            id: `pkg_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+            packageName,
+            ...(matchedSvc ? { serviceName: matchedSvc } : {}),
+            ...(cycleMonths > 0 ? { cycleMonths } : {}),
+            ...(feePreTax > 0 ? { feePreTax } : {}),
+            ...(equipmentFee > 0 ? { equipmentFee } : {}),
+            ...(equipmentQty > 0 ? { equipmentQty } : {}),
+            ...(String(pkg?.note || "").trim()
+              ? { note: String(pkg?.note || "").trim() }
+              : {}),
+          };
+        })
+        .filter((p): p is NonNullable<typeof p> => Boolean(p))
+        .slice(0, 40);
+
+      const rawDetectedSvc = String(parsedJson.detectedServiceName || "").trim();
+      const matchedDetectedSvc =
+        rawDetectedSvc === "ALL"
+          ? "ALL"
+          : cleanServices.find((s) => s.toLowerCase() === rawDetectedSvc.toLowerCase()) ||
+            (packages[0]?.serviceName || "ALL");
+
+      res.json({
+        quoteTitle: String(parsedJson.quoteTitle || "").trim(),
+        detectedServiceName: matchedDetectedSvc || "ALL",
+        summaryNote: String(parsedJson.summaryNote || "").trim(),
+        packages,
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể đọc gói cước từ file báo giá");
     }
   });
 

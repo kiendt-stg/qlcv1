@@ -464,6 +464,31 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                     : 'Không thời hạn'}
                 </span>
               </div>
+              {(record.handoverContactName ||
+                record.handoverContactIdCard ||
+                record.handoverContactPhone ||
+                record.handoverContactEmail) && (
+                <div>
+                  <span className="text-slate-500">Đầu mối bàn giao: </span>
+                  <span className="text-slate-800 font-medium">
+                    {[
+                      record.handoverContactName,
+                      record.handoverContactTitle,
+                      record.handoverContactIdCard
+                        ? `CCCD ${record.handoverContactIdCard}${
+                            record.handoverContactIdDate
+                              ? ` (${formatDateVN(record.handoverContactIdDate)})`
+                              : ''
+                          }`
+                        : '',
+                      record.handoverContactPhone,
+                      record.handoverContactEmail,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </div>
+              )}
               {record.note && (
                 <div>
                   <span className="text-slate-500">Ghi chú: </span>

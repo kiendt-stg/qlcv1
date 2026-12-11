@@ -57,6 +57,8 @@ export const WORD_MERGE_TAG_GROUPS: WordMergeTagGroup[] = [
       { tag: '{giay_uy_quyen}', label: 'Theo giấy ủy quyền số (nếu có)', example: '01/GUQ-2026' },
       { tag: '{ten_dau_moi}', label: 'Mục V: Họ tên đầu mối nhận bàn giao', example: 'Nguyễn Minh Khá' },
       { tag: '{chuc_vu_dau_moi}', label: 'Mục V: Chức vụ đầu mối bàn giao', example: 'Giám đốc' },
+      { tag: '{cccd_dau_moi}', label: 'Mục V: Số CCCD đầu mối bàn giao', example: '094090013236' },
+      { tag: '{ngay_cap_cccd_dau_moi}', label: 'Mục V: Ngày cấp CCCD đầu mối bàn giao', example: '15/08/2021' },
       { tag: '{sdt_dau_moi}', label: 'Mục V: SĐT đầu mối bàn giao', example: '0946474939' },
       { tag: '{email_dau_moi}', label: 'Mục V: Email nhận bàn giao tài khoản', example: 'ketoan@abc.vn' },
     ],

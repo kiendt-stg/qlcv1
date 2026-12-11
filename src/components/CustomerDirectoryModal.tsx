@@ -54,6 +54,8 @@ export interface SaveCustomerDirectoryPayload {
   customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
   handoverContactName?: string;
   handoverContactTitle?: string;
+  handoverContactIdCard?: string;
+  handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
   note?: string;
@@ -109,6 +111,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
   const [draftAuthDoc, setDraftAuthDoc] = useState('');
   const [draftHandoverName, setDraftHandoverName] = useState('');
   const [draftHandoverTitle, setDraftHandoverTitle] = useState('');
+  const [draftHandoverIdCard, setDraftHandoverIdCard] = useState('');
+  const [draftHandoverIdDate, setDraftHandoverIdDate] = useState('');
   const [draftHandoverPhone, setDraftHandoverPhone] = useState('');
   const [draftHandoverEmail, setDraftHandoverEmail] = useState('');
   const [draftNote, setDraftNote] = useState('');
@@ -130,6 +134,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
       draftBankName,
       draftHandoverName,
       draftHandoverTitle,
+      draftHandoverIdCard,
+      draftHandoverIdDate,
       draftHandoverPhone,
       draftHandoverEmail,
       draftNote,
@@ -143,6 +149,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
     draftBankName,
     draftHandoverName,
     draftHandoverTitle,
+    draftHandoverIdCard,
+    draftHandoverIdDate,
     draftHandoverPhone,
     draftHandoverEmail,
     draftNote,
@@ -191,6 +199,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
     setDraftAuthDoc('');
     setDraftHandoverName('');
     setDraftHandoverTitle('');
+    setDraftHandoverIdCard('');
+    setDraftHandoverIdDate('');
     setDraftHandoverPhone('');
     setDraftHandoverEmail('');
     setDraftNote('');
@@ -226,6 +236,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
     setDraftAuthDoc(item.authorizationDoc || '');
     setDraftHandoverName(item.handoverContactName || '');
     setDraftHandoverTitle(item.handoverContactTitle || '');
+    setDraftHandoverIdCard(item.handoverContactIdCard || '');
+    setDraftHandoverIdDate(item.handoverContactIdDate || '');
     setDraftHandoverPhone(item.handoverContactPhone || '');
     setDraftHandoverEmail(item.handoverContactEmail || '');
     setDraftNote(item.note || '');
@@ -238,6 +250,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
           item.customerBankAccount ||
           item.customerBankName ||
           item.handoverContactName ||
+          item.handoverContactIdCard ||
+          item.handoverContactIdDate ||
           item.handoverContactPhone ||
           item.handoverContactEmail ||
           item.note
@@ -270,6 +284,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
       customerCategory: draftCategory,
       handoverContactName: draftHandoverName.trim() || undefined,
       handoverContactTitle: draftHandoverTitle.trim() || undefined,
+      handoverContactIdCard: draftHandoverIdCard.trim() || undefined,
+      handoverContactIdDate: draftHandoverIdDate.trim() || undefined,
       handoverContactPhone: draftHandoverPhone.trim() || undefined,
       handoverContactEmail: draftHandoverEmail.trim() || undefined,
       note: draftNote.trim() || undefined,
@@ -369,6 +385,8 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
         customerCategory: payload.customerCategory,
         handoverContactName: payload.handoverContactName,
         handoverContactTitle: payload.handoverContactTitle,
+        handoverContactIdCard: payload.handoverContactIdCard,
+        handoverContactIdDate: payload.handoverContactIdDate,
         handoverContactPhone: payload.handoverContactPhone,
         handoverContactEmail: payload.handoverContactEmail,
         note: payload.note,
@@ -933,7 +951,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                       <div className="text-[11px] font-semibold text-slate-700 mb-1.5">
                         Đầu mối tiếp nhận bàn giao (Mục V — bỏ trống sẽ tự lấy theo Người đại diện)
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                         <input
                           type="text"
                           value={draftHandoverName}
@@ -947,6 +965,20 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                           onChange={(e) => setDraftHandoverTitle(e.target.value)}
                           placeholder="Chức vụ đầu mối"
                           className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={draftHandoverIdCard}
+                          onChange={(e) => setDraftHandoverIdCard(e.target.value)}
+                          placeholder="Số CCCD đầu mối"
+                          className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums"
+                        />
+                        <DateTextWithPicker
+                          value={draftHandoverIdDate}
+                          onChange={setDraftHandoverIdDate}
+                          ariaLabel="Ngày cấp CCCD đầu mối bàn giao"
+                          placeholder="Ngày cấp CCCD đầu mối"
+                          inputClassName="h-8 text-xs rounded-lg"
                         />
                         <input
                           type="text"

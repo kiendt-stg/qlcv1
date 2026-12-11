@@ -445,6 +445,8 @@ export function buildCustomerDirectory(
         customerCategory: sc.customerCategory || undefined,
         handoverContactName: sc.handoverContactName?.trim() || undefined,
         handoverContactTitle: sc.handoverContactTitle?.trim() || undefined,
+        handoverContactIdCard: sc.handoverContactIdCard?.trim() || undefined,
+        handoverContactIdDate: sc.handoverContactIdDate?.trim() || undefined,
         handoverContactPhone: sc.handoverContactPhone?.trim() || undefined,
         handoverContactEmail: sc.handoverContactEmail?.trim() || undefined,
         note: sc.note?.trim() || undefined,
@@ -506,6 +508,12 @@ export function buildCustomerDirectory(
       if (sc.handoverContactTitle?.trim() && !existing.handoverContactTitle) {
         existing.handoverContactTitle = sc.handoverContactTitle.trim();
       }
+      if (sc.handoverContactIdCard?.trim() && !existing.handoverContactIdCard) {
+        existing.handoverContactIdCard = sc.handoverContactIdCard.trim();
+      }
+      if (sc.handoverContactIdDate?.trim() && !existing.handoverContactIdDate) {
+        existing.handoverContactIdDate = sc.handoverContactIdDate.trim();
+      }
       if (sc.handoverContactPhone?.trim() && !existing.handoverContactPhone) {
         existing.handoverContactPhone = sc.handoverContactPhone.trim();
       }
@@ -555,6 +563,8 @@ export function buildCustomerDirectory(
         customerCategory: r.customerCategory || undefined,
         handoverContactName: r.handoverContactName?.trim() || undefined,
         handoverContactTitle: r.handoverContactTitle?.trim() || undefined,
+        handoverContactIdCard: r.handoverContactIdCard?.trim() || undefined,
+        handoverContactIdDate: r.handoverContactIdDate?.trim() || undefined,
         handoverContactPhone: r.handoverContactPhone?.trim() || undefined,
         handoverContactEmail: r.handoverContactEmail?.trim() || undefined,
         contractCount: 1,
@@ -615,6 +625,12 @@ export function buildCustomerDirectory(
       if (r.handoverContactTitle?.trim() && (!existing.handoverContactTitle || (r.contractDate || '') >= existing.lastDate)) {
         existing.handoverContactTitle = r.handoverContactTitle.trim();
       }
+      if (r.handoverContactIdCard?.trim() && (!existing.handoverContactIdCard || (r.contractDate || '') >= existing.lastDate)) {
+        existing.handoverContactIdCard = r.handoverContactIdCard.trim();
+      }
+      if (r.handoverContactIdDate?.trim() && (!existing.handoverContactIdDate || (r.contractDate || '') >= existing.lastDate)) {
+        existing.handoverContactIdDate = r.handoverContactIdDate.trim();
+      }
       if (r.handoverContactPhone?.trim() && (!existing.handoverContactPhone || (r.contractDate || '') >= existing.lastDate)) {
         existing.handoverContactPhone = r.handoverContactPhone.trim();
       }
@@ -656,4 +672,136 @@ export function formatDateTimeVN(isoStr?: string | null): string {
   if (Number.isNaN(d.getTime())) return String(isoStr);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function buildDefaultServiceContractCode(primaryService?: string): string {
+  const raw = String(primaryService || '').trim();
+  if (!raw) return 'VNPT';
+  const low = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  if (low.includes('smartca')) return 'VNPT SMARTCA';
+  if (low.includes('vnpt-ca') || low.includes('vnpt ca') || low.includes('chu ky so')) {
+    return 'VNPT CA';
+  }
+  if (low.includes('invoice') || low.includes('hoa don')) return 'VNPT HDDT';
+  if (low.includes('bhxh')) return 'VNPT BHXH';
+  if (low.includes('vneid') || low.includes('pos')) return 'VNPT POS';
+  const clean = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  return clean || 'VNPT';
+}
+
+function normalizeServiceToken(svc: string): string {
+  return String(svc || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ');
+}
+
+export function suggestNextContractNumber(
+  selectedServices: string[],
+  docDateISO: string,
+  allRecords: ContractRecord[],
+  generatedContracts: Array<{ serviceName?: string; contractNumber?: string }> = []
+): string {
+  const dateMatch = String(docDateISO || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const now = new Date();
+  const yy = dateMatch ? dateMatch[1].slice(-2) : String(now.getFullYear()).slice(-2);
+  const mm = dateMatch ? dateMatch[2] : String(now.getMonth() + 1).padStart(2, '0');
+  const dd = dateMatch ? dateMatch[3] : String(now.getDate()).padStart(2, '0');
+  const yymmdd = `${yy}${mm}${dd}`;
+
+  const cleanSelected = selectedServices.map((s) => s.trim()).filter(Boolean);
+  const targetTokens = new Set(cleanSelected.map(normalizeServiceToken));
+
+  const candidates: Array<{ services: string[]; contractNumber: string }> = [];
+  allRecords.forEach((rec) => {
+    const num = String(rec.contractNumber || '').trim();
+    if (!num) return;
+    candidates.push({ services: parseRecordServices(rec), contractNumber: num });
+  });
+  generatedContracts.forEach((gc) => {
+    const num = String(gc.contractNumber || '').trim();
+    if (!num) return;
+    const svcs = String(gc.serviceName || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    candidates.push({ services: svcs, contractNumber: num });
+  });
+
+  const matchingCandidates =
+    targetTokens.size === 0
+      ? candidates
+      : candidates.filter((cand) =>
+          cand.services.some((s) => targetTokens.has(normalizeServiceToken(s)))
+        );
+
+  let maxSeq = 0;
+  let chosenSep = '-';
+  let chosenWidth = 2;
+  let chosenSuffix = '';
+  let foundPattern = false;
+
+  for (const item of matchingCandidates) {
+    const raw = item.contractNumber;
+    const fullMatch = raw.match(/^(\d{6})([-_/])(\d+)([A-Za-z]*)(\/.*)$/);
+    if (fullMatch) {
+      const seqNum = parseInt(fullMatch[3], 10);
+      if (Number.isFinite(seqNum) && seqNum >= maxSeq) {
+        maxSeq = seqNum;
+        chosenSep = fullMatch[2] || '-';
+        chosenWidth = Math.max(2, fullMatch[3].length);
+        chosenSuffix = fullMatch[5];
+        foundPattern = true;
+      }
+      continue;
+    }
+
+    const partialMatch = raw.match(/^(\d{4,6})([-_/])(\d+)(.*)$/);
+    if (partialMatch) {
+      const seqNum = parseInt(partialMatch[3], 10);
+      if (Number.isFinite(seqNum) && seqNum >= maxSeq) {
+        maxSeq = seqNum;
+        chosenSep = partialMatch[2] || '-';
+        chosenWidth = Math.max(2, partialMatch[3].length);
+        chosenSuffix = partialMatch[4] || '';
+        foundPattern = true;
+      }
+      continue;
+    }
+
+    const seqOnlyMatch = raw.match(/^(\d+)([A-Za-z]*)(\/.*)$/);
+    if (seqOnlyMatch) {
+      const seqNum = parseInt(seqOnlyMatch[1], 10);
+      if (Number.isFinite(seqNum) && seqNum >= maxSeq) {
+        maxSeq = seqNum;
+        chosenSep = '-';
+        chosenWidth = Math.max(2, seqOnlyMatch[1].length);
+        chosenSuffix = seqOnlyMatch[3];
+        foundPattern = true;
+      }
+    }
+  }
+
+  if (foundPattern) {
+    const nextSeq = String(maxSeq + 1).padStart(chosenWidth, '0');
+    return `${yymmdd}${chosenSep}${nextSeq}${chosenSuffix}`;
+  }
+
+  const serviceCode = buildDefaultServiceContractCode(cleanSelected[0]);
+  return `${yymmdd}-01/VNPT VNP-CTO-NNM/HD ${serviceCode}`;
 }

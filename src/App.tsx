@@ -9,12 +9,14 @@ import {
   ChevronDown,
   ChevronUp,
   Contact,
+  Download,
   Edit3,
   FileCheck2,
   FileCode2,
   FileSignature,
   FileText,
   FolderArchive,
+  HardDrive,
   Inbox,
   Layers,
   LayoutDashboard,
@@ -84,9 +86,15 @@ import {
 } from './utils/wordTemplateStore';
 import {
   QuoteConversionPrefill,
+  QuotePackageItem,
   QuoteTemplateMeta,
   listQuotes,
 } from './utils/quoteStore';
+import {
+  getCurrentDriveUser,
+  initDriveAuth,
+  isDriveConnected,
+} from './services/googleDrive';
 import {
   RenewalBucketKey,
   StatusBucketKey,
@@ -339,9 +347,15 @@ export default function App() {
     safeStorage.getItem(CONTRACT_DATE_SORT_STORAGE_KEY) === 'desc' ? 'desc' : 'asc'
   );
   const [kpiVisibleIds, setKpiVisibleIds] = useState<KpiMetricId[]>(() => {
+    const validIds = new Set<KpiMetricId>(KPI_METRICS_CONFIG.map((m) => m.id));
     try {
       const raw = JSON.parse(safeStorage.getItem(KPI_VISIBLE_STORAGE_KEY) || 'null');
-      if (Array.isArray(raw) && raw.length) return raw as KpiMetricId[];
+      if (Array.isArray(raw)) {
+        const cleaned = Array.from(new Set(raw)).filter((id): id is KpiMetricId =>
+          validIds.has(id as KpiMetricId)
+        );
+        if (cleaned.length > 0) return cleaned;
+      }
     } catch {
       // fallback to defaults
     }
@@ -384,6 +398,12 @@ export default function App() {
   const [wordTemplatesLoading, setWordTemplatesLoading] = useState(false);
   const [kpiCustomizeOpen, setKpiCustomizeOpen] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+  const [contractMenuOpen, setContractMenuOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [driveConnected, setDriveConnected] = useState<boolean>(() => isDriveConnected());
+  const [driveUserEmail, setDriveUserEmail] = useState<string>(
+    () => getCurrentDriveUser()?.email || ''
+  );
 
   // Modals
   const [recordModalOpen, setRecordModalOpen] = useState(false);
@@ -437,6 +457,8 @@ export default function App() {
   // Refs for outside click & file input
   const kpiCustomizeWrapperRef = useRef<HTMLDivElement>(null);
   const filterWrapperRef = useRef<HTMLDivElement>(null);
+  const contractMenuRef = useRef<HTMLDivElement>(null);
+  const toolsMenuRef = useRef<HTMLDivElement>(null);
   const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
   const excelImportInputRef = useRef<HTMLInputElement>(null);
   const quickInvoiceInputRef = useRef<HTMLInputElement>(null);
@@ -547,7 +569,29 @@ export default function App() {
     safeStorage.setItem(THEME_STORAGE_KEY, themeMode);
   }, [themeMode]);
 
-  // Outside click handler for popovers
+  const refreshDriveStatus = useCallback(() => {
+    const connected = isDriveConnected();
+    const user = getCurrentDriveUser();
+    setDriveConnected(connected);
+    setDriveUserEmail(user?.email || '');
+  }, []);
+
+  useEffect(() => {
+    refreshDriveStatus();
+    const unsub = initDriveAuth(
+      (user) => {
+        setDriveConnected(true);
+        setDriveUserEmail(user.email || '');
+      },
+      () => {
+        setDriveConnected(false);
+        setDriveUserEmail('');
+      }
+    );
+    return () => unsub();
+  }, [refreshDriveStatus]);
+
+  // Outside click & Escape handler for popovers and header dropdowns
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -561,9 +605,25 @@ export default function App() {
       ) {
         setFilterPopoverOpen(false);
       }
+      if (contractMenuRef.current && !contractMenuRef.current.contains(target)) {
+        setContractMenuOpen(false);
+      }
+      if (toolsMenuRef.current && !toolsMenuRef.current.contains(target)) {
+        setToolsMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setContractMenuOpen(false);
+        setToolsMenuOpen(false);
+      }
     };
     document.addEventListener('click', handleOutsideClick);
-    return () => document.removeEventListener('click', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('click', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+    };
   }, []);
 
   const persistLocalSnapshot = useCallback(() => {
@@ -1678,6 +1738,8 @@ export default function App() {
       registrationType?: 'NEW' | 'RENEW';
       handoverContactName?: string;
       handoverContactTitle?: string;
+      handoverContactIdCard?: string;
+      handoverContactIdDate?: string;
       handoverContactPhone?: string;
       handoverContactEmail?: string;
       serviceQty?: number;
@@ -1706,6 +1768,8 @@ export default function App() {
             registrationType: legal.registrationType || baseDraft.registrationType,
             handoverContactName: legal.handoverContactName || '',
             handoverContactTitle: legal.handoverContactTitle || '',
+            handoverContactIdCard: legal.handoverContactIdCard || '',
+            handoverContactIdDate: legal.handoverContactIdDate || '',
             handoverContactPhone: legal.handoverContactPhone || '',
             handoverContactEmail: legal.handoverContactEmail || '',
             serviceQty: legal.serviceQty && legal.serviceQty > 0 ? legal.serviceQty : 1,
@@ -1735,6 +1799,8 @@ export default function App() {
         customerCategory: legal.customerCategory,
         handoverContactName: legal.handoverContactName,
         handoverContactTitle: legal.handoverContactTitle,
+        handoverContactIdCard: legal.handoverContactIdCard,
+        handoverContactIdDate: legal.handoverContactIdDate,
         handoverContactPhone: legal.handoverContactPhone,
         handoverContactEmail: legal.handoverContactEmail,
         attachments: baseDraft?.attachments || [],
@@ -1770,6 +1836,8 @@ export default function App() {
       ...(legal.registrationType ? { registrationType: legal.registrationType } : {}),
       ...(legal.handoverContactName ? { handoverContactName: legal.handoverContactName } : {}),
       ...(legal.handoverContactTitle ? { handoverContactTitle: legal.handoverContactTitle } : {}),
+      ...(legal.handoverContactIdCard ? { handoverContactIdCard: legal.handoverContactIdCard } : {}),
+      ...(legal.handoverContactIdDate ? { handoverContactIdDate: legal.handoverContactIdDate } : {}),
       ...(legal.handoverContactPhone ? { handoverContactPhone: legal.handoverContactPhone } : {}),
       ...(legal.handoverContactEmail ? { handoverContactEmail: legal.handoverContactEmail } : {}),
       ...(legal.serviceQty && legal.serviceQty > 0 ? { serviceQty: legal.serviceQty } : {}),
@@ -1792,6 +1860,8 @@ export default function App() {
     if (!legal.contractNumber) delete updated.contractNumber;
     if (!legal.handoverContactName) delete updated.handoverContactName;
     if (!legal.handoverContactTitle) delete updated.handoverContactTitle;
+    if (!legal.handoverContactIdCard) delete updated.handoverContactIdCard;
+    if (!legal.handoverContactIdDate) delete updated.handoverContactIdDate;
     if (!legal.handoverContactPhone) delete updated.handoverContactPhone;
     if (!legal.handoverContactEmail) delete updated.handoverContactEmail;
 
@@ -1851,6 +1921,8 @@ export default function App() {
     const nextAuthDoc = pickVal(payload.authorizationDoc, existing?.authorizationDoc);
     const nextHandoverName = pickVal(payload.handoverContactName, existing?.handoverContactName);
     const nextHandoverTitle = pickVal(payload.handoverContactTitle, existing?.handoverContactTitle);
+    const nextHandoverIdCard = pickVal(payload.handoverContactIdCard, existing?.handoverContactIdCard);
+    const nextHandoverIdDate = pickVal(payload.handoverContactIdDate, existing?.handoverContactIdDate);
     const nextHandoverPhone = pickVal(payload.handoverContactPhone, existing?.handoverContactPhone);
     const nextHandoverEmail = pickVal(payload.handoverContactEmail, existing?.handoverContactEmail);
     const nextNote = pickVal(payload.note, existing?.note);
@@ -1876,6 +1948,8 @@ export default function App() {
       ...(nextCategory ? { customerCategory: nextCategory } : {}),
       ...(nextHandoverName ? { handoverContactName: nextHandoverName } : {}),
       ...(nextHandoverTitle ? { handoverContactTitle: nextHandoverTitle } : {}),
+      ...(nextHandoverIdCard ? { handoverContactIdCard: nextHandoverIdCard } : {}),
+      ...(nextHandoverIdDate ? { handoverContactIdDate: nextHandoverIdDate } : {}),
       ...(nextHandoverPhone ? { handoverContactPhone: nextHandoverPhone } : {}),
       ...(nextHandoverEmail ? { handoverContactEmail: nextHandoverEmail } : {}),
       attachments: mergedAtts.slice(0, 6),
@@ -1937,6 +2011,8 @@ export default function App() {
       registrationType: 'NEW',
       handoverContactName: item.handoverContactName || '',
       handoverContactTitle: item.handoverContactTitle || '',
+      handoverContactIdCard: item.handoverContactIdCard || '',
+      handoverContactIdDate: item.handoverContactIdDate || '',
       handoverContactPhone: item.handoverContactPhone || '',
       handoverContactEmail: item.handoverContactEmail || '',
       service: defaultService,
@@ -2000,6 +2076,8 @@ export default function App() {
       registrationType: snap?.registrationType,
       handoverContactName: snap?.handoverContactName,
       handoverContactTitle: snap?.handoverContactTitle,
+      handoverContactIdCard: snap?.handoverContactIdCard,
+      handoverContactIdDate: snap?.handoverContactIdDate,
       handoverContactPhone: snap?.handoverContactPhone,
       handoverContactEmail: snap?.handoverContactEmail,
       services: svcs,
@@ -2043,6 +2121,8 @@ export default function App() {
       registrationType: draftRecord.registrationType,
       handoverContactName: draftRecord.handoverContactName,
       handoverContactTitle: draftRecord.handoverContactTitle,
+      handoverContactIdCard: draftRecord.handoverContactIdCard,
+      handoverContactIdDate: draftRecord.handoverContactIdDate,
       handoverContactPhone: draftRecord.handoverContactPhone,
       handoverContactEmail: draftRecord.handoverContactEmail,
       services:
@@ -2062,21 +2142,26 @@ export default function App() {
     setRecordModalOpen(true);
   };
 
-  const handleCreateRecordFromQuote = (quote: QuoteTemplateMeta) => {
+  const handleCreateRecordFromQuote = (
+    quote: QuoteTemplateMeta,
+    selectedPkg?: QuotePackageItem
+  ) => {
     setEditingRecord(null);
     setPrefillCustomerForModal(null);
     setPrefillInvoiceForModal(null);
     setPrefillDraftForModal(null);
     setPrefillQuoteForModal({
       quoteId: quote.id,
+      selectedPackageId: selectedPkg?.id,
       name: quote.name,
-      serviceName: quote.serviceName,
-      packageName: quote.packageName,
-      cycleMonths: quote.cycleMonths,
-      feePreTax: quote.feePreTax,
-      equipmentFee: quote.equipmentFee,
-      equipmentQty: quote.equipmentQty,
-      note: quote.note,
+      serviceName: selectedPkg?.serviceName || quote.serviceName,
+      packageName: selectedPkg?.packageName || quote.packageName,
+      cycleMonths: selectedPkg?.cycleMonths ?? quote.cycleMonths,
+      feePreTax: selectedPkg?.feePreTax ?? quote.feePreTax,
+      equipmentFee: selectedPkg?.equipmentFee ?? quote.equipmentFee,
+      equipmentQty: selectedPkg?.equipmentQty ?? quote.equipmentQty,
+      packages: quote.packages,
+      note: selectedPkg?.note || quote.note,
       fileName: quote.fileName,
       mimeType: quote.mimeType,
       sizeBytes: quote.sizeBytes,
@@ -2413,19 +2498,30 @@ export default function App() {
 
   // KPI toggles
   const toggleSingleKpiMetric = (metricId: KpiMetricId) => {
-    if (kpiVisibleIds.includes(metricId)) {
-      if (kpiVisibleIds.length <= 1) {
+    const validIds = new Set<KpiMetricId>(KPI_METRICS_CONFIG.map((m) => m.id));
+    const currentValid = KPI_METRICS_CONFIG.filter((m) =>
+      kpiVisibleIds.includes(m.id) && validIds.has(m.id)
+    ).map((m) => m.id);
+
+    if (currentValid.includes(metricId)) {
+      if (currentValid.length <= 1) {
         showToast('Cần hiển thị ít nhất 1 chỉ số tổng quan.', 'warning');
         return;
       }
-      const next = kpiVisibleIds.filter((id) => id !== metricId);
+      const next = currentValid.filter((id) => id !== metricId);
       setKpiVisibleIds(next);
       safeStorage.setItem(KPI_VISIBLE_STORAGE_KEY, JSON.stringify(next));
     } else {
-      const next = [...kpiVisibleIds, metricId];
+      const next = Array.from(new Set([...currentValid, metricId]));
       setKpiVisibleIds(next);
       safeStorage.setItem(KPI_VISIBLE_STORAGE_KEY, JSON.stringify(next));
     }
+  };
+
+  const selectAllKpiMetrics = () => {
+    const allIds = KPI_METRICS_CONFIG.map((m) => m.id);
+    setKpiVisibleIds(allIds);
+    safeStorage.setItem(KPI_VISIBLE_STORAGE_KEY, JSON.stringify(allIds));
   };
 
   const resetKpiPreferences = () => {
@@ -2821,13 +2917,7 @@ export default function App() {
     showToast('Đã xuất danh sách hợp đồng ra file Excel!', 'success');
   };
 
-  const handleSaveGoogleClientId = async (clientId: string) => {
-    setGoogleClientId(clientId);
-    await executeCloudMutation({ type: 'updateFields', fields: { googleClientId: clientId } });
-    showToast('Đã lưu cấu hình Google Client ID.', 'success');
-  };
-
-  const handleDownloadBackupJson = () => {
+  const buildBackupBlob = useCallback(() => {
     const backupPayload = {
       exportedAt: new Date().toISOString(),
       username: targetUsername,
@@ -2842,10 +2932,27 @@ export default function App() {
     const blob = new Blob([JSON.stringify(backupPayload, null, 2)], {
       type: 'application/json',
     });
+    return {
+      blob,
+      fileName: `VNPT_Backup_${targetUsername}_${getTodayISODate()}.json`,
+    };
+  }, [
+    targetUsername,
+    targetProfile,
+    records,
+    trashedRecords,
+    savedCustomers,
+    services,
+    docStatuses,
+    lockedPeriods,
+  ]);
+
+  const handleDownloadBackupJson = () => {
+    const { blob, fileName } = buildBackupBlob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `VNPT_Backup_${targetUsername}_${getTodayISODate()}.json`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
     showToast('Đã tạo file sao lưu dữ liệu thành công!', 'success');
@@ -3339,6 +3446,8 @@ export default function App() {
           quotesCount={quotes.length}
           generatedContractsCount={generatedContracts.length}
           wordTemplatesCount={wordTemplates.length}
+          driveConnected={driveConnected}
+          onOpenDriveModal={() => setDriveModalOpen(true)}
           onExportExcel={handleExportToExcel}
           onOpenTrashModal={() => setTrashModalOpen(true)}
           onForceCloudSync={() => {
@@ -3417,13 +3526,16 @@ export default function App() {
         />
         <nav
           aria-label="Menu điều hướng Dashboard"
-          className="bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
+          className="bg-white px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
         >
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
-              onClick={() => setWorkspaceMenu('records')}
-              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+              onClick={() => {
+                setContractMenuOpen(false);
+                setWorkspaceMenu('records');
+              }}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'records'
                   ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
@@ -3434,49 +3546,133 @@ export default function App() {
               <span className="text-[11px] opacity-75 tabular-nums">({records.length})</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setWorkspaceMenu('quotes')}
-              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
-                workspaceMenu === 'quotes'
-                  ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
-              }`}
-            >
-              <ReceiptText className="w-3.5 h-3.5" />
-              <span>Báo giá</span>
-              <span className="text-[11px] opacity-75 tabular-nums">({quotes.length})</span>
-            </button>
+            <div ref={contractMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setToolsMenuOpen(false);
+                  setContractMenuOpen((prev) => !prev);
+                }}
+                aria-expanded={contractMenuOpen}
+                aria-haspopup="menu"
+                className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                  workspaceMenu === 'quotes' ||
+                  workspaceMenu === 'templates' ||
+                  workspaceMenu === 'generatedContracts'
+                    ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
+                    : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 border border-slate-200'
+                }`}
+              >
+                <FolderArchive className="w-3.5 h-3.5" />
+                <span>
+                  {workspaceMenu === 'quotes'
+                    ? 'HĐ & BG: Báo giá'
+                    : workspaceMenu === 'templates'
+                      ? 'HĐ & BG: Hợp đồng mẫu'
+                      : workspaceMenu === 'generatedContracts'
+                        ? 'HĐ & BG: Hợp đồng đã tạo'
+                        : 'Hợp đồng & Báo giá'}
+                </span>
+                <span className="text-[11px] opacity-75 tabular-nums">
+                  ({quotes.length + wordTemplates.length + generatedContracts.length})
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    contractMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setWorkspaceMenu('templates')}
-              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
-                workspaceMenu === 'templates'
-                  ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Hợp đồng mẫu</span>
-              <span className="text-[11px] opacity-75 tabular-nums">({wordTemplates.length})</span>
-            </button>
+              {contractMenuOpen && (
+                <div
+                  role="menu"
+                  className="animate-tab-panel absolute left-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-1"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setWorkspaceMenu('quotes');
+                      setContractMenuOpen(false);
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                      workspaceMenu === 'quotes'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <ReceiptText className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold truncate">Báo giá</span>
+                        <span className="block text-[10.5px] text-slate-500 truncate">
+                          AI đọc file &amp; gợi ý gói cước
+                        </span>
+                      </span>
+                    </span>
+                    <span className="text-xs font-bold tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {quotes.length}
+                    </span>
+                  </button>
 
-            <button
-              type="button"
-              onClick={() => setWorkspaceMenu('generatedContracts')}
-              className={`relative h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
-                workspaceMenu === 'generatedContracts'
-                  ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
-              }`}
-            >
-              <FolderArchive className="w-3.5 h-3.5" />
-              <span>Hợp đồng đã tạo</span>
-              <span className="text-[11px] opacity-75 tabular-nums">
-                ({generatedContracts.length})
-              </span>
-            </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setWorkspaceMenu('templates');
+                      setContractMenuOpen(false);
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                      workspaceMenu === 'templates'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Layers className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold truncate">Hợp đồng mẫu</span>
+                        <span className="block text-[10.5px] text-slate-500 truncate">
+                          File Word (.docx) theo dịch vụ
+                        </span>
+                      </span>
+                    </span>
+                    <span className="text-xs font-bold tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {wordTemplates.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setWorkspaceMenu('generatedContracts');
+                      setContractMenuOpen(false);
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                      workspaceMenu === 'generatedContracts'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <FolderArchive className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold truncate">
+                          Hợp đồng đã tạo
+                        </span>
+                        <span className="block text-[10.5px] text-slate-500 truncate">
+                          Nút Đã chốt &amp; đồng bộ Drive
+                        </span>
+                      </span>
+                    </span>
+                    <span className="text-xs font-bold tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {generatedContracts.length}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -3490,29 +3686,119 @@ export default function App() {
               <span className="sm:hidden">Khách hàng</span>
             </button>
 
-            <button
-              type="button"
-              disabled={quickInvoiceParsing}
-              onClick={() => quickInvoiceInputRef.current?.click()}
-              title="Đọc nhanh Hóa đơn điện tử VNPT-Invoice (.XML / .PDF) để tạo công việc"
-              className={`hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-lg border text-xs font-semibold transition whitespace-nowrap ${
-                quickInvoiceParsing
-                  ? 'bg-slate-100 text-slate-400 border-slate-300 cursor-wait'
-                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200 cursor-pointer'
-              }`}
-            >
-              {quickInvoiceParsing ? (
-                <>
+            <div ref={toolsMenuRef} className="relative hidden sm:block">
+              <button
+                type="button"
+                onClick={() => {
+                  setContractMenuOpen(false);
+                  setToolsMenuOpen((prev) => !prev);
+                }}
+                aria-expanded={toolsMenuOpen}
+                aria-haspopup="menu"
+                className="relative h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+              >
+                {quickInvoiceParsing ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[#005aab]" />
-                  <span>Đang đọc...</span>
-                </>
-              ) : (
-                <>
-                  <FileCode2 className="w-3.5 h-3.5 text-[#005aab]" />
-                  <span>Đọc XML/PDF</span>
-                </>
+                ) : (
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
+                )}
+                <span>Công cụ</span>
+                {driveConnected && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-emerald-500"
+                    title="Google Drive đã kết nối"
+                  />
+                )}
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    toolsMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {toolsMenuOpen && (
+                <div
+                  role="menu"
+                  className="animate-tab-panel absolute right-0 mt-1.5 w-60 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-1"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={quickInvoiceParsing}
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      quickInvoiceInputRef.current?.click();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 transition cursor-pointer disabled:opacity-60"
+                  >
+                    <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold">
+                        {quickInvoiceParsing ? 'Đang đọc hóa đơn...' : 'Đọc XML / PDF'}
+                      </span>
+                      <span className="block text-[10.5px] text-slate-500">
+                        Nhập nhanh từ hóa đơn điện tử
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setDriveModalOpen(true);
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <HardDrive
+                        className={`w-4 h-4 shrink-0 ${
+                          driveConnected ? 'text-emerald-600' : 'text-slate-500'
+                        }`}
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold truncate">
+                          Google Drive (VNPT)
+                        </span>
+                        <span className="block text-[10.5px] text-slate-500 truncate">
+                          {driveConnected
+                            ? driveUserEmail || 'Tự lưu vào thư mục VNPT'
+                            : 'Chưa kết nối tài khoản'}
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                        driveConnected
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {driveConnected ? 'Bật' : 'Kết nối'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      handleExportToExcel();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 transition cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold">Xuất Excel bảng kê</span>
+                      <span className="block text-[10.5px] text-slate-500">
+                        Tải danh sách đang lọc (.xlsx)
+                      </span>
+                    </span>
+                  </button>
+                </div>
               )}
-            </button>
+            </div>
 
             <button
               type="button"
@@ -3560,6 +3846,8 @@ export default function App() {
             loading={generatedContractsLoading}
             records={records}
             selectedPeriod={selectedPeriod}
+            driveConnected={driveConnected}
+            onOpenDriveModal={() => setDriveModalOpen(true)}
             onRefresh={reloadGeneratedContracts}
             onBackToRecords={() => setWorkspaceMenu('records')}
             onOpenNewRecord={() => {
@@ -3578,8 +3866,12 @@ export default function App() {
         ) : (
           <>
         {/* 1. KPI SUMMARY LEDGER STRIP */}
-        <section className="bg-white rounded-lg border border-slate-200 shrink-0 overflow-hidden shadow-xs">
-          <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <section className="relative bg-white rounded-lg border border-slate-200 shrink-0 shadow-xs">
+          <div
+            className={`px-3 py-1.5 bg-slate-50 flex flex-wrap items-center justify-between gap-2 ${
+              isKpiCollapsed ? 'rounded-lg' : 'rounded-t-lg border-b border-slate-200'
+            }`}
+          >
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
                 <LayoutDashboard className="w-3.5 h-3.5 text-[#005aab]" />
@@ -3613,38 +3905,52 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setKpiCustomizeOpen((v) => !v)}
+                  aria-expanded={kpiCustomizeOpen}
+                  aria-haspopup="true"
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
                 >
                   <Sliders className="w-3 h-3 text-slate-500" />
-                  <span>Tùy chỉnh ({kpiVisibleIds.length})</span>
+                  <span>Tùy chỉnh ({visibleKpiConfigs.length})</span>
                 </button>
 
                 {kpiCustomizeOpen && (
-                  <div className="animate-collapse-reveal absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-40">
-                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="animate-collapse-reveal absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-50"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
                       <span className="text-[11px] font-bold text-slate-800">
-                        Chọn thẻ hiển thị
+                        Chọn thẻ hiển thị ({visibleKpiConfigs.length}/{KPI_METRICS_CONFIG.length})
                       </span>
-                      <button
-                        type="button"
-                        onClick={resetKpiPreferences}
-                        className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer"
-                      >
-                        Mặc định
-                      </button>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={selectAllKpiMetrics}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-[#005aab] hover:underline cursor-pointer"
+                        >
+                          Chọn hết
+                        </button>
+                        <button
+                          type="button"
+                          onClick={resetKpiPreferences}
+                          className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer"
+                        >
+                          Mặc định
+                        </button>
+                      </div>
                     </div>
                     <div className="max-h-64 overflow-y-auto space-y-1">
                       {KPI_METRICS_CONFIG.map((item) => (
                         <label
                           key={item.id}
-                          className="flex items-center justify-between gap-2 px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs"
+                          className="flex items-center justify-between gap-2 px-2.5 py-2 sm:py-1.5 rounded-lg hover:bg-slate-50 cursor-pointer text-xs select-none"
                         >
                           <span className="font-medium text-slate-700">{item.label}</span>
                           <input
                             type="checkbox"
                             checked={kpiVisibleIds.includes(item.id)}
                             onChange={() => toggleSingleKpiMetric(item.id)}
-                            className="w-4 h-4 rounded text-[#005aab] focus:ring-[#005aab]"
+                            className="w-4 h-4 rounded text-[#005aab] focus:ring-[#005aab] cursor-pointer"
                           />
                         </label>
                       ))}
@@ -3673,7 +3979,7 @@ export default function App() {
           </div>
 
           {!isKpiCollapsed && (
-            <div className="animate-collapse-reveal">
+            <div className="animate-collapse-reveal overflow-hidden rounded-b-lg">
               <div className={`grid ${kpiColsClass} -mt-px -ml-px`}>
                 {visibleKpiConfigs.map((cfg) => {
                   const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
@@ -5263,6 +5569,7 @@ export default function App() {
         open={recordModalOpen}
         editingRecord={editingRecord}
         allRecords={records}
+        generatedContracts={generatedContracts}
         savedCustomers={savedCustomers}
         prefillCustomer={prefillCustomerForModal}
         prefillInvoice={prefillInvoiceForModal}
@@ -5375,10 +5682,13 @@ export default function App() {
 
       <DriveModal
         open={driveModalOpen}
-        googleClientId={googleClientId}
         onClose={() => setDriveModalOpen(false)}
-        onSaveClientId={handleSaveGoogleClientId}
+        driveConnected={driveConnected}
+        driveUserEmail={driveUserEmail}
         onDownloadBackup={handleDownloadBackupJson}
+        buildBackupBlob={buildBackupBlob}
+        showToast={showToast}
+        onDriveStateChange={refreshDriveStatus}
       />
 
       <TrashModal
@@ -5413,6 +5723,7 @@ export default function App() {
         open={Boolean(wordExportRecord)}
         record={wordExportRecord}
         allRecords={records}
+        generatedContracts={generatedContracts}
         savedCustomers={savedCustomers}
         availableServices={services}
         targetUsername={targetUsername}

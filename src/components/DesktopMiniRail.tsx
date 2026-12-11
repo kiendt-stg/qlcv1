@@ -8,6 +8,7 @@ import {
   FileCheck2,
   FileCode2,
   FolderArchive,
+  HardDrive,
   History,
   IdCard,
   Layers,
@@ -49,6 +50,8 @@ interface DesktopMiniRailProps {
   quotesCount?: number;
   generatedContractsCount?: number;
   wordTemplatesCount?: number;
+  driveConnected?: boolean;
+  onOpenDriveModal?: () => void;
   onExportExcel: () => void;
   onOpenTrashModal: () => void;
   onForceCloudSync: () => void;
@@ -79,6 +82,8 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
   quotesCount = 0,
   generatedContractsCount = 0,
   wordTemplatesCount = 0,
+  driveConnected = false,
+  onOpenDriveModal,
   onExportExcel,
   onOpenTrashModal,
   onForceCloudSync,
@@ -238,24 +243,27 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
             </button>
 
             {onSelectWorkspaceMenu && (
-              <>
+              <div
+                aria-label="Hợp đồng và Báo giá"
+                className="w-10 rounded-xl bg-slate-50 border border-slate-200 py-1 flex flex-col items-center gap-1"
+              >
                 <button
                   type="button"
                   onClick={() =>
                     onSelectWorkspaceMenu(workspaceMenu === 'quotes' ? 'records' : 'quotes')
                   }
-                  title={`Báo giá mẫu (${quotesCount})`}
+                  title={`Hợp đồng & Báo giá · Báo giá mẫu (${quotesCount})`}
                   aria-label="Báo giá"
                   aria-pressed={workspaceMenu === 'quotes'}
-                  className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
+                  className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
                     workspaceMenu === 'quotes'
                       ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                      : 'text-slate-600 hover:text-[#005aab] hover:bg-white'
                   }`}
                 >
-                  <ReceiptText className="w-[18px] h-[18px]" />
+                  <ReceiptText className="w-[17px] h-[17px]" />
                   {quotesCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-indigo-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-indigo-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
                       {quotesCount > 99 ? '99+' : quotesCount}
                     </span>
                   )}
@@ -265,18 +273,18 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                   onClick={() =>
                     onSelectWorkspaceMenu(workspaceMenu === 'templates' ? 'records' : 'templates')
                   }
-                  title={`Hợp đồng mẫu theo dịch vụ (${wordTemplatesCount})`}
+                  title={`Hợp đồng & Báo giá · Hợp đồng mẫu (${wordTemplatesCount})`}
                   aria-label="Hợp đồng mẫu"
                   aria-pressed={workspaceMenu === 'templates'}
-                  className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
+                  className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
                     workspaceMenu === 'templates'
                       ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                      : 'text-slate-600 hover:text-[#005aab] hover:bg-white'
                   }`}
                 >
-                  <Layers className="w-[18px] h-[18px]" />
+                  <Layers className="w-[17px] h-[17px]" />
                   {wordTemplatesCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-emerald-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
                       {wordTemplatesCount > 99 ? '99+' : wordTemplatesCount}
                     </span>
                   )}
@@ -288,26 +296,49 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                       workspaceMenu === 'generatedContracts' ? 'records' : 'generatedContracts'
                     )
                   }
-                  title={`Hợp đồng đã tạo (${generatedContractsCount})`}
+                  title={`Hợp đồng & Báo giá · Hợp đồng đã tạo (${generatedContractsCount})`}
                   aria-label="Hợp đồng đã tạo"
                   aria-pressed={workspaceMenu === 'generatedContracts'}
-                  className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
+                  className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
                     workspaceMenu === 'generatedContracts'
                       ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                      : 'text-slate-600 hover:text-[#005aab] hover:bg-white'
                   }`}
                 >
-                  <FolderArchive className="w-[18px] h-[18px]" />
+                  <FolderArchive className="w-[17px] h-[17px]" />
                   {generatedContractsCount > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
                       {generatedContractsCount > 99 ? '99+' : generatedContractsCount}
                     </span>
                   )}
                 </button>
-              </>
+              </div>
             )}
 
             <div className="w-6 h-px bg-slate-200 my-0.5" aria-hidden="true" />
+
+            {onOpenDriveModal && (
+              <button
+                type="button"
+                onClick={onOpenDriveModal}
+                title={
+                  driveConnected
+                    ? 'Google Drive đã kết nối (thư mục VNPT)'
+                    : 'Kết nối Google Drive lưu hợp đồng vào thư mục VNPT'
+                }
+                aria-label="Google Drive VNPT"
+                className={`relative w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
+                  driveConnected
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                }`}
+              >
+                <HardDrive className="w-[18px] h-[18px]" />
+                {driveConnected && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-emerald-500 ring-1 ring-white" />
+                )}
+              </button>
+            )}
 
             <button
               type="button"

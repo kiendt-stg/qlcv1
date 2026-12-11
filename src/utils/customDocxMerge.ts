@@ -219,6 +219,21 @@ export function buildWordMergeData(
     form.representativeTitle ||
     ''
   ).trim();
+  const handoverIdCard = (
+    form.handoverContactIdCard ||
+    record.handoverContactIdCard ||
+    repIdCard ||
+    ''
+  ).trim();
+  const handoverIdDateRaw = (
+    form.handoverContactIdDate ||
+    record.handoverContactIdDate ||
+    repIdDateRaw ||
+    ''
+  ).trim();
+  const handoverIdDateFormatted = /^\d{4}-\d{2}-\d{2}$/.test(handoverIdDateRaw)
+    ? formatDateVN(handoverIdDateRaw)
+    : handoverIdDateRaw;
   const handoverPhone = (
     form.handoverContactPhone ||
     record.handoverContactPhone ||
@@ -242,9 +257,9 @@ export function buildWordMergeData(
     ho_ten: handoverName || customerNameRaw,
     dia_chi: form.customerAddress || '',
     chuc_vu: handoverTitle || (customerCategory === 'INDIVIDUAL' ? 'Cá nhân' : ''),
-    cccd: repIdCard || (form.taxId || record.taxId || '').trim(),
+    cccd: handoverIdCard || (form.taxId || record.taxId || '').trim(),
     quoc_tich: 'Việt Nam',
-    ngay_cap: repIdDateFormatted,
+    ngay_cap: handoverIdDateFormatted,
     noi_cap: repIdPlace,
     sdt: handoverPhone,
     email: handoverEmail,
@@ -283,6 +298,9 @@ export function buildWordMergeData(
     giay_uy_quyen: (form.authorizationDoc || record.authorizationDoc || '').trim(),
     ten_dau_moi: handoverName,
     chuc_vu_dau_moi: handoverTitle,
+    cccd_dau_moi: handoverIdCard,
+    so_cccd_dau_moi: handoverIdCard,
+    ngay_cap_cccd_dau_moi: handoverIdDateFormatted,
     sdt_dau_moi: handoverPhone,
     email_dau_moi: handoverEmail,
 

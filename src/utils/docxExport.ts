@@ -51,6 +51,8 @@ export interface WordExportFormValues {
   registrationType?: 'NEW' | 'RENEW';
   handoverContactName?: string;
   handoverContactTitle?: string;
+  handoverContactIdCard?: string;
+  handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
   serviceQty?: number;
@@ -547,8 +549,32 @@ export async function generateVnptWordBlob(
       labelValueLine('   Đơn vị / SĐT: ', `${unitHeader}${profile.phoneNumber ? ` — ĐT: ${profile.phoneNumber}` : ''}`),
       labelValueLine('2. Bên nhận (Khách hàng): ', (form.customerName || 'Quý khách hàng').toUpperCase(), true),
       labelValueLine('   MST / CCCD: ', form.taxId),
-      labelValueLine('   Người tiếp nhận: ', `${form.representativeName || '........................................'}${form.representativeTitle ? ` (${form.representativeTitle})` : ''}`),
-      labelValueLine('   Địa chỉ / SĐT: ', [form.customerAddress, form.customerPhone].filter(Boolean).join(' · ')),
+      labelValueLine(
+        '   Người tiếp nhận: ',
+        `${form.handoverContactName || form.representativeName || '........................................'}${
+          form.handoverContactTitle || form.representativeTitle
+            ? ` (${form.handoverContactTitle || form.representativeTitle})`
+            : ''
+        }${
+          form.handoverContactIdCard
+            ? ` — CCCD: ${form.handoverContactIdCard}${
+                form.handoverContactIdDate
+                  ? ` (Cấp: ${
+                      /^\d{4}-\d{2}-\d{2}$/.test(form.handoverContactIdDate)
+                        ? formatDateVN(form.handoverContactIdDate)
+                        : form.handoverContactIdDate
+                    })`
+                  : ''
+              }`
+            : ''
+        }`
+      ),
+      labelValueLine(
+        '   Địa chỉ / SĐT: ',
+        [form.customerAddress, form.handoverContactPhone || form.customerPhone]
+          .filter(Boolean)
+          .join(' · ')
+      ),
 
       p(r('II. NỘI DUNG DỊCH VỤ / THIẾT BỊ BÀN GIAO', { bold: true, size: 25, color: VNPT_BLUE }), {
         spacingBefore: 80,

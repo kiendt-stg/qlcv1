@@ -393,32 +393,36 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
             <>
               {/* 0. DASHBOARD MENU SWITCHER */}
               {onSelectWorkspaceMenu && (
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Menu Dashboard
                   </div>
-                  <div className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => runAction(() => onSelectWorkspaceMenu('records'))}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
-                        workspaceMenu === 'records'
-                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Table2 className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Bảng công việc</span>
-                      </span>
-                    </button>
+                  <button
+                    type="button"
+                    onClick={() => runAction(() => onSelectWorkspaceMenu('records'))}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                      workspaceMenu === 'records'
+                        ? 'bg-blue-50 text-[#005aab] border border-blue-200'
+                        : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Table2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">Bảng công việc</span>
+                    </span>
+                  </button>
+
+                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-1.5 space-y-1">
+                    <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Hợp đồng &amp; Báo giá
+                    </div>
                     <button
                       type="button"
                       onClick={() => runAction(() => onSelectWorkspaceMenu('quotes'))}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
                         workspaceMenu === 'quotes'
                           ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                          : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/80'
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -432,10 +436,10 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => runAction(() => onSelectWorkspaceMenu('templates'))}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
                         workspaceMenu === 'templates'
                           ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                          : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/80'
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
@@ -449,10 +453,10 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => runAction(() => onSelectWorkspaceMenu('generatedContracts'))}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
                         workspaceMenu === 'generatedContracts'
                           ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                          : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/80'
                       }`}
                     >
                       <span className="flex items-center gap-2 min-w-0">
