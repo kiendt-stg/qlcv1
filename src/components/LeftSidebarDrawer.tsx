@@ -45,7 +45,13 @@ import {
 } from 'lucide-react';
 import { safeStorage } from '../services/storage';
 import { ContractRecord, DisplayMode, KpiTotals, WorkspaceMenu } from '../types';
-import { computeRecordMetrics, formatPeriodLabel, formatVND, isPeriodLocked } from '../utils/formatters';
+import {
+  computeRecordMetrics,
+  formatPeriodLabel,
+  formatVND,
+  isPeriodLocked,
+  parseTargetMoneyInput,
+} from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
 import { StatusBucketKey } from './WorkspaceDashboardCharts';
 
@@ -238,12 +244,12 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
     fn();
   };
 
-  const handleSaveTarget = () => {
-    const cleaned = Number(targetDraft.replace(/[^\d]/g, ''));
-    if (Number.isFinite(cleaned) && cleaned > 0) {
-      setLocalTarget(cleaned);
-      safeStorage.setItem(targetStorageKey, String(cleaned));
-      if (onUpdateMonthlyTarget) onUpdateMonthlyTarget(cleaned);
+  const handleSaveTarget = (overrideVal?: number) => {
+    const parsed = overrideVal ?? parseTargetMoneyInput(targetDraft);
+    if (parsed && Number.isFinite(parsed) && parsed > 0) {
+      setLocalTarget(parsed);
+      safeStorage.setItem(targetStorageKey, String(parsed));
+      if (onUpdateMonthlyTarget) onUpdateMonthlyTarget(parsed);
     }
     setEditingTarget(false);
   };
@@ -562,12 +568,13 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                             if (e.key === 'Enter') handleSaveTarget();
                             if (e.key === 'Escape') setEditingTarget(false);
                           }}
+                          placeholder="VD: 50tr"
                           className="w-20 h-5 px-1 rounded border border-slate-300 text-[10px] font-semibold"
                           autoFocus
                         />
                         <button
                           type="button"
-                          onClick={handleSaveTarget}
+                          onClick={() => handleSaveTarget()}
                           className="h-5 w-5 rounded bg-[#005aab] text-white inline-flex items-center justify-center cursor-pointer"
                         >
                           <Check className="w-2.5 h-2.5" />
@@ -575,6 +582,24 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                       </div>
                     )}
                   </div>
+                  {editingTarget && (
+                    <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                      {[20_000_000, 30_000_000, 50_000_000, 80_000_000, 100_000_000].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => handleSaveTarget(preset)}
+                          className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                            monthlyTarget === preset
+                              ? 'bg-[#005aab] text-white border-[#005aab]'
+                              : 'bg-slate-50 hover:bg-blue-50 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {preset / 1_000_000}tr
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="w-full h-1 rounded-full bg-slate-200 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${

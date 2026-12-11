@@ -116,6 +116,7 @@ export interface UserAccountData extends UserProfile {
   services: string[];
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
+  monthlyTarget?: number;
   googleClientId?: string;
   lastActiveAt?: string;
   sessionStartedAt?: string;

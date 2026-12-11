@@ -2,9 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  BarChart3,
+  BellRing,
   CalendarCheck,
   CalendarRange,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -27,6 +30,7 @@ import {
   Moon,
   PanelRightOpen,
   Paperclip,
+  Pencil,
   PieChart,
   PlusCircle,
   Printer,
@@ -38,7 +42,9 @@ import {
   SlidersHorizontal,
   Sun,
   Table as TableIcon,
+  Target,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -162,6 +168,7 @@ import {
   computeRecordMetrics,
   computeRenewalInfo,
   createDefaultProfile,
+  formatCompactMoney,
   formatDateVN,
   formatPeriodLabel,
   formatVND,
@@ -171,6 +178,7 @@ import {
   isRecordLocked,
   normalizeUnitHeader,
   parseRecordServices,
+  parseTargetMoneyInput,
   parseVNDateInputToISO,
 } from './utils/formatters';
 import { ParsedEInvoiceData, parseEInvoiceFile } from './utils/invoiceParser';
@@ -185,6 +193,23 @@ function pruneExpiredTrashItems(
     const ms = new Date(item.deletedAt).getTime();
     return Number.isFinite(ms) && nowMs - ms < TRASH_RECORD_TTL_MS;
   });
+}
+
+function resolveMonthlyTargetValue(cloudVal?: number, ownerKey?: string): number {
+  if (typeof cloudVal === 'number' && Number.isFinite(cloudVal) && cloudVal > 0) {
+    return Math.round(cloudVal);
+  }
+  const owner = (ownerKey || 'default').trim().toLowerCase() || 'default';
+  const localStore = getLocalUsersStore();
+  const cachedCloud = localStore[owner]?.monthlyTarget;
+  if (typeof cachedCloud === 'number' && Number.isFinite(cachedCloud) && cachedCloud > 0) {
+    return Math.round(cachedCloud);
+  }
+  const perUser = Number(safeStorage.getItem(`vnpt_rev_target_v1_${owner}`));
+  if (Number.isFinite(perUser) && perUser > 0) return Math.round(perUser);
+  const def = Number(safeStorage.getItem('vnpt_rev_target_v1_default'));
+  if (Number.isFinite(def) && def > 0) return Math.round(def);
+  return 30_000_000;
 }
 
 interface InlineTextCellProps {
@@ -390,10 +415,11 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [detailRecordId, setDetailRecordId] = useState<string | null>(null);
-  const [monthlyTarget, setMonthlyTarget] = useState<number>(() => {
-    const raw = Number(safeStorage.getItem('vnpt_rev_target_v1_default'));
-    return Number.isFinite(raw) && raw > 0 ? raw : 30_000_000;
-  });
+  const [monthlyTarget, setMonthlyTarget] = useState<number>(() =>
+    resolveMonthlyTargetValue(undefined, 'default')
+  );
+  const [dashboardTargetEditOpen, setDashboardTargetEditOpen] = useState(false);
+  const [dashboardTargetDraft, setDashboardTargetDraft] = useState('');
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
   const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>('records');
   const [quotes, setQuotes] = useState<QuoteTemplateMeta[]>([]);
@@ -464,6 +490,7 @@ export default function App() {
 
   // Refs for outside click & file input
   const kpiCustomizeWrapperRef = useRef<HTMLDivElement>(null);
+  const dashboardTargetPopoverRef = useRef<HTMLDivElement>(null);
   const filterWrapperRef = useRef<HTMLDivElement>(null);
   const contractMenuRef = useRef<HTMLDivElement>(null);
   const toolsMenuRef = useRef<HTMLDivElement>(null);
@@ -517,6 +544,7 @@ export default function App() {
     services,
     docStatuses,
     lockedPeriods,
+    monthlyTarget,
     googleClientId,
   });
 
@@ -535,6 +563,7 @@ export default function App() {
       services,
       docStatuses,
       lockedPeriods,
+      monthlyTarget,
       googleClientId,
     };
   }, [
@@ -551,6 +580,7 @@ export default function App() {
     services,
     docStatuses,
     lockedPeriods,
+    monthlyTarget,
     googleClientId,
   ]);
 
@@ -620,6 +650,12 @@ export default function App() {
         setKpiCustomizeOpen(false);
       }
       if (
+        dashboardTargetPopoverRef.current &&
+        !dashboardTargetPopoverRef.current.contains(target)
+      ) {
+        setDashboardTargetEditOpen(false);
+      }
+      if (
         filterWrapperRef.current &&
         !filterWrapperRef.current.contains(target) &&
         (!mobileFilterTriggerRef.current || !mobileFilterTriggerRef.current.contains(target))
@@ -637,6 +673,7 @@ export default function App() {
       if (e.key === 'Escape') {
         setContractMenuOpen(false);
         setToolsMenuOpen(false);
+        setDashboardTargetEditOpen(false);
       }
     };
     document.addEventListener('click', handleOutsideClick);
@@ -669,6 +706,7 @@ export default function App() {
       services: cur.services,
       docStatuses: cur.docStatuses,
       lockedPeriods: cur.lockedPeriods,
+      ...(cur.monthlyTarget > 0 ? { monthlyTarget: cur.monthlyTarget } : {}),
       googleClientId: cur.googleClientId,
       updatedAt: new Date().toISOString(),
     };
@@ -816,6 +854,10 @@ export default function App() {
         remoteData.lockedPeriods && typeof remoteData.lockedPeriods === 'object'
           ? { ...remoteData.lockedPeriods }
           : {};
+      const nextMonthlyTarget = resolveMonthlyTargetValue(
+        remoteData.monthlyTarget,
+        expectedUsername
+      );
       const nextGoogleClientId = remoteData.googleClientId || '';
 
       const nextProfileName = remoteData.displayName || expectedUsername;
@@ -845,6 +887,7 @@ export default function App() {
         services: cur.services,
         docStatuses: cur.docStatuses,
         lockedPeriods: cur.lockedPeriods,
+        monthlyTarget: cur.monthlyTarget,
         googleClientId: cur.googleClientId,
         profileName: curProfileName,
         profile: {
@@ -865,6 +908,7 @@ export default function App() {
         services: nextServices,
         docStatuses: nextDocStatuses,
         lockedPeriods: nextLockedPeriods,
+        monthlyTarget: nextMonthlyTarget,
         googleClientId: nextGoogleClientId,
         profileName: nextProfileName,
         profile: {
@@ -887,6 +931,9 @@ export default function App() {
         setServices(nextServices);
         setDocStatuses(nextDocStatuses);
         setLockedPeriods(nextLockedPeriods);
+        setMonthlyTarget(nextMonthlyTarget);
+        safeStorage.setItem(`vnpt_rev_target_v1_${expectedUsername}`, String(nextMonthlyTarget));
+        safeStorage.setItem('vnpt_rev_target_v1_default', String(nextMonthlyTarget));
         setGoogleClientId(nextGoogleClientId);
 
         if (currentlyViewingMember) {
@@ -1162,6 +1209,10 @@ export default function App() {
           ? { ...userData.lockedPeriods }
           : {}
       );
+      const resolvedTarget = resolveMonthlyTargetValue(userData.monthlyTarget, uname);
+      setMonthlyTarget(resolvedTarget);
+      safeStorage.setItem(`vnpt_rev_target_v1_${uname}`, String(resolvedTarget));
+      safeStorage.setItem('vnpt_rev_target_v1_default', String(resolvedTarget));
       setGoogleClientId(userData.googleClientId || '');
       setSelectedPeriod('ALL');
       setIdleLogoutNotice('');
@@ -2715,6 +2766,9 @@ export default function App() {
         ? { ...member.lockedPeriods }
         : {}
     );
+    const resolvedMemberTarget = resolveMonthlyTargetValue(member.monthlyTarget, member.username);
+    setMonthlyTarget(resolvedMemberTarget);
+    safeStorage.setItem(`vnpt_rev_target_v1_${member.username}`, String(resolvedMemberTarget));
     setSelectedPeriod('ALL');
     const cur = latestWorkspaceRef.current;
     void appendAuditLog(member.username, {
@@ -3126,10 +3180,48 @@ export default function App() {
     [detailRecord, filteredRecords]
   );
 
+  const handleUpdateMonthlyTarget = useCallback(
+    async (rawVal: number) => {
+      const val = Math.round(rawVal);
+      if (!Number.isFinite(val) || val <= 0) return;
+
+      const cur = latestWorkspaceRef.current;
+      const owner = (
+        (cur.isAdminUser && cur.viewedMemberUsername
+          ? cur.viewedMemberUsername
+          : cur.activeUsername) || 'default'
+      )
+        .trim()
+        .toLowerCase();
+
+      setMonthlyTarget(val);
+      safeStorage.setItem(`vnpt_rev_target_v1_${owner}`, String(val));
+      safeStorage.setItem('vnpt_rev_target_v1_default', String(val));
+
+      if (owner && owner !== 'default') {
+        const store = getLocalUsersStore();
+        if (store[owner]) {
+          store[owner] = {
+            ...store[owner],
+            monthlyTarget: val,
+            updatedAt: new Date().toISOString(),
+          };
+          setLocalUsersStore(store);
+        }
+        await executeCloudMutation({
+          type: 'updateFields',
+          fields: { monthlyTarget: val },
+        });
+      }
+      showToast(`Đã lưu chỉ tiêu tháng: ${formatVND(val)}`, 'success');
+    },
+    [executeCloudMutation, showToast]
+  );
+
   useEffect(() => {
-    const owner = viewedMemberUsername || activeUsername || 'default';
-    const raw = Number(safeStorage.getItem(`vnpt_rev_target_v1_${owner}`));
-    setMonthlyTarget(Number.isFinite(raw) && raw > 0 ? raw : 30_000_000);
+    const owner = (viewedMemberUsername || activeUsername || 'default').trim().toLowerCase();
+    const resolved = resolveMonthlyTargetValue(undefined, owner);
+    setMonthlyTarget(resolved);
   }, [viewedMemberUsername, activeUsername]);
 
   useEffect(() => {
@@ -3288,7 +3380,7 @@ export default function App() {
         onOpenAuthorModal={() => setAuthorModalOpen(true)}
         onLogout={handleLogout}
         monthlyTarget={monthlyTarget}
-        onUpdateMonthlyTarget={(val) => setMonthlyTarget(val)}
+        onUpdateMonthlyTarget={(val) => void handleUpdateMonthlyTarget(val)}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         workspaceMenu={workspaceMenu}
         onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
@@ -3923,20 +4015,190 @@ export default function App() {
               isKpiCollapsed ? 'rounded-lg' : 'rounded-t-lg border-b border-slate-200'
             }`}
           >
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
               <span className="font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
                 <LayoutDashboard className="w-3.5 h-3.5 text-[#005aab]" />
                 <span>Tổng quan chỉ số</span>
               </span>
-              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
               <span className="font-semibold text-[#005aab] whitespace-nowrap">
                 {selectedPeriod === 'ALL'
                   ? 'Tất cả các kỳ'
                   : `Kỳ ${formatPeriodLabel(selectedPeriod)}`}
               </span>
+
+              {/* Quick Period Switcher directly on Dashboard Bar */}
+              {(() => {
+                const nowDate = new Date();
+                const thisYm = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`;
+                const prevDate = new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1);
+                const prevYm = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+                const quickPeriods = [
+                  { ym: 'ALL', label: 'Tất cả' },
+                  { ym: thisYm, label: 'Tháng này' },
+                  { ym: prevYm, label: 'Tháng trước' },
+                ];
+                return (
+                  <div className="hidden md:inline-flex items-center p-0.5 rounded-md bg-slate-200/70 gap-0.5">
+                    {quickPeriods.map((qp) => (
+                      <button
+                        key={qp.ym}
+                        type="button"
+                        onClick={() => setSelectedPeriod(qp.ym)}
+                        className={`px-2 py-0.5 rounded text-[10.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                          selectedPeriod === qp.ym
+                            ? 'bg-white text-[#005aab] shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {qp.label}
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
+
+              {/* Direct Monthly Target Progress + Inline Editor */}
+              {(() => {
+                const targetPct =
+                  monthlyTarget > 0
+                    ? Math.min(999, Math.round((totals.totalFeePreTax / monthlyTarget) * 100))
+                    : 0;
+                const gap = monthlyTarget - totals.totalFeePreTax;
+                const avgTicket =
+                  totals.count > 0 ? Math.round(totals.totalFeePreTax / totals.count) : 0;
+                return (
+                  <div className="relative" ref={dashboardTargetPopoverRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDashboardTargetDraft(String(monthlyTarget));
+                        setDashboardTargetEditOpen((v) => !v);
+                      }}
+                      title={`Chỉ tiêu doanh thu: ${formatVND(totals.totalFeePreTax)} / ${formatVND(monthlyTarget)} — Nhấn để chỉnh sửa`}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50/70 border border-slate-200 text-[11px] font-medium text-slate-700 transition cursor-pointer whitespace-nowrap tabular-nums"
+                    >
+                      <Target className="w-3 h-3 text-[#005aab] shrink-0" />
+                      <span className="hidden sm:inline">Chỉ tiêu:</span>
+                      <strong
+                        className={targetPct >= 100 ? 'text-emerald-700' : 'text-[#005aab]'}
+                      >
+                        {targetPct}%
+                      </strong>
+                      <span className="hidden lg:inline text-slate-400">
+                        ({formatCompactMoney(totals.totalFeePreTax)}/{formatCompactMoney(monthlyTarget)})
+                      </span>
+                      <Pencil className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                    </button>
+
+                    {dashboardTargetEditOpen && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="animate-collapse-reveal absolute left-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-50 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                          <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                            <Target className="w-3.5 h-3.5 text-[#005aab]" />
+                            <span>Chỉnh sửa chỉ tiêu doanh thu</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setDashboardTargetEditOpen(false)}
+                            className="p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={dashboardTargetDraft}
+                            onChange={(e) => setDashboardTargetDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                const parsed = parseTargetMoneyInput(dashboardTargetDraft);
+                                if (parsed) {
+                                  void handleUpdateMonthlyTarget(parsed);
+                                  setDashboardTargetEditOpen(false);
+                                }
+                              }
+                            }}
+                            placeholder="VD: 50tr hoặc 50000000"
+                            className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums"
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const parsed = parseTargetMoneyInput(dashboardTargetDraft);
+                              if (parsed) {
+                                void handleUpdateMonthlyTarget(parsed);
+                                setDashboardTargetEditOpen(false);
+                              } else {
+                                showToast('Vui lòng nhập số tiền hợp lệ (VD: 50tr hoặc 50000000).', 'warning');
+                              }
+                            }}
+                            className="h-8 px-3 rounded-lg bg-[#005aab] hover:bg-[#004687] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Lưu</span>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {[20_000_000, 30_000_000, 50_000_000, 80_000_000, 100_000_000].map(
+                            (preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => {
+                                  void handleUpdateMonthlyTarget(preset);
+                                  setDashboardTargetEditOpen(false);
+                                }}
+                                className={`px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer ${
+                                  monthlyTarget === preset
+                                    ? 'bg-[#005aab] text-white border-[#005aab]'
+                                    : 'bg-slate-50 hover:bg-blue-50 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                {preset / 1_000_000}tr
+                              </button>
+                            )
+                          )}
+                        </div>
+
+                        <div className="pt-1.5 border-t border-slate-100 text-[11px] text-slate-600 flex items-center justify-between tabular-nums">
+                          <span>
+                            {gap <= 0 ? (
+                              <span className="font-semibold text-emerald-700">
+                                Đã vượt +{formatCompactMoney(Math.abs(gap))}
+                              </span>
+                            ) : (
+                              <span>
+                                Còn thiếu{' '}
+                                <strong className="text-slate-900">
+                                  {formatCompactMoney(gap)}
+                                </strong>
+                              </span>
+                            )}
+                          </span>
+                          {gap > 0 && avgTicket > 0 && (
+                            <span className="text-slate-500">
+                              ~{Math.ceil(gap / avgTicket)} HĐ nữa
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {isKpiCollapsed && (
-                <span className="text-xs font-medium text-slate-600 tabular-nums hidden md:inline">
-                  {visibleKpiConfigs.slice(0, 3).map((cfg) => (
+                <span className="text-xs font-medium text-slate-600 tabular-nums hidden xl:inline">
+                  {visibleKpiConfigs.slice(0, 2).map((cfg) => (
                     <React.Fragment key={cfg.id}>
                       <span className="text-slate-300 mx-1.5">·</span>
                       <span className="inline-flex items-center gap-1">
@@ -3951,7 +4213,69 @@ export default function App() {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Quick Dashboard Action Buttons */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isKpiCollapsed) {
+                    setIsKpiCollapsed(false);
+                    safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, 'false');
+                    setDashboardChartsOpen(true);
+                    safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'true');
+                  } else {
+                    const next = !dashboardChartsOpen;
+                    setDashboardChartsOpen(next);
+                    safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, String(next));
+                  }
+                }}
+                title="Bật / tắt bảng biểu đồ phân tích trực quan"
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition cursor-pointer whitespace-nowrap ${
+                  !isKpiCollapsed && dashboardChartsOpen
+                    ? 'bg-blue-50 border-blue-200 text-[#005aab] font-semibold'
+                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <BarChart3 className="w-3 h-3" />
+                <span>Biểu đồ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRenewalModalOpen(true)}
+                title="Trung tâm gia hạn & thuê bao sắp hết hạn"
+                className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition cursor-pointer whitespace-nowrap tabular-nums ${
+                  renewalNeedActionCount > 0
+                    ? 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 font-semibold'
+                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <BellRing className="w-3 h-3" />
+                <span>
+                  Gia hạn{renewalNeedActionCount > 0 ? ` (${renewalNeedActionCount})` : ''}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDebtModalOpen(true)}
+                title="Theo dõi công nợ & xuất hóa đơn"
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
+              >
+                <ReceiptText className="w-3 h-3 text-slate-500" />
+                <span>Công nợ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPayslipModalOpen(true)}
+                title="Mở phiếu lương chi tiết"
+                className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
+              >
+                <Wallet className="w-3 h-3 text-emerald-600" />
+                <span>Phiếu lương</span>
+              </button>
+
               <div className="relative" ref={kpiCustomizeWrapperRef}>
                 <button
                   type="button"
@@ -4155,7 +4479,7 @@ export default function App() {
                       safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'false');
                     }}
                     monthlyTarget={monthlyTarget}
-                    onUpdateMonthlyTarget={(val) => setMonthlyTarget(val)}
+                    onUpdateMonthlyTarget={(val) => void handleUpdateMonthlyTarget(val)}
                   />
                 </div>
               )}

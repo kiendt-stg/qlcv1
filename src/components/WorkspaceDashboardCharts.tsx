@@ -20,11 +20,13 @@ import { ContractRecord } from '../types';
 import {
   computeRecordMetrics,
   computeRenewalInfo,
+  formatCompactMoney,
   formatPeriodLabel,
   formatVND,
   getTodayISODate,
   getYearMonth,
   parseRecordServices,
+  parseTargetMoneyInput,
 } from '../utils/formatters';
 
 export type StatusBucketKey = 'PAID' | 'BILLED_UNPAID' | 'UNBILLED';
@@ -56,22 +58,6 @@ interface WorkspaceDashboardChartsProps {
   onHideCharts?: () => void;
   monthlyTarget?: number;
   onUpdateMonthlyTarget?: (val: number) => void;
-}
-
-function formatCompactMoney(amount: number): string {
-  const n = Math.abs(Math.round(amount || 0));
-  if (n >= 1_000_000_000) {
-    const v = (n / 1_000_000_000).toFixed(n % 1_000_000_000 === 0 ? 0 : 1);
-    return `${v.replace('.', ',')}tỷ`;
-  }
-  if (n >= 1_000_000) {
-    const v = (n / 1_000_000).toFixed(n >= 10_000_000 || n % 1_000_000 === 0 ? 0 : 1);
-    return `${v.replace('.', ',')}tr`;
-  }
-  if (n >= 1_000) {
-    return `${Math.round(n / 1_000)}k`;
-  }
-  return String(n);
 }
 
 const SERVICE_BAR_COLORS = [
@@ -482,11 +468,11 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
     ? monthlyTrend.points.find((p) => p.ym === hoveredPeriodYm) || null
     : null;
 
-  const handleSaveTarget = () => {
-    const cleaned = Number(targetDraft.replace(/[^\d]/g, ''));
-    if (Number.isFinite(cleaned) && cleaned > 0) {
-      safeStorage.setItem(`vnpt_rev_target_v1_${username || 'default'}`, String(cleaned));
-      if (onUpdateMonthlyTarget) onUpdateMonthlyTarget(cleaned);
+  const handleSaveTarget = (overrideVal?: number) => {
+    const parsed = overrideVal ?? parseTargetMoneyInput(targetDraft);
+    if (parsed && Number.isFinite(parsed) && parsed > 0) {
+      safeStorage.setItem(`vnpt_rev_target_v1_${username || 'default'}`, String(parsed));
+      if (onUpdateMonthlyTarget) onUpdateMonthlyTarget(parsed);
     }
     setEditingTarget(false);
   };
@@ -541,11 +527,11 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
           ))}
         </div>
 
-        <div className="flex items-center gap-2.5 text-[10px] text-slate-500 tabular-nums">
+        <div className="flex flex-wrap items-center gap-2.5 text-[10px] text-slate-500 tabular-nums">
           <button
             type="button"
             onClick={() => handleTabChange(chartTab === 'INSIGHTS' ? 'FINANCE' : 'INSIGHTS')}
-            title={`Tiến độ chỉ tiêu doanh thu dịch vụ: ${formatVND(insightsSummary.serviceOnlyPreTax)} / ${formatVND(insightsSummary.monthlyTarget)}`}
+            title={`Tiến độ chỉ tiêu doanh thu dịch vụ: ${formatVND(insightsSummary.serviceOnlyPreTax)} / ${formatVND(insightsSummary.monthlyTarget)} (Nhấn để mở bảng Chỉ tiêu)`}
             className="hidden sm:inline-flex items-center gap-1 hover:text-[#005aab] transition cursor-pointer"
           >
             <span>Mục tiêu:</span>
@@ -558,23 +544,56 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
             </strong>
           </button>
           <span className="hidden sm:inline">
+            Thu tiền:{' '}
+            <strong className="text-emerald-700">
+              {Math.round(statusSummary.paid.pct)}%
+            </strong>
+          </span>
+          <span className="hidden md:inline">
             TB/HĐ:{' '}
             <strong className="text-[#005aab]">
               {formatCompactMoney(insightsSummary.avgTicket)}
             </strong>
           </span>
-          <span className="hidden md:inline">
+          <span className="hidden lg:inline">
             ĐG+HH:{' '}
             <strong className="text-emerald-700">
               {formatCompactMoney(insightsSummary.unitSalary + insightsSummary.commission)}
             </strong>
           </span>
-          <span className="hidden lg:inline">
+          <span className="hidden xl:inline">
             Thiết bị ({insightsSummary.equipQty}):{' '}
             <strong className="text-slate-800">
               {formatCompactMoney(insightsSummary.equipFeePreTax)}
             </strong>
           </span>
+          {statusSummary.billedUnpaid.count + statusSummary.unbilled.count > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenDebtModal) onOpenDebtModal();
+                else onSelectStatusBucket('BILLED_UNPAID');
+              }}
+              className="inline-flex items-center gap-1 text-amber-700 hover:underline font-semibold cursor-pointer"
+              title="Mở sổ công nợ & đối soát"
+            >
+              <span>
+                Chưa thu: {statusSummary.billedUnpaid.count + statusSummary.unbilled.count} HĐ
+              </span>
+            </button>
+          )}
+          {renewalBreakdown.expired.count + renewalBreakdown.expiring60.count > 0 && (
+            <button
+              type="button"
+              onClick={onOpenRenewalModal}
+              className="inline-flex items-center gap-1 text-rose-700 hover:underline font-semibold cursor-pointer"
+              title="Mở danh sách thuê bao hết hạn / sắp hết hạn"
+            >
+              <span>
+                Gia hạn: {renewalBreakdown.expired.count + renewalBreakdown.expiring60.count} TB
+              </span>
+            </button>
+          )}
           {hasAnyFilter && onResetAllFilters && (
             <button
               type="button"
@@ -1332,15 +1351,18 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                         if (e.key === 'Enter') handleSaveTarget();
                         if (e.key === 'Escape') setEditingTarget(false);
                       }}
-                      className="w-24 h-5 px-1.5 rounded border border-slate-300 text-[10px] font-semibold"
+                      placeholder="VD: 50tr hoặc 50000000"
+                      className="w-28 h-5 px-1.5 rounded border border-slate-300 text-[10px] font-semibold"
                       autoFocus
                     />
                     <button
                       type="button"
-                      onClick={handleSaveTarget}
-                      className="h-5 w-5 rounded bg-[#005aab] text-white inline-flex items-center justify-center cursor-pointer"
+                      onClick={() => handleSaveTarget()}
+                      title="Lưu chỉ tiêu"
+                      className="h-5 px-1.5 rounded bg-[#005aab] text-white inline-flex items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer"
                     >
                       <Check className="w-2.5 h-2.5" />
+                      <span>Lưu</span>
                     </button>
                   </div>
                 )}
@@ -1352,6 +1374,24 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                   {insightsSummary.targetPct}%
                 </span>
               </div>
+              {editingTarget && (
+                <div className="flex items-center gap-1 flex-wrap">
+                  {[20_000_000, 30_000_000, 50_000_000, 80_000_000, 100_000_000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => handleSaveTarget(preset)}
+                      className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                        insightsSummary.monthlyTarget === preset
+                          ? 'bg-[#005aab] text-white border-[#005aab]'
+                          : 'bg-slate-50 hover:bg-blue-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {preset / 1_000_000}tr
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all ${
@@ -1359,6 +1399,28 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                   }`}
                   style={{ width: `${Math.min(100, insightsSummary.targetPct)}%` }}
                 />
+              </div>
+              <div className="flex items-center justify-between text-[9.5px] text-slate-500">
+                <span>
+                  {insightsSummary.serviceOnlyPreTax >= insightsSummary.monthlyTarget ? (
+                    <span className="font-semibold text-emerald-700">
+                      Vượt +{formatCompactMoney(insightsSummary.serviceOnlyPreTax - insightsSummary.monthlyTarget)}
+                    </span>
+                  ) : (
+                    <span>
+                      Còn thiếu{' '}
+                      <strong className="text-slate-700">
+                        {formatCompactMoney(insightsSummary.monthlyTarget - insightsSummary.serviceOnlyPreTax)}
+                      </strong>
+                    </span>
+                  )}
+                </span>
+                {insightsSummary.serviceOnlyPreTax < insightsSummary.monthlyTarget &&
+                  insightsSummary.avgTicket > 0 && (
+                    <span>
+                      ~{Math.ceil((insightsSummary.monthlyTarget - insightsSummary.serviceOnlyPreTax) / insightsSummary.avgTicket)} HĐ nữa
+                    </span>
+                  )}
               </div>
             </div>
           </div>

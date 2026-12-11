@@ -268,6 +268,9 @@ function normalizeUserAccount(uname: string, raw?: Partial<UserAccountData> | nu
       data.lockedPeriods && typeof data.lockedPeriods === 'object'
         ? { ...data.lockedPeriods }
         : {},
+    ...(typeof data.monthlyTarget === 'number' && data.monthlyTarget > 0
+      ? { monthlyTarget: Math.round(data.monthlyTarget) }
+      : {}),
     googleClientId: data.googleClientId || '',
     auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : [],
   };
@@ -534,6 +537,13 @@ function buildMutationAuditEntry(
       if (keys.length === 0) return null;
       if (keys.every((k) => k === 'googleClientId')) {
         return mk('config', 'Cấu hình Google Drive', 'Cập nhật Google Client ID sao lưu Drive');
+      }
+      if (keys.every((k) => k === 'monthlyTarget')) {
+        return mk(
+          'config',
+          'Cập nhật chỉ tiêu tháng',
+          `Đặt chỉ tiêu doanh thu: ${Math.round(Number(mutation.fields.monthlyTarget) || 0).toLocaleString('vi-VN')} ₫`
+        );
       }
       if (keys.length === 1 && keys[0] === 'unitHeader') {
         return mk('config', 'Cập nhật tiêu đề đơn vị', String(mutation.fields.unitHeader || ''));
@@ -1566,6 +1576,9 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
           services: Array.isArray(data.services) ? data.services : [...DEFAULT_SERVICES],
           docStatuses: Array.isArray(data.docStatuses) ? data.docStatuses : [...DEFAULT_DOC_STATUSES],
           lockedPeriods: data.lockedPeriods || {},
+          ...(typeof data.monthlyTarget === 'number' && data.monthlyTarget > 0
+            ? { monthlyTarget: Math.round(data.monthlyTarget) }
+            : {}),
           employeeCode: data.employeeCode || '',
           phoneNumber: normalizePhoneVN(data.phoneNumber || ''),
           jobTitle: data.jobTitle || '',
@@ -1610,6 +1623,9 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
         services: Array.isArray(data.services) ? data.services : [...DEFAULT_SERVICES],
         docStatuses: Array.isArray(data.docStatuses) ? data.docStatuses : [...DEFAULT_DOC_STATUSES],
         lockedPeriods: data.lockedPeriods || {},
+        ...(typeof data.monthlyTarget === 'number' && data.monthlyTarget > 0
+          ? { monthlyTarget: Math.round(data.monthlyTarget) }
+          : {}),
         employeeCode: data.employeeCode || '',
         phoneNumber: normalizePhoneVN(data.phoneNumber || ''),
         jobTitle: data.jobTitle || '',

@@ -83,6 +83,45 @@ export function formatVND(amount: number | string | undefined | null): string {
   return num.toLocaleString('vi-VN') + ' ₫';
 }
 
+export function parseTargetMoneyInput(raw: string): number | null {
+  const trimmed = String(raw || '').trim().toLowerCase();
+  if (!trimmed) return null;
+
+  // Support shorthand like "50tr", "50.5 tr", "50,5m", "1.2ty", "1tỷ"
+  const compact = trimmed.replace(/\s+/g, '');
+  const trMatch = compact.match(/^(\d+(?:[.,]\d+)?)(?:tr|trieu|triệu|m)$/);
+  if (trMatch) {
+    const val = parseFloat(trMatch[1].replace(',', '.'));
+    if (Number.isFinite(val) && val > 0) return Math.round(val * 1_000_000);
+  }
+  const tyMatch = compact.match(/^(\d+(?:[.,]\d+)?)(?:ty|tỷ|b)$/);
+  if (tyMatch) {
+    const val = parseFloat(tyMatch[1].replace(',', '.'));
+    if (Number.isFinite(val) && val > 0) return Math.round(val * 1_000_000_000);
+  }
+
+  const digits = compact.replace(/[^\d]/g, '');
+  if (!digits) return null;
+  const num = Number(digits);
+  return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
+}
+
+export function formatCompactMoney(amount: number): string {
+  const n = Math.abs(Math.round(amount || 0));
+  if (n >= 1_000_000_000) {
+    const v = (n / 1_000_000_000).toFixed(n % 1_000_000_000 === 0 ? 0 : 1);
+    return `${v.replace('.', ',')}tỷ`;
+  }
+  if (n >= 1_000_000) {
+    const v = (n / 1_000_000).toFixed(n >= 10_000_000 || n % 1_000_000 === 0 ? 0 : 1);
+    return `${v.replace('.', ',')}tr`;
+  }
+  if (n >= 1_000) {
+    return `${Math.round(n / 1_000)}k`;
+  }
+  return String(n);
+}
+
 export function getTodayISODate(): string {
   const now = new Date();
   const y = now.getFullYear();
