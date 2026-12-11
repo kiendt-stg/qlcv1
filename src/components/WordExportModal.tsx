@@ -14,6 +14,7 @@ import {
   Globe,
   Loader2,
   Save,
+  Search,
   Sparkles,
   Star,
   Trash2,
@@ -59,6 +60,11 @@ import {
   formatGeneratedContractName,
   saveGeneratedContract,
 } from '../utils/generatedContractStore';
+import {
+  QuoteTemplateMeta,
+  collectSuggestedPackages,
+} from '../utils/quoteStore';
+import { safeStorage } from '../services/storage';
 import {
   ensureDriveAccessToken,
   getDriveAutoSaveEnabled,
@@ -116,6 +122,7 @@ interface WordExportModalProps {
   generatedContracts?: GeneratedContractMeta[];
   savedCustomers?: SavedCustomerEntry[];
   availableServices?: string[];
+  quotes?: QuoteTemplateMeta[];
   targetUsername: string;
   targetProfile: UserProfile;
   isLocked?: boolean;
@@ -163,6 +170,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   generatedContracts = [],
   savedCustomers = [],
   availableServices = [],
+  quotes = [],
   targetUsername,
   targetProfile,
   isLocked = false,
@@ -210,6 +218,19 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [draftFeePreTax, setDraftFeePreTax] = useState('0');
   const [draftEquipmentFee, setDraftEquipmentFee] = useState('0');
   const [draftEquipmentQty, setDraftEquipmentQty] = useState('0');
+  const [draftPkgFilter, setDraftPkgFilter] = useState('');
+  const [showAllDraftPackages, setShowAllDraftPackages] = useState(false);
+  const [pkgPickCounts, setPkgPickCounts] = useState<Record<string, number>>(() => {
+    try {
+      const raw = safeStorage.getItem(
+        `vnpt_pkg_pick_freq_v1_${(targetUsername || 'default').trim().toLowerCase()}`
+      );
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [handoverNote, setHandoverNote] = useState(
     'Hệ thống đã kích hoạt đầy đủ, khách hàng kiểm tra truy cập và ký biên bản nghiệm thu.'
   );
@@ -405,6 +426,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     setDraftFeePreTax(String(Number(record.feePreTax) || 0));
     setDraftEquipmentFee(String(Number(record.equipmentFee) || 0));
     setDraftEquipmentQty(String(Number(record.equipmentQty) || 0));
+    setDraftPkgFilter('');
+    setShowAllDraftPackages(false);
 
     void reloadTemplates(initialDraftSvcs, 'CONTRACT', record.preferredTemplateId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -492,6 +515,52 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       ),
     })).filter((g) => g.items.length > 0);
   }, [tagFilter]);
+
+  const draftPackageFrequencyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    const normSelectedSvcs = services.map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+    allRecords.forEach((rec) => {
+      const pkgKey = (rec.packageName || '').trim().toLowerCase();
+      if (!pkgKey) return;
+      const recSvcs = parseRecordServices(rec).map((s) => s.trim().toLowerCase());
+      const matchesSvc =
+        normSelectedSvcs.length === 0 ||
+        recSvcs.some((s) => normSelectedSvcs.includes(s));
+      map.set(pkgKey, (map.get(pkgKey) || 0) + (matchesSvc ? 2 : 1));
+    });
+
+    Object.entries(pkgPickCounts).forEach(([k, count]) => {
+      const key = k.trim().toLowerCase();
+      if (!key || !Number.isFinite(count) || count <= 0) return;
+      map.set(key, (map.get(key) || 0) + count);
+    });
+
+    return map;
+  }, [allRecords, pkgPickCounts, services]);
+
+  const totalDraftQuotePackages = useMemo(() => {
+    const matched = collectSuggestedPackages(quotes, services, '').length;
+    return matched > 0 ? matched : collectSuggestedPackages(quotes, [], '').length;
+  }, [quotes, services]);
+
+  const draftQuickPackages = useMemo(() => {
+    const hasServiceMatch = collectSuggestedPackages(quotes, services, '').length > 0;
+    const raw = hasServiceMatch
+      ? collectSuggestedPackages(quotes, services, draftPkgFilter)
+      : collectSuggestedPackages(quotes, [], draftPkgFilter);
+    return raw
+      .map((item, idx) => ({
+        ...item,
+        baseOrder: idx,
+        usageScore:
+          draftPackageFrequencyMap.get((item.pkg.packageName || '').trim().toLowerCase()) || 0,
+      }))
+      .sort((a, b) => {
+        if (b.usageScore !== a.usageScore) return b.usageScore - a.usageScore;
+        return a.baseOrder - b.baseOrder;
+      });
+  }, [quotes, services, draftPkgFilter, draftPackageFrequencyMap]);
 
   if (!open || !record || !metrics) return null;
 
@@ -1147,7 +1216,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                       onClick={() => setShowDraftPricing((v) => !v)}
                       className="h-7 px-2.5 rounded-md bg-white hover:bg-indigo-100/60 border border-indigo-200 text-indigo-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <span>Gói &amp; Phí</span>
+                      <span>
+                        Gói &amp; Phí
+                        {totalDraftQuotePackages > 0 ? ` (${totalDraftQuotePackages})` : ''}
+                      </span>
                       {showDraftPricing ? (
                         <ChevronUp className="w-3 h-3" />
                       ) : (
@@ -1200,54 +1272,228 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                 </div>
 
                 {showDraftPricing && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1.5 border-t border-indigo-200/70">
-                    <div>
-                      <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">
-                        Gói cước dự kiến
-                      </label>
-                      <input
-                        type="text"
-                        value={draftPackageName}
-                        onChange={(e) => setDraftPackageName(e.target.value)}
-                        placeholder="VD: CA-12T..."
-                        className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">
-                        Chu kỳ (tháng)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={draftCycleMonths}
-                        onChange={(e) => setDraftCycleMonths(e.target.value)}
-                        className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">
-                        Phí DV (trước VAT)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={draftFeePreTax}
-                        onChange={(e) => setDraftFeePreTax(e.target.value)}
-                        className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">
-                        Phí TB (trước VAT)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={draftEquipmentFee}
-                        onChange={(e) => setDraftEquipmentFee(e.target.value)}
-                        className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
-                      />
+                  <div className="pt-2 border-t border-indigo-200/70 space-y-2.5">
+                    {totalDraftQuotePackages > 0 && (
+                      <div className="p-2 rounded-lg bg-white/90 border border-indigo-200/80 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-950">
+                            <Sparkles className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                            <span>Gợi ý gói cước từ báo giá đã up</span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {showAllDraftPackages && totalDraftQuotePackages > 4 && (
+                              <div className="relative">
+                                <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                  type="text"
+                                  value={draftPkgFilter}
+                                  onChange={(e) => setDraftPkgFilter(e.target.value)}
+                                  placeholder="Tìm gói..."
+                                  className="w-32 sm:w-40 h-6 pl-6 pr-6 rounded-md border border-slate-300 bg-white text-[11px]"
+                                />
+                                {draftPkgFilter && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDraftPkgFilter('')}
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                            {draftQuickPackages.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowAllDraftPackages((v) => !v)}
+                                className="h-6 px-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-[10.5px] font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
+                              >
+                                {showAllDraftPackages
+                                  ? 'Thu gọn'
+                                  : `Xem thêm (${draftQuickPackages.length - 2})`}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {draftQuickPackages.length === 0 ? (
+                          <div className="text-[11px] text-slate-500 text-center py-1">
+                            Không có gói cước khớp từ khóa &ldquo;{draftPkgFilter.trim()}&rdquo;.
+                          </div>
+                        ) : (
+                          <div
+                            className={`grid gap-1.5 ${
+                              showAllDraftPackages
+                                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                                : 'grid-cols-1 sm:grid-cols-2'
+                            }`}
+                          >
+                            {(showAllDraftPackages
+                              ? draftQuickPackages
+                              : draftQuickPackages.slice(0, 2)
+                            ).map((item, idx) => {
+                              const { pkg, quoteName, resolvedServiceName, usageScore } = item;
+                              const sameName =
+                                draftPackageName.trim() !== '' &&
+                                draftPackageName.trim().toLowerCase() ===
+                                  pkg.packageName.trim().toLowerCase();
+                              const sameFee =
+                                !pkg.feePreTax ||
+                                Number(draftFeePreTax) === Number(pkg.feePreTax);
+                              const isActive = sameName && sameFee;
+                              return (
+                                <button
+                                  key={`${item.quoteId}-${pkg.id || idx}`}
+                                  type="button"
+                                  onClick={() => {
+                                    setDraftPackageName(pkg.packageName);
+                                    if (pkg.cycleMonths !== undefined && pkg.cycleMonths >= 0) {
+                                      setDraftCycleMonths(String(pkg.cycleMonths));
+                                    }
+                                    if (pkg.feePreTax !== undefined && pkg.feePreTax > 0) {
+                                      setDraftFeePreTax(String(pkg.feePreTax));
+                                    }
+                                    if (pkg.equipmentFee !== undefined && pkg.equipmentFee >= 0) {
+                                      setDraftEquipmentFee(String(pkg.equipmentFee));
+                                    }
+                                    if (pkg.equipmentQty !== undefined && pkg.equipmentQty >= 0) {
+                                      setDraftEquipmentQty(String(Math.round(pkg.equipmentQty)));
+                                    }
+                                    if (
+                                      resolvedServiceName &&
+                                      !draftServices.includes(resolvedServiceName)
+                                    ) {
+                                      setDraftServices((prev) =>
+                                        prev.length === 1 &&
+                                        prev[0] === 'VNPT-CA' &&
+                                        !draftPackageName.trim()
+                                          ? [resolvedServiceName]
+                                          : [...prev, resolvedServiceName]
+                                      );
+                                    }
+                                    const normKey = pkg.packageName.trim().toLowerCase();
+                                    setPkgPickCounts((prev) => {
+                                      const next = {
+                                        ...prev,
+                                        [normKey]: (prev[normKey] || 0) + 1,
+                                      };
+                                      try {
+                                        safeStorage.setItem(
+                                          `vnpt_pkg_pick_freq_v1_${(
+                                            targetUsername || 'default'
+                                          )
+                                            .trim()
+                                            .toLowerCase()}`,
+                                          JSON.stringify(next)
+                                        );
+                                      } catch {
+                                        // ignore
+                                      }
+                                      return next;
+                                    });
+                                    showToast(`Đã chọn gói "${pkg.packageName}"`, 'success');
+                                  }}
+                                  title={`${pkg.packageName} — Báo giá: ${quoteName}`}
+                                  className={`px-2.5 py-1.5 rounded-lg border text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                                    isActive
+                                      ? 'bg-blue-50/90 border-[#005aab] ring-1 ring-[#005aab]'
+                                      : 'bg-slate-50/60 border-slate-200 hover:border-blue-300 hover:bg-blue-50/30'
+                                  }`}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1 min-w-0">
+                                      <span
+                                        className={`text-[11px] font-bold truncate ${
+                                          isActive ? 'text-[#005aab]' : 'text-slate-900'
+                                        }`}
+                                      >
+                                        {pkg.packageName}
+                                      </span>
+                                      {usageScore > 0 && (
+                                        <span className="px-1 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-semibold shrink-0">
+                                          Hay dùng
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-slate-500 truncate tabular-nums">
+                                      {pkg.cycleMonths ? `${pkg.cycleMonths} tháng` : ''}
+                                      {resolvedServiceName
+                                        ? `${pkg.cycleMonths ? ' · ' : ''}${resolvedServiceName}`
+                                        : ''}
+                                      {pkg.equipmentFee && pkg.equipmentFee > 0 ? ' · +TB' : ''}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <span
+                                      className={`text-[11px] font-bold tabular-nums ${
+                                        isActive ? 'text-[#005aab]' : 'text-slate-800'
+                                      }`}
+                                    >
+                                      {pkg.feePreTax ? formatVND(pkg.feePreTax) : 'Tùy chọn'}
+                                    </span>
+                                    {isActive && (
+                                      <span className="w-3.5 h-3.5 rounded-full bg-[#005aab] text-white inline-flex items-center justify-center shrink-0">
+                                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">
+                          Gói cước dự kiến
+                        </label>
+                        <input
+                          type="text"
+                          value={draftPackageName}
+                          onChange={(e) => setDraftPackageName(e.target.value)}
+                          placeholder="VD: CA-12T..."
+                          className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">
+                          Chu kỳ (tháng)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={draftCycleMonths}
+                          onChange={(e) => setDraftCycleMonths(e.target.value)}
+                          className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">
+                          Phí DV (trước VAT)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={draftFeePreTax}
+                          onChange={(e) => setDraftFeePreTax(e.target.value)}
+                          className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">
+                          Phí TB (trước VAT)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={draftEquipmentFee}
+                          onChange={(e) => setDraftEquipmentFee(e.target.value)}
+                          className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                        />
+                      </div>
                     </div>
                   </div>
                 )}

@@ -5789,6 +5789,7 @@ export default function App() {
         generatedContracts={generatedContracts}
         savedCustomers={savedCustomers}
         availableServices={services}
+        quotes={quotes}
         targetUsername={targetUsername}
         targetProfile={targetProfile}
         isLocked={isRecordLocked(wordExportRecord, lockedPeriods)}

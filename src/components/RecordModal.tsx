@@ -824,6 +824,30 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     }
   }, [docStatuses, docStatus, open]);
 
+  const packageFrequencyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    const normSelectedSvcs = selectedServices.map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+    allRecords.forEach((rec) => {
+      const pkgKey = (rec.packageName || '').trim().toLowerCase();
+      if (!pkgKey) return;
+      const recSvcs = parseRecordServices(rec).map((s) => s.trim().toLowerCase());
+      const matchesSvc =
+        normSelectedSvcs.length === 0 ||
+        recSvcs.some((s) => normSelectedSvcs.includes(s));
+      const weight = matchesSvc ? 2 : 1;
+      map.set(pkgKey, (map.get(pkgKey) || 0) + weight);
+    });
+
+    Object.entries(pkgPickCounts).forEach(([k, count]) => {
+      const key = k.trim().toLowerCase();
+      if (!key || !Number.isFinite(count) || count <= 0) return;
+      map.set(key, (map.get(key) || 0) + count);
+    });
+
+    return map;
+  }, [allRecords, pkgPickCounts, selectedServices]);
+
   if (!open) return null;
 
   const filteredDirectory = (() => {
@@ -1493,30 +1517,6 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     selectedServices,
     pkgQuickFilter
   );
-
-  const packageFrequencyMap = useMemo(() => {
-    const map = new Map<string, number>();
-    const normSelectedSvcs = selectedServices.map((s) => s.trim().toLowerCase()).filter(Boolean);
-
-    allRecords.forEach((rec) => {
-      const pkgKey = (rec.packageName || '').trim().toLowerCase();
-      if (!pkgKey) return;
-      const recSvcs = parseRecordServices(rec).map((s) => s.trim().toLowerCase());
-      const matchesSvc =
-        normSelectedSvcs.length === 0 ||
-        recSvcs.some((s) => normSelectedSvcs.includes(s));
-      const weight = matchesSvc ? 2 : 1;
-      map.set(pkgKey, (map.get(pkgKey) || 0) + weight);
-    });
-
-    Object.entries(pkgPickCounts).forEach(([k, count]) => {
-      const key = k.trim().toLowerCase();
-      if (!key || !Number.isFinite(count) || count <= 0) return;
-      map.set(key, (map.get(key) || 0) + count);
-    });
-
-    return map;
-  }, [allRecords, pkgPickCounts, selectedServices]);
 
   const quickPackageCards: Array<{
     key: string;
