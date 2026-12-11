@@ -8,16 +8,22 @@ import {
   HardDrive,
   Loader2,
   LogOut,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import {
   DRIVE_VNPT_FOLDER_NAME,
   DriveFolderInfo,
+  ensureDriveAccessToken,
   ensureVnptDriveFolder,
   getCachedVnptFolder,
   getCurrentDriveUser,
+  getDriveAutoBackupOnLogin,
   getDriveAutoSaveEnabled,
+  getLinkedDriveEmail,
+  hasDriveSyncConfigured,
   isDriveConnected,
+  setDriveAutoBackupOnLogin,
   setDriveAutoSaveEnabled,
   signInToGoogleDrive,
   signOutGoogleDrive,
@@ -51,6 +57,9 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   const [autoSaveContracts, setAutoSaveContracts] = useState<boolean>(() =>
     getDriveAutoSaveEnabled()
   );
+  const [autoBackupOnLogin, setAutoBackupOnLogin] = useState<boolean>(() =>
+    getDriveAutoBackupOnLogin()
+  );
   const [vnptFolder, setVnptFolder] = useState<DriveFolderInfo | null>(() =>
     getCachedVnptFolder()
   );
@@ -60,6 +69,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     if (!open) return;
     setConfirmDisconnect(false);
     setAutoSaveContracts(getDriveAutoSaveEnabled());
+    setAutoBackupOnLogin(getDriveAutoBackupOnLogin());
     if (isDriveConnected()) {
       void ensureVnptDriveFolder()
         .then((folder) => setVnptFolder(folder))
@@ -67,29 +77,56 @@ export const DriveModal: React.FC<DriveModalProps> = ({
           // ignore silent check errors
         });
     } else {
-      setVnptFolder(null);
+      setVnptFolder(getCachedVnptFolder());
     }
   }, [open, driveConnected]);
 
   if (!open) return null;
 
   const activeEmail =
-    driveUserEmail || getCurrentDriveUser()?.email || getCurrentDriveUser()?.displayName || '';
+    driveUserEmail ||
+    getLinkedDriveEmail() ||
+    getCurrentDriveUser()?.email ||
+    getCurrentDriveUser()?.displayName ||
+    '';
+  const isLinkedConfigured = driveConnected || hasDriveSyncConfigured();
 
   const handleGoogleSignIn = async () => {
     setConnecting(true);
     try {
-      const { user } = await signInToGoogleDrive();
+      const { email } = await signInToGoogleDrive(activeEmail || undefined);
       const folder = await ensureVnptDriveFolder();
       setVnptFolder(folder);
       onDriveStateChange?.();
       showToast(
-        `Đã kết nối Google Drive (${user.email || 'Google'}) · Thư mục "${folder.name}" sẵn sàng!`,
+        `Đã kết nối Google Drive (${email || 'Google'}) · Thư mục "${folder.name}" tự lưu mọi thiết bị!`,
         'success'
       );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Không thể đăng nhập Google Drive.';
+      showToast(msg, 'error');
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const handleRefreshSession = async () => {
+    setConnecting(true);
+    try {
+      const token = await ensureDriveAccessToken({
+        interactiveIfNeeded: true,
+        hintEmail: activeEmail || undefined,
+      });
+      if (token) {
+        const folder = await ensureVnptDriveFolder(token);
+        setVnptFolder(folder);
+        onDriveStateChange?.();
+        showToast('Đã làm mới kết nối Google Drive thành công!', 'success');
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể làm mới phiên Google Drive.';
       showToast(msg, 'error');
     } finally {
       setConnecting(false);
@@ -102,14 +139,14 @@ export const DriveModal: React.FC<DriveModalProps> = ({
       setVnptFolder(null);
       setConfirmDisconnect(false);
       onDriveStateChange?.();
-      showToast('Đã ngắt kết nối Google Drive.', 'info');
+      showToast('Đã ngắt kết nối Google Drive trên tất cả tài khoản.', 'info');
     } catch {
       showToast('Không thể ngắt kết nối lúc này.', 'error');
     }
   };
 
   const handleUploadBackupToDrive = async () => {
-    if (!isDriveConnected()) {
+    if (!isLinkedConfigured) {
       showToast('Vui lòng đăng nhập Google Drive trước khi tải lên.', 'warning');
       return;
     }
@@ -120,13 +157,18 @@ export const DriveModal: React.FC<DriveModalProps> = ({
         blob,
         fileName,
         mimeType: 'application/json',
+        interactiveAuthFallback: true,
       });
       setVnptFolder({
         id: res.folderId,
         name: res.folderName,
         webViewLink: res.folderWebViewLink,
       });
-      showToast(`Đã tải file sao lưu lên thư mục "${res.folderName}" trên Google Drive!`, 'success');
+      onDriveStateChange?.();
+      showToast(
+        `Đã tải file sao lưu lên thư mục "${res.folderName}" trên Google Drive!`,
+        'success'
+      );
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Không thể tải file lên Google Drive.';
@@ -141,8 +183,19 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     setDriveAutoSaveEnabled(checked);
     showToast(
       checked
-        ? `Đã bật tự động lưu hợp đồng Word vào thư mục "${DRIVE_VNPT_FOLDER_NAME}" trên Google Drive.`
+        ? `Đã bật tự động lưu hợp đồng Word vào thư mục "${DRIVE_VNPT_FOLDER_NAME}" trên mọi tài khoản & trình duyệt.`
         : 'Đã tắt tự động lưu hợp đồng sang Google Drive (vẫn lưu lên Firebase).',
+      'info'
+    );
+  };
+
+  const handleToggleAutoBackupOnLogin = (checked: boolean) => {
+    setAutoBackupOnLogin(checked);
+    setDriveAutoBackupOnLogin(checked);
+    showToast(
+      checked
+        ? `Đã bật tự động sao lưu dữ liệu (JSON) vào thư mục "${DRIVE_VNPT_FOLDER_NAME}" khi đăng nhập.`
+        : 'Đã tắt tự động sao lưu JSON khi đăng nhập.',
       'info'
     );
   };
@@ -166,7 +219,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                 Đồng Bộ Google Drive · Thư mục &ldquo;{DRIVE_VNPT_FOLDER_NAME}&rdquo;
               </h3>
               <p className="text-xs text-slate-500">
-                Lưu hợp đồng Word song song với Firebase và sao lưu dữ liệu vào thư mục {DRIVE_VNPT_FOLDER_NAME}
+                Đồng bộ cấu hình tự lưu vào thư mục {DRIVE_VNPT_FOLDER_NAME} trên mọi tài khoản &amp; trình duyệt
               </p>
             </div>
           </div>
@@ -181,11 +234,11 @@ export const DriveModal: React.FC<DriveModalProps> = ({
         </div>
 
         <div className="space-y-4">
-          {!driveConnected ? (
+          {!isLinkedConfigured ? (
             <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center text-center gap-3">
               <div className="text-xs text-slate-700 leading-relaxed max-w-md">
-                Đăng nhập tài khoản Google để hệ thống tự động tìm (hoặc tạo nếu chưa có) thư mục{' '}
-                <strong className="text-slate-900">{DRIVE_VNPT_FOLDER_NAME}</strong> trên Google Drive và lưu bản hợp đồng Word mỗi khi tạo.
+                Đăng nhập tài khoản Google một lần để hệ thống ghi nhớ liên kết thư mục{' '}
+                <strong className="text-slate-900">{DRIVE_VNPT_FOLDER_NAME}</strong> trên đám mây, tự động làm mới phiên &amp; sao lưu trên mọi tài khoản, mọi trình duyệt.
               </div>
               <button
                 type="button"
@@ -234,45 +287,80 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-emerald-900 truncate">
-                      Đã kết nối: {activeEmail || 'Google Drive'}
+                      {driveConnected
+                        ? `Đang kết nối: ${activeEmail || 'Google Drive'}`
+                        : `Đã liên kết tự động: ${activeEmail || 'Google Drive'}`}
                     </div>
                     <div className="text-[11px] text-emerald-700">
                       Thư mục đích: <strong>{vnptFolder?.name || DRIVE_VNPT_FOLDER_NAME}</strong>
+                      {!driveConnected && ' · Tự xác thực lại khi tải file'}
                     </div>
                   </div>
                 </div>
 
-                {vnptFolder?.webViewLink && (
-                  <a
-                    href={vnptFolder.webViewLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="h-7 px-2.5 rounded-lg bg-white hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
-                  >
-                    <FolderOpen className="w-3.5 h-3.5" />
-                    <span>Mở thư mục</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {!driveConnected && (
+                    <button
+                      type="button"
+                      disabled={connecting}
+                      onClick={() => void handleRefreshSession()}
+                      className="h-7 px-2.5 rounded-lg bg-[#005aab] hover:bg-[#004687] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      {connecting ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3 h-3" />
+                      )}
+                      <span>Kích hoạt ngay</span>
+                    </button>
+                  )}
+                  {vnptFolder?.webViewLink && (
+                    <a
+                      href={vnptFolder.webViewLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-7 px-2.5 rounded-lg bg-white hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Mở thư mục</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
               </div>
 
-              <label className="flex items-start gap-2 pt-2 border-t border-emerald-200/70 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoSaveContracts}
-                  onChange={(e) => handleToggleAutoSave(e.target.checked)}
-                  className="mt-0.5 rounded border-emerald-400 text-emerald-600"
-                />
-                <span className="text-xs text-slate-800 leading-snug">
-                  Tự động tải bản hợp đồng Word (<code>.docx</code>) vào thư mục{' '}
-                  <strong>{DRIVE_VNPT_FOLDER_NAME}</strong> trên Google Drive ngay khi bấm tạo &amp; lưu hợp đồng (song song với Firebase).
-                </span>
-              </label>
+              <div className="space-y-2 pt-2 border-t border-emerald-200/70">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoSaveContracts}
+                    onChange={(e) => handleToggleAutoSave(e.target.checked)}
+                    className="mt-0.5 rounded border-emerald-400 text-emerald-600"
+                  />
+                  <span className="text-xs text-slate-800 leading-snug">
+                    Tự động lưu hợp đồng Word (<code>.docx</code>) vào thư mục{' '}
+                    <strong>{DRIVE_VNPT_FOLDER_NAME}</strong> ngay khi tạo &amp; lưu hợp đồng (áp dụng mọi tài khoản &amp; trình duyệt).
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoBackupOnLogin}
+                    onChange={(e) => handleToggleAutoBackupOnLogin(e.target.checked)}
+                    className="mt-0.5 rounded border-emerald-400 text-emerald-600"
+                  />
+                  <span className="text-xs text-slate-800 leading-snug">
+                    Tự động đồng bộ bản sao lưu dữ liệu (JSON) vào thư mục{' '}
+                    <strong>{DRIVE_VNPT_FOLDER_NAME}</strong> khi đăng nhập trên trình duyệt đã cấp quyền.
+                  </span>
+                </label>
+              </div>
 
               {confirmDisconnect ? (
                 <div className="p-2.5 rounded-lg bg-white border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-rose-700 font-medium">
-                    Ngắt kết nối Google Drive khỏi phiên hiện tại?
+                    Gỡ liên kết Google Drive khỏi toàn bộ tài khoản?
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -287,12 +375,20 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                       onClick={() => void handleDisconnect()}
                       className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer"
                     >
-                      Xác nhận ngắt
+                      Xác nhận gỡ
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="flex justify-end">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={connecting}
+                    onClick={() => void handleGoogleSignIn()}
+                    className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer"
+                  >
+                    Đổi tài khoản Google khác
+                  </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDisconnect(true)}
@@ -317,7 +413,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={!driveConnected || uploadingBackup}
+              disabled={!isLinkedConfigured || uploadingBackup}
               onClick={() => void handleUploadBackupToDrive()}
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
             >

@@ -58,6 +58,7 @@ import { CustomOptionModal } from './components/CustomOptionModal';
 import { DebtStatusModal } from './components/DebtStatusModal';
 import { DesktopMiniRail } from './components/DesktopMiniRail';
 import { DriveModal } from './components/DriveModal';
+import { ExcelExportModal } from './components/ExcelExportModal';
 import { AdminPortalTab, LeftSidebarDrawer } from './components/LeftSidebarDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PaymentNoticeModal } from './components/PaymentNoticeModal';
@@ -92,8 +93,13 @@ import {
 } from './utils/quoteStore';
 import {
   getCurrentDriveUser,
+  getLinkedDriveEmail,
   initDriveAuth,
   isDriveConnected,
+  markLoginDriveBackupDone,
+  shouldRunLoginDriveBackup,
+  syncDriveConfigFromCloud,
+  uploadBlobToVnptDrive,
 } from './services/googleDrive';
 import {
   RenewalBucketKey,
@@ -402,8 +408,9 @@ export default function App() {
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [driveConnected, setDriveConnected] = useState<boolean>(() => isDriveConnected());
   const [driveUserEmail, setDriveUserEmail] = useState<string>(
-    () => getCurrentDriveUser()?.email || ''
+    () => getCurrentDriveUser()?.email || getLinkedDriveEmail() || ''
   );
+  const [driveLinkedEmail, setDriveLinkedEmail] = useState<string>(() => getLinkedDriveEmail());
 
   // Modals
   const [recordModalOpen, setRecordModalOpen] = useState(false);
@@ -427,6 +434,7 @@ export default function App() {
     tab: 'active' | 'teamStats';
   }>({ open: false, tab: 'active' });
   const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [excelExportModalOpen, setExcelExportModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [qrRecord, setQrRecord] = useState<ContractRecord | null>(null);
   const [noticeRecord, setNoticeRecord] = useState<ContractRecord | null>(null);
@@ -572,23 +580,36 @@ export default function App() {
   const refreshDriveStatus = useCallback(() => {
     const connected = isDriveConnected();
     const user = getCurrentDriveUser();
+    const linked = getLinkedDriveEmail();
     setDriveConnected(connected);
-    setDriveUserEmail(user?.email || '');
+    setDriveUserEmail(user?.email || linked || '');
+    setDriveLinkedEmail(linked);
   }, []);
 
   useEffect(() => {
     refreshDriveStatus();
     const unsub = initDriveAuth(
-      (user) => {
+      (user, _token, email) => {
+        const resolved = user?.email || email || getLinkedDriveEmail();
         setDriveConnected(true);
-        setDriveUserEmail(user.email || '');
+        setDriveUserEmail(resolved);
+        setDriveLinkedEmail(resolved);
       },
-      () => {
+      (user, linked) => {
+        const resolved = user?.email || linked || getLinkedDriveEmail();
         setDriveConnected(false);
-        setDriveUserEmail('');
+        setDriveUserEmail(resolved);
+        setDriveLinkedEmail(resolved);
       }
     );
-    return () => unsub();
+
+    void syncDriveConfigFromCloud().then(() => {
+      refreshDriveStatus();
+    });
+
+    return () => {
+      unsub();
+    };
   }, [refreshDriveStatus]);
 
   // Outside click & Escape handler for popovers and header dropdowns
@@ -1181,8 +1202,12 @@ export default function App() {
       if (forcePwd) {
         setChangePwdModalState({ open: true, forced: true });
       }
+
+      void syncDriveConfigFromCloud().then(() => {
+        refreshDriveStatus();
+      });
     },
-    []
+    [refreshDriveStatus]
   );
 
   // Restore session on startup
@@ -2882,39 +2907,7 @@ export default function App() {
   };
 
   const handleExportToExcel = () => {
-    const rows = filteredRecords.map((rec, i) => {
-      const m = computeRecordMetrics(rec, selectedPeriod);
-      return {
-        STT: i + 1,
-        'Ngày tạo HĐ': formatDateVN(rec.contractDate),
-        'Trạng thái hồ sơ': rec.docStatus || '',
-        'Mã thanh toán': rec.paymentCode,
-        'Mã thuê bao': rec.subscriberCode,
-        'Loại dịch vụ': parseRecordServices(rec).join(', '),
-        'MST / CCCD': rec.taxId || '',
-        'Tên khách hàng': rec.customerName,
-        'Gói cước': rec.packageName || '',
-        'Phí DV trước thuế': m.feePreTax,
-        'Phí thiết bị': m.equipFeePreTax,
-        'SL thiết bị': m.equipQty,
-        'Ngày xuất HĐ': rec.invoiceDate ? formatDateVN(rec.invoiceDate) : '',
-        'Số hóa đơn': rec.invoiceNo || '',
-        'Ngày thanh toán': rec.paymentDate ? formatDateVN(rec.paymentDate) : '',
-        '% Lương ĐG': m.unitSalaryPct,
-        'Lương đơn giá': m.unitSalaryAmount,
-        '% Hoa hồng': m.commissionPct,
-        'Hoa hồng': m.commissionAmount,
-        'Ghi chú': rec.note || '',
-      };
-    });
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'CongViecVNPT');
-    XLSX.writeFile(
-      wb,
-      `VNPT_CongViec_${selectedPeriod === 'ALL' ? 'TatCa' : selectedPeriod}.xlsx`
-    );
-    showToast('Đã xuất danh sách hợp đồng ra file Excel!', 'success');
+    setExcelExportModalOpen(true);
   };
 
   const buildBackupBlob = useCallback(() => {
@@ -2945,6 +2938,50 @@ export default function App() {
     services,
     docStatuses,
     lockedPeriods,
+  ]);
+
+  const autoDriveBackupInFlightRef = useRef(false);
+  useEffect(() => {
+    if (
+      !activeUsername ||
+      isAdminPortalMode ||
+      !driveConnected ||
+      !targetUsername ||
+      autoDriveBackupInFlightRef.current
+    ) {
+      return;
+    }
+    if (!shouldRunLoginDriveBackup(targetUsername)) return;
+
+    const timer = window.setTimeout(() => {
+      if (autoDriveBackupInFlightRef.current) return;
+      autoDriveBackupInFlightRef.current = true;
+      const { blob, fileName } = buildBackupBlob();
+      void uploadBlobToVnptDrive({
+        blob,
+        fileName,
+        mimeType: 'application/json',
+      })
+        .then(() => {
+          markLoginDriveBackupDone(targetUsername);
+          showToast(`Đã tự động đồng bộ sao lưu lên Drive VNPT (${fileName})`, 'success');
+        })
+        .catch(() => {
+          // Silent skip on background auto-backup error
+        })
+        .finally(() => {
+          autoDriveBackupInFlightRef.current = false;
+        });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeUsername,
+    isAdminPortalMode,
+    driveConnected,
+    targetUsername,
+    buildBackupBlob,
+    showToast,
   ]);
 
   const handleDownloadBackupJson = () => {
@@ -3446,7 +3483,7 @@ export default function App() {
           quotesCount={quotes.length}
           generatedContractsCount={generatedContracts.length}
           wordTemplatesCount={wordTemplates.length}
-          driveConnected={driveConnected}
+          driveConnected={driveConnected || Boolean(driveLinkedEmail)}
           onOpenDriveModal={() => setDriveModalOpen(true)}
           onExportExcel={handleExportToExcel}
           onOpenTrashModal={() => setTrashModalOpen(true)}
@@ -3703,10 +3740,16 @@ export default function App() {
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
                 )}
                 <span>Công cụ</span>
-                {driveConnected && (
+                {(driveConnected || Boolean(driveLinkedEmail)) && (
                   <span
-                    className="w-2 h-2 rounded-full bg-emerald-500"
-                    title="Google Drive đã kết nối"
+                    className={`w-2 h-2 rounded-full ${
+                      driveConnected ? 'bg-emerald-500' : 'bg-[#005aab]'
+                    }`}
+                    title={
+                      driveConnected
+                        ? 'Google Drive đã kết nối'
+                        : `Đã liên kết tự động (${driveLinkedEmail})`
+                    }
                   />
                 )}
                 <ChevronDown
@@ -3754,7 +3797,11 @@ export default function App() {
                     <span className="flex items-center gap-2 min-w-0">
                       <HardDrive
                         className={`w-4 h-4 shrink-0 ${
-                          driveConnected ? 'text-emerald-600' : 'text-slate-500'
+                          driveConnected
+                            ? 'text-emerald-600'
+                            : driveLinkedEmail
+                            ? 'text-[#005aab]'
+                            : 'text-slate-500'
                         }`}
                       />
                       <span className="min-w-0">
@@ -3763,7 +3810,9 @@ export default function App() {
                         </span>
                         <span className="block text-[10.5px] text-slate-500 truncate">
                           {driveConnected
-                            ? driveUserEmail || 'Tự lưu vào thư mục VNPT'
+                            ? driveUserEmail || driveLinkedEmail || 'Tự lưu vào thư mục VNPT'
+                            : driveLinkedEmail
+                            ? `Đã gắn: ${driveLinkedEmail}`
                             : 'Chưa kết nối tài khoản'}
                         </span>
                       </span>
@@ -3772,10 +3821,12 @@ export default function App() {
                       className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
                         driveConnected
                           ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : driveLinkedEmail
+                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
                           : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {driveConnected ? 'Bật' : 'Kết nối'}
+                      {driveConnected ? 'Bật' : driveLinkedEmail ? 'Tự động' : 'Kết nối'}
                     </span>
                   </button>
 
@@ -3790,9 +3841,9 @@ export default function App() {
                   >
                     <Download className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span className="min-w-0">
-                      <span className="block text-xs font-semibold">Xuất Excel bảng kê</span>
+                      <span className="block text-xs font-semibold">Xuất Excel (.xlsx)</span>
                       <span className="block text-[10.5px] text-slate-500">
-                        Tải danh sách đang lọc (.xlsx)
+                        Bảng kê hoặc Sổ Mã HĐ theo dịch vụ
                       </span>
                     </span>
                   </button>
@@ -3846,7 +3897,7 @@ export default function App() {
             loading={generatedContractsLoading}
             records={records}
             selectedPeriod={selectedPeriod}
-            driveConnected={driveConnected}
+            driveConnected={driveConnected || Boolean(driveLinkedEmail)}
             onOpenDriveModal={() => setDriveModalOpen(true)}
             onRefresh={reloadGeneratedContracts}
             onBackToRecords={() => setWorkspaceMenu('records')}
@@ -5689,6 +5740,18 @@ export default function App() {
         buildBackupBlob={buildBackupBlob}
         showToast={showToast}
         onDriveStateChange={refreshDriveStatus}
+      />
+
+      <ExcelExportModal
+        open={excelExportModalOpen}
+        onClose={() => setExcelExportModalOpen(false)}
+        allRecords={records}
+        filteredRecords={filteredRecords}
+        savedCustomers={savedCustomers}
+        generatedContracts={generatedContracts}
+        services={services}
+        selectedPeriod={selectedPeriod}
+        showToast={showToast}
       />
 
       <TrashModal

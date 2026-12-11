@@ -60,7 +60,9 @@ import {
   saveGeneratedContract,
 } from '../utils/generatedContractStore';
 import {
+  ensureDriveAccessToken,
   getDriveAutoSaveEnabled,
+  hasDriveSyncConfigured,
   isDriveConnected,
   uploadBlobToVnptDrive,
 } from '../services/googleDrive';
@@ -601,6 +603,20 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     if (exporting) return;
     setExporting(true);
     try {
+      let preAuthorizedDriveToken: string | undefined;
+      let driveWarning: string | null = null;
+      if (hasDriveSyncConfigured() && getDriveAutoSaveEnabled() && !isDriveConnected()) {
+        try {
+          preAuthorizedDriveToken =
+            (await ensureDriveAccessToken({ interactiveIfNeeded: true })) || undefined;
+        } catch (driveAuthErr: unknown) {
+          driveWarning =
+            driveAuthErr instanceof Error
+              ? driveAuthErr.message
+              : 'Chưa thể kết nối lại Google Drive.';
+        }
+      }
+
       let exportedBlob: Blob;
       let exportedFileName: string;
       let templateLabel: string;
@@ -642,12 +658,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       // Song song đồng bộ lên Google Drive (thư mục "VNPT") nếu đang kết nối
       let driveFileId: string | undefined;
       let driveWebViewLink: string | undefined;
-      let driveWarning: string | null = null;
-      if (isDriveConnected() && getDriveAutoSaveEnabled()) {
+      if (hasDriveSyncConfigured() && getDriveAutoSaveEnabled() && !driveWarning) {
         try {
           const driveRes = await uploadBlobToVnptDrive({
             blob: exportedBlob,
             fileName: exportedFileName,
+            tokenOverride: preAuthorizedDriveToken,
+            interactiveAuthFallback: !preAuthorizedDriveToken,
           });
           driveFileId = driveRes.fileId;
           driveWebViewLink = driveRes.webViewLink;

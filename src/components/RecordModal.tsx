@@ -79,6 +79,7 @@ import {
   getQuotePackages,
   sortQuotesForServices,
 } from '../utils/quoteStore';
+import { safeStorage } from '../services/storage';
 import { GeneratedContractMeta } from '../utils/generatedContractStore';
 
 export interface DraftConversionPrefill {
@@ -254,6 +255,17 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [quoteActionBusy, setQuoteActionBusy] = useState(false);
   const [pkgQuickFilter, setPkgQuickFilter] = useState('');
   const [showAllQuickPackages, setShowAllQuickPackages] = useState(false);
+  const [pkgPickCounts, setPkgPickCounts] = useState<Record<string, number>>(() => {
+    try {
+      const raw = safeStorage.getItem(
+        `vnpt_pkg_pick_freq_v1_${(targetUsername || 'default').trim().toLowerCase()}`
+      );
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
   const manualTemplateOverrideRef = useRef(false);
   const manualContractNumberRef = useRef(false);
 
@@ -1482,15 +1494,49 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     pkgQuickFilter
   );
 
+  const packageFrequencyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    const normSelectedSvcs = selectedServices.map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+    allRecords.forEach((rec) => {
+      const pkgKey = (rec.packageName || '').trim().toLowerCase();
+      if (!pkgKey) return;
+      const recSvcs = parseRecordServices(rec).map((s) => s.trim().toLowerCase());
+      const matchesSvc =
+        normSelectedSvcs.length === 0 ||
+        recSvcs.some((s) => normSelectedSvcs.includes(s));
+      const weight = matchesSvc ? 2 : 1;
+      map.set(pkgKey, (map.get(pkgKey) || 0) + weight);
+    });
+
+    Object.entries(pkgPickCounts).forEach(([k, count]) => {
+      const key = k.trim().toLowerCase();
+      if (!key || !Number.isFinite(count) || count <= 0) return;
+      map.set(key, (map.get(key) || 0) + count);
+    });
+
+    return map;
+  }, [allRecords, pkgPickCounts, selectedServices]);
+
   const quickPackageCards: Array<{
     key: string;
     quote: QuoteTemplateMeta;
     pkg: QuotePackageItem;
     serviceLabel: string;
+    usageScore: number;
   }> = (() => {
     const kw = pkgQuickFilter.trim().toLowerCase();
+    let baseList: Array<{
+      key: string;
+      quote: QuoteTemplateMeta;
+      pkg: QuotePackageItem;
+      serviceLabel: string;
+      baseOrder: number;
+      usageScore: number;
+    }> = [];
+
     if (selectedQuoteObj && selectedQuotePackages.length > 0) {
-      return selectedQuotePackages
+      baseList = selectedQuotePackages
         .filter((pkg) => {
           if (!kw) return true;
           const hay = [pkg.packageName, pkg.serviceName, pkg.note]
@@ -1509,27 +1555,33 @@ export const RecordModal: React.FC<RecordModalProps> = ({
               : selectedQuoteObj.serviceName && selectedQuoteObj.serviceName !== 'ALL'
               ? selectedQuoteObj.serviceName
               : '',
+          baseOrder: idx,
+          usageScore:
+            packageFrequencyMap.get((pkg.packageName || '').trim().toLowerCase()) || 0,
         }));
+    } else {
+      for (let i = 0; i < suggestedPackages.length; i += 1) {
+        const sug = suggestedPackages[i];
+        const q = quotes.find((item) => item.id === sug.quoteId);
+        if (!q) continue;
+        baseList.push({
+          key: `${sug.quoteId}-${sug.pkg.id || i}`,
+          quote: q,
+          pkg: sug.pkg,
+          serviceLabel: sug.resolvedServiceName || '',
+          baseOrder: i,
+          usageScore:
+            packageFrequencyMap.get((sug.pkg.packageName || '').trim().toLowerCase()) || 0,
+        });
+      }
     }
 
-    const out: Array<{
-      key: string;
-      quote: QuoteTemplateMeta;
-      pkg: QuotePackageItem;
-      serviceLabel: string;
-    }> = [];
-    for (let i = 0; i < suggestedPackages.length; i += 1) {
-      const sug = suggestedPackages[i];
-      const q = quotes.find((item) => item.id === sug.quoteId);
-      if (!q) continue;
-      out.push({
-        key: `${sug.quoteId}-${sug.pkg.id || i}`,
-        quote: q,
-        pkg: sug.pkg,
-        serviceLabel: sug.resolvedServiceName || '',
-      });
-    }
-    return out;
+    return baseList
+      .sort((a, b) => {
+        if (b.usageScore !== a.usageScore) return b.usageScore - a.usageScore;
+        return a.baseOrder - b.baseOrder;
+      })
+      .map(({ baseOrder: _bo, ...rest }) => rest);
   })();
 
   const totalQuickPackageCount = selectedQuoteObj
@@ -1537,7 +1589,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     : collectSuggestedPackages(quotes, selectedServices, '').length;
   const visibleQuickPackageCards = showAllQuickPackages
     ? quickPackageCards
-    : quickPackageCards.slice(0, 6);
+    : quickPackageCards.slice(0, 2);
 
   const applyQuotePackageSelection = (
     quote: QuoteTemplateMeta,
@@ -1563,7 +1615,22 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     const nextEquipQty = pkg?.equipmentQty ?? quote.equipmentQty;
     const nextNote = pkg?.note || quote.note || '';
 
-    if (nextPkgName) setPackageName(nextPkgName);
+    if (nextPkgName) {
+      setPackageName(nextPkgName);
+      const normKey = nextPkgName.trim().toLowerCase();
+      setPkgPickCounts((prev) => {
+        const next = { ...prev, [normKey]: (prev[normKey] || 0) + 1 };
+        try {
+          safeStorage.setItem(
+            `vnpt_pkg_pick_freq_v1_${(targetUsername || 'default').trim().toLowerCase()}`,
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    }
     if (nextCycle !== undefined && nextCycle >= 0) {
       setCycleMonths(String(nextCycle));
     }
@@ -2381,17 +2448,18 @@ export const RecordModal: React.FC<RecordModalProps> = ({
               </div>
             </div>
 
-            {/* Clean Visual Package Grid */}
+            {/* Ultra-Compact Frequent Package Quick-Pick (1-2 Top Suggestions) */}
             {totalQuickPackageCount > 0 && (
               <div className="pt-2.5 border-t border-slate-200/80 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-800">
                       <Sparkles className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                      <span>Chọn nhanh gói cước</span>
-                    </span>
-                    <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
-                      ({quickPackageCards.length} gói)
+                      <span>
+                        {selectedQuoteObj
+                          ? 'Gói cước trong báo giá'
+                          : 'Gợi ý gói hay dùng'}
+                      </span>
                     </span>
                     {selectedQuoteObj && (
                       <button
@@ -2411,7 +2479,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {totalQuickPackageCount > 4 && (
+                    {showAllQuickPackages && totalQuickPackageCount > 4 && (
                       <div className="relative">
                         <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
@@ -2432,7 +2500,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         )}
                       </div>
                     )}
-                    {quickPackageCards.length > 6 && (
+                    {quickPackageCards.length > 2 && (
                       <button
                         type="button"
                         onClick={() => setShowAllQuickPackages((v) => !v)}
@@ -2440,7 +2508,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       >
                         {showAllQuickPackages
                           ? 'Thu gọn'
-                          : `Xem hết (${quickPackageCards.length})`}
+                          : `Xem thêm (${quickPackageCards.length - 2})`}
                       </button>
                     )}
                   </div>
@@ -2451,9 +2519,15 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     Không có gói cước khớp từ khóa "{pkgQuickFilter.trim()}".
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                  <div
+                    className={`grid gap-1.5 ${
+                      showAllQuickPackages
+                        ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                        : 'grid-cols-1 sm:grid-cols-2'
+                    }`}
+                  >
                     {visibleQuickPackageCards.map((item) => {
-                      const { pkg, quote, serviceLabel } = item;
+                      const { pkg, quote, serviceLabel, usageScore } = item;
                       const sameName =
                         packageName.trim() !== '' &&
                         packageName.trim().toLowerCase() === pkg.packageName.trim().toLowerCase();
@@ -2475,12 +2549,19 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                           }`}
                         >
                           <div className="min-w-0 flex-1">
-                            <div
-                              className={`text-[11.5px] font-bold truncate ${
-                                isActive ? 'text-[#005aab]' : 'text-slate-900'
-                              }`}
-                            >
-                              {pkg.packageName}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`text-[11.5px] font-bold truncate ${
+                                  isActive ? 'text-[#005aab]' : 'text-slate-900'
+                                }`}
+                              >
+                                {pkg.packageName}
+                              </span>
+                              {usageScore > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[9.5px] font-semibold shrink-0">
+                                  Hay dùng
+                                </span>
+                              )}
                             </div>
                             <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500 truncate mt-0.5 tabular-nums">
                               {pkg.cycleMonths !== undefined && pkg.cycleMonths > 0 && (

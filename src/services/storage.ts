@@ -1816,3 +1816,50 @@ export async function getUserCloudMetaArray<T>(
   }
 }
 
+export interface CloudDriveSettings {
+  linkedEmail: string;
+  autoSaveEnabled: boolean;
+  autoBackupOnLogin: boolean;
+  folderId?: string;
+  folderName?: string;
+  folderWebViewLink?: string;
+  updatedAt: string;
+}
+
+export async function getCloudDriveSettings(): Promise<CloudDriveSettings | null> {
+  if (!db) return null;
+  try {
+    await ensureAuthSignedIn();
+    const ref = doc(db, 'artifacts', appId, 'public', 'data', 'appConfig', 'googleDrive');
+    const snap = await getDocFresh(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data() as Partial<CloudDriveSettings>;
+    return {
+      linkedEmail: String(data.linkedEmail || '').trim(),
+      autoSaveEnabled: data.autoSaveEnabled !== false,
+      autoBackupOnLogin: data.autoBackupOnLogin !== false,
+      ...(data.folderId ? { folderId: String(data.folderId) } : {}),
+      ...(data.folderName ? { folderName: String(data.folderName) } : {}),
+      ...(data.folderWebViewLink ? { folderWebViewLink: String(data.folderWebViewLink) } : {}),
+      updatedAt: String(data.updatedAt || new Date().toISOString()),
+    };
+  } catch (err) {
+    console.warn('Firestore getCloudDriveSettings fallback:', err);
+    return null;
+  }
+}
+
+export async function saveCloudDriveSettings(
+  settings: CloudDriveSettings
+): Promise<boolean> {
+  if (!db) return false;
+  try {
+    await ensureAuthSignedIn();
+    const ref = doc(db, 'artifacts', appId, 'public', 'data', 'appConfig', 'googleDrive');
+    await setDoc(ref, settings, { merge: false });
+    return true;
+  } catch (err) {
+    console.warn('Firestore saveCloudDriveSettings fallback:', err);
+    return false;
+  }
+}

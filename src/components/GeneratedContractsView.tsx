@@ -26,7 +26,11 @@ import {
   updateGeneratedContractDriveInfo,
 } from '../utils/generatedContractStore';
 import { CustomWordDocKind } from '../utils/wordTemplateStore';
-import { isDriveConnected, uploadBlobToVnptDrive } from '../services/googleDrive';
+import {
+  ensureDriveAccessToken,
+  hasDriveSyncConfigured,
+  uploadBlobToVnptDrive,
+} from '../services/googleDrive';
 
 interface GeneratedContractsViewProps {
   contracts: GeneratedContractMeta[];
@@ -198,7 +202,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
   };
 
   const handleUploadToDrive = async (item: GeneratedContractMeta) => {
-    if (!isDriveConnected()) {
+    if (!hasDriveSyncConfigured()) {
       showToast('Hãy kết nối Google Drive trước để lưu hợp đồng vào thư mục VNPT.', 'info');
       onOpenDriveModal?.();
       return;
@@ -206,6 +210,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
     if (syncingDriveId) return;
     setSyncingDriveId(item.id);
     try {
+      const token = await ensureDriveAccessToken({ interactiveIfNeeded: true });
       const stored = await getGeneratedContractBinary(item.id, item.ownerUsername);
       if (!stored) {
         showToast('Không tìm thấy dữ liệu file .docx để đẩy lên Drive.', 'error');
@@ -217,6 +222,8 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
       const res = await uploadBlobToVnptDrive({
         blob,
         fileName: stored.meta.fileName || `${stored.meta.displayName}.docx`,
+        tokenOverride: token || undefined,
+        interactiveAuthFallback: !token,
       });
       await updateGeneratedContractDriveInfo(
         item.id,
