@@ -44,28 +44,32 @@ function extractTextFromDocxXml(xmlString: string): string {
     return texts.join('').replace(/\s+/g, ' ').trim();
   };
 
-  for (let i = 0; i < body.children.length; i++) {
-    const child = body.children[i];
-    if (child.tagName === 'w:p') {
-      const t = getParagraphText(child);
-      if (t) lines.push(t);
-    } else if (child.tagName === 'w:tbl') {
-      const rows = child.getElementsByTagName('w:tr');
-      for (let r = 0; r < rows.length; r++) {
-        const rowEl = rows[r];
-        if (rowEl.parentNode !== child) continue;
-        const cells = Array.from(rowEl.children).filter((el) => el.tagName === 'w:tc');
-        const cellTexts = cells.map((cell) => {
-          const ps = Array.from(cell.getElementsByTagName('w:p'));
-          const pText = ps.map(getParagraphText).filter(Boolean).join(' / ');
-          return pText.trim();
-        });
-        if (cellTexts.some(Boolean)) {
-          lines.push(cellTexts.join(' | '));
+  const collectFromContainer = (container: Element) => {
+    for (let i = 0; i < container.children.length; i++) {
+      const child = container.children[i];
+      if (child.tagName === 'w:p') {
+        const t = getParagraphText(child);
+        if (t) lines.push(t);
+      } else if (child.tagName === 'w:tbl') {
+        const rows = Array.from(child.children).filter((el) => el.tagName === 'w:tr');
+        for (const rowEl of rows) {
+          const cells = Array.from(rowEl.children).filter((el) => el.tagName === 'w:tc');
+          const cellTexts = cells.map((cell) => {
+            const ps = Array.from(cell.getElementsByTagName('w:p'));
+            const pText = ps.map(getParagraphText).filter(Boolean).join(' / ');
+            return pText.trim();
+          });
+          if (cellTexts.some(Boolean)) {
+            lines.push(cellTexts.join(' | '));
+          }
         }
+      } else if (child.children.length > 0) {
+        collectFromContainer(child);
       }
     }
-  }
+  };
+
+  collectFromContainer(body);
 
   return lines.join('\n').trim();
 }
@@ -88,6 +92,16 @@ export function extractTextFromDocxBuffer(buffer: ArrayBuffer): string {
       if (!hdrXml) return;
       const t = hdrXml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       if (t) parts.unshift(t);
+    });
+
+  Object.keys(zip.files)
+    .filter((name) => /^word\/footer\d*\.xml$/i.test(name))
+    .sort()
+    .forEach((name) => {
+      const ftrXml = zip.file(name)?.asText();
+      if (!ftrXml) return;
+      const t = ftrXml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      if (t) parts.push(t);
     });
 
   return parts.join('\n').trim();

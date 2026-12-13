@@ -713,7 +713,7 @@ export function formatDateTimeVN(isoStr?: string | null): string {
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function buildDefaultServiceContractCode(primaryService?: string): string {
+export function buildDefaultServiceContractCode(primaryService?: string): string {
   const raw = String(primaryService || '').trim();
   if (!raw) return 'VNPT';
   const low = raw
@@ -721,14 +721,31 @@ function buildDefaultServiceContractCode(primaryService?: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd');
+
   if (low.includes('smartca')) return 'VNPT SMARTCA';
   if (low.includes('vnpt-ca') || low.includes('vnpt ca') || low.includes('chu ky so')) {
     return 'VNPT CA';
   }
+  if (low.includes('bien lai')) return 'BLDT';
+  if (low.includes('hoc ba')) return 'HBDT';
+  if (low.includes('econtract') || low.includes('hop dong dien tu')) return 'ECONTRACT';
   if (low.includes('invoice') || low.includes('hoa don')) return 'VNPT HDDT';
-  if (low.includes('bhxh')) return 'VNPT BHXH';
-  if (low.includes('vneid') || low.includes('pos')) return 'VNPT POS';
-  const clean = raw
+  if (low.includes('bhxh') || low.includes('bao hiem xa hoi')) return 'VNPT BHXH';
+  if (low.includes('hkd') || low.includes('ho kinh doanh')) return 'VNPT HKD';
+  if (low.includes('vnedu')) return 'VNEDU';
+  if (low.includes('vneid')) return 'VNPT VNEID';
+  if (low.includes('pos')) return 'VNPT POS';
+  if (low.includes('his') || low.includes('y te')) return 'VNPT HIS';
+  if (low.includes('fibervnn') || low.includes('internet') || low.includes('truyen so lieu')) {
+    return 'FIBERVNN';
+  }
+  if (low.includes('cloud') || low.includes('vps') || low.includes('hosting')) {
+    return 'VNPT CLOUD';
+  }
+
+  // Strip parenthetical hints if main title already has multiple words
+  const primaryPart = raw.replace(/\([^)]*\)/g, ' ').trim() || raw;
+  const clean = primaryPart
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd')
@@ -737,7 +754,30 @@ function buildDefaultServiceContractCode(primaryService?: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .toUpperCase();
-  return clean || 'VNPT';
+
+  if (!clean) return 'VNPT';
+  const words = clean.split(' ').filter(Boolean);
+  const meaningfulWords = words.filter(
+    (w, idx) =>
+      !(idx === 0 && w === 'VNPT' && words.length >= 3) &&
+      w !== 'DICH' &&
+      w !== 'VU' &&
+      w !== 'PHAN' &&
+      w !== 'MEM'
+  );
+  const targetWords = meaningfulWords.length > 0 ? meaningfulWords : words;
+  const joined = targetWords.join(' ');
+
+  // If the service name is long (> 12 chars or >= 3 words), compress to initials (e.g. BIEN LAI DIEN TU -> BLDT)
+  if (joined.length > 12 || targetWords.length >= 3) {
+    const initials = targetWords
+      .map((w) => w[0])
+      .join('')
+      .slice(0, 8);
+    if (initials.length >= 2) return initials;
+  }
+
+  return joined.slice(0, 14) || 'VNPT';
 }
 
 function normalizeServiceToken(svc: string): string {
@@ -838,7 +878,16 @@ export function suggestNextContractNumber(
 
   if (foundPattern) {
     const nextSeq = String(maxSeq + 1).padStart(chosenWidth, '0');
-    return `${yymmdd}${chosenSep}${nextSeq}${chosenSuffix}`;
+    let finalSuffix = chosenSuffix;
+    const hdTailMatch = finalSuffix.match(/^(\/.*\/\s*HD\s+)(.+)$/i);
+    if (hdTailMatch) {
+      const tail = hdTailMatch[2].trim();
+      const tailWords = tail.split(/\s+/).filter(Boolean);
+      if (tail.length > 14 && tailWords.length >= 3) {
+        finalSuffix = `${hdTailMatch[1]}${buildDefaultServiceContractCode(cleanSelected[0] || tail)}`;
+      }
+    }
+    return `${yymmdd}${chosenSep}${nextSeq}${finalSuffix}`;
   }
 
   const serviceCode = buildDefaultServiceContractCode(cleanSelected[0]);

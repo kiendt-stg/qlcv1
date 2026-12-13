@@ -12,6 +12,7 @@ import {
   Layers,
   Loader2,
   Search,
+  Sparkles,
   Star,
   Trash2,
   X,
@@ -28,6 +29,10 @@ import {
   setWordTemplateAsDefault,
   getWordTemplateBinary,
 } from '../utils/wordTemplateStore';
+import {
+  AiTemplateAutoTagModal,
+  AutoTagTemplateSource,
+} from './AiTemplateAutoTagModal';
 
 interface ContractTemplatesViewProps {
   targetUsername: string;
@@ -36,6 +41,7 @@ interface ContractTemplatesViewProps {
   loading: boolean;
   onRefresh: () => Promise<void> | void;
   onBackToRecords: () => void;
+  onOpenAiTemplateBuilder?: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -69,6 +75,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   loading,
   onRefresh,
   onBackToRecords,
+  onOpenAiTemplateBuilder,
   showToast,
 }) => {
   const [selectedServiceFilter, setSelectedServiceFilter] = useState<string>('ALL_FILTER');
@@ -83,6 +90,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   const [tagFilter, setTagFilter] = useState('');
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
   const [busyTemplateId, setBusyTemplateId] = useState<string | null>(null);
+  const [autoTagSource, setAutoTagSource] = useState<AutoTagTemplateSource | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const serviceOptions = useMemo(() => {
@@ -182,12 +190,27 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
 
       setUploadTemplateName('');
       await onRefresh();
-      showToast(
-        detectedTags.length > 0
-          ? `Đã lưu mẫu "${saved.name}" (${detectedTags.length} biến trộn).`
-          : `Đã lưu mẫu "${saved.name}". Chưa phát hiện biến {ten_bien} trong file.`,
-        detectedTags.length > 0 ? 'success' : 'warning'
-      );
+
+      if (detectedTags.length > 0) {
+        showToast(
+          `Đã lưu mẫu "${saved.name}" (${detectedTags.length} biến trộn).`,
+          'success'
+        );
+      } else {
+        showToast(
+          `Đã lưu "${saved.name}". Đang mở AI tự động quét và gắn biến trộn...`,
+          'info'
+        );
+        setAutoTagSource({
+          existingTemplateId: saved.id,
+          name: saved.name,
+          fileName: saved.fileName,
+          serviceName: saved.serviceName,
+          docKind: saved.docKind,
+          isDefault: Boolean(saved.isDefault),
+          binary: arrayBuffer,
+        });
+      }
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Không thể đọc hoặc lưu file mẫu .docx.';
@@ -195,6 +218,30 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
       showToast(msg, 'error');
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleOpenAutoTagForSaved = async (tpl: CustomWordTemplateMeta) => {
+    setBusyTemplateId(tpl.id);
+    try {
+      const stored = await getWordTemplateBinary(tpl.id, targetUsername);
+      if (!stored) {
+        showToast('Không tìm thấy dữ liệu file Word của mẫu này để phân tích.', 'error');
+        return;
+      }
+      setAutoTagSource({
+        existingTemplateId: tpl.id,
+        name: tpl.name,
+        fileName: tpl.fileName,
+        serviceName: tpl.serviceName,
+        docKind: tpl.docKind,
+        isDefault: Boolean(tpl.isDefault),
+        binary: stored.binary,
+      });
+    } catch {
+      showToast('Không thể mở dữ liệu mẫu Word để phân tích AI.', 'error');
+    } finally {
+      setBusyTemplateId(null);
     }
   };
 
@@ -301,11 +348,21 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenAiTemplateBuilder && (
+            <button
+              type="button"
+              onClick={onOpenAiTemplateBuilder}
+              className="h-8 px-3 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+              <span>AI Tách mẫu từ HĐ bất kỳ</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={downloadingStarter}
             onClick={() => void handleDownloadStarter()}
-            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
           >
             {downloadingStarter ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -317,7 +374,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
           <button
             type="button"
             onClick={onBackToRecords}
-            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Quay lại Bảng công việc</span>
@@ -553,12 +610,26 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleOpenAutoTagForSaved(tpl)}
+                            title="AI quét nội dung Word và tự động gắn biến trộn"
+                            className={`h-7 px-2 rounded border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                              recognizedCount === 0
+                                ? 'bg-[#005aab] hover:bg-[#00488a] text-white border-[#005aab]'
+                                : 'bg-white hover:bg-blue-50 text-[#005aab] border-blue-200'
+                            }`}
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>AI gắn biến</span>
+                          </button>
                           {!tpl.isDefault && (
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleSetDefault(tpl)}
-                              className="h-7 px-2 rounded bg-white hover:bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold cursor-pointer"
+                              className="h-7 px-2 rounded bg-white hover:bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                               title="Đặt làm mẫu mặc định cho dịch vụ này"
                             >
                               Đặt mặc định
@@ -569,7 +640,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                             disabled={busy}
                             onClick={() => void handleDownloadOriginal(tpl)}
                             title="Tải về file mẫu gốc"
-                            className="w-7 h-7 rounded bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                            className="w-7 h-7 rounded bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer shrink-0"
                           >
                             <Download className="w-3.5 h-3.5" />
                           </button>
@@ -596,7 +667,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                               type="button"
                               onClick={() => setConfirmDeleteId(tpl.id)}
                               title="Xóa mẫu này"
-                              className="w-7 h-7 rounded bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                              className="w-7 h-7 rounded bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer shrink-0"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -604,23 +675,28 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600 tabular-nums">
+                        <span className="font-semibold text-slate-700">
                           {tpl.serviceName === 'ALL' ? 'Mọi dịch vụ' : tpl.serviceName}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-white text-slate-600 border border-slate-200">
-                          {DOC_KIND_LABELS[tpl.docKind]}
-                        </span>
+                        <span className="text-slate-300">·</span>
+                        <span>{DOC_KIND_LABELS[tpl.docKind]}</span>
+                        <span className="text-slate-300">·</span>
                         <span
-                          className={`px-1.5 py-0.5 rounded border tabular-nums ${
-                            recognizedCount > 0
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                          className={`inline-flex items-center gap-1 font-medium ${
+                            recognizedCount > 0 ? 'text-emerald-700' : 'text-amber-700'
                           }`}
                         >
-                          {recognizedCount > 0
-                            ? `${recognizedCount} biến chuẩn`
-                            : 'Chưa gắn biến trộn'}
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              recognizedCount > 0 ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          <span>
+                            {recognizedCount > 0
+                              ? `${recognizedCount} biến chuẩn`
+                              : 'Chưa gắn biến trộn'}
+                          </span>
                         </span>
                       </div>
                     </div>
@@ -723,6 +799,22 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
           </div>
         </div>
       </div>
+
+      <AiTemplateAutoTagModal
+        isOpen={Boolean(autoTagSource)}
+        onClose={() => setAutoTagSource(null)}
+        templateSource={autoTagSource}
+        ownerUsername={targetUsername}
+        services={services}
+        onSavedTemplate={async (savedMeta, appliedCount) => {
+          await onRefresh();
+          showToast(
+            `Đã gắn ${appliedCount} vị trí biến vào mẫu "${savedMeta.name}" (${savedMeta.detectedTags.length} biến hợp lệ).`,
+            'success'
+          );
+        }}
+        showToast={showToast}
+      />
     </section>
   );
 };

@@ -618,6 +618,43 @@ export async function updateGeneratedContractDriveInfo(
   return updatedMeta;
 }
 
+export async function updateGeneratedContractNumber(
+  id: string,
+  nextContractNumber: string,
+  ownerUsername?: string
+): Promise<GeneratedContractMeta | null> {
+  if (!id) return null;
+  const cleanNumber = String(nextContractNumber || '').trim();
+  const existing = await idbGetById(id);
+  const owner = normalizeOwner(ownerUsername || existing?.ownerUsername);
+  const localList = readLocalMetaList(owner);
+  const targetMeta = existing ? stripBinary(existing) : localList.find((m) => m.id === id) || null;
+  if (!targetMeta) return null;
+
+  const updatedMeta: GeneratedContractMeta = {
+    ...targetMeta,
+    contractNumber: cleanNumber,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (existing) {
+    await idbPutRecord({ ...updatedMeta, binary: existing.binary });
+  }
+  const nextList = localList.some((m) => m.id === id)
+    ? localList.map((m) => (m.id === id ? updatedMeta : m))
+    : [updatedMeta, ...localList];
+  writeLocalMetaList(owner, nextList);
+
+  if (owner && owner !== 'default') {
+    await Promise.all([
+      saveUserSubDoc(owner, 'generatedContracts', id, updatedMeta as unknown as Record<string, unknown>),
+      syncUserCloudMetaArray(owner, 'generatedContractsMeta', nextList),
+    ]);
+  }
+
+  return updatedMeta;
+}
+
 export async function deleteGeneratedContract(
   id: string,
   ownerUsername?: string

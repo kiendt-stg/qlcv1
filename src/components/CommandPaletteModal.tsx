@@ -10,6 +10,7 @@ import {
   FileCode2,
   FileText,
   FolderArchive,
+  Hash,
   History,
   IdCard,
   Layers,
@@ -20,6 +21,7 @@ import {
   ReceiptText,
   RotateCcw,
   Search,
+  Sparkles,
   Sun,
   Table2,
   Trophy,
@@ -71,6 +73,8 @@ interface CommandPaletteModalProps {
   wordTemplatesCount?: number;
   onOpenGeneratedContracts?: () => void;
   generatedContractsCount?: number;
+  onOpenAiAssistant?: () => void;
+  onOpenContractRegistry?: () => void;
   onToggleDashboardCharts: () => void;
   onToggleDisplayMode: () => void;
   onToggleThemeMode: () => void;
@@ -104,6 +108,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   wordTemplatesCount = 0,
   onOpenGeneratedContracts,
   generatedContractsCount = 0,
+  onOpenAiAssistant,
+  onOpenContractRegistry,
   onToggleDashboardCharts,
   onToggleDisplayMode,
   onToggleThemeMode,
@@ -261,6 +267,30 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 subtitle: 'Xem và tải lại các file Word đã xuất theo tên yyddmm- tên khách hàng',
                 icon: <FolderArchive className="w-4 h-4 text-[#005aab]" />,
                 onSelect: onOpenGeneratedContracts,
+              },
+            ]
+          : []),
+        ...(onOpenAiAssistant
+          ? [
+              {
+                id: 'cmd:aiAssistant',
+                group: 'Lệnh nhanh' as const,
+                title: 'Trợ lý AI — Nghiệp vụ VNPT toàn diện',
+                subtitle: 'Bóc tách Zalo, tạo hợp đồng mẫu từ file bất kỳ, đối soát MST thuế, báo giá, CSKH, KPI',
+                icon: <Sparkles className="w-4 h-4 text-indigo-600" />,
+                onSelect: onOpenAiAssistant,
+              },
+            ]
+          : []),
+        ...(onOpenContractRegistry
+          ? [
+              {
+                id: 'cmd:contractRegistry',
+                group: 'Lệnh nhanh' as const,
+                title: 'Sổ lưu trữ & Sửa nhanh Mã Hợp Đồng',
+                subtitle: 'Xem ngày lập, thông tin HĐ và sửa nhanh mã số hợp đồng đồng bộ toàn hệ thống',
+                icon: <Hash className="w-4 h-4 text-[#005aab]" />,
+                onSelect: onOpenContractRegistry,
               },
             ]
           : []),

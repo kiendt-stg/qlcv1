@@ -555,3 +555,749 @@ export async function generateStarterPlaceholderDocx(
     fileName: `Mau_Bien_Tron_Chuan_VNPT_${safeSvc || 'Chung'}.docx`,
   };
 }
+
+export interface DocxExtractedSlot {
+  slotId: string;
+  partName: string;
+  paragraphIndex: number;
+  text: string;
+  contextHint: string;
+  isEmptyCell: boolean;
+  alreadyHasTags: boolean;
+}
+
+export interface DocxApprovedAutoTag {
+  id?: string;
+  slot: DocxExtractedSlot;
+  actionType: 'REPLACE_TEXT' | 'FILL_EMPTY' | 'REPLACE_PARAGRAPH';
+  anchorText: string;
+  targetSnippet: string;
+  tag: string;
+  newText?: string;
+}
+
+export function getSampleWordMergePreviewMap(): Record<string, string> {
+  return {
+    ten_khach_hang: 'Công ty TNHH Công nghệ Số Việt Nam',
+    ten_khach_hang_hoa: 'CÔNG TY TNHH CÔNG NGHỆ SỐ VIỆT NAM',
+    khach_hang: 'Công ty TNHH Công nghệ Số Việt Nam',
+    mst: '0312345678',
+    ma_so_thue: '0312345678',
+    cccd: '079090001234',
+    mst_cccd: '0312345678',
+    dia_chi: 'Số 125 Đường Nguyễn Trãi, Phường Bến Thành, TP.HCM',
+    dia_chi_kh: 'Số 125 Đường Nguyễn Trãi, Phường Bến Thành, TP.HCM',
+    nguoi_dai_dien: 'Nguyễn Văn An',
+    dai_dien_a: 'Nguyễn Văn An',
+    chuc_vu: 'Giám đốc',
+    chuc_vu_a: 'Giám đốc',
+    cccd_dai_dien: '079090001234',
+    so_cccd_dai_dien: '079090001234',
+    ngay_cap_cccd: '15/08/2021',
+    ngay_cap: '15/08/2021',
+    noi_cap_cccd: 'Cục CS QLHC về TTXH',
+    noi_cap: 'Cục CS QLHC về TTXH',
+    sdt_kh: '0912345678',
+    dien_thoai_kh: '0912345678',
+    sdt_a: '0912345678',
+    email_kh: 'ketoan@congngheso.vn',
+    email_a: 'ketoan@congngheso.vn',
+    website_kh: 'https://congngheso.vn',
+    stk_kh: '102004567890',
+    ngan_hang_kh: 'Vietcombank',
+    so_dkdn: '0312345678',
+    giay_uy_quyen: 'GUQ số 01/2026',
+    ten_dau_moi: 'Trần Thị Bình',
+    chuc_vu_dau_moi: 'Kế toán trưởng',
+    cccd_dau_moi: '079192005678',
+    so_cccd_dau_moi: '079192005678',
+    ngay_cap_cccd_dau_moi: '10/05/2022',
+    sdt_dau_moi: '0987654321',
+    email_dau_moi: 'binh.tt@congngheso.vn',
+    so_hop_dong: 'HĐ-2026/VNPT-001',
+    so_van_ban: 'HĐ-2026/VNPT-001',
+    ngay_lap: '12/12/2026',
+    ngay: '12',
+    thang: '12',
+    nam: '2026',
+    dia_danh: 'TP. Hồ Chí Minh',
+    ngay_thang_nam: 'TP. Hồ Chí Minh, ngày 12 tháng 12 năm 2026',
+    dich_vu: 'VNPT-CA (Chữ ký số)',
+    goi_cuoc: 'CA Doanh nghiệp 3 năm + Token',
+    ma_thue_bao: 'HCM_CA_889900',
+    ma_thanh_toan: 'TT_889900',
+    chu_ky: '36 tháng',
+    so_thang: '36',
+    so_luong_dv: '1',
+    so_luong: '1',
+    don_gia_dv: '1.800.000đ',
+    don_gia_dv_so: '1.800.000',
+    don_gia: '1.800.000',
+    ngay_het_han: '12/12/2029',
+    han_su_dung: '12/12/2029',
+    ghi_chu: 'Bàn giao thiết bị tận nơi',
+    tien_truoc_thue: '1.800.000đ',
+    tien_truoc_thue_so: '1.800.000',
+    phi_dv: '1.800.000đ',
+    phi_dich_vu: '1.800.000đ',
+    phi_thiet_bi: '500.000đ',
+    phi_thiet_bi_so: '500.000',
+    don_gia_tb_so: '500.000',
+    so_luong_thiet_bi: '1',
+    tien_vat_dv: '144.000đ',
+    tien_vat_dv_so: '144.000',
+    tong_dv_sau_thue: '1.944.000đ',
+    tong_dv_sau_thue_so: '1.944.000',
+    tong_truoc_thue: '2.300.000đ',
+    tong_truoc_thue_so: '2.300.000',
+    tien_vat: '184.000đ',
+    tien_vat_so: '184.000',
+    vat: '184.000đ',
+    thue_vat: '184.000đ',
+    tong_sau_thue: '2.484.000đ',
+    tong_sau_thue_so: '2.484.000',
+    tong_tien: '2.484.000đ',
+    thanh_tien: '2.484.000đ',
+    tien_bang_chu: 'Hai triệu bốn trăm tám mươi bốn nghìn đồng',
+    bang_chu: 'Hai triệu bốn trăm tám mươi bốn nghìn đồng',
+    so_hoa_don: '0001234',
+    ngay_hoa_don: '12/12/2026',
+    ngay_thanh_toan: '12/12/2026',
+    noi_dung_ck: 'TT_889900 HD 0001234',
+    stk_vnpt: SHB_BANK_QR_CONFIG.accountNo,
+    ngan_hang_vnpt: SHB_BANK_QR_CONFIG.bankName,
+    chu_tk_vnpt: SHB_BANK_QR_CONFIG.accountName,
+    don_vi: 'TTKD VNPT - CHI NHÁNH',
+    noi_lam_viec: 'VNPT Khu vực',
+    nguoi_lap: 'Chuyên viên Kinh doanh VNPT',
+    ten_nv: 'Chuyên viên Kinh doanh VNPT',
+    ma_nv: 'NV00123',
+    chuc_danh_nv: 'Chuyên viên Kinh doanh',
+    sdt_nv: '0911222333',
+    nguoi_ky_b: 'Lãnh đạo Đơn vị VNPT',
+    dai_dien_b: 'Lãnh đạo Đơn vị VNPT',
+    chuc_vu_ky_b: 'Phó Giám đốc',
+    chuc_vu_b: 'Phó Giám đốc',
+    tick_to_chuc: '☑',
+    tick_ca_nhan_tc: '☐',
+    tick_ca_nhan: '☐',
+    tick_cap_moi: '☑',
+    tick_gia_han: '☐',
+    tick_1_nam: '☐',
+    tick_2_nam: '☐',
+    tick_3_nam: '☑',
+    tick_vnpt_ca: '☑',
+    tick_smartca: '☐',
+  };
+}
+
+export interface DocxAutoTagApplyResult {
+  patchedBuffer: ArrayBuffer;
+  appliedCount: number;
+  skippedReasons: Array<{ id?: string; slotId: string; reason: string }>;
+  detectedTags: string[];
+  delimiterMode: 'single' | 'double' | 'none';
+}
+
+const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+
+const WINGDINGS_CHECKBOX_CODES = new Set([
+  'F06F',
+  '006F',
+  '00A8',
+  'F0A8',
+  'F071',
+  '0071',
+  'F0FE',
+  '2610',
+  '25A1',
+  '2611',
+  'F052',
+  'F0FB',
+]);
+
+interface ParagraphTextToken {
+  kind: 't' | 'sym' | 'space';
+  node: Element;
+  text: string;
+  start: number;
+  end: number;
+}
+
+function getLocalTagName(node: Node): string {
+  const el = node as Element;
+  return (el.localName || el.nodeName.split(':').pop() || '').toLowerCase();
+}
+
+function collectParagraphTokens(pEl: Element): {
+  flatText: string;
+  tokens: ParagraphTextToken[];
+} {
+  const tokens: ParagraphTextToken[] = [];
+  let offset = 0;
+
+  const pushToken = (kind: ParagraphTextToken['kind'], node: Element, text: string) => {
+    if (!text) return;
+    tokens.push({
+      kind,
+      node,
+      text,
+      start: offset,
+      end: offset + text.length,
+    });
+    offset += text.length;
+  };
+
+  const walk = (node: Node) => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType !== 1) continue;
+      const el = child as Element;
+      const tag = getLocalTagName(el);
+      // Do not descend into nested <w:p> inside textboxes; those paragraphs are indexed on their own
+      if (tag === 'p') continue;
+
+      if (tag === 't') {
+        const raw = el.textContent || '';
+        const normalized = raw.replace(/[\uF06F\uF071\uF0A8\u25A1]/g, '☐');
+        pushToken('t', el, normalized);
+        continue;
+      }
+
+      if (tag === 'sym') {
+        const charAttr = (
+          el.getAttribute('w:char') ||
+          el.getAttributeNS(W_NS, 'char') ||
+          ''
+        )
+          .trim()
+          .toUpperCase();
+        const fontAttr = (
+          el.getAttribute('w:font') ||
+          el.getAttributeNS(W_NS, 'font') ||
+          ''
+        )
+          .trim()
+          .toLowerCase();
+        if (
+          WINGDINGS_CHECKBOX_CODES.has(charAttr) ||
+          fontAttr.includes('wingdings') ||
+          fontAttr.includes('symbol')
+        ) {
+          pushToken('sym', el, '☐');
+        }
+        continue;
+      }
+
+      if (tag === 'tab' || tag === 'br' || tag === 'cr') {
+        pushToken('space', el, ' ');
+        continue;
+      }
+
+      walk(el);
+    }
+  };
+
+  walk(pEl);
+
+  const flatText = tokens.map((t) => t.text).join('');
+  return { flatText, tokens };
+}
+
+function getParagraphTableContext(pEl: Element): {
+  isTableCell: boolean;
+  contextHint: string;
+} {
+  let tc: Element | null = null;
+  let tr: Element | null = null;
+  let tbl: Element | null = null;
+  let cur: Node | null = pEl.parentNode;
+
+  while (cur) {
+    if (cur.nodeType === 1) {
+      const tag = getLocalTagName(cur);
+      if (!tc && tag === 'tc') tc = cur as Element;
+      else if (!tr && tag === 'tr') tr = cur as Element;
+      else if (!tbl && tag === 'tbl') {
+        tbl = cur as Element;
+        break;
+      }
+    }
+    cur = cur.parentNode;
+  }
+
+  if (!tc || !tr) {
+    return { isTableCell: false, contextHint: '' };
+  }
+
+  const cells = Array.from(tr.childNodes).filter(
+    (n) => n.nodeType === 1 && getLocalTagName(n) === 'tc'
+  ) as Element[];
+  const colIdx = cells.indexOf(tc);
+  const hints: string[] = [];
+
+  if (colIdx > 0) {
+    const prevText = collectCellPlainText(cells[colIdx - 1]).slice(0, 80);
+    if (prevText) hints.push(`Cột trước: "${prevText}"`);
+  }
+
+  if (tbl) {
+    const rows = Array.from(tbl.childNodes).filter(
+      (n) => n.nodeType === 1 && getLocalTagName(n) === 'tr'
+    ) as Element[];
+    if (rows.length > 1 && rows[0] !== tr) {
+      const headerCells = Array.from(rows[0].childNodes).filter(
+        (n) => n.nodeType === 1 && getLocalTagName(n) === 'tc'
+      ) as Element[];
+      if (colIdx >= 0 && colIdx < headerCells.length) {
+        const hdrText = collectCellPlainText(headerCells[colIdx]).slice(0, 60);
+        if (hdrText) hints.push(`Tiêu đề cột: "${hdrText}"`);
+      }
+    }
+  }
+
+  return {
+    isTableCell: true,
+    contextHint: hints.join(' | '),
+  };
+}
+
+function collectCellPlainText(tcEl: Element): string {
+  const ps = Array.from(tcEl.getElementsByTagNameNS('*', 'p'));
+  return ps
+    .map((p) => collectParagraphTokens(p).flatText.trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractDocxTaggableSlots(arrayBuffer: ArrayBuffer): DocxExtractedSlot[] {
+  const zip = new PizZip(arrayBuffer);
+  if (!zip.file('word/document.xml')) {
+    throw new Error('File tải lên không đúng chuẩn Microsoft Word (.docx).');
+  }
+
+  const xmlFiles = Object.keys(zip.files)
+    .filter(
+      (name) =>
+        !zip.files[name].dir &&
+        /^word\/(document|header\d+|footer\d+)\.xml$/i.test(name)
+    )
+    .sort((a, b) => {
+      if (a === 'word/document.xml') return -1;
+      if (b === 'word/document.xml') return 1;
+      return a.localeCompare(b);
+    });
+
+  const parser = new DOMParser();
+  const slots: DocxExtractedSlot[] = [];
+  let slotSeq = 1;
+
+  for (const partName of xmlFiles) {
+    const xmlStr = zip.file(partName)?.asText();
+    if (!xmlStr) continue;
+    const doc = parser.parseFromString(xmlStr, 'application/xml');
+    const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
+
+    for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
+      const pEl = paragraphs[pIdx];
+      const { flatText } = collectParagraphTokens(pEl);
+      const trimmed = flatText.replace(/\s+/g, ' ').trim();
+      const { isTableCell, contextHint } = getParagraphTableContext(pEl);
+
+      // Keep empty table cells ONLY if they have a meaningful column/label hint
+      if (!trimmed) {
+        if (isTableCell && contextHint) {
+          slots.push({
+            slotId: `S${String(slotSeq).padStart(3, '0')}`,
+            partName,
+            paragraphIndex: pIdx,
+            text: '',
+            contextHint,
+            isEmptyCell: true,
+            alreadyHasTags: false,
+          });
+          slotSeq += 1;
+        }
+        continue;
+      }
+
+      // Skip pure decorative separator lines (e.g. "___________" only with no words)
+      if (/^[-=_*.\s]+$/.test(trimmed) && trimmed.length < 4) continue;
+
+      const hasTags = /\{[#/]?[a-zA-Z0-9_.-]+\}/.test(trimmed);
+
+      slots.push({
+        slotId: `S${String(slotSeq).padStart(3, '0')}`,
+        partName,
+        paragraphIndex: pIdx,
+        text: flatText.replace(/\s+$/g, ''),
+        contextHint,
+        isEmptyCell: false,
+        alreadyHasTags: hasTags,
+      });
+      slotSeq += 1;
+    }
+  }
+
+  return slots;
+}
+
+function normalizeForLooseFind(input: string): {
+  norm: string;
+  rawIndices: number[];
+} {
+  let norm = '';
+  const rawIndices: number[] = [];
+  let prevWasSpace = false;
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === '…') {
+      norm += '...';
+      rawIndices.push(i, i, i);
+      prevWasSpace = false;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (!prevWasSpace) {
+        norm += ' ';
+        rawIndices.push(i);
+        prevWasSpace = true;
+      }
+      continue;
+    }
+    norm += ch;
+    rawIndices.push(i);
+    prevWasSpace = false;
+  }
+
+  return { norm, rawIndices };
+}
+
+function findLooseRange(
+  haystack: string,
+  needle: string,
+  windowStart = 0,
+  windowEnd = haystack.length
+): [number, number] | null {
+  if (!needle) return null;
+  const scoped = haystack.slice(windowStart, windowEnd);
+
+  const exactIdx = scoped.indexOf(needle);
+  if (exactIdx !== -1) {
+    return [windowStart + exactIdx, windowStart + exactIdx + needle.length];
+  }
+
+  const hayLoose = normalizeForLooseFind(scoped);
+  const needleLoose = normalizeForLooseFind(needle).norm.trim();
+  if (!needleLoose) return null;
+
+  let foundNormIdx = hayLoose.norm.indexOf(needleLoose);
+  if (foundNormIdx === -1) {
+    foundNormIdx = hayLoose.norm.toLowerCase().indexOf(needleLoose.toLowerCase());
+  }
+  if (foundNormIdx === -1) return null;
+
+  const normEnd = foundNormIdx + needleLoose.length - 1;
+  const rawStart = hayLoose.rawIndices[foundNormIdx];
+  const rawEnd = (hayLoose.rawIndices[normEnd] ?? rawStart) + 1;
+  return [windowStart + rawStart, windowStart + rawEnd];
+}
+
+function sanitizeRunFontForPlainText(runEl: Element | null) {
+  if (!runEl) return;
+  const rPr = Array.from(runEl.childNodes).find(
+    (n) => n.nodeType === 1 && getLocalTagName(n) === 'rPr'
+  ) as Element | undefined;
+  if (!rPr) return;
+  const rFonts = Array.from(rPr.childNodes).find(
+    (n) => n.nodeType === 1 && getLocalTagName(n) === 'rFonts'
+  ) as Element | undefined;
+  if (!rFonts) return;
+
+  const fontValues = ['w:ascii', 'w:hAnsi', 'w:cs', 'w:eastAsia']
+    .map((attr) => (rFonts.getAttribute(attr) || '').toLowerCase())
+    .join(' ');
+  if (
+    fontValues.includes('wingdings') ||
+    fontValues.includes('symbol') ||
+    fontValues.includes('webdings')
+  ) {
+    rFonts.setAttribute('w:ascii', 'Times New Roman');
+    rFonts.setAttribute('w:hAnsi', 'Times New Roman');
+    rFonts.setAttribute('w:cs', 'Times New Roman');
+  }
+}
+
+function replaceSymNodeWithText(
+  doc: globalThis.Document,
+  symEl: Element,
+  text: string
+): Element | null {
+  const parentRun = symEl.parentNode as Element | null;
+  if (!parentRun) return null;
+  sanitizeRunFontForPlainText(parentRun);
+  const tEl = doc.createElementNS(W_NS, 'w:t');
+  tEl.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+  tEl.textContent = text;
+  parentRun.replaceChild(tEl, symEl);
+  return tEl;
+}
+
+function cloneDefaultRunPropertiesForParagraph(pEl: Element): Element | null {
+  const pPr = Array.from(pEl.childNodes).find(
+    (n) => n.nodeType === 1 && getLocalTagName(n) === 'pPr'
+  ) as Element | undefined;
+  if (pPr) {
+    const pRPr = Array.from(pPr.childNodes).find(
+      (n) => n.nodeType === 1 && getLocalTagName(n) === 'rPr'
+    ) as Element | undefined;
+    if (pRPr) return pRPr.cloneNode(true) as Element;
+  }
+
+  let cur: Node | null = pEl.parentNode;
+  while (cur && cur.nodeType === 1 && getLocalTagName(cur) !== 'tr') {
+    cur = cur.parentNode;
+  }
+  if (cur && cur.nodeType === 1) {
+    const rowRuns = Array.from((cur as Element).getElementsByTagNameNS('*', 'rPr'));
+    if (rowRuns.length > 0) {
+      return rowRuns[0].cloneNode(true) as Element;
+    }
+  }
+  return null;
+}
+
+export function applyDocxAutoTags(
+  arrayBuffer: ArrayBuffer,
+  approvedMappings: DocxApprovedAutoTag[]
+): DocxAutoTagApplyResult {
+  const zip = new PizZip(arrayBuffer);
+  if (!zip.file('word/document.xml')) {
+    throw new Error('File tải lên không đúng chuẩn Microsoft Word (.docx).');
+  }
+
+  const parser = new DOMParser();
+  const serializer = new XMLSerializer();
+
+  const partDocs = new Map<string, { doc: globalThis.Document; paragraphs: Element[] }>();
+  const getPartContext = (partName: string) => {
+    const existing = partDocs.get(partName);
+    if (existing) return existing;
+    const xmlStr = zip.file(partName)?.asText();
+    if (!xmlStr) return null;
+    const doc = parser.parseFromString(xmlStr, 'application/xml');
+    const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
+    const ctx = { doc, paragraphs };
+    partDocs.set(partName, ctx);
+    return ctx;
+  };
+
+  let appliedCount = 0;
+  const skippedReasons: Array<{ id?: string; slotId: string; reason: string }> = [];
+
+  for (const mapping of approvedMappings) {
+    const cleanTag = String(mapping.tag || '').trim();
+    if (!cleanTag) continue;
+
+    const partCtx = getPartContext(mapping.slot.partName);
+    if (!partCtx || mapping.slot.paragraphIndex >= partCtx.paragraphs.length) {
+      skippedReasons.push({
+        id: mapping.id,
+        slotId: mapping.slot.slotId,
+        reason: 'Không tìm thấy đoạn văn bản tương ứng trong file Word.',
+      });
+      continue;
+    }
+
+    const pEl = partCtx.paragraphs[mapping.slot.paragraphIndex];
+
+    if (mapping.actionType === 'REPLACE_PARAGRAPH') {
+      const nextParagraphText = String(mapping.newText ?? '').replace(/\r?\n/g, ' ');
+      // Preserve paragraph properties <w:pPr> and first run properties <w:rPr>
+      let preservedRPr: Element | null = null;
+      const existingRuns = Array.from(pEl.childNodes).filter(
+        (n) => n.nodeType === 1 && getLocalTagName(n) === 'r'
+      ) as Element[];
+      for (const r of existingRuns) {
+        const rPr = Array.from(r.childNodes).find(
+          (n) => n.nodeType === 1 && getLocalTagName(n) === 'rPr'
+        ) as Element | undefined;
+        if (rPr) {
+          preservedRPr = rPr.cloneNode(true) as Element;
+          break;
+        }
+      }
+      if (!preservedRPr) {
+        preservedRPr = cloneDefaultRunPropertiesForParagraph(pEl);
+      }
+
+      // Remove existing non-pPr children (runs, hyperlinks, bookmarks inside paragraph) cleanly
+      const childrenToKeep: Node[] = [];
+      for (let child = pEl.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType === 1 && getLocalTagName(child) === 'pPr') {
+          childrenToKeep.push(child);
+        }
+      }
+      while (pEl.firstChild) {
+        pEl.removeChild(pEl.firstChild);
+      }
+      for (const keeper of childrenToKeep) {
+        pEl.appendChild(keeper);
+      }
+
+      const runEl = partCtx.doc.createElementNS(W_NS, 'w:r');
+      if (preservedRPr) {
+        runEl.appendChild(preservedRPr);
+        sanitizeRunFontForPlainText(runEl);
+      }
+      const tEl = partCtx.doc.createElementNS(W_NS, 'w:t');
+      tEl.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+      tEl.textContent = nextParagraphText;
+      runEl.appendChild(tEl);
+      pEl.appendChild(runEl);
+      appliedCount += 1;
+      continue;
+    }
+
+    if (mapping.actionType === 'FILL_EMPTY') {
+      const { flatText } = collectParagraphTokens(pEl);
+      if (flatText.trim()) {
+        // Cell already populated — append cleanly if tag not already there
+        if (flatText.includes(cleanTag)) continue;
+      }
+      const runEl = partCtx.doc.createElementNS(W_NS, 'w:r');
+      const clonedRPr = cloneDefaultRunPropertiesForParagraph(pEl);
+      if (clonedRPr) {
+        runEl.appendChild(clonedRPr);
+        sanitizeRunFontForPlainText(runEl);
+      }
+      const tEl = partCtx.doc.createElementNS(W_NS, 'w:t');
+      tEl.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+      tEl.textContent = cleanTag;
+      runEl.appendChild(tEl);
+      pEl.appendChild(runEl);
+      appliedCount += 1;
+      continue;
+    }
+
+    const { flatText, tokens } = collectParagraphTokens(pEl);
+    if (!flatText) {
+      skippedReasons.push({
+        id: mapping.id,
+        slotId: mapping.slot.slotId,
+        reason: 'Đoạn văn bản trống, không thể thay thế trực tiếp.',
+      });
+      continue;
+    }
+
+    let matchRange: [number, number] | null = null;
+    const anchor = String(mapping.anchorText || '').trim();
+    const snippet = String(mapping.targetSnippet || '');
+
+    if (anchor) {
+      const anchorRange = findLooseRange(flatText, anchor);
+      if (anchorRange) {
+        matchRange = findLooseRange(flatText, snippet, anchorRange[0], anchorRange[1]);
+      }
+    }
+    if (!matchRange) {
+      matchRange = findLooseRange(flatText, snippet);
+    }
+
+    if (!matchRange) {
+      skippedReasons.push({
+        id: mapping.id,
+        slotId: mapping.slot.slotId,
+        reason: `Không khớp đoạn "${snippet.slice(0, 40)}" trong dòng gốc.`,
+      });
+      continue;
+    }
+
+    const [matchStart, matchEnd] = matchRange;
+    const overlapping = tokens.filter(
+      (tk) => tk.kind !== 'space' && tk.end > matchStart && tk.start < matchEnd
+    );
+
+    if (overlapping.length === 0) {
+      skippedReasons.push({
+        id: mapping.id,
+        slotId: mapping.slot.slotId,
+        reason: 'Không tìm thấy phần tử chữ có thể sửa tại vị trí này.',
+      });
+      continue;
+    }
+
+    // Apply edits carefully across overlapping tokens
+    if (overlapping.length === 1) {
+      const tk = overlapping[0];
+      const localStart = Math.max(0, matchStart - tk.start);
+      const localEnd = Math.min(tk.text.length, matchEnd - tk.start);
+      const nextText = tk.text.slice(0, localStart) + cleanTag + tk.text.slice(localEnd);
+
+      if (tk.kind === 'sym') {
+        replaceSymNodeWithText(partCtx.doc, tk.node, nextText);
+      } else {
+        tk.node.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+        tk.node.textContent = nextText;
+      }
+    } else {
+      const first = overlapping[0];
+      const last = overlapping[overlapping.length - 1];
+      const firstLocalStart = Math.max(0, matchStart - first.start);
+      const lastLocalEnd = Math.min(last.text.length, matchEnd - last.start);
+
+      const firstText = first.text.slice(0, firstLocalStart) + cleanTag;
+      if (first.kind === 'sym') {
+        replaceSymNodeWithText(partCtx.doc, first.node, firstText);
+      } else {
+        first.node.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+        first.node.textContent = firstText;
+      }
+
+      for (let idx = 1; idx < overlapping.length - 1; idx += 1) {
+        const mid = overlapping[idx];
+        if (mid.kind === 'sym') {
+          mid.node.parentNode?.removeChild(mid.node);
+        } else {
+          mid.node.textContent = '';
+        }
+      }
+
+      const lastTail = last.text.slice(lastLocalEnd);
+      if (last.kind === 'sym') {
+        if (lastTail) {
+          replaceSymNodeWithText(partCtx.doc, last.node, lastTail);
+        } else {
+          last.node.parentNode?.removeChild(last.node);
+        }
+      } else {
+        last.node.setAttributeNS(XML_NS, 'xml:space', 'preserve');
+        last.node.textContent = lastTail;
+      }
+    }
+
+    appliedCount += 1;
+  }
+
+  for (const [partName, { doc }] of partDocs.entries()) {
+    const serialized = serializer.serializeToString(doc);
+    zip.file(partName, serialized);
+  }
+
+  const outUint8 = zip.generate({ type: 'uint8array' });
+  const patchedBuffer = new Uint8Array(outUint8).buffer;
+
+  const inspection = inspectDocxTemplate(patchedBuffer);
+
+  return {
+    patchedBuffer,
+    appliedCount,
+    skippedReasons,
+    detectedTags: inspection.detectedTags,
+    delimiterMode: inspection.delimiterMode,
+  };
+}
+

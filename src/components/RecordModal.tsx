@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Calendar,
   Camera,
@@ -23,7 +24,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { isEnterpriseTaxIdFormat, lookupEnterpriseByTaxId } from '../utils/taxLookup';
+import {
+  TaxMatchCheckResult,
+  isEnterpriseTaxIdFormat,
+  lookupEnterpriseByTaxId,
+  verifySingleTaxMatch,
+} from '../utils/taxLookup';
 import {
   ContractAttachment,
   ContractRecord,
@@ -118,6 +124,11 @@ export interface DraftConversionPrefill {
   equipmentFee?: number;
   equipmentQty?: number;
   preferredTemplateId?: string;
+  paymentCode?: string;
+  subscriberCode?: string;
+  invoiceNo?: string;
+  invoiceDate?: string;
+  note?: string;
 }
 
 interface RecordModalProps {
@@ -282,6 +293,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   // E-Invoice XML / PDF & Camera Field OCR import state
   const [invoiceParsing, setInvoiceParsing] = useState(false);
   const [taxOnlineLookingUp, setTaxOnlineLookingUp] = useState(false);
+  const [taxMatchCheck, setTaxMatchCheck] = useState<{
+    loading: boolean;
+    result: TaxMatchCheckResult | null;
+  }>({ loading: false, result: null });
   const [fieldOcrScanning, setFieldOcrScanning] = useState(false);
   const [fieldOcrProgress, setFieldOcrProgress] = useState('');
   const [fieldCameraModalOpen, setFieldCameraModalOpen] = useState(false);
@@ -301,6 +316,26 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     () => buildCustomerDirectory(allRecords, savedCustomers),
     [allRecords, savedCustomers]
   );
+
+  useEffect(() => {
+    if (!open || !isEnterpriseTaxIdFormat(taxId)) {
+      setTaxMatchCheck({ loading: false, result: null });
+      return;
+    }
+    let cancelled = false;
+    setTaxMatchCheck((prev) => ({ ...prev, loading: true }));
+    const timer = window.setTimeout(() => {
+      void verifySingleTaxMatch(taxId, customerName.trim()).then((res) => {
+        if (!cancelled) {
+          setTaxMatchCheck({ loading: false, result: res });
+        }
+      });
+    }, 550);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, taxId, customerName]);
 
   useEffect(() => {
     if (!open) {
@@ -533,8 +568,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setContractDate(prefillDraft.contractDate || getTodayISODate());
       setSelectedServices(matchedSvcs);
       setDocStatus(docStatuses[0] || 'Đủ hồ sơ');
-      setPaymentCode('');
-      setSubscriberCode('');
+      setPaymentCode(prefillDraft.paymentCode || '');
+      setSubscriberCode(prefillDraft.subscriberCode || '');
       setTaxId(prefillDraft.taxId || found?.taxId || '');
       setCustomerName(prefillDraft.customerName || found?.customerName || '');
       const nextAddr = prefillDraft.customerAddress || found?.customerAddress || '';
@@ -604,14 +639,15 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             : 0
         )
       );
-      setInvoiceDateText('');
-      setInvoiceDateISO('');
-      setInvoiceNo('');
+      const draftInvIso = prefillDraft.invoiceDate || '';
+      setInvoiceDateText(draftInvIso ? formatDateVN(draftInvIso) : '');
+      setInvoiceDateISO(draftInvIso);
+      setInvoiceNo(prefillDraft.invoiceNo || '');
       setPaymentDateText('');
       setPaymentDateISO('');
       setUnitSalaryPct('10');
       setCommissionPct('0');
-      setNote('');
+      setNote(prefillDraft.note || '');
       setAttachments(
         found?.savedAttachments ? [...found.savedAttachments] : []
       );
@@ -2283,6 +2319,68 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {(taxMatchCheck.loading ||
+                (taxMatchCheck.result &&
+                  taxMatchCheck.result.verdict !== 'MATCH' &&
+                  taxMatchCheck.result.verdict !== 'SKIPPED')) && (
+                <div>
+                  {taxMatchCheck.loading ? (
+                    <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-center gap-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#005aab] shrink-0" />
+                      <span>Đang tự động đối soát MST với Trang Tổng cục Thuế...</span>
+                    </div>
+                  ) : (
+                    taxMatchCheck.result && (
+                      <div
+                        className={`px-3 py-2 rounded-xl border text-[11.5px] flex flex-wrap items-center justify-between gap-2 ${
+                          taxMatchCheck.result.verdict === 'MISMATCH' ||
+                          taxMatchCheck.result.verdict === 'NOT_FOUND'
+                            ? 'bg-rose-50 border-rose-200 text-rose-900'
+                            : 'bg-amber-50 border-amber-200 text-amber-900'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="font-bold">
+                              Cảnh báo đối soát Thuế: {taxMatchCheck.result.reason}
+                            </div>
+                            {taxMatchCheck.result.officialName && (
+                              <div className="text-[11px]">
+                                Tên đúng trên Trang Thuế:{' '}
+                                <strong>{taxMatchCheck.result.officialName}</strong>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        {taxMatchCheck.result.officialName &&
+                          taxMatchCheck.result.officialName !== customerName && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = taxMatchCheck.result!;
+                                setCustomerName(res.officialName);
+                                if (res.officialAddress && !customerAddress.trim()) {
+                                  setCustomerAddress(res.officialAddress);
+                                  setShowLegalDetails(true);
+                                }
+                                showToast(
+                                  `Đã áp dụng tên đúng từ Trang Thuế: ${res.officialName}`,
+                                  'success'
+                                );
+                              }}
+                              className="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Dùng tên đúng từ Thuế</span>
+                            </button>
+                          )}
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>

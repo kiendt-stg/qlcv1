@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
+  Check,
   ChevronDown,
   ChevronUp,
   Contact,
@@ -14,11 +16,17 @@ import {
   Plus,
   Save,
   Search,
+  ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
 import { copyTextValue } from '../utils/ocr';
-import { isEnterpriseTaxIdFormat, lookupEnterpriseByTaxId } from '../utils/taxLookup';
+import {
+  TaxMatchCheckResult,
+  isEnterpriseTaxIdFormat,
+  lookupEnterpriseByTaxId,
+  verifySingleTaxMatch,
+} from '../utils/taxLookup';
 import {
   ContractAttachment,
   ContractRecord,
@@ -71,6 +79,7 @@ interface CustomerDirectoryModalProps {
   onDeleteSavedCustomer: (customerId: string) => Promise<void>;
   onCreateContractFromCustomer: (item: CustomerDirectoryItem) => void;
   onExportDraftContractForCustomer?: (item: CustomerDirectoryItem) => void;
+  onOpenAiTaxCheck?: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -83,6 +92,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
   onDeleteSavedCustomer,
   onCreateContractFromCustomer,
   onExportDraftContractForCustomer,
+  onOpenAiTaxCheck,
   showToast,
 }) => {
   const [searchKw, setSearchKw] = useState('');
@@ -124,6 +134,30 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
     source?: string;
     status?: string;
   } | null>(null);
+  const [dirTaxCheck, setDirTaxCheck] = useState<{
+    loading: boolean;
+    result: TaxMatchCheckResult | null;
+  }>({ loading: false, result: null });
+
+  useEffect(() => {
+    if (!open || !showEditorPanel || !isEnterpriseTaxIdFormat(draftTaxId)) {
+      setDirTaxCheck({ loading: false, result: null });
+      return;
+    }
+    let cancelled = false;
+    setDirTaxCheck((prev) => ({ ...prev, loading: true }));
+    const timer = window.setTimeout(() => {
+      void verifySingleTaxMatch(draftTaxId, draftName.trim()).then((res) => {
+        if (!cancelled) {
+          setDirTaxCheck({ loading: false, result: res });
+        }
+      });
+    }, 550);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, showEditorPanel, draftTaxId, draftName]);
 
   const extraFieldsFilledCount = useMemo(() => {
     const extras = [
@@ -464,30 +498,45 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (showEditorPanel) {
-                resetDraftFields();
-                setShowEditorPanel(false);
-              } else {
-                openAddPanel();
-              }
-            }}
-            className="h-10 sm:h-9 px-3.5 rounded-xl bg-[#005aab] hover:bg-[#004687] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            {showEditorPanel ? (
-              <>
-                <X className="w-4 h-4" />
-                <span>Đóng khung chỉnh sửa</span>
-              </>
-            ) : (
-              <>
-                <Camera className="w-4 h-4" />
-                <span>Chụp ĐKKD / Thêm KH</span>
-              </>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenAiTaxCheck && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAiTaxCheck();
+                }}
+                className="h-10 sm:h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-700" />
+                <span>AI Đối soát MST (Thuế)</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (showEditorPanel) {
+                  resetDraftFields();
+                  setShowEditorPanel(false);
+                } else {
+                  openAddPanel();
+                }
+              }}
+              className="h-10 sm:h-9 px-3.5 rounded-xl bg-[#005aab] hover:bg-[#004687] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              {showEditorPanel ? (
+                <>
+                  <X className="w-4 h-4" />
+                  <span>Đóng khung chỉnh sửa</span>
+                </>
+              ) : (
+                <>
+                  <Camera className="w-4 h-4" />
+                  <span>Chụp ĐKKD / Thêm KH</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {showEditorPanel && (
@@ -712,6 +761,67 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                     </select>
                   </div>
                 </div>
+
+                {(dirTaxCheck.loading ||
+                  (dirTaxCheck.result &&
+                    dirTaxCheck.result.verdict !== 'MATCH' &&
+                    dirTaxCheck.result.verdict !== 'SKIPPED')) && (
+                  <div>
+                    {dirTaxCheck.loading ? (
+                      <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-center gap-2">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#005aab] shrink-0" />
+                        <span>Đang đối soát MST với Trang Tổng cục Thuế...</span>
+                      </div>
+                    ) : (
+                      dirTaxCheck.result && (
+                        <div
+                          className={`px-3 py-2 rounded-lg border text-[11.5px] flex flex-wrap items-center justify-between gap-2 ${
+                            dirTaxCheck.result.verdict === 'MISMATCH' ||
+                            dirTaxCheck.result.verdict === 'NOT_FOUND'
+                              ? 'bg-rose-50 border-rose-200 text-rose-900'
+                              : 'bg-amber-50 border-amber-200 text-amber-900'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2 min-w-0 flex-1">
+                            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="font-bold">
+                                Cảnh báo đối soát Thuế: {dirTaxCheck.result.reason}
+                              </div>
+                              {dirTaxCheck.result.officialName && (
+                                <div className="text-[11px]">
+                                  Gợi ý tên đúng trên trang Thuế:{' '}
+                                  <strong>{dirTaxCheck.result.officialName}</strong>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          {dirTaxCheck.result.officialName &&
+                            dirTaxCheck.result.officialName !== draftName && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = dirTaxCheck.result!;
+                                  setDraftName(res.officialName);
+                                  if (res.officialAddress && !draftAddress.trim()) {
+                                    setDraftAddress(res.officialAddress);
+                                  }
+                                  showToast(
+                                    `Đã cập nhật tên chuẩn từ trang thuế: ${res.officialName}`,
+                                    'success'
+                                  );
+                                }}
+                                className="h-7 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Dùng tên đúng từ Thuế</span>
+                              </button>
+                            )}
+                        </div>
+                      )
+                    )}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
                   <div className="md:col-span-6">

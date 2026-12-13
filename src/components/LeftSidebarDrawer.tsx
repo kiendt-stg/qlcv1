@@ -33,6 +33,7 @@ import {
   ReceiptText,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Table2,
   Target,
   Trash2,
@@ -415,6 +416,21 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     <span className="flex items-center gap-2 min-w-0">
                       <Table2 className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">Bảng công việc</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => runAction(() => onSelectWorkspaceMenu('aiAssistant'))}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                      workspaceMenu === 'aiAssistant'
+                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                        : 'text-slate-700 hover:bg-indigo-50/60 border border-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span className="truncate">Trợ lý AI toàn diện</span>
                     </span>
                   </button>
 

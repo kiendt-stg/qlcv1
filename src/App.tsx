@@ -20,6 +20,7 @@ import {
   FileText,
   FolderArchive,
   HardDrive,
+  Hash,
   Inbox,
   Layers,
   LayoutDashboard,
@@ -40,6 +41,7 @@ import {
   ShieldCheck,
   Sliders,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Table as TableIcon,
   Target,
@@ -82,10 +84,20 @@ import { WordExportModal } from './components/WordExportModal';
 import { ContractTemplatesView } from './components/ContractTemplatesView';
 import { GeneratedContractsView } from './components/GeneratedContractsView';
 import { QuotesView } from './components/QuotesView';
+import { AiHubTab, AiIntakeFormDraft, AiZaloIntakeView } from './components/AiZaloIntakeView';
+import {
+  ApplyTaxFixOutcome,
+  ApplyTaxFixPayload,
+} from './components/AiTaxCrossCheckPanel';
+import { normalizeEnterpriseTaxInput } from './utils/taxLookup';
+import { OldContractImportDraft } from './components/AiOldContractImportPanel';
+import { AiQuotePlanOption } from './utils/aiWorkspaceTools';
+import { ContractCodeRegistryModal } from './components/ContractCodeRegistryModal';
 import {
   GeneratedContractMeta,
   listGeneratedContracts,
   markGeneratedContractConverted,
+  updateGeneratedContractNumber,
 } from './utils/generatedContractStore';
 import {
   CustomWordTemplateMeta,
@@ -180,6 +192,7 @@ import {
   parseRecordServices,
   parseTargetMoneyInput,
   parseVNDateInputToISO,
+  suggestNextContractNumber,
 } from './utils/formatters';
 import { ParsedEInvoiceData, parseEInvoiceFile } from './utils/invoiceParser';
 
@@ -422,6 +435,8 @@ export default function App() {
   const [dashboardTargetDraft, setDashboardTargetDraft] = useState('');
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
   const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>('records');
+  const [aiHubInitialTab, setAiHubInitialTab] = useState<AiHubTab>('zalo');
+  const [aiHubTabRequestKey, setAiHubTabRequestKey] = useState(0);
   const [quotes, setQuotes] = useState<QuoteTemplateMeta[]>([]);
   const [quotesLoading, setQuotesLoading] = useState(false);
   const [generatedContracts, setGeneratedContracts] = useState<GeneratedContractMeta[]>([]);
@@ -461,6 +476,7 @@ export default function App() {
   }>({ open: false, tab: 'active' });
   const [driveModalOpen, setDriveModalOpen] = useState(false);
   const [excelExportModalOpen, setExcelExportModalOpen] = useState(false);
+  const [contractRegistryModalOpen, setContractRegistryModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [qrRecord, setQrRecord] = useState<ContractRecord | null>(null);
   const [noticeRecord, setNoticeRecord] = useState<ContractRecord | null>(null);
@@ -2245,6 +2261,854 @@ export default function App() {
     setRecordModalOpen(true);
   };
 
+  const handleUpdateContractNumberRegistry = async (params: {
+    sourceType: 'record' | 'draft';
+    recordId?: string;
+    generatedContractId?: string;
+    nextContractNumber: string;
+  }) => {
+    const cleanNo = params.nextContractNumber.trim();
+    const touchedGenIds = new Set<string>();
+
+    if (params.sourceType === 'record' && params.recordId) {
+      const target = records.find((r) => r.id === params.recordId);
+      if (!target) return;
+      if (isRecordLocked(target, lockedPeriods)) {
+        showToast('Kỳ lương của hợp đồng này đã Chốt sổ, không thể sửa số hợp đồng.', 'warning');
+        return;
+      }
+
+      const updated: ContractRecord = {
+        ...target,
+        updatedAt: new Date().toISOString(),
+      };
+      if (cleanNo) {
+        updated.contractNumber = cleanNo;
+      } else {
+        delete updated.contractNumber;
+      }
+
+      const nextRecords = records
+        .map((r) => (r.id === updated.id ? updated : r))
+        .sort(compareRecordsByContractDateAsc);
+      setRecords(nextRecords);
+      if (wordExportRecord && wordExportRecord.id === updated.id) {
+        setWordExportRecord(updated);
+      }
+      await executeCloudMutation({ type: 'upsertRecord', record: updated });
+
+      for (const gc of generatedContracts) {
+        if (gc.recordId === updated.id || gc.convertedRecordId === updated.id) {
+          touchedGenIds.add(gc.id);
+          await updateGeneratedContractNumber(gc.id, cleanNo, targetUsername);
+        }
+      }
+    }
+
+    if (params.generatedContractId && !touchedGenIds.has(params.generatedContractId)) {
+      await updateGeneratedContractNumber(params.generatedContractId, cleanNo, targetUsername);
+      touchedGenIds.add(params.generatedContractId);
+    }
+
+    if (touchedGenIds.size > 0) {
+      await reloadGeneratedContracts();
+    }
+
+    showToast(
+      cleanNo
+        ? `Đã lưu số hợp đồng "${cleanNo}" và đồng bộ Xuất HĐ / Gợi ý số HĐ.`
+        : 'Đã xóa số hợp đồng.',
+      'success'
+    );
+  };
+
+  const buildAiDraftPrefill = (draft: AiIntakeFormDraft): DraftConversionPrefill => ({
+    contractNumber: draft.contractNumber.trim() || undefined,
+    contractDate: draft.contractDate || getTodayISODate(),
+    customerName: draft.customerName.trim(),
+    taxId: draft.taxId.trim(),
+    customerAddress: draft.customerAddress.trim() || undefined,
+    representativeName: draft.representativeName.trim() || undefined,
+    representativeTitle: draft.representativeTitle.trim() || undefined,
+    representativeIdCard: draft.representativeIdCard.trim() || undefined,
+    representativeIdDate: draft.representativeIdDate.trim() || undefined,
+    representativeIdPlace: draft.representativeIdPlace.trim() || undefined,
+    customerPhone: draft.customerPhone.trim() || undefined,
+    customerEmail: draft.customerEmail.trim() || undefined,
+    customerCategory: draft.customerCategory || 'INDIVIDUAL_IN_ORG',
+    registrationType: draft.registrationType || 'NEW',
+    handoverContactName: draft.handoverContactName.trim() || undefined,
+    handoverContactTitle: draft.handoverContactTitle.trim() || undefined,
+    handoverContactIdCard: draft.handoverContactIdCard.trim() || undefined,
+    handoverContactIdDate: draft.handoverContactIdDate.trim() || undefined,
+    handoverContactPhone: draft.handoverContactPhone.trim() || undefined,
+    handoverContactEmail: draft.handoverContactEmail.trim() || undefined,
+    services: draft.services,
+    serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+    packageName: draft.packageName.trim() || undefined,
+    cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
+    feePreTax: Math.max(0, Number(draft.feePreTax) || 0),
+    equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
+    equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
+    note: draft.note.trim() || undefined,
+  });
+
+  const handleAiCreateWorkRecord = async (
+    draft: AiIntakeFormDraft,
+    options: { openWordExportAfterSave: boolean; openFullModal: boolean }
+  ) => {
+    const cleanName = draft.customerName.trim();
+    const cleanTax = draft.taxId.trim();
+
+    if (draft.saveToCustomerDirectory && (cleanName || cleanTax)) {
+      await handleUpsertSavedCustomer({
+        customerName: cleanName || cleanTax,
+        taxId: cleanTax,
+        customerAddress: draft.customerAddress.trim(),
+        representativeName: draft.representativeName.trim(),
+        representativeTitle: draft.representativeTitle.trim(),
+        representativeIdCard: draft.representativeIdCard.trim(),
+        representativeIdDate: draft.representativeIdDate.trim(),
+        representativeIdPlace: draft.representativeIdPlace.trim(),
+        customerPhone: draft.customerPhone.trim(),
+        customerEmail: draft.customerEmail.trim(),
+        customerCategory: draft.customerCategory,
+        handoverContactName: draft.handoverContactName.trim(),
+        handoverContactTitle: draft.handoverContactTitle.trim(),
+        handoverContactIdCard: draft.handoverContactIdCard.trim(),
+        handoverContactIdDate: draft.handoverContactIdDate.trim(),
+        handoverContactPhone: draft.handoverContactPhone.trim(),
+        handoverContactEmail: draft.handoverContactEmail.trim(),
+        attachments: [],
+      });
+    }
+
+    const feeVal = Math.max(0, Number(draft.feePreTax) || 0);
+    const targetContractDate = draft.contractDate || getTodayISODate();
+    const targetMonth = getYearMonth(targetContractDate);
+
+    if (
+      !options.openFullModal &&
+      cleanName &&
+      draft.services.length > 0 &&
+      feeVal > 0 &&
+      !isPeriodLocked(targetMonth, lockedPeriods)
+    ) {
+      const payload: ContractRecord = {
+        id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        contractDate: targetContractDate,
+        docStatus: docStatuses[0] || 'Đủ hồ sơ',
+        paymentCode: '',
+        subscriberCode: '',
+        services: [...draft.services],
+        service: draft.services.join(', '),
+        taxId: cleanTax,
+        customerName: cleanName,
+        ...(draft.customerAddress.trim() ? { customerAddress: draft.customerAddress.trim() } : {}),
+        ...(draft.representativeName.trim()
+          ? { representativeName: draft.representativeName.trim() }
+          : {}),
+        ...(draft.representativeTitle.trim()
+          ? { representativeTitle: draft.representativeTitle.trim() }
+          : {}),
+        ...(draft.representativeIdCard.trim()
+          ? { representativeIdCard: draft.representativeIdCard.trim() }
+          : {}),
+        ...(draft.representativeIdDate.trim()
+          ? { representativeIdDate: draft.representativeIdDate.trim() }
+          : {}),
+        ...(draft.representativeIdPlace.trim()
+          ? { representativeIdPlace: draft.representativeIdPlace.trim() }
+          : {}),
+        ...(draft.customerPhone.trim() ? { customerPhone: draft.customerPhone.trim() } : {}),
+        ...(draft.customerEmail.trim() ? { customerEmail: draft.customerEmail.trim() } : {}),
+        ...(draft.contractNumber.trim() ? { contractNumber: draft.contractNumber.trim() } : {}),
+        customerCategory: draft.customerCategory || 'INDIVIDUAL_IN_ORG',
+        registrationType: draft.registrationType || 'NEW',
+        ...(draft.handoverContactName.trim()
+          ? { handoverContactName: draft.handoverContactName.trim() }
+          : {}),
+        ...(draft.handoverContactTitle.trim()
+          ? { handoverContactTitle: draft.handoverContactTitle.trim() }
+          : {}),
+        ...(draft.handoverContactIdCard.trim()
+          ? { handoverContactIdCard: draft.handoverContactIdCard.trim() }
+          : {}),
+        ...(draft.handoverContactIdDate.trim()
+          ? { handoverContactIdDate: draft.handoverContactIdDate.trim() }
+          : {}),
+        ...(draft.handoverContactPhone.trim()
+          ? { handoverContactPhone: draft.handoverContactPhone.trim() }
+          : {}),
+        ...(draft.handoverContactEmail.trim()
+          ? { handoverContactEmail: draft.handoverContactEmail.trim() }
+          : {}),
+        cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
+        serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+        packageName: draft.packageName.trim(),
+        feePreTax: feeVal,
+        equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
+        equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
+        invoiceDate: '',
+        invoiceNo: '',
+        paymentDate: '',
+        unitSalaryPct: 10,
+        commissionPct: 0,
+        note: draft.note.trim(),
+      };
+
+      setWorkspaceMenu('records');
+      await handleSaveRecord(payload, false, {
+        openWordExport: options.openWordExportAfterSave,
+      });
+      return;
+    }
+
+    if (isPeriodLocked(targetMonth, lockedPeriods)) {
+      showToast(
+        `Kỳ lương tháng ${formatPeriodLabel(targetMonth)} đã Chốt sổ. Vui lòng chọn ngày hợp đồng khác trong biểu mẫu.`,
+        'warning'
+      );
+    } else if (!options.openFullModal && feeVal <= 0) {
+      showToast(
+        'Vui lòng nhập Phí DV trước thuế để lưu công việc (hoặc bổ sung ngay trong biểu mẫu).',
+        'info'
+      );
+    }
+
+    setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
+    setPrefillQuoteForModal(null);
+    setPrefillDraftForModal(buildAiDraftPrefill(draft));
+    setRecordModalOpen(true);
+  };
+
+  const handleAiExportContractOnly = async (draft: AiIntakeFormDraft) => {
+    const cleanName = draft.customerName.trim();
+    const cleanTax = draft.taxId.trim();
+    if (!cleanName && !cleanTax) {
+      showToast('Vui lòng nhập Tên khách hàng hoặc Mã số thuế trước khi xuất hợp đồng.', 'warning');
+      return;
+    }
+
+    if (draft.saveToCustomerDirectory && (cleanName || cleanTax)) {
+      await handleUpsertSavedCustomer({
+        customerName: cleanName || cleanTax,
+        taxId: cleanTax,
+        customerAddress: draft.customerAddress.trim(),
+        representativeName: draft.representativeName.trim(),
+        representativeTitle: draft.representativeTitle.trim(),
+        representativeIdCard: draft.representativeIdCard.trim(),
+        representativeIdDate: draft.representativeIdDate.trim(),
+        representativeIdPlace: draft.representativeIdPlace.trim(),
+        customerPhone: draft.customerPhone.trim(),
+        customerEmail: draft.customerEmail.trim(),
+        customerCategory: draft.customerCategory,
+        handoverContactName: draft.handoverContactName.trim(),
+        handoverContactTitle: draft.handoverContactTitle.trim(),
+        handoverContactIdCard: draft.handoverContactIdCard.trim(),
+        handoverContactIdDate: draft.handoverContactIdDate.trim(),
+        handoverContactPhone: draft.handoverContactPhone.trim(),
+        handoverContactEmail: draft.handoverContactEmail.trim(),
+        attachments: [],
+      });
+    }
+
+    const svcs = draft.services.length > 0 ? draft.services : [services[0] || 'VNPT-CA'];
+    const draftRecord: ContractRecord = {
+      id: `draft_customer_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      contractDate: draft.contractDate || getTodayISODate(),
+      paymentCode: '',
+      subscriberCode: '',
+      taxId: cleanTax,
+      customerName: cleanName || cleanTax,
+      customerAddress: draft.customerAddress.trim(),
+      representativeName: draft.representativeName.trim(),
+      representativeTitle: draft.representativeTitle.trim(),
+      representativeIdCard: draft.representativeIdCard.trim(),
+      representativeIdDate: draft.representativeIdDate.trim(),
+      representativeIdPlace: draft.representativeIdPlace.trim(),
+      customerPhone: draft.customerPhone.trim(),
+      customerEmail: draft.customerEmail.trim(),
+      contractNumber: draft.contractNumber.trim(),
+      customerCategory: draft.customerCategory || 'INDIVIDUAL_IN_ORG',
+      registrationType: draft.registrationType || 'NEW',
+      handoverContactName: draft.handoverContactName.trim(),
+      handoverContactTitle: draft.handoverContactTitle.trim(),
+      handoverContactIdCard: draft.handoverContactIdCard.trim(),
+      handoverContactIdDate: draft.handoverContactIdDate.trim(),
+      handoverContactPhone: draft.handoverContactPhone.trim(),
+      handoverContactEmail: draft.handoverContactEmail.trim(),
+      service: svcs.join(', '),
+      services: svcs,
+      serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+      packageName: draft.packageName.trim(),
+      cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
+      feePreTax: Math.max(0, Number(draft.feePreTax) || 0),
+      equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
+      equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
+      invoiceDate: '',
+      invoiceNo: '',
+      paymentDate: '',
+      docStatus: docStatuses[0] || 'Chờ ký',
+      unitSalaryPct: 10,
+      commissionPct: 0,
+      note: draft.note.trim(),
+    };
+    setWordExportRecord(draftRecord);
+  };
+
+  const handleSyncRecordFromDirectory = async (
+    rec: ContractRecord,
+    dir: CustomerDirectoryItem
+  ) => {
+    if (isRecordLocked(rec, lockedPeriods)) {
+      showToast('Kỳ lương của hợp đồng này đã Chốt sổ, không thể đồng bộ.', 'warning');
+      return;
+    }
+    const updated: ContractRecord = {
+      ...rec,
+      customerName: rec.customerName?.trim() || dir.customerName,
+      taxId: rec.taxId?.trim() || dir.taxId,
+      customerAddress: rec.customerAddress?.trim() || dir.customerAddress || '',
+      representativeName: rec.representativeName?.trim() || dir.representativeName || '',
+      representativeTitle: rec.representativeTitle?.trim() || dir.representativeTitle || '',
+      representativeIdCard: rec.representativeIdCard?.trim() || dir.representativeIdCard || '',
+      representativeIdDate: rec.representativeIdDate?.trim() || dir.representativeIdDate || '',
+      representativeIdPlace: rec.representativeIdPlace?.trim() || dir.representativeIdPlace || '',
+      customerPhone: rec.customerPhone?.trim() || dir.customerPhone || '',
+      customerEmail: rec.customerEmail?.trim() || dir.customerEmail || '',
+      handoverContactName: rec.handoverContactName?.trim() || dir.handoverContactName || '',
+      handoverContactTitle: rec.handoverContactTitle?.trim() || dir.handoverContactTitle || '',
+      handoverContactPhone: rec.handoverContactPhone?.trim() || dir.handoverContactPhone || '',
+      handoverContactEmail: rec.handoverContactEmail?.trim() || dir.handoverContactEmail || '',
+      updatedAt: new Date().toISOString(),
+    };
+    setRecords((prev) =>
+      prev.map((r) => (r.id === updated.id ? updated : r)).sort(compareRecordsByContractDateAsc)
+    );
+    await executeCloudMutation({ type: 'upsertRecord', record: updated });
+    showToast(`Đã đồng bộ thông tin Bên A từ Danh bạ cho "${updated.customerName}".`, 'success');
+  };
+
+  const handleBulkSyncFromDirectory = async (
+    items: Array<{ record: ContractRecord; dir: CustomerDirectoryItem }>
+  ) => {
+    const updatedList: ContractRecord[] = [];
+    const nowIso = new Date().toISOString();
+
+    items.forEach(({ record: rec, dir }) => {
+      if (isRecordLocked(rec, lockedPeriods)) return;
+      updatedList.push({
+        ...rec,
+        customerName: rec.customerName?.trim() || dir.customerName,
+        taxId: rec.taxId?.trim() || dir.taxId,
+        customerAddress: rec.customerAddress?.trim() || dir.customerAddress || '',
+        representativeName: rec.representativeName?.trim() || dir.representativeName || '',
+        representativeTitle: rec.representativeTitle?.trim() || dir.representativeTitle || '',
+        representativeIdCard: rec.representativeIdCard?.trim() || dir.representativeIdCard || '',
+        representativeIdDate: rec.representativeIdDate?.trim() || dir.representativeIdDate || '',
+        representativeIdPlace: rec.representativeIdPlace?.trim() || dir.representativeIdPlace || '',
+        customerPhone: rec.customerPhone?.trim() || dir.customerPhone || '',
+        customerEmail: rec.customerEmail?.trim() || dir.customerEmail || '',
+        handoverContactName: rec.handoverContactName?.trim() || dir.handoverContactName || '',
+        handoverContactTitle: rec.handoverContactTitle?.trim() || dir.handoverContactTitle || '',
+        handoverContactPhone: rec.handoverContactPhone?.trim() || dir.handoverContactPhone || '',
+        handoverContactEmail: rec.handoverContactEmail?.trim() || dir.handoverContactEmail || '',
+        updatedAt: nowIso,
+      });
+    });
+
+    if (updatedList.length === 0) {
+      showToast('Không có hồ sơ mở khóa nào cần đồng bộ.', 'info');
+      return;
+    }
+
+    const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
+    setRecords((prev) =>
+      prev.map((r) => updatedMap.get(r.id) || r).sort(compareRecordsByContractDateAsc)
+    );
+    for (const upd of updatedList) {
+      await executeCloudMutation({ type: 'upsertRecord', record: upd });
+    }
+    showToast(`Đã đồng bộ thông tin Bên A cho ${updatedList.length} hồ sơ từ Danh bạ.`, 'success');
+  };
+
+  const handleOpenAiAssistantTab = (tab: AiHubTab = 'zalo') => {
+    setAiHubInitialTab(tab);
+    setAiHubTabRequestKey((k) => k + 1);
+    setWorkspaceMenu('aiAssistant');
+  };
+
+  const handleApplyTaxFix = async (
+    payload: ApplyTaxFixPayload
+  ): Promise<ApplyTaxFixOutcome> => {
+    const normTargetTax = normalizeEnterpriseTaxInput(payload.taxId);
+    const nowIso = new Date().toISOString();
+    let updatedDirectory = false;
+    let updatedRecords = 0;
+    let skippedLocked = 0;
+
+    // 1. Update matching saved customer directory entry (preserve all existing legal/contact fields)
+    const matchingSaved = savedCustomers.find(
+      (c) => normalizeEnterpriseTaxInput(c.taxId || '') === normTargetTax
+    );
+    if (matchingSaved) {
+      await handleUpsertSavedCustomer({
+        ...matchingSaved,
+        customerName: payload.officialName,
+        customerAddress:
+          payload.updateAddress && payload.officialAddress
+            ? payload.officialAddress
+            : matchingSaved.customerAddress || '',
+        attachments: matchingSaved.attachments || [],
+        replaceEmptyFields: true,
+      });
+      updatedDirectory = true;
+    }
+
+    // 2. Update unlocked matching contract records
+    const toUpdate: ContractRecord[] = [];
+    for (const rec of records) {
+      if (normalizeEnterpriseTaxInput(rec.taxId || '') !== normTargetTax) continue;
+      if (isRecordLocked(rec, lockedPeriods)) {
+        skippedLocked += 1;
+        continue;
+      }
+      toUpdate.push({
+        ...rec,
+        customerName: payload.officialName,
+        ...(payload.updateAddress && payload.officialAddress
+          ? { customerAddress: payload.officialAddress }
+          : {}),
+        updatedAt: nowIso,
+      });
+    }
+
+    if (toUpdate.length > 0) {
+      const updateMap = new Map(toUpdate.map((u) => [u.id, u]));
+      setRecords((prev) =>
+        prev.map((r) => updateMap.get(r.id) || r).sort(compareRecordsByContractDateAsc)
+      );
+      for (const upd of toUpdate) {
+        await executeCloudMutation({ type: 'upsertRecord', record: upd });
+      }
+      updatedRecords = toUpdate.length;
+    }
+
+    return {
+      updatedRecords,
+      updatedDirectory,
+      skippedLocked,
+    };
+  };
+
+  const handleSaveCustomerFromOldDoc = async (draft: OldContractImportDraft) => {
+    const cleanName = draft.customerName.trim();
+    const cleanTax = draft.taxId.trim();
+    if (!cleanName && !cleanTax) {
+      showToast('Vui lòng điền Tên đơn vị hoặc Mã số thuế trước khi lưu Danh bạ.', 'warning');
+      return;
+    }
+    await handleUpsertSavedCustomer({
+      customerName: cleanName || cleanTax,
+      taxId: cleanTax,
+      customerAddress: draft.customerAddress.trim(),
+      representativeName: draft.representativeName.trim(),
+      representativeTitle: draft.representativeTitle.trim(),
+      representativeIdCard: draft.representativeIdCard.trim(),
+      representativeIdDate: draft.representativeIdDate.trim(),
+      representativeIdPlace: draft.representativeIdPlace.trim(),
+      customerPhone: draft.customerPhone.trim(),
+      customerEmail: draft.customerEmail.trim(),
+      customerCategory: draft.customerCategory,
+      handoverContactName: draft.handoverContactName.trim(),
+      handoverContactTitle: draft.handoverContactTitle.trim(),
+      handoverContactIdCard: draft.handoverContactIdCard.trim(),
+      handoverContactPhone: draft.handoverContactPhone.trim(),
+      handoverContactEmail: draft.handoverContactEmail.trim(),
+      attachments: [],
+    });
+    showToast(`Đã lưu "${cleanName || cleanTax}" vào Danh bạ khách hàng.`, 'success');
+  };
+
+  const handleImportOldContractRecord = async (
+    draft: OldContractImportDraft,
+    options: { openFullModal: boolean }
+  ) => {
+    const cleanName = draft.customerName.trim();
+    const cleanTax = draft.taxId.trim();
+    if (draft.saveToCustomerDirectory && (cleanName || cleanTax)) {
+      await handleUpsertSavedCustomer({
+        customerName: cleanName || cleanTax,
+        taxId: cleanTax,
+        customerAddress: draft.customerAddress.trim(),
+        representativeName: draft.representativeName.trim(),
+        representativeTitle: draft.representativeTitle.trim(),
+        representativeIdCard: draft.representativeIdCard.trim(),
+        representativeIdDate: draft.representativeIdDate.trim(),
+        representativeIdPlace: draft.representativeIdPlace.trim(),
+        customerPhone: draft.customerPhone.trim(),
+        customerEmail: draft.customerEmail.trim(),
+        customerCategory: draft.customerCategory,
+        handoverContactName: draft.handoverContactName.trim(),
+        handoverContactTitle: draft.handoverContactTitle.trim(),
+        handoverContactIdCard: draft.handoverContactIdCard.trim(),
+        handoverContactPhone: draft.handoverContactPhone.trim(),
+        handoverContactEmail: draft.handoverContactEmail.trim(),
+        attachments: [],
+      });
+    }
+
+    const feeVal = Math.max(0, Number(draft.feePreTax) || 0);
+    const targetContractDate = draft.contractDate || getTodayISODate();
+    const targetMonth = getYearMonth(targetContractDate);
+
+    if (
+      !options.openFullModal &&
+      cleanName &&
+      draft.services.length > 0 &&
+      feeVal > 0 &&
+      !isPeriodLocked(targetMonth, lockedPeriods)
+    ) {
+      const payload: ContractRecord = {
+        id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        contractDate: targetContractDate,
+        docStatus: docStatuses[0] || 'Đủ hồ sơ',
+        paymentCode: draft.paymentCode.trim(),
+        subscriberCode: draft.subscriberCode.trim(),
+        services: [...draft.services],
+        service: draft.services.join(', '),
+        taxId: cleanTax,
+        customerName: cleanName,
+        ...(draft.customerAddress.trim() ? { customerAddress: draft.customerAddress.trim() } : {}),
+        ...(draft.representativeName.trim()
+          ? { representativeName: draft.representativeName.trim() }
+          : {}),
+        ...(draft.representativeTitle.trim()
+          ? { representativeTitle: draft.representativeTitle.trim() }
+          : {}),
+        ...(draft.representativeIdCard.trim()
+          ? { representativeIdCard: draft.representativeIdCard.trim() }
+          : {}),
+        ...(draft.representativeIdDate.trim()
+          ? { representativeIdDate: draft.representativeIdDate.trim() }
+          : {}),
+        ...(draft.representativeIdPlace.trim()
+          ? { representativeIdPlace: draft.representativeIdPlace.trim() }
+          : {}),
+        ...(draft.customerPhone.trim() ? { customerPhone: draft.customerPhone.trim() } : {}),
+        ...(draft.customerEmail.trim() ? { customerEmail: draft.customerEmail.trim() } : {}),
+        ...(draft.contractNumber.trim() ? { contractNumber: draft.contractNumber.trim() } : {}),
+        customerCategory: draft.customerCategory || 'INDIVIDUAL_IN_ORG',
+        registrationType: draft.registrationType || 'NEW',
+        ...(draft.handoverContactName.trim()
+          ? { handoverContactName: draft.handoverContactName.trim() }
+          : {}),
+        ...(draft.handoverContactTitle.trim()
+          ? { handoverContactTitle: draft.handoverContactTitle.trim() }
+          : {}),
+        ...(draft.handoverContactIdCard.trim()
+          ? { handoverContactIdCard: draft.handoverContactIdCard.trim() }
+          : {}),
+        ...(draft.handoverContactPhone.trim()
+          ? { handoverContactPhone: draft.handoverContactPhone.trim() }
+          : {}),
+        ...(draft.handoverContactEmail.trim()
+          ? { handoverContactEmail: draft.handoverContactEmail.trim() }
+          : {}),
+        cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
+        serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+        packageName: draft.packageName.trim(),
+        feePreTax: feeVal,
+        equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
+        equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
+        invoiceDate: draft.invoiceDate.trim(),
+        invoiceNo: draft.invoiceNo.trim(),
+        paymentDate: '',
+        unitSalaryPct: 10,
+        commissionPct: 0,
+        note: draft.note.trim(),
+      };
+      setWorkspaceMenu('records');
+      await handleSaveRecord(payload, false);
+      return;
+    }
+
+    if (isPeriodLocked(targetMonth, lockedPeriods)) {
+      showToast(
+        `Kỳ lương tháng ${formatPeriodLabel(targetMonth)} đã Chốt sổ. Vui lòng chọn ngày hợp đồng khác trong biểu mẫu.`,
+        'warning'
+      );
+    } else if (!options.openFullModal && feeVal <= 0) {
+      showToast(
+        'Vui lòng bổ sung Phí DV trước thuế hoặc Dịch vụ trong biểu mẫu chi tiết.',
+        'info'
+      );
+    }
+
+    setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
+    setPrefillQuoteForModal(null);
+    setPrefillDraftForModal({
+      displayName: cleanName || cleanTax,
+      contractNumber: draft.contractNumber.trim() || undefined,
+      contractDate: targetContractDate,
+      customerName: cleanName,
+      taxId: cleanTax,
+      customerAddress: draft.customerAddress.trim() || undefined,
+      representativeName: draft.representativeName.trim() || undefined,
+      representativeTitle: draft.representativeTitle.trim() || undefined,
+      representativeIdCard: draft.representativeIdCard.trim() || undefined,
+      representativeIdDate: draft.representativeIdDate.trim() || undefined,
+      representativeIdPlace: draft.representativeIdPlace.trim() || undefined,
+      customerPhone: draft.customerPhone.trim() || undefined,
+      customerEmail: draft.customerEmail.trim() || undefined,
+      customerCategory: draft.customerCategory || 'INDIVIDUAL_IN_ORG',
+      registrationType: draft.registrationType || 'NEW',
+      handoverContactName: draft.handoverContactName.trim() || undefined,
+      handoverContactTitle: draft.handoverContactTitle.trim() || undefined,
+      handoverContactIdCard: draft.handoverContactIdCard.trim() || undefined,
+      handoverContactPhone: draft.handoverContactPhone.trim() || undefined,
+      handoverContactEmail: draft.handoverContactEmail.trim() || undefined,
+      services: draft.services,
+      serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+      packageName: draft.packageName.trim() || undefined,
+      cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
+      feePreTax: feeVal,
+      equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
+      equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
+      paymentCode: draft.paymentCode.trim() || undefined,
+      subscriberCode: draft.subscriberCode.trim() || undefined,
+      invoiceNo: draft.invoiceNo.trim() || undefined,
+      invoiceDate: draft.invoiceDate.trim() || undefined,
+      note: draft.note.trim() || undefined,
+    });
+    setRecordModalOpen(true);
+  };
+
+  const handleAiBulkMarkPaid = async (
+    updates: Array<{ recordId: string; paymentDate: string }>
+  ) => {
+    const updateMap = new Map(updates.map((u) => [u.recordId, u.paymentDate]));
+    const updatedList: ContractRecord[] = [];
+    let skippedLockedCount = 0;
+    const nowIso = new Date().toISOString();
+
+    records.forEach((rec) => {
+      const nextPayDate = updateMap.get(rec.id);
+      if (!nextPayDate) return;
+      if (isRecordLocked(rec, lockedPeriods) || isPeriodLocked(getYearMonth(nextPayDate), lockedPeriods)) {
+        skippedLockedCount += 1;
+        return;
+      }
+      updatedList.push({
+        ...rec,
+        paymentDate: nextPayDate,
+        updatedAt: nowIso,
+      });
+    });
+
+    if (updatedList.length === 0) {
+      showToast(
+        skippedLockedCount > 0
+          ? 'Các hồ sơ được chọn thuộc kỳ lương đã Chốt sổ, không thể gạch nợ.'
+          : 'Không có hồ sơ hợp lệ để gạch nợ.',
+        'warning'
+      );
+      return;
+    }
+
+    const updatedRecordMap = new Map(updatedList.map((r) => [r.id, r]));
+    setRecords((prev) =>
+      prev.map((r) => updatedRecordMap.get(r.id) || r).sort(compareRecordsByContractDateAsc)
+    );
+    for (const upd of updatedList) {
+      await executeCloudMutation({ type: 'upsertRecord', record: upd });
+    }
+    showToast(
+      `Đã gạch nợ thành công ${updatedList.length} hồ sơ${
+        skippedLockedCount > 0 ? ` (bỏ qua ${skippedLockedCount} hồ sơ đã khóa kỳ)` : ''
+      }.`,
+      'success'
+    );
+  };
+
+  const handleAiCreateUpsellRecord = (params: {
+    baseRecord: ContractRecord;
+    serviceName: string;
+    packageName?: string;
+    feePreTax?: number;
+    registrationType: 'NEW' | 'RENEW';
+  }) => {
+    const { baseRecord, serviceName, packageName, feePreTax, registrationType } = params;
+    const today = getTodayISODate();
+    const svcs = serviceName.trim() ? [serviceName.trim()] : parseRecordServices(baseRecord);
+    const suggestedNo = suggestNextContractNumber(
+      svcs,
+      today,
+      records,
+      generatedContracts
+    );
+    setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
+    setPrefillQuoteForModal(null);
+    setPrefillDraftForModal({
+      displayName: baseRecord.customerName,
+      contractNumber: suggestedNo || undefined,
+      contractDate: today,
+      customerName: baseRecord.customerName,
+      taxId: baseRecord.taxId,
+      customerAddress: baseRecord.customerAddress || undefined,
+      representativeName: baseRecord.representativeName || undefined,
+      representativeTitle: baseRecord.representativeTitle || undefined,
+      representativeIdCard: baseRecord.representativeIdCard || undefined,
+      representativeIdDate: baseRecord.representativeIdDate || undefined,
+      representativeIdPlace: baseRecord.representativeIdPlace || undefined,
+      customerPhone: baseRecord.customerPhone || undefined,
+      customerEmail: baseRecord.customerEmail || undefined,
+      customerCategory: baseRecord.customerCategory || 'INDIVIDUAL_IN_ORG',
+      registrationType,
+      handoverContactName: baseRecord.handoverContactName || undefined,
+      handoverContactTitle: baseRecord.handoverContactTitle || undefined,
+      handoverContactIdCard: baseRecord.handoverContactIdCard || undefined,
+      handoverContactIdDate: baseRecord.handoverContactIdDate || undefined,
+      handoverContactPhone: baseRecord.handoverContactPhone || undefined,
+      handoverContactEmail: baseRecord.handoverContactEmail || undefined,
+      services: svcs,
+      serviceQty: 1,
+      packageName: packageName?.trim() || undefined,
+      cycleMonths: 12,
+      feePreTax: feePreTax && feePreTax > 0 ? feePreTax : undefined,
+    });
+    setRecordModalOpen(true);
+  };
+
+  const handleApplyAiQuotePlan = async (params: {
+    plan: AiQuotePlanOption;
+    customer?: CustomerDirectoryItem | null;
+    customerNameInput: string;
+    taxIdInput: string;
+    openWordExportAfterSave: boolean;
+  }) => {
+    const { plan, customer, customerNameInput, taxIdInput, openWordExportAfterSave } = params;
+    const today = getTodayISODate();
+    const svcs = plan.services.length > 0 ? plan.services : [services[0] || 'VNPT-CA'];
+    const cleanName = (customer?.customerName || customerNameInput || '').trim();
+    const cleanTax = (customer?.taxId || taxIdInput || '').trim();
+    const suggestedNo = suggestNextContractNumber(
+      svcs,
+      today,
+      records,
+      generatedContracts
+    );
+
+    if (
+      openWordExportAfterSave &&
+      cleanName &&
+      plan.feePreTax > 0 &&
+      !isPeriodLocked(getYearMonth(today), lockedPeriods)
+    ) {
+      const payload: ContractRecord = {
+        id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        contractDate: today,
+        docStatus: docStatuses[0] || 'Đủ hồ sơ',
+        paymentCode: '',
+        subscriberCode: '',
+        services: svcs,
+        service: svcs.join(', '),
+        taxId: cleanTax,
+        customerName: cleanName,
+        ...(customer?.customerAddress ? { customerAddress: customer.customerAddress } : {}),
+        ...(customer?.representativeName
+          ? { representativeName: customer.representativeName }
+          : {}),
+        ...(customer?.representativeTitle
+          ? { representativeTitle: customer.representativeTitle }
+          : {}),
+        ...(customer?.representativeIdCard
+          ? { representativeIdCard: customer.representativeIdCard }
+          : {}),
+        ...(customer?.representativeIdDate
+          ? { representativeIdDate: customer.representativeIdDate }
+          : {}),
+        ...(customer?.representativeIdPlace
+          ? { representativeIdPlace: customer.representativeIdPlace }
+          : {}),
+        ...(customer?.customerPhone ? { customerPhone: customer.customerPhone } : {}),
+        ...(customer?.customerEmail ? { customerEmail: customer.customerEmail } : {}),
+        ...(suggestedNo ? { contractNumber: suggestedNo } : {}),
+        customerCategory: customer?.customerCategory || 'INDIVIDUAL_IN_ORG',
+        registrationType: 'NEW',
+        ...(customer?.handoverContactName
+          ? { handoverContactName: customer.handoverContactName }
+          : {}),
+        ...(customer?.handoverContactTitle
+          ? { handoverContactTitle: customer.handoverContactTitle }
+          : {}),
+        ...(customer?.handoverContactPhone
+          ? { handoverContactPhone: customer.handoverContactPhone }
+          : {}),
+        ...(customer?.handoverContactEmail
+          ? { handoverContactEmail: customer.handoverContactEmail }
+          : {}),
+        cycleMonths: Math.max(0, plan.cycleMonths),
+        serviceQty: Math.max(1, plan.serviceQty),
+        packageName: plan.packageName,
+        feePreTax: Math.max(0, plan.feePreTax),
+        equipmentFee: Math.max(0, plan.equipmentFee),
+        equipmentQty: Math.max(0, plan.equipmentQty),
+        invoiceDate: '',
+        invoiceNo: '',
+        paymentDate: '',
+        unitSalaryPct: 10,
+        commissionPct: 0,
+        note: plan.planName,
+      };
+      setWorkspaceMenu('records');
+      await handleSaveRecord(payload, false, { openWordExport: true });
+      return;
+    }
+
+    setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
+    setPrefillQuoteForModal(null);
+    setPrefillDraftForModal({
+      displayName: cleanName || plan.planName,
+      contractNumber: suggestedNo || undefined,
+      contractDate: today,
+      customerName: cleanName,
+      taxId: cleanTax,
+      customerAddress: customer?.customerAddress || undefined,
+      representativeName: customer?.representativeName || undefined,
+      representativeTitle: customer?.representativeTitle || undefined,
+      representativeIdCard: customer?.representativeIdCard || undefined,
+      representativeIdDate: customer?.representativeIdDate || undefined,
+      representativeIdPlace: customer?.representativeIdPlace || undefined,
+      customerPhone: customer?.customerPhone || undefined,
+      customerEmail: customer?.customerEmail || undefined,
+      customerCategory: customer?.customerCategory || 'INDIVIDUAL_IN_ORG',
+      registrationType: 'NEW',
+      handoverContactName: customer?.handoverContactName || undefined,
+      handoverContactTitle: customer?.handoverContactTitle || undefined,
+      handoverContactPhone: customer?.handoverContactPhone || undefined,
+      handoverContactEmail: customer?.handoverContactEmail || undefined,
+      services: svcs,
+      serviceQty: Math.max(1, plan.serviceQty),
+      packageName: plan.packageName,
+      cycleMonths: Math.max(0, plan.cycleMonths),
+      feePreTax: Math.max(0, plan.feePreTax),
+      equipmentFee: Math.max(0, plan.equipmentFee),
+      equipmentQty: Math.max(0, plan.equipmentQty),
+      note: plan.planName,
+    });
+    setRecordModalOpen(true);
+  };
+
   const handleSttTouchEnd = (e: React.TouchEvent, rec: ContractRecord) => {
     const now = Date.now();
     const prev = lastSttTapRef.current;
@@ -3802,6 +4666,22 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setContractMenuOpen(false);
+                setWorkspaceMenu('aiAssistant');
+              }}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                workspaceMenu === 'aiAssistant'
+                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs'
+                  : 'text-indigo-700 hover:bg-indigo-50/70 border border-indigo-200/70'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Trợ lý AI</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -3962,7 +4842,40 @@ export default function App() {
         </nav>
 
         <div key={workspaceMenu} className="animate-tab-panel flex-1 flex flex-col gap-3">
-        {workspaceMenu === 'quotes' ? (
+        {workspaceMenu === 'aiAssistant' ? (
+          <AiZaloIntakeView
+            records={records}
+            savedCustomers={savedCustomers}
+            generatedContracts={generatedContracts}
+            services={services}
+            quotes={quotes}
+            wordTemplates={wordTemplates}
+            ownerUsername={targetUsername}
+            initialTab={aiHubInitialTab}
+            initialTabRequestKey={aiHubTabRequestKey}
+            lockedPeriods={lockedPeriods}
+            selectedPeriod={selectedPeriod}
+            monthlyTarget={monthlyTarget}
+            senderName={targetProfile.displayName || targetUsername}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+            onQuickAddService={handleQuickAddService}
+            onCreateWorkRecord={handleAiCreateWorkRecord}
+            onExportContractOnly={handleAiExportContractOnly}
+            onEditRecord={handleOpenEditModal}
+            onExportWordRecord={(rec) => setWordExportRecord(rec)}
+            onSyncRecordFromDirectory={handleSyncRecordFromDirectory}
+            onBulkSyncFromDirectory={handleBulkSyncFromDirectory}
+            onSaveCustomerFromOldDoc={handleSaveCustomerFromOldDoc}
+            onImportOldContractRecord={handleImportOldContractRecord}
+            onBulkMarkPaid={handleAiBulkMarkPaid}
+            onCreateUpsellRecord={handleAiCreateUpsellRecord}
+            onApplyAiQuotePlan={handleApplyAiQuotePlan}
+            onRefreshWordTemplates={reloadWordTemplates}
+            onOpenTemplatesLibrary={() => setWorkspaceMenu('templates')}
+            onApplyTaxFix={handleApplyTaxFix}
+            showToast={showToast}
+          />
+        ) : workspaceMenu === 'quotes' ? (
           <QuotesView
             targetUsername={targetUsername}
             services={services}
@@ -3981,6 +4894,7 @@ export default function App() {
             loading={wordTemplatesLoading}
             onRefresh={reloadWordTemplates}
             onBackToRecords={() => setWorkspaceMenu('records')}
+            onOpenAiTemplateBuilder={() => handleOpenAiAssistantTab('templateBuilder')}
             showToast={showToast}
           />
         ) : workspaceMenu === 'generatedContracts' ? (
@@ -4274,6 +5188,26 @@ export default function App() {
               >
                 <Wallet className="w-3 h-3 text-emerald-600" />
                 <span>Phiếu lương</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setContractRegistryModalOpen(true)}
+                title="Xem & sửa nhanh mã số hợp đồng (tự động đồng bộ Xuất Word, Excel & Gợi ý số HĐ)"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 text-[#005aab] text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
+              >
+                <Hash className="w-3 h-3" />
+                <span>Mã HĐ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setWorkspaceMenu('aiAssistant')}
+                title="Mở Trung tâm Trợ lý AI (Bóc tách Zalo, Tư vấn báo giá, CSKH, Đối soát CK, KPI)"
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="w-3 h-3 text-indigo-600" />
+                <span>Trợ lý AI</span>
               </button>
 
               <div className="relative" ref={kpiCustomizeWrapperRef}>
@@ -6078,6 +7012,19 @@ export default function App() {
         showToast={showToast}
       />
 
+      <ContractCodeRegistryModal
+        open={contractRegistryModalOpen}
+        onClose={() => setContractRegistryModalOpen(false)}
+        records={records}
+        generatedContracts={generatedContracts}
+        services={services}
+        lockedPeriods={lockedPeriods}
+        onUpdateContractNumber={handleUpdateContractNumberRegistry}
+        onOpenWordExportForRecord={(rec) => setWordExportRecord(rec)}
+        onOpenExcelExport={() => setExcelExportModalOpen(true)}
+        showToast={showToast}
+      />
+
       <TrashModal
         open={trashModalOpen}
         items={trashedRecords}
@@ -6118,7 +7065,37 @@ export default function App() {
         targetProfile={targetProfile}
         isLocked={isRecordLocked(wordExportRecord, lockedPeriods)}
         onSaveCustomerLegalInfo={handleSaveCustomerLegalInfo}
-        onContractGenerated={() => void reloadGeneratedContracts()}
+        onContractGenerated={(savedMeta) => {
+          void reloadGeneratedContracts();
+          if (
+            savedMeta?.recordId &&
+            !savedMeta.recordId.startsWith('draft_customer_') &&
+            savedMeta.contractNumber?.trim()
+          ) {
+            const linkedRec = records.find((r) => r.id === savedMeta.recordId);
+            if (
+              linkedRec &&
+              !isRecordLocked(linkedRec, lockedPeriods) &&
+              (savedMeta.docKind === 'CONTRACT' || !linkedRec.contractNumber?.trim()) &&
+              linkedRec.contractNumber !== savedMeta.contractNumber.trim()
+            ) {
+              const syncedRec: ContractRecord = {
+                ...linkedRec,
+                contractNumber: savedMeta.contractNumber.trim(),
+                updatedAt: new Date().toISOString(),
+              };
+              setRecords((prev) =>
+                prev
+                  .map((r) => (r.id === syncedRec.id ? syncedRec : r))
+                  .sort(compareRecordsByContractDateAsc)
+              );
+              setWordExportRecord((prev) =>
+                prev && prev.id === syncedRec.id ? syncedRec : prev
+              );
+              void executeCloudMutation({ type: 'upsertRecord', record: syncedRec });
+            }
+          }
+        }}
         onConvertDraftToRecord={handleConvertWordModalDraftToRecord}
         onTemplateLibraryChanged={() => void reloadWordTemplates()}
         onClose={() => setWordExportRecord(null)}
@@ -6145,6 +7122,7 @@ export default function App() {
         onDeleteSavedCustomer={handleDeleteSavedCustomer}
         onCreateContractFromCustomer={handleCreateContractFromCustomer}
         onExportDraftContractForCustomer={handleExportDraftContractForCustomer}
+        onOpenAiTaxCheck={() => handleOpenAiAssistantTab('taxCheck')}
         showToast={showToast}
       />
 
@@ -6220,6 +7198,8 @@ export default function App() {
         wordTemplatesCount={wordTemplates.length}
         onOpenGeneratedContracts={() => setWorkspaceMenu('generatedContracts')}
         generatedContractsCount={generatedContracts.length}
+        onOpenAiAssistant={() => setWorkspaceMenu('aiAssistant')}
+        onOpenContractRegistry={() => setContractRegistryModalOpen(true)}
         onToggleDashboardCharts={() => {
           if (isKpiCollapsed) {
             setIsKpiCollapsed(false);

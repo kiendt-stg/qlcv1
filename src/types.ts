@@ -200,7 +200,7 @@ export interface ToastItem {
 
 export type DisplayMode = 'table' | 'card';
 export type ThemeMode = 'light' | 'dark';
-export type WorkspaceMenu = 'records' | 'quotes' | 'templates' | 'generatedContracts';
+export type WorkspaceMenu = 'records' | 'quotes' | 'templates' | 'generatedContracts' | 'aiAssistant';
 
 export interface SavedCustomerEntry {
   id: string;

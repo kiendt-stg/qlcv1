@@ -20,6 +20,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   Trophy,
   UserCheck,
@@ -247,6 +248,24 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                 aria-label="Hợp đồng và Báo giá"
                 className="w-10 rounded-xl bg-slate-50 border border-slate-200 py-1 flex flex-col items-center gap-1"
               >
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectWorkspaceMenu(
+                      workspaceMenu === 'aiAssistant' ? 'records' : 'aiAssistant'
+                    )
+                  }
+                  title="Trợ lý AI — Bóc tách tin nhắn Zalo & tạo hợp đồng"
+                  aria-label="Trợ lý AI"
+                  aria-pressed={workspaceMenu === 'aiAssistant'}
+                  className={`relative w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer interactive-tile ${
+                    workspaceMenu === 'aiAssistant'
+                      ? 'bg-indigo-100 text-indigo-700 border border-indigo-300'
+                      : 'text-indigo-600 hover:bg-indigo-50'
+                  }`}
+                >
+                  <Sparkles className="w-[17px] h-[17px]" />
+                </button>
                 <button
                   type="button"
                   onClick={() =>

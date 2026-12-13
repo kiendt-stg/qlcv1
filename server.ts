@@ -83,6 +83,20 @@ function isRetryableGeminiError(err: unknown): boolean {
 
 const waitMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function generateOcrWithFallback(
   ai: GoogleGenAI,
   contents: { parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> },
@@ -92,11 +106,11 @@ async function generateOcrWithFallback(
     responseSchema: Record<string, unknown>;
   }
 ) {
-  const attempts: Array<{ model: string; useThinking: boolean; delayBeforeMs: number }> = [
-    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 0 },
-    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 650 },
-    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 250 },
-    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 900 },
+  const attempts: Array<{ model: string; useThinking: boolean; delayBeforeMs: number; timeoutMs: number }> = [
+    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 0, timeoutMs: 11000 },
+    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 250, timeoutMs: 14000 },
+    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 700, timeoutMs: 12000 },
+    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 1200, timeoutMs: 15000 },
   ];
 
   let lastErr: unknown = null;
@@ -105,24 +119,25 @@ async function generateOcrWithFallback(
       await waitMs(attempt.delayBeforeMs);
     }
     try {
-      return await ai.models.generateContent({
-        model: attempt.model,
-        contents,
-        config: attempt.useThinking
-          ? {
-              ...baseConfig,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            }
-          : baseConfig,
-      });
+      return await runWithTimeout(
+        ai.models.generateContent({
+          model: attempt.model,
+          contents,
+          config: attempt.useThinking
+            ? {
+                ...baseConfig,
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              }
+            : baseConfig,
+        }),
+        attempt.timeoutMs,
+        attempt.model
+      );
     } catch (err) {
       lastErr = err;
       if (!isRetryableGeminiError(err)) {
         throw err;
       }
-      console.warn(
-        `[OCR] ${attempt.model} transient error (status=${getErrorStatusCode(err)}), trying next attempt...`
-      );
     }
   }
   throw lastErr;
@@ -157,7 +172,7 @@ function sendGeminiErrorResponse(
     lower.includes("overloaded")
   ) {
     res.status(503).json({
-      error: `${contextLabel} đang quá tải tạm thời trên máy chủ AI (503). Ảnh vẫn được lưu đính kèm, bạn có thể bấm quét lại sau vài giây.`,
+      error: `${contextLabel} đang quá tải tạm thời trên máy chủ AI (503). Vui lòng thử lại sau vài giây.`,
     });
     return;
   }
@@ -881,6 +896,11 @@ async function startServer() {
     }
   });
 
+  const taxLookupServerCache = new Map<
+    string,
+    { expiresAt: number; payload: Record<string, unknown> }
+  >();
+
   app.post("/api/tax-lookup", async (req, res) => {
     try {
       const rawTax = String((req.body as { taxId?: string } | undefined)?.taxId || "").trim();
@@ -914,6 +934,12 @@ async function startServer() {
           .replace(/\s+/g, " ")
           .trim();
 
+      const cachedHit = taxLookupServerCache.get(normalizedTax);
+      if (cachedHit && cachedHit.expiresAt > Date.now()) {
+        res.json(cachedHit.payload);
+        return;
+      }
+
       // 1. Primary: Official VietQR / GDT Business Registry API (fast, no API key required)
       try {
         const vietQrResp = await fetch(
@@ -943,7 +969,7 @@ async function startServer() {
           } | null;
 
           if (body?.code === "00" && body.data?.name) {
-            res.json({
+            const okPayload = {
               found: true,
               taxId: String(body.data.id || normalizedTax).trim(),
               customerName: cleanCompanyName(String(body.data.name || "")),
@@ -955,7 +981,12 @@ async function startServer() {
               status: String(body.data.status || "").trim(),
               source: "Cổng thông tin ĐKDN / Tổng cục Thuế",
               sourceUrl: body.metadata?.source || "https://www.gdt.gov.vn",
+            };
+            taxLookupServerCache.set(normalizedTax, {
+              expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+              payload: okPayload,
             });
+            res.json(okPayload);
             return;
           }
         }
@@ -1004,7 +1035,7 @@ async function startServer() {
                   | Array<{ web?: { uri?: string; title?: string } }>
                   | undefined;
                 const firstWeb = chunks?.find((c) => c.web?.uri)?.web;
-                res.json({
+                const okPayload = {
                   found: true,
                   taxId: normalizedTax,
                   customerName: foundName,
@@ -1016,7 +1047,12 @@ async function startServer() {
                   status: String(parsed.status || "").trim(),
                   source: firstWeb?.title || "Tra cứu trực tuyến (Google Search)",
                   sourceUrl: firstWeb?.uri || "",
+                };
+                taxLookupServerCache.set(normalizedTax, {
+                  expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+                  payload: okPayload,
                 });
+                res.json(okPayload);
                 return;
               }
             }
@@ -1036,6 +1072,1816 @@ async function startServer() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Lỗi máy chủ khi tra cứu MST.";
       res.status(500).json({ error: `Không thể tra cứu MST: ${msg}` });
+    }
+  });
+
+  app.post("/api/ai/tax-cross-check", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để AI đối soát tên doanh nghiệp.",
+        });
+        return;
+      }
+
+      const { items } = (req.body || {}) as {
+        items?: Array<{
+          key?: string;
+          taxId?: string;
+          currentName?: string;
+          officialName?: string;
+          officialStatus?: string;
+        }>;
+      };
+
+      const cleanItems = (Array.isArray(items) ? items : [])
+        .slice(0, 40)
+        .map((it) => ({
+          key: String(it?.key || "").trim(),
+          taxId: String(it?.taxId || "").trim(),
+          currentName: String(it?.currentName || "").trim().slice(0, 260),
+          officialName: String(it?.officialName || "").trim().slice(0, 260),
+          officialStatus: String(it?.officialStatus || "").trim().slice(0, 120),
+        }))
+        .filter((it) => it.key && it.taxId && it.officialName);
+
+      if (cleanItems.length === 0) {
+        res.status(400).json({
+          error: "Thiếu danh sách cặp Mã số thuế và Tên doanh nghiệp cần đối soát.",
+        });
+        return;
+      }
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `Hãy đối soát từng cặp (Tên đang lưu trong hệ thống vs Tên chính thức trên Trang Thuế / ĐKDN) dưới đây:\n` +
+                JSON.stringify(cleanItems, null, 2),
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là chuyên gia đối soát dữ liệu Thuế & Đăng ký kinh doanh doanh nghiệp tại Việt Nam.\n" +
+            "Nhiệm vụ: So sánh `currentName` (tên đang lưu trong phần mềm) với `officialName` (tên chính thức lấy từ cổng thuế theo đúng `taxId`).\n" +
+            "Quy tắc phân loại `verdict` bắt buộc:\n" +
+            "1. 'MATCH': Hai tên là MỘT doanh nghiệp hoàn toàn trùng khớp (chỉ khác chữ hoa/thường, dấu chấm phẩy, hoặc viết tắt hợp lệ như 'CTY' = 'CÔNG TY', 'TNHH' = 'TRÁCH NHIỆM HỮU HẠN', 'CP' = 'CỔ PHẦN', 'MTV' = 'MỘT THÀNH VIÊN', 'UBND' = 'ỦY BAN NHÂN DÂN', 'TM DV' = 'THƯƠNG MẠI DỊCH VỤ').\n" +
+            "2. 'NAME_DIFFERENT': Cùng một doanh nghiệp/cơ quan nhưng tên đang lưu bị viết thiếu chữ, viết tên cũ trước khi đổi tên, sai chính tả nhỏ, hoặc thiếu chữ 'TNHH'/'Cổ phần'/chi nhánh — nên cảnh báo nhẹ và gợi ý dùng tên chính thức trên trang thuế.\n" +
+            "3. 'MISMATCH': Tên đang lưu KHÔNG KHỚP với doanh nghiệp mang MST đó trên trang thuế (khác tên công ty/chủ thể, nhầm MST của đơn vị khác, hoặc `currentName` bị bỏ trống).\n" +
+            "4. `suggestedName`: Luôn trả về đúng `officialName` từ trang thuế (chỉ giữ nguyên chữ chuẩn).\n" +
+            "5. `reason`: Giải thích ngắn 1 câu tiếng Việt vì sao khớp hoặc lệch (VD: 'Khác tên hoàn toàn: hệ thống ghi Minh Anh nhưng MST thuộc Công ty Xây dựng Hòa Bình' hoặc 'Chỉ viết tắt TNHH').",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              results: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    key: { type: Type.STRING },
+                    verdict: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                    suggestedName: { type: Type.STRING },
+                  },
+                  required: ["key", "verdict", "reason", "suggestedName"],
+                },
+              },
+            },
+            required: ["results"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        results?: Array<{
+          key?: string;
+          verdict?: string;
+          reason?: string;
+          suggestedName?: string;
+        }>;
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      const byKey = new Map(cleanItems.map((c) => [c.key, c]));
+      const results = (Array.isArray(parsed.results) ? parsed.results : [])
+        .map((r) => {
+          const key = String(r?.key || "").trim();
+          const orig = byKey.get(key);
+          if (!orig) return null;
+          const vRaw = String(r?.verdict || "").trim().toUpperCase();
+          const verdict: "MATCH" | "NAME_DIFFERENT" | "MISMATCH" =
+            vRaw === "MISMATCH"
+              ? "MISMATCH"
+              : vRaw === "NAME_DIFFERENT"
+              ? "NAME_DIFFERENT"
+              : "MATCH";
+          return {
+            key,
+            verdict,
+            reason: String(r?.reason || "").trim(),
+            suggestedName: String(r?.suggestedName || orig.officialName).trim(),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      res.json({ results });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể chạy AI đối soát tên doanh nghiệp theo MST");
+    }
+  });
+
+  app.post("/api/ai/zalo-parse", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để phân tích tin nhắn Zalo bằng AI.",
+        });
+        return;
+      }
+
+      const { messageText, dataUrl, mimeType, availableServices, quotePackagesSummary } =
+        (req.body || {}) as {
+          messageText?: string;
+          dataUrl?: string;
+          mimeType?: string;
+          availableServices?: string[];
+          quotePackagesSummary?: Array<{
+            quoteName?: string;
+            serviceName?: string;
+            packageName?: string;
+            cycleMonths?: number;
+            feePreTax?: number;
+            equipmentFee?: number;
+            equipmentQty?: number;
+          }>;
+        };
+
+      const cleanMsg = String(messageText || "").trim().slice(0, 15000);
+      const parsedImg = dataUrl ? parseDataUrl(dataUrl, mimeType || "image/jpeg") : null;
+
+      if (!cleanMsg && (!parsedImg || !parsedImg.base64Data)) {
+        res.status(400).json({
+          error: "Vui lòng dán nội dung tin nhắn Zalo hoặc chọn ảnh chụp tin nhắn để AI phân tích.",
+        });
+        return;
+      }
+
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+        : [];
+      const cleanQuotes = Array.isArray(quotePackagesSummary)
+        ? quotePackagesSummary
+            .filter((q) => q && q.packageName)
+            .slice(0, 80)
+            .map((q) => ({
+              quoteName: String(q.quoteName || "").trim(),
+              serviceName: String(q.serviceName || "").trim(),
+              packageName: String(q.packageName || "").trim(),
+              cycleMonths: Math.max(0, Math.round(Number(q.cycleMonths) || 0)),
+              feePreTax: Math.max(0, Math.round(Number(q.feePreTax) || 0)),
+              equipmentFee: Math.max(0, Math.round(Number(q.equipmentFee) || 0)),
+              equipmentQty: Math.max(0, Math.round(Number(q.equipmentQty) || 0)),
+            }))
+        : [];
+
+      const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
+      if (parsedImg && parsedImg.base64Data) {
+        const normalizedMime =
+          parsedImg.mimeType === "image/jpg" ? "image/jpeg" : parsedImg.mimeType;
+        parts.push({
+          inlineData: {
+            mimeType: normalizedMime,
+            data: parsedImg.base64Data,
+          },
+        });
+      }
+
+      parts.push({
+        text:
+          `Hãy đọc kỹ tin nhắn Zalo của khách hàng dưới đây và bóc tách chính xác các thông tin để lập công việc & hợp đồng VNPT.\n` +
+          (cleanServices.length > 0
+            ? `Danh sách dịch vụ VNPT hiện có trong hệ thống (ưu tiên khớp đúng tên): ${cleanServices.join(", ")}.\n`
+            : "") +
+          (cleanQuotes.length > 0
+            ? `Danh sách gói cước từ Báo giá đã lưu:\n${cleanQuotes
+                .map(
+                  (q, idx) =>
+                    `${idx + 1}. [${q.serviceName || "Chung"}] ${q.packageName} | ${
+                      q.cycleMonths > 0 ? `${q.cycleMonths} tháng` : "theo gói"
+                    } | Giá trước thuế: ${q.feePreTax}đ${
+                      q.equipmentFee > 0 ? ` | Thiết bị: ${q.equipmentFee}đ x${q.equipmentQty}` : ""
+                    }`
+                )
+                .join("\n")}\n`
+            : "") +
+          (cleanMsg ? `\nNội dung tin nhắn Zalo:\n---\n${cleanMsg}\n---` : "\nHãy đọc nội dung từ ảnh chụp tin nhắn Zalo đính kèm."),
+      });
+
+      const response = await generateOcrWithFallback(
+        ai,
+        { parts },
+        {
+          systemInstruction:
+            "Bạn là trợ lý kinh doanh AI chuyên nghiệp cho nhân viên VNPT tại Việt Nam.\n" +
+            "Nhiệm vụ: Bóc tách tin nhắn Zalo khách hàng gửi (văn bản hoặc ảnh chụp màn hình Zalo) thành dữ liệu chuẩn để tìm khách hàng/tra MST và tạo công việc + hợp đồng VNPT.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. taxId: Trích xuất Mã số thuế doanh nghiệp (10 số hoặc 13 số dạng xxxxxxxxxx-xxx) hoặc số CCCD (12 số). Bỏ chữ 'MST:', 'CCCD:' và dấu cách thừa.\n" +
+            "2. services & serviceName: Khớp đúng nhất với danh sách dịch vụ hệ thống cung cấp (VD: 'VNPT-CA (Chữ ký số)', 'VNPT-Invoice (Hóa đơn điện tử)', 'VNPT-BHXH (Bảo hiểm xã hội)', 'VNPT-SmartCA (Ký số từ xa)', 'Biên lai điện tử', 'Học bạ điện tử'...). Viết hoa/chuẩn theo danh sách nếu có.\n" +
+            "3. registrationType: Chọn 'RENEW' nếu tin nhắn nói gia hạn / nối hạn / đóng tiếp / sắp hết hạn / nâng cấp tiếp; chọn 'NEW' nếu cấp mới / đăng ký mới / làm mới / lần đầu / chưa rõ.\n" +
+            "4. packageName & matchedQuotePackageName: Ghi tên gói cước khách chọn (VD: 'CA 3 năm + Token', 'HĐĐT 1.000 số', 'SmartCA cá nhân 12 tháng'). Nếu khớp với 1 gói trong Danh sách gói cước từ Báo giá, điền đúng tên gói đó vào matchedQuotePackageName và lấy chu kỳ/đơn giá tương ứng.\n" +
+            "5. cycleMonths: Số tháng chu kỳ (1 năm = 12, 2 năm = 24, 3 năm = 36, 4 năm = 48, 6 tháng = 6; gói bán theo số lượng hóa đơn/biên lai không theo tháng để 0).\n" +
+            "6. serviceQty: Số lượng dịch vụ (mặc định 1).\n" +
+            "7. feePreTax, equipmentFee, equipmentQty: Nếu tin nhắn ghi rõ số tiền trước thuế hoặc khớp từ Báo giá thì điền số nguyên VNĐ, nếu không rõ để 0.\n" +
+            "8. Thông tin khách hàng có trong tin nhắn (không tự bịa nếu tin nhắn không có): customerName, customerAddress, representativeName, representativeTitle, representativeIdCard, phone, email, handoverContactName, handoverContactPhone, note.\n" +
+            "9. summaryNote: Tóm tắt ngắn gọn 1 câu những gì đã nhận diện được từ tin nhắn.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              taxId: { type: Type.STRING },
+              customerName: { type: Type.STRING },
+              customerAddress: { type: Type.STRING },
+              representativeName: { type: Type.STRING },
+              representativeTitle: { type: Type.STRING },
+              representativeIdCard: { type: Type.STRING },
+              phone: { type: Type.STRING },
+              email: { type: Type.STRING },
+              handoverContactName: { type: Type.STRING },
+              handoverContactPhone: { type: Type.STRING },
+              serviceName: { type: Type.STRING },
+              services: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              registrationType: { type: Type.STRING },
+              packageName: { type: Type.STRING },
+              matchedQuotePackageName: { type: Type.STRING },
+              cycleMonths: { type: Type.INTEGER },
+              serviceQty: { type: Type.INTEGER },
+              feePreTax: { type: Type.NUMBER },
+              equipmentFee: { type: Type.NUMBER },
+              equipmentQty: { type: Type.INTEGER },
+              note: { type: Type.STRING },
+              summaryNote: { type: Type.STRING },
+            },
+            required: ["taxId", "serviceName", "registrationType", "packageName", "cycleMonths"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        taxId?: string;
+        customerName?: string;
+        customerAddress?: string;
+        representativeName?: string;
+        representativeTitle?: string;
+        representativeIdCard?: string;
+        phone?: string;
+        email?: string;
+        handoverContactName?: string;
+        handoverContactPhone?: string;
+        serviceName?: string;
+        services?: string[];
+        registrationType?: string;
+        packageName?: string;
+        matchedQuotePackageName?: string;
+        cycleMonths?: number;
+        serviceQty?: number;
+        feePreTax?: number;
+        equipmentFee?: number;
+        equipmentQty?: number;
+        note?: string;
+        summaryNote?: string;
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      const rawTax = String(parsed.taxId || "")
+        .replace(/^mst[:\s]*/i, "")
+        .replace(/\s+/g, "")
+        .trim();
+      const normalizedTax = /^\d{13}$/.test(rawTax)
+        ? `${rawTax.slice(0, 10)}-${rawTax.slice(10)}`
+        : rawTax;
+
+      const rawServices = Array.isArray(parsed.services)
+        ? parsed.services.map((s) => String(s || "").trim()).filter(Boolean)
+        : [];
+      const primarySvc = String(parsed.serviceName || rawServices[0] || "").trim();
+      const combinedServices = Array.from(
+        new Set([primarySvc, ...rawServices].filter(Boolean))
+      ).map(
+        (s) =>
+          cleanServices.find((avail) => avail.toLowerCase() === s.toLowerCase()) ||
+          cleanServices.find(
+            (avail) =>
+              avail.toLowerCase().includes(s.toLowerCase()) ||
+              s.toLowerCase().includes(avail.toLowerCase())
+          ) ||
+          s
+      );
+
+      const regType =
+        String(parsed.registrationType || "").trim().toUpperCase() === "RENEW"
+          ? "RENEW"
+          : "NEW";
+
+      res.json({
+        taxId: normalizedTax,
+        customerName: String(parsed.customerName || "").trim(),
+        customerAddress: String(parsed.customerAddress || "").trim(),
+        representativeName: String(parsed.representativeName || "").trim(),
+        representativeTitle: String(parsed.representativeTitle || "").trim(),
+        representativeIdCard: String(parsed.representativeIdCard || "").trim(),
+        phone: String(parsed.phone || "").trim(),
+        email: String(parsed.email || "").trim(),
+        handoverContactName: String(parsed.handoverContactName || "").trim(),
+        handoverContactPhone: String(parsed.handoverContactPhone || "").trim(),
+        serviceName: combinedServices[0] || "",
+        services: combinedServices,
+        registrationType: regType,
+        packageName: String(parsed.packageName || "").trim(),
+        matchedQuotePackageName: String(parsed.matchedQuotePackageName || "").trim(),
+        cycleMonths: Math.max(0, Math.round(Number(parsed.cycleMonths) || 0)),
+        serviceQty: Math.max(1, Math.round(Number(parsed.serviceQty) || 1)),
+        feePreTax: Math.max(0, Math.round(Number(parsed.feePreTax) || 0)),
+        equipmentFee: Math.max(0, Math.round(Number(parsed.equipmentFee) || 0)),
+        equipmentQty: Math.max(0, Math.round(Number(parsed.equipmentQty) || 0)),
+        note: String(parsed.note || "").trim(),
+        summaryNote: String(parsed.summaryNote || "").trim(),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể phân tích tin nhắn Zalo bằng AI");
+    }
+  });
+
+  app.post("/api/ai/audit-review", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để chạy kiểm tra hồ sơ bằng AI.",
+        });
+        return;
+      }
+
+      const { periodLabel, summaryStats, findingsSummary } = (req.body || {}) as {
+        periodLabel?: string;
+        summaryStats?: Record<string, unknown>;
+        findingsSummary?: Array<{
+          customerName?: string;
+          taxId?: string;
+          service?: string;
+          severity?: string;
+          issueTitle?: string;
+          detail?: string;
+        }>;
+      };
+
+      const cleanFindings = Array.isArray(findingsSummary)
+        ? findingsSummary.slice(0, 60).map((item, idx) => ({
+            stt: idx + 1,
+            customerName: String(item?.customerName || "").trim(),
+            taxId: String(item?.taxId || "").trim(),
+            service: String(item?.service || "").trim(),
+            severity: String(item?.severity || "WARNING").trim(),
+            issueTitle: String(item?.issueTitle || "").trim(),
+            detail: String(item?.detail || "").trim(),
+          }))
+        : [];
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `Kỳ kiểm tra: "${String(periodLabel || "Toàn bộ").trim()}".\n` +
+                `Thống kê tổng quan:\n${JSON.stringify(summaryStats || {}, null, 2)}\n\n` +
+                `Danh sách các điểm phát hiện khi kiểm tra chéo (tối đa 60 dòng):\n` +
+                (cleanFindings.length > 0
+                  ? JSON.stringify(cleanFindings, null, 2)
+                  : "Không có lỗi hay cảnh báo nào được phát hiện."),
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là chuyên viên kiểm soát hồ sơ hợp đồng & chốt sổ doanh thu VNPT tại Việt Nam.\n" +
+            "Nhiệm vụ: Đánh giá danh sách lỗi/cảnh báo đối chiếu chéo (giữa ĐKKD, CCCD, Danh bạ khách hàng, Mã HĐ, Hóa đơn, Thanh toán) trước khi xuất hợp đồng hoặc chốt sổ kỳ lương.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. overallReadiness: Chọn 'READY' nếu không có lỗi nghiêm trọng và hồ sơ sạch; 'NEED_ATTENTION' nếu có cảnh báo thiếu mã/sai lệch nhẹ cần rà lại; 'BLOCKED' nếu có lỗi nghiêm trọng (trùng mã HĐ, sai MST/CCCD, đã thanh toán nhưng thiếu hóa đơn, thiếu thông tin pháp lý bắt buộc).\n" +
+            "2. executiveSummary: Tóm tắt ngắn gọn 2–3 câu bằng tiếng Việt tự nhiên, nêu rõ tình trạng sẵn sàng chốt sổ/in hợp đồng dựa hoàn toàn trên số liệu được cung cấp.\n" +
+            "3. priorityActions: Liệt kê 3–5 việc cần xử lý ưu tiên nhất (priority: 'HIGH' | 'MEDIUM' | 'LOW', title ngắn gọn, actionStep hướng dẫn thao tác cụ thể trong app).\n" +
+            "4. closingChecklist: 3–5 gạch đầu dòng ngắn gọn để nhân viên kiểm tra trước khi chốt sổ.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              overallReadiness: { type: Type.STRING },
+              executiveSummary: { type: Type.STRING },
+              priorityActions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    priority: { type: Type.STRING },
+                    title: { type: Type.STRING },
+                    actionStep: { type: Type.STRING },
+                  },
+                  required: ["priority", "title", "actionStep"],
+                },
+              },
+              closingChecklist: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: ["overallReadiness", "executiveSummary", "priorityActions", "closingChecklist"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        overallReadiness?: string;
+        executiveSummary?: string;
+        priorityActions?: Array<{ priority?: string; title?: string; actionStep?: string }>;
+        closingChecklist?: string[];
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      const readinessRaw = String(parsed.overallReadiness || "").trim().toUpperCase();
+      const overallReadiness =
+        readinessRaw === "READY" || readinessRaw === "BLOCKED" ? readinessRaw : "NEED_ATTENTION";
+
+      res.json({
+        overallReadiness,
+        executiveSummary: String(parsed.executiveSummary || "").trim(),
+        priorityActions: (Array.isArray(parsed.priorityActions) ? parsed.priorityActions : [])
+          .slice(0, 6)
+          .map((a) => ({
+            priority:
+              String(a?.priority || "").toUpperCase() === "HIGH"
+                ? "HIGH"
+                : String(a?.priority || "").toUpperCase() === "LOW"
+                ? "LOW"
+                : "MEDIUM",
+            title: String(a?.title || "").trim(),
+            actionStep: String(a?.actionStep || "").trim(),
+          }))
+          .filter((a) => a.title && a.actionStep),
+        closingChecklist: (Array.isArray(parsed.closingChecklist) ? parsed.closingChecklist : [])
+          .map((s) => String(s || "").trim())
+          .filter(Boolean)
+          .slice(0, 6),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể chạy phân tích kiểm tra hồ sơ AI");
+    }
+  });
+
+  app.post("/api/ai/analytics-qa", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để trả lời câu hỏi số liệu bằng AI.",
+        });
+        return;
+      }
+
+      const { question, history, contextSnapshot } = (req.body || {}) as {
+        question?: string;
+        history?: Array<{ role?: string; text?: string }>;
+        contextSnapshot?: Record<string, unknown>;
+      };
+
+      const cleanQuestion = String(question || "").trim().slice(0, 2000);
+      if (!cleanQuestion) {
+        res.status(400).json({ error: "Vui lòng nhập câu hỏi bằng tiếng Việt để AI phân tích." });
+        return;
+      }
+
+      const cleanHistory = Array.isArray(history)
+        ? history
+            .slice(-6)
+            .map((h) => `${h?.role === "assistant" ? "Trợ lý" : "Nhân viên"}: ${String(h?.text || "").slice(0, 600)}`)
+            .join("\n")
+        : "";
+
+      const snapshotJson = JSON.stringify(contextSnapshot || {}).slice(0, 95000);
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `DỮ LIỆU THỰC TẾ HIỆN CÓ CỦA NHÂN VIÊN (JSON):\n${snapshotJson}\n\n` +
+                (cleanHistory ? `LỊCH SỬ HỘI THOẠI GẦN ĐÂY:\n${cleanHistory}\n\n` : "") +
+                `CÂU HỎI HIỆN TẠI CỦA NHÂN VIÊN:\n${cleanQuestion}`,
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là Trợ lý phân tích số liệu kinh doanh, KPI và khách hàng VNPT thông minh.\n" +
+            "Nhiệm vụ: Trả lời chính xác câu hỏi tiếng Việt của nhân viên dựa TUYỆT ĐỐI vào dữ liệu thực tế được cung cấp trong contextSnapshot.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. Không tự bịa số tiền, tên khách hàng hay ID không có trong dữ liệu. Định dạng tiền VNĐ rõ ràng (VD: 12.500.000đ).\n" +
+            "2. answer: Trả lời mạch lạc, đi thẳng vào trọng tâm bằng tiếng Việt, dùng xuống dòng ngắn gọn dễ đọc.\n" +
+            "3. highlightMetrics: Trích xuất tối đa 4 con số chốt nổi bật nhất liên quan trực tiếp đến câu hỏi (mỗi mục gồm label và value).\n" +
+            "4. matchedRecordIds: Nếu câu hỏi nhắc đến danh sách hợp đồng/khách hàng cụ thể (sắp hết hạn, chưa thanh toán, chưa hóa đơn, dịch vụ cụ thể...), trả về đúng mảng các `id` có trong `recordsCompact` hoặc `expiringRenewals` (tối đa 15 id) để người dùng bấm vào xem/sửa ngay.\n" +
+            "5. followUpQuestions: Gợi ý 2–3 câu hỏi tiếp theo ngắn gọn, hữu ích.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              answer: { type: Type.STRING },
+              highlightMetrics: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    label: { type: Type.STRING },
+                    value: { type: Type.STRING },
+                  },
+                  required: ["label", "value"],
+                },
+              },
+              matchedRecordIds: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              followUpQuestions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: ["answer", "highlightMetrics", "matchedRecordIds", "followUpQuestions"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        answer?: string;
+        highlightMetrics?: Array<{ label?: string; value?: string }>;
+        matchedRecordIds?: string[];
+        followUpQuestions?: string[];
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      res.json({
+        answer:
+          String(parsed.answer || "").trim() ||
+          "Chưa tổng hợp được câu trả lời rõ ràng từ dữ liệu hiện tại.",
+        highlightMetrics: (Array.isArray(parsed.highlightMetrics) ? parsed.highlightMetrics : [])
+          .slice(0, 4)
+          .map((m) => ({
+            label: String(m?.label || "").trim(),
+            value: String(m?.value || "").trim(),
+          }))
+          .filter((m) => m.label && m.value),
+        matchedRecordIds: (Array.isArray(parsed.matchedRecordIds) ? parsed.matchedRecordIds : [])
+          .map((id) => String(id || "").trim())
+          .filter(Boolean)
+          .slice(0, 20),
+        followUpQuestions: (Array.isArray(parsed.followUpQuestions) ? parsed.followUpQuestions : [])
+          .map((q) => String(q || "").trim())
+          .filter(Boolean)
+          .slice(0, 3),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể trả lời câu hỏi số liệu AI");
+    }
+  });
+
+  app.post("/api/ai/contract-document-parse", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để đọc hợp đồng/biên bản bằng AI.",
+        });
+        return;
+      }
+
+      const { fileName, mimeType, dataUrl, extractedText, availableServices } =
+        (req.body || {}) as {
+          fileName?: string;
+          mimeType?: string;
+          dataUrl?: string;
+          extractedText?: string;
+          availableServices?: string[];
+        };
+
+      const cleanFileName = String(fileName || "HoSoCu").trim();
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+        : [];
+      const textBody = String(extractedText || "").trim();
+
+      const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
+
+      if (textBody.length > 0) {
+        parts.push({
+          text:
+            `Tên tài liệu: "${cleanFileName}".\n` +
+            (cleanServices.length > 0
+              ? `Danh sách dịch vụ VNPT trong hệ thống (ưu tiên khớp đúng tên): ${cleanServices.join(", ")}.\n`
+              : "") +
+            `\nNội dung trích xuất từ Hợp đồng / Biên bản nghiệm thu / Bàn giao:\n---\n${textBody.slice(0, 80000)}\n---`,
+        });
+      } else {
+        const parsedImg = parseDataUrl(dataUrl || "", mimeType || "application/pdf");
+        if (!parsedImg || !parsedImg.base64Data) {
+          res.status(400).json({
+            error: "Thiếu dữ liệu file hợp đồng hoặc biên bản nghiệm thu để phân tích.",
+          });
+          return;
+        }
+        const allowedMimes = new Set([
+          "application/pdf",
+          "image/jpeg",
+          "image/jpg",
+          "image/png",
+          "image/webp",
+          "image/gif",
+          "image/heic",
+          "image/heif",
+        ]);
+        const normalizedMime =
+          parsedImg.mimeType === "image/jpg" ? "image/jpeg" : parsedImg.mimeType;
+        if (!allowedMimes.has(normalizedMime)) {
+          res.status(400).json({
+            error: `Định dạng "${normalizedMime}" chưa hỗ trợ đọc trực tiếp. Vui lòng chọn Word (.docx), PDF hoặc ảnh chụp.`,
+          });
+          return;
+        }
+        parts.push({
+          inlineData: {
+            mimeType: normalizedMime,
+            data: parsedImg.base64Data,
+          },
+        });
+        parts.push({
+          text:
+            `Hãy đọc toàn bộ Hợp đồng dịch vụ / Biên bản nghiệm thu / Biên bản bàn giao trong tài liệu "${cleanFileName}" và bóc tách dữ liệu để nhập ngược vào hệ thống quản lý VNPT.\n` +
+            (cleanServices.length > 0
+              ? `Danh sách dịch vụ VNPT trong hệ thống (ưu tiên khớp đúng tên): ${cleanServices.join(", ")}.`
+              : ""),
+        });
+      }
+
+      const response = await generateOcrWithFallback(
+        ai,
+        { parts },
+        {
+          systemInstruction:
+            "Bạn là chuyên gia bóc tách dữ liệu Hợp đồng cung cấp dịch vụ CNTT/Viễn thông VNPT và Biên bản nghiệm thu / bàn giao tại Việt Nam.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. TUYỆT ĐỐI phân biệt BÊN A (Bên sử dụng dịch vụ / Khách hàng) và BÊN B (Bên cung cấp dịch vụ - VNPT / Viễn thông tỉnh/thành phố / Trung tâm Kinh doanh VNPT). Tất cả thông tin customerName, taxId, customerAddress, representativeName, representativeTitle, representativeIdCard, phone, email PHẢI lấy của BÊN A (Khách hàng), KHÔNG lấy thông tin của VNPT.\n" +
+            "2. documentType: Phân loại rõ ('Hợp đồng dịch vụ', 'Biên bản nghiệm thu', 'Phụ lục gia hạn', 'Biên bản bàn giao', hoặc 'Hồ sơ khác').\n" +
+            "3. contractNumber: Số hợp đồng đầy đủ nếu có (VD: '251201-01/VNPT VNP-CTO-NNM/HD CA').\n" +
+            "4. contractDate & acceptanceDate: Định dạng chuẩn 'YYYY-MM-DD' (nếu chỉ có ngày ký/nghiệm thu lấy ngày đó).\n" +
+            "5. subscriberCode & paymentCode: Tìm kỹ các trường 'Mã thuê bao', 'Account', 'Tài khoản dịch vụ', 'Mã khách hàng', 'Mã thanh toán' (của dịch vụ VNPT trong biên bản nghiệm thu/hợp đồng).\n" +
+            "6. handoverContactName, handoverContactTitle, handoverContactIdCard, handoverContactPhone, handoverContactEmail: Đầu mối nhận bàn giao / cán bộ phụ trách sử dụng / người ký nhận bên A (nếu khác hoặc giống người đại diện).\n" +
+            "7. services & serviceName: Khớp đúng tên dịch vụ VNPT trong danh sách hệ thống nếu phù hợp; registrationType là 'RENEW' nếu gia hạn, ngược lại 'NEW'.\n" +
+            "8. packageName, cycleMonths, serviceQty, feePreTax, equipmentFee, equipmentQty, invoiceNo, invoiceDate: Bắt buộc bóc tách kỹ! Quy đổi chu kỳ sang tháng (1 năm = 12, 2 năm = 24, 3 năm = 36, 6 tháng = 6); quy đổi số tiền (VD '1.800.000đ' hoặc '1tr8' -> 1800000) vào feePreTax (trước VAT) hoặc equipmentFee nếu tách riêng Token/thiết bị.\n" +
+            "9. summaryNote: Tóm tắt ngắn gọn 1–2 câu nội dung hồ sơ vừa đọc được.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              documentType: { type: Type.STRING },
+              contractNumber: { type: Type.STRING },
+              contractDate: { type: Type.STRING },
+              acceptanceDate: { type: Type.STRING },
+              taxId: { type: Type.STRING },
+              customerName: { type: Type.STRING },
+              customerAddress: { type: Type.STRING },
+              representativeName: { type: Type.STRING },
+              representativeTitle: { type: Type.STRING },
+              representativeIdCard: { type: Type.STRING },
+              representativeIdDate: { type: Type.STRING },
+              representativeIdPlace: { type: Type.STRING },
+              phone: { type: Type.STRING },
+              email: { type: Type.STRING },
+              handoverContactName: { type: Type.STRING },
+              handoverContactTitle: { type: Type.STRING },
+              handoverContactIdCard: { type: Type.STRING },
+              handoverContactPhone: { type: Type.STRING },
+              handoverContactEmail: { type: Type.STRING },
+              serviceName: { type: Type.STRING },
+              services: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              registrationType: { type: Type.STRING },
+              packageName: { type: Type.STRING },
+              cycleMonths: { type: Type.INTEGER },
+              serviceQty: { type: Type.INTEGER },
+              feePreTax: { type: Type.NUMBER },
+              equipmentFee: { type: Type.NUMBER },
+              equipmentQty: { type: Type.INTEGER },
+              paymentCode: { type: Type.STRING },
+              subscriberCode: { type: Type.STRING },
+              invoiceNo: { type: Type.STRING },
+              invoiceDate: { type: Type.STRING },
+              note: { type: Type.STRING },
+              summaryNote: { type: Type.STRING },
+            },
+            required: [
+              "documentType",
+              "customerName",
+              "taxId",
+              "serviceName",
+              "packageName",
+              "cycleMonths",
+              "feePreTax",
+            ],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+
+      const rawTax = String(parsed.taxId || "")
+        .replace(/^mst[:\s]*/i, "")
+        .replace(/\s+/g, "")
+        .trim();
+      const normalizedTax = /^\d{13}$/.test(rawTax)
+        ? `${rawTax.slice(0, 10)}-${rawTax.slice(10)}`
+        : rawTax;
+
+      const rawServices = Array.isArray(parsed.services)
+        ? parsed.services.map((s) => String(s || "").trim()).filter(Boolean)
+        : [];
+      const primarySvc = String(parsed.serviceName || rawServices[0] || "").trim();
+      const combinedServices = Array.from(
+        new Set([primarySvc, ...rawServices].filter(Boolean))
+      ).map(
+        (s) =>
+          cleanServices.find((avail) => avail.toLowerCase() === s.toLowerCase()) ||
+          cleanServices.find(
+            (avail) =>
+              avail.toLowerCase().includes(s.toLowerCase()) ||
+              s.toLowerCase().includes(avail.toLowerCase())
+          ) ||
+          s
+      );
+
+      const regType =
+        String(parsed.registrationType || "").trim().toUpperCase() === "RENEW"
+          ? "RENEW"
+          : "NEW";
+
+      res.json({
+        documentType: String(parsed.documentType || "Hợp đồng / Biên bản").trim(),
+        contractNumber: String(parsed.contractNumber || "").trim(),
+        contractDate: String(parsed.contractDate || "").trim(),
+        acceptanceDate: String(parsed.acceptanceDate || "").trim(),
+        taxId: normalizedTax,
+        customerName: String(parsed.customerName || "").trim(),
+        customerAddress: String(parsed.customerAddress || "").trim(),
+        representativeName: String(parsed.representativeName || "").trim(),
+        representativeTitle: String(parsed.representativeTitle || "").trim(),
+        representativeIdCard: String(parsed.representativeIdCard || "").trim(),
+        representativeIdDate: String(parsed.representativeIdDate || "").trim(),
+        representativeIdPlace: String(parsed.representativeIdPlace || "").trim(),
+        phone: String(parsed.phone || "").trim(),
+        email: String(parsed.email || "").trim(),
+        handoverContactName: String(parsed.handoverContactName || "").trim(),
+        handoverContactTitle: String(parsed.handoverContactTitle || "").trim(),
+        handoverContactIdCard: String(parsed.handoverContactIdCard || "").trim(),
+        handoverContactPhone: String(parsed.handoverContactPhone || "").trim(),
+        handoverContactEmail: String(parsed.handoverContactEmail || "").trim(),
+        serviceName: combinedServices[0] || "",
+        services: combinedServices,
+        registrationType: regType,
+        packageName: String(parsed.packageName || "").trim(),
+        cycleMonths: Math.max(0, Math.round(Number(parsed.cycleMonths) || 0)),
+        serviceQty: Math.max(1, Math.round(Number(parsed.serviceQty) || 1)),
+        feePreTax: Math.max(0, Math.round(Number(parsed.feePreTax) || 0)),
+        equipmentFee: Math.max(0, Math.round(Number(parsed.equipmentFee) || 0)),
+        equipmentQty: Math.max(0, Math.round(Number(parsed.equipmentQty) || 0)),
+        paymentCode: String(parsed.paymentCode || "").trim(),
+        subscriberCode: String(parsed.subscriberCode || "").trim(),
+        invoiceNo: String(parsed.invoiceNo || "").trim(),
+        invoiceDate: String(parsed.invoiceDate || "").trim(),
+        note: String(parsed.note || "").trim(),
+        summaryNote: String(parsed.summaryNote || "").trim(),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể đọc hợp đồng / biên bản nghiệm thu");
+    }
+  });
+
+  app.post("/api/ai/compose-zalo", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ để soạn tin nhắn Zalo bằng AI.",
+        });
+        return;
+      }
+
+      const {
+        goal,
+        tone,
+        customer,
+        availableServices,
+        quotePackagesSummary,
+        extraInstruction,
+        senderName,
+      } = (req.body || {}) as {
+        goal?: string;
+        tone?: string;
+        customer?: Record<string, unknown>;
+        availableServices?: string[];
+        quotePackagesSummary?: Array<{
+          serviceName?: string;
+          packageName?: string;
+          cycleMonths?: number;
+          feePreTax?: number;
+        }>;
+        extraInstruction?: string;
+        senderName?: string;
+      };
+
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 60)
+        : [];
+      const cleanQuotes = Array.isArray(quotePackagesSummary)
+        ? quotePackagesSummary
+            .filter((q) => q && q.packageName)
+            .slice(0, 40)
+            .map((q) => ({
+              serviceName: String(q.serviceName || "").trim(),
+              packageName: String(q.packageName || "").trim(),
+              cycleMonths: Math.max(0, Math.round(Number(q.cycleMonths) || 0)),
+              feePreTax: Math.max(0, Math.round(Number(q.feePreTax) || 0)),
+            }))
+        : [];
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `Mục tiêu nhắn tin: ${String(goal || "RENEWAL").trim()}\n` +
+                `Giọng văn mong muốn: ${String(tone || "POLITE").trim()}\n` +
+                `Người gửi (Nhân viên VNPT): ${String(senderName || "Nhân viên VNPT").trim()}\n` +
+                (extraInstruction
+                  ? `Ghi chú / ưu đãi riêng cần lồng ghép: ${String(extraInstruction).trim()}\n`
+                  : "") +
+                `\nHồ sơ khách hàng thực tế:\n${JSON.stringify(customer || {}, null, 2)}\n\n` +
+                (cleanServices.length > 0
+                  ? `Danh mục dịch vụ VNPT có thể chào bán thêm: ${cleanServices.join(", ")}\n`
+                  : "") +
+                (cleanQuotes.length > 0
+                  ? `Các gói cước tham khảo từ Báo giá:\n${cleanQuotes
+                      .map(
+                        (q) =>
+                          `- [${q.serviceName || "VNPT"}] ${q.packageName} (${q.cycleMonths} tháng): ${q.feePreTax}đ trước thuế`
+                      )
+                      .join("\n")}`
+                  : ""),
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là chuyên viên chăm sóc khách hàng doanh nghiệp & kinh doanh dịch vụ số VNPT tại Việt Nam.\n" +
+            "Nhiệm vụ: Soạn 3 phương án tin nhắn Zalo thực tế, tự nhiên, lịch sự, đúng nghiệp vụ dựa trên đúng thông tin hợp đồng / hóa đơn / công nợ / ngày hết hạn của khách hàng.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. Tuyệt đối dùng đúng tên khách hàng, MST, tên dịch vụ, mã thuê bao, số hóa đơn, số tiền thực tế được cung cấp (không tự bịa số tiền hay ngày tháng).\n" +
+            "2. variants: Trả về 3 mẫu tin nhắn sẵn sàng copy gửi Zalo ngay:\n" +
+            "   - Mẫu 1: 'Chuẩn chuyên nghiệp' (đầy đủ thông tin mã TB/MST/hóa đơn/hạn).\n" +
+            "   - Mẫu 2: 'Ngắn gọn Zalo' (3-4 dòng súc tích để khách đọc nhanh trên điện thoại).\n" +
+            "   - Mẫu 3: 'Chăm sóc & Gợi ý nâng cấp/bán chéo' (lồng ghép khéo léo gói cước hoặc dịch vụ bổ sung VNPT phù hợp).\n" +
+            "3. crossSellSuggestions: Đề xuất 2-3 dịch vụ VNPT bổ sung phù hợp nhất với khách hàng này (VD: khách đang có VNPT-CA thì gợi ý Hóa đơn điện tử, BHXH, Biên lai điện tử, SmartCA...), nêu rõ lý do ngắn gọn và gói tham khảo.\n" +
+            "4. callTip: 1 lời khuyên ngắn về thời điểm/cách chốt nhanh qua điện thoại hoặc Zalo.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              variants: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    label: { type: Type.STRING },
+                    message: { type: Type.STRING },
+                  },
+                  required: ["label", "message"],
+                },
+              },
+              crossSellSuggestions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    serviceName: { type: Type.STRING },
+                    recommendedPackage: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                    estimatedFeePreTax: { type: Type.NUMBER },
+                  },
+                  required: ["serviceName", "reason"],
+                },
+              },
+              callTip: { type: Type.STRING },
+            },
+            required: ["variants", "crossSellSuggestions", "callTip"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        variants?: Array<{ label?: string; message?: string }>;
+        crossSellSuggestions?: Array<{
+          serviceName?: string;
+          recommendedPackage?: string;
+          reason?: string;
+          estimatedFeePreTax?: number;
+        }>;
+        callTip?: string;
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      res.json({
+        variants: (Array.isArray(parsed.variants) ? parsed.variants : [])
+          .map((v) => ({
+            label: String(v?.label || "Mẫu tin nhắn").trim(),
+            message: String(v?.message || "").trim(),
+          }))
+          .filter((v) => v.message)
+          .slice(0, 3),
+        crossSellSuggestions: (Array.isArray(parsed.crossSellSuggestions)
+          ? parsed.crossSellSuggestions
+          : []
+        )
+          .map((s) => ({
+            serviceName: String(s?.serviceName || "").trim(),
+            recommendedPackage: String(s?.recommendedPackage || "").trim(),
+            reason: String(s?.reason || "").trim(),
+            estimatedFeePreTax: Math.max(0, Math.round(Number(s?.estimatedFeePreTax) || 0)),
+          }))
+          .filter((s) => s.serviceName && s.reason)
+          .slice(0, 3),
+        callTip: String(parsed.callTip || "").trim(),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể soạn tin nhắn Zalo bằng AI");
+    }
+  });
+
+  app.post("/api/ai/quote-advisor", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ để tư vấn báo giá bằng AI.",
+        });
+        return;
+      }
+
+      const {
+        customerNeed,
+        customerSegment,
+        customerName,
+        taxId,
+        availableServices,
+        quotePackages,
+      } = (req.body || {}) as {
+        customerNeed?: string;
+        customerSegment?: string;
+        customerName?: string;
+        taxId?: string;
+        availableServices?: string[];
+        quotePackages?: Array<{
+          quoteName?: string;
+          serviceName?: string;
+          packageName?: string;
+          cycleMonths?: number;
+          feePreTax?: number;
+          equipmentFee?: number;
+          equipmentQty?: number;
+          note?: string;
+        }>;
+      };
+
+      const cleanNeed = String(customerNeed || "").trim().slice(0, 4000);
+      if (!cleanNeed) {
+        res.status(400).json({
+          error: "Vui lòng mô tả nhu cầu của khách hàng để AI tư vấn gói cước và lập báo giá.",
+        });
+        return;
+      }
+
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+        : [];
+      const cleanQuotes = Array.isArray(quotePackages)
+        ? quotePackages
+            .filter((q) => q && q.packageName)
+            .slice(0, 80)
+            .map((q) => ({
+              quoteName: String(q.quoteName || "").trim(),
+              serviceName: String(q.serviceName || "").trim(),
+              packageName: String(q.packageName || "").trim(),
+              cycleMonths: Math.max(0, Math.round(Number(q.cycleMonths) || 0)),
+              feePreTax: Math.max(0, Math.round(Number(q.feePreTax) || 0)),
+              equipmentFee: Math.max(0, Math.round(Number(q.equipmentFee) || 0)),
+              equipmentQty: Math.max(0, Math.round(Number(q.equipmentQty) || 0)),
+              note: String(q.note || "").trim(),
+            }))
+        : [];
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `Loại hình khách hàng: ${String(customerSegment || "Doanh nghiệp").trim()}\n` +
+                (customerName ? `Tên khách hàng: ${String(customerName).trim()}\n` : "") +
+                (taxId ? `MST/CCCD: ${String(taxId).trim()}\n` : "") +
+                `Nhu cầu chi tiết khách hàng hỏi:\n---\n${cleanNeed}\n---\n\n` +
+                (cleanServices.length > 0
+                  ? `Danh mục dịch vụ VNPT hiện có trong hệ thống (ưu tiên khớp đúng tên): ${cleanServices.join(", ")}\n\n`
+                  : "") +
+                (cleanQuotes.length > 0
+                  ? `Kho bảng giá đã tải lên (${cleanQuotes.length} gói):\n${cleanQuotes
+                      .map(
+                        (q, idx) =>
+                          `${idx + 1}. [${q.serviceName || "Chung"}] ${q.packageName} | ${
+                            q.cycleMonths > 0 ? `${q.cycleMonths} tháng` : "Theo gói"
+                          } | Phí DV trước thuế: ${q.feePreTax}đ${
+                            q.equipmentFee > 0 ? ` | Thiết bị: ${q.equipmentFee}đ (SL ${q.equipmentQty || 1})` : ""
+                          }${q.note ? ` | ${q.note}` : ""}`
+                      )
+                      .join("\n")}`
+                  : "Chưa có file bảng giá tải lên — hãy tư vấn gói tiêu chuẩn VNPT hợp lý và ghi rõ để nhân viên kiểm tra lại đơn giá chính thức."),
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là chuyên gia tư vấn giải pháp & báo giá dịch vụ VNPT (VNPT-CA, SmartCA, Hóa đơn điện tử VNPT-Invoice, BHXH, Biên lai điện tử, Học bạ điện tử, Phần mềm kế toán, Hóa đơn từ máy tính tiền...).\n" +
+            "Nhiệm vụ: Đọc nhu cầu khách hàng và đối chiếu với Kho bảng giá đã tải lên để đề xuất 2–3 phương án gói cước tối ưu + soạn sẵn tin nhắn báo giá gửi Zalo.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. needSummary: Tóm tắt ngắn gọn 1-2 câu nhu cầu cốt lõi & số lượng ước tính.\n" +
+            "2. plans: Đề xuất 2-3 phương án (VD: 'Phương án Tiết kiệm', 'Phương án Khuyên dùng', 'Phương án Dài hạn 3 năm'). Mỗi phương án gồm:\n" +
+            "   - planName, badge ('Tiết kiệm' | 'Khuyên dùng' | 'Trọn gói'), summary (lợi ích ngắn gọn)\n" +
+            "   - services: mảng tên dịch vụ khớp đúng danh mục hệ thống\n" +
+            "   - packageName: tên gói tổng hợp hoặc gói chính (ưu tiên khớp từ Kho bảng giá)\n" +
+            "   - cycleMonths: chu kỳ (12, 24, 36, 0 nếu theo số lượng)\n" +
+            "   - serviceQty: số lượng dịch vụ (mặc định 1)\n" +
+            "   - feePreTax: tổng phí dịch vụ trước thuế (VNĐ, ưu tiên lấy đúng từ Kho bảng giá nếu có)\n" +
+            "   - equipmentFee: phí thiết bị / USB Token trước thuế (0 nếu không có)\n" +
+            "   - equipmentQty: số lượng thiết bị\n" +
+            "   - priceSourceNote: ghi rõ giá lấy theo bảng giá đã tải lên hay giá tham khảo cần rà lại.\n" +
+            "3. zaloQuoteMessage: Tin nhắn báo giá chuyên nghiệp, trình bày đẹp bằng text thuần sẵn sàng copy gửi Zalo cho khách (gồm bảng kê phương án, đơn giá trước thuế, VAT 8%, tổng thanh toán, hồ sơ cần chuẩn bị).",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              needSummary: { type: Type.STRING },
+              plans: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    planName: { type: Type.STRING },
+                    badge: { type: Type.STRING },
+                    summary: { type: Type.STRING },
+                    services: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                    packageName: { type: Type.STRING },
+                    cycleMonths: { type: Type.INTEGER },
+                    serviceQty: { type: Type.INTEGER },
+                    feePreTax: { type: Type.NUMBER },
+                    equipmentFee: { type: Type.NUMBER },
+                    equipmentQty: { type: Type.INTEGER },
+                    priceSourceNote: { type: Type.STRING },
+                  },
+                  required: [
+                    "planName",
+                    "summary",
+                    "services",
+                    "packageName",
+                    "cycleMonths",
+                    "feePreTax",
+                  ],
+                },
+              },
+              zaloQuoteMessage: { type: Type.STRING },
+            },
+            required: ["needSummary", "plans", "zaloQuoteMessage"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        needSummary?: string;
+        plans?: Array<{
+          planName?: string;
+          badge?: string;
+          summary?: string;
+          services?: string[];
+          packageName?: string;
+          cycleMonths?: number;
+          serviceQty?: number;
+          feePreTax?: number;
+          equipmentFee?: number;
+          equipmentQty?: number;
+          priceSourceNote?: string;
+        }>;
+        zaloQuoteMessage?: string;
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      const plans = (Array.isArray(parsed.plans) ? parsed.plans : [])
+        .map((p) => {
+          const svcs = (Array.isArray(p?.services) ? p.services : [])
+            .map((s) => String(s || "").trim())
+            .filter(Boolean)
+            .map(
+              (s) =>
+                cleanServices.find((avail) => avail.toLowerCase() === s.toLowerCase()) ||
+                cleanServices.find(
+                  (avail) =>
+                    avail.toLowerCase().includes(s.toLowerCase()) ||
+                    s.toLowerCase().includes(avail.toLowerCase())
+                ) ||
+                s
+            );
+          return {
+            planName: String(p?.planName || "Phương án đề xuất").trim(),
+            badge: String(p?.badge || "Đề xuất").trim(),
+            summary: String(p?.summary || "").trim(),
+            services: Array.from(new Set(svcs)),
+            packageName: String(p?.packageName || "").trim(),
+            cycleMonths: Math.max(0, Math.round(Number(p?.cycleMonths) || 0)),
+            serviceQty: Math.max(1, Math.round(Number(p?.serviceQty) || 1)),
+            feePreTax: Math.max(0, Math.round(Number(p?.feePreTax) || 0)),
+            equipmentFee: Math.max(0, Math.round(Number(p?.equipmentFee) || 0)),
+            equipmentQty: Math.max(0, Math.round(Number(p?.equipmentQty) || 0)),
+            priceSourceNote: String(p?.priceSourceNote || "").trim(),
+          };
+        })
+        .filter((p) => p.planName && p.packageName)
+        .slice(0, 3);
+
+      res.json({
+        needSummary: String(parsed.needSummary || "").trim(),
+        plans,
+        zaloQuoteMessage: String(parsed.zaloQuoteMessage || "").trim(),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể tư vấn gói cước & báo giá AI");
+    }
+  });
+
+  app.post("/api/ai/reconcile-payments", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ để đối soát chuyển khoản bằng AI.",
+        });
+        return;
+      }
+
+      const { statementText, images, unpaidRecords } = (req.body || {}) as {
+        statementText?: string;
+        images?: Array<{ dataUrl?: string; mimeType?: string; name?: string }>;
+        unpaidRecords?: Array<{
+          id?: string;
+          customerName?: string;
+          taxId?: string;
+          service?: string;
+          contractDate?: string;
+          invoiceNo?: string;
+          invoiceDate?: string;
+          paymentCode?: string;
+          subscriberCode?: string;
+          feePreTax?: number;
+          feeAfterTax?: number;
+        }>;
+      };
+
+      const cleanText = String(statementText || "").trim().slice(0, 60000);
+      const cleanImages = (Array.isArray(images) ? images : []).slice(0, 5);
+      const cleanUnpaid = (Array.isArray(unpaidRecords) ? unpaidRecords : [])
+        .filter((r) => r && r.id)
+        .slice(0, 180)
+        .map((r) => ({
+          id: String(r.id || "").trim(),
+          customerName: String(r.customerName || "").trim(),
+          taxId: String(r.taxId || "").trim(),
+          service: String(r.service || "").trim(),
+          contractDate: String(r.contractDate || "").trim(),
+          invoiceNo: String(r.invoiceNo || "").trim(),
+          invoiceDate: String(r.invoiceDate || "").trim(),
+          paymentCode: String(r.paymentCode || "").trim(),
+          subscriberCode: String(r.subscriberCode || "").trim(),
+          feePreTax: Math.max(0, Math.round(Number(r.feePreTax) || 0)),
+          feeAfterTax: Math.max(0, Math.round(Number(r.feeAfterTax) || 0)),
+        }));
+
+      if (!cleanText && cleanImages.length === 0) {
+        res.status(400).json({
+          error: "Vui lòng dán nội dung sao kê/SMS ngân hàng hoặc tải lên ảnh Ủy nhiệm chi để đối soát.",
+        });
+        return;
+      }
+
+      const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
+      for (const img of cleanImages) {
+        const parsedImg = parseDataUrl(img?.dataUrl || "", img?.mimeType || "image/jpeg");
+        if (parsedImg && parsedImg.base64Data) {
+          const normalizedMime =
+            parsedImg.mimeType === "image/jpg" ? "image/jpeg" : parsedImg.mimeType;
+          parts.push({
+            inlineData: {
+              mimeType: normalizedMime,
+              data: parsedImg.base64Data,
+            },
+          });
+        }
+      }
+
+      parts.push({
+        text:
+          `DANH SÁCH HỒ SƠ CÔNG VIỆC CHƯA GHI NHẬN THANH TOÁN (${cleanUnpaid.length} hồ sơ):\n` +
+          `${JSON.stringify(cleanUnpaid)}\n\n` +
+          (cleanText
+            ? `NỘI DUNG SAO KÊ / BIẾN ĐỘNG SỐ DƯ NGÂN HÀNG:\n---\n${cleanText}\n---`
+            : "Hãy đọc tất cả các ảnh chuyển khoản / Ủy nhiệm chi đính kèm và đối chiếu với danh sách hồ sơ chưa thanh toán ở trên."),
+      });
+
+      const response = await generateOcrWithFallback(
+        ai,
+        { parts },
+        {
+          systemInstruction:
+            "Bạn là chuyên viên kế toán đối soát công nợ & sao kê ngân hàng của VNPT.\n" +
+            "Nhiệm vụ: Đọc các giao dịch tiền vào từ SMS/sao kê ngân hàng hoặc ảnh chụp màn hình chuyển khoản / Ủy nhiệm chi, rồi ghép từng giao dịch với đúng `id` hồ sơ công việc chưa thanh toán.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. Chỉ trích xuất các giao dịch tiền vào / thanh toán dịch vụ có thật trong ảnh hoặc văn bản.\n" +
+            "2. Với mỗi giao dịch, đối chiếu theo thứ tự ưu tiên: (a) Mã thanh toán / Mã thuê bao / Số hóa đơn / MST xuất hiện trong nội dung CK, (b) Tên khách hàng (kể cả viết tắt / không dấu), (c) Số tiền khớp với `feeAfterTax` (sau VAT) hoặc `feePreTax` (trước VAT).\n" +
+            "3. transferDate: Ngày giao dịch chuẩn 'YYYY-MM-DD' (nếu thiếu năm thì suy luận theo ngữ cảnh, nếu không rõ ngày để '').\n" +
+            "4. confidence: 'HIGH' nếu khớp cả số tiền và tên/mã đối soát; 'MEDIUM' nếu khớp số tiền hoặc tên gần đúng; 'LOW' nếu chỉ đoán hoặc chưa khớp hồ sơ nào.\n" +
+            "5. matchedRecordId: PHẢI là `id` có thật trong danh sách `unpaidRecords` gửi lên, hoặc '' nếu không khớp hồ sơ nào.\n" +
+            "6. summary: 1 câu tóm tắt kết quả đối soát.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              summary: { type: Type.STRING },
+              matches: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    transferDate: { type: Type.STRING },
+                    amount: { type: Type.NUMBER },
+                    payerName: { type: Type.STRING },
+                    description: { type: Type.STRING },
+                    matchedRecordId: { type: Type.STRING },
+                    confidence: { type: Type.STRING },
+                    matchReason: { type: Type.STRING },
+                  },
+                  required: ["amount", "description", "matchedRecordId", "confidence", "matchReason"],
+                },
+              },
+            },
+            required: ["summary", "matches"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        summary?: string;
+        matches?: Array<{
+          transferDate?: string;
+          amount?: number;
+          payerName?: string;
+          description?: string;
+          matchedRecordId?: string;
+          confidence?: string;
+          matchReason?: string;
+        }>;
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      const validIds = new Set(cleanUnpaid.map((r) => r.id));
+      const matches = (Array.isArray(parsed.matches) ? parsed.matches : [])
+        .map((m, idx) => {
+          const recId = String(m?.matchedRecordId || "").trim();
+          const rawConf = String(m?.confidence || "").trim().toUpperCase();
+          const confidence =
+            rawConf === "HIGH" || rawConf === "MEDIUM" ? rawConf : "LOW";
+          return {
+            id: `tx_${Date.now()}_${idx}`,
+            transferDate: String(m?.transferDate || "").trim(),
+            amount: Math.max(0, Math.round(Number(m?.amount) || 0)),
+            payerName: String(m?.payerName || "").trim(),
+            description: String(m?.description || "").trim(),
+            matchedRecordId: validIds.has(recId) ? recId : "",
+            confidence: (validIds.has(recId) ? confidence : "LOW") as "HIGH" | "MEDIUM" | "LOW",
+            matchReason: String(m?.matchReason || "").trim(),
+          };
+        })
+        .filter((m) => m.amount > 0 || m.description)
+        .slice(0, 50);
+
+      res.json({
+        summary: String(parsed.summary || "").trim(),
+        matches,
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể đối soát chuyển khoản bằng AI");
+    }
+  });
+
+  app.post("/api/ai/kpi-action-plan", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ để lập kế hoạch KPI bằng AI.",
+        });
+        return;
+      }
+
+      const { reportStyle, contextSnapshot, senderName } = (req.body || {}) as {
+        reportStyle?: string;
+        contextSnapshot?: Record<string, unknown>;
+        senderName?: string;
+      };
+
+      const snapshotJson = JSON.stringify(contextSnapshot || {}).slice(0, 90000);
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `Phong cách báo cáo: ${String(reportStyle || "WEEKLY_ZALO").trim()}\n` +
+                `Nhân sự báo cáo: ${String(senderName || "Chuyên viên kinh doanh VNPT").trim()}\n\n` +
+                `DỮ LIỆU KPI & HỒ SƠ THỰC TẾ:\n${snapshotJson}`,
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là Trưởng nhóm Kinh doanh dịch vụ số VNPT kiêm trợ lý phân tích hiệu suất KPI.\n" +
+            "Nhiệm vụ: Dựa hoàn toàn trên số liệu thực tế trong `contextSnapshot`, hãy lập (1) Bản báo cáo kết quả kinh doanh gửi nhóm Zalo/lãnh đạo, và (2) Kế hoạch hành động cụ thể ưu tiên các khách hàng/hợp đồng có thật để tăng doanh thu, xuất hóa đơn, thu tiền và tái ký gia hạn.\n" +
+            "Quy tắc bắt buộc:\n" +
+            "1. executiveSummary: Nhận xét ngắn 2-3 câu về tiến độ chỉ tiêu KPI, điểm mạnh dịch vụ và điểm nghẽn (công nợ/chưa hóa đơn/hết hạn).\n" +
+            "2. zaloReportText: Mẫu báo cáo chuẩn gửi nhóm Zalo công việc (rõ ràng bằng văn bản thuần có số liệu thực tế: Số HĐ, Doanh thu trước thuế, % đạt chỉ tiêu, Đã thu / Chưa hóa đơn / Công nợ, Kế hoạch tuần tới).\n" +
+            "3. actionItems: Liệt kê 4-6 đầu việc cụ thể cần làm ngay (priority: 'HIGH' | 'MEDIUM' | 'LOW', category: 'RENEWAL' | 'COLLECTION' | 'BILLING' | 'UPSELL', title, detail, targetValueText, recordIds tham chiếu từ recordsCompact/expiringRenewals).",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              executiveSummary: { type: Type.STRING },
+              zaloReportText: { type: Type.STRING },
+              actionItems: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    priority: { type: Type.STRING },
+                    category: { type: Type.STRING },
+                    title: { type: Type.STRING },
+                    detail: { type: Type.STRING },
+                    targetValueText: { type: Type.STRING },
+                    recordIds: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: ["priority", "category", "title", "detail", "recordIds"],
+                },
+              },
+            },
+            required: ["executiveSummary", "zaloReportText", "actionItems"],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        executiveSummary?: string;
+        zaloReportText?: string;
+        actionItems?: Array<{
+          priority?: string;
+          category?: string;
+          title?: string;
+          detail?: string;
+          targetValueText?: string;
+          recordIds?: string[];
+        }>;
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      res.json({
+        executiveSummary: String(parsed.executiveSummary || "").trim(),
+        zaloReportText: String(parsed.zaloReportText || "").trim(),
+        actionItems: (Array.isArray(parsed.actionItems) ? parsed.actionItems : [])
+          .slice(0, 8)
+          .map((a) => ({
+            priority: (
+              String(a?.priority || "").toUpperCase() === "HIGH"
+                ? "HIGH"
+                : String(a?.priority || "").toUpperCase() === "LOW"
+                ? "LOW"
+                : "MEDIUM"
+            ) as "HIGH" | "MEDIUM" | "LOW",
+            category: String(a?.category || "UPSELL").trim().toUpperCase(),
+            title: String(a?.title || "").trim(),
+            detail: String(a?.detail || "").trim(),
+            targetValueText: String(a?.targetValueText || "").trim(),
+            recordIds: (Array.isArray(a?.recordIds) ? a.recordIds : [])
+              .map((id) => String(id || "").trim())
+              .filter(Boolean)
+              .slice(0, 10),
+          }))
+          .filter((a) => a.title && a.detail),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể lập báo cáo & kế hoạch KPI bằng AI");
+    }
+  });
+
+  app.post("/api/ai/template-auto-tag", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để tự động gắn biến trộn Word bằng AI.",
+        });
+        return;
+      }
+
+      const { templateName, docKind, serviceName, availableServices, slots, tagCatalog } = (req.body || {}) as {
+        templateName?: string;
+        docKind?: string;
+        serviceName?: string;
+        availableServices?: string[];
+        slots?: Array<{
+          slotId?: string;
+          text?: string;
+          contextHint?: string;
+          isEmptyCell?: boolean;
+          alreadyHasTags?: boolean;
+        }>;
+        tagCatalog?: Array<{
+          tag?: string;
+          label?: string;
+          example?: string;
+        }>;
+      };
+
+      const rawSlots = Array.isArray(slots) ? slots.slice(0, 320) : [];
+      const rawCatalog = Array.isArray(tagCatalog) ? tagCatalog.slice(0, 140) : [];
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+        : [];
+
+      if (rawSlots.length === 0) {
+        res.status(400).json({
+          error: "Không trích xuất được dòng văn bản hay ô bảng nào từ file Word (.docx).",
+        });
+        return;
+      }
+      if (rawCatalog.length === 0) {
+        res.status(400).json({
+          error: "Thiếu danh sách mã biến chuẩn để đối chiếu.",
+        });
+        return;
+      }
+
+      const slotMap = new Map<
+        string,
+        {
+          slotId: string;
+          text: string;
+          contextHint: string;
+          isEmptyCell: boolean;
+          alreadyHasTags: boolean;
+        }
+      >();
+      const cleanSlots = rawSlots
+        .map((s) => {
+          const slotId = String(s?.slotId || "").trim();
+          if (!slotId) return null;
+          const item = {
+            slotId,
+            text: String(s?.text || "").slice(0, 500),
+            contextHint: String(s?.contextHint || "").trim().slice(0, 180),
+            isEmptyCell: Boolean(s?.isEmptyCell),
+            alreadyHasTags: Boolean(s?.alreadyHasTags),
+          };
+          slotMap.set(slotId, item);
+          return item;
+        })
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
+
+      const allowedTags = new Map<string, string>();
+      const catalogLines: string[] = [];
+      for (const item of rawCatalog) {
+        const rawTag = String(item?.tag || "").trim();
+        if (!rawTag || rawTag.startsWith("{#") || rawTag.startsWith("{/")) continue;
+        const normalizedTag =
+          rawTag.startsWith("{") && rawTag.endsWith("}") ? rawTag : `{${rawTag.replace(/[{}]/g, "")}}`;
+        allowedTags.set(normalizedTag.toLowerCase(), normalizedTag);
+        catalogLines.push(
+          `${normalizedTag} : ${String(item?.label || "").trim()} (VD: ${String(
+            item?.example || ""
+          ).trim()})`
+        );
+      }
+
+      const slotLines = cleanSlots
+        .map((s) => {
+          const flags: string[] = [];
+          if (s.isEmptyCell) flags.push("Ô_BẢNG_TRỐNG");
+          if (s.alreadyHasTags) flags.push("ĐÃ_CÓ_BIẾN");
+          if (s.contextHint) flags.push(s.contextHint);
+          const meta = flags.length > 0 ? ` [${flags.join(" | ")}]` : "";
+          return `[${s.slotId}]${meta} ${s.isEmptyCell ? "(trống)" : s.text}`;
+        })
+        .join("\n");
+
+      const docKindLabel =
+        docKind === "HANDOVER"
+          ? "Biên bản bàn giao / nghiệm thu"
+          : docKind === "APPENDIX"
+          ? "Phụ lục gia hạn / bổ sung"
+          : docKind === "CONTRACT"
+          ? "Hợp đồng cung cấp dịch vụ"
+          : "Tự nhận diện theo nội dung file Word";
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `Tên file/mẫu Word: "${String(templateName || "MauHopDong.docx").trim()}"\n` +
+                `Loại văn bản gợi ý: ${docKindLabel} | Dịch vụ gợi ý: ${String(
+                  serviceName || "Tự nhận diện"
+                ).trim()}\n` +
+                (cleanServices.length > 0
+                  ? `Danh sách dịch vụ VNPT trong hệ thống (ưu tiên khớp tên): ${cleanServices.join(", ")}\n`
+                  : "") +
+                `\nDANH MỤC MÃ BIẾN HỢP LỆ (CHỈ ĐƯỢC CHỌN TRONG DANH SÁCH NÀY):\n` +
+                `${catalogLines.join("\n")}\n\n` +
+                `NỘI DUNG CÁC DÒNG / Ô TRONG FILE WORD (.docx):\n` +
+                `${slotLines.slice(0, 65000)}`,
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là chuyên gia chuẩn hóa Hợp đồng & Biên bản VNPT (Docxtemplater) tại Việt Nam.\n" +
+            "Nhiệm vụ: Nhận 1 file hợp đồng/biên bản Word (.docx) của BẤT KỲ dịch vụ VNPT nào — có thể là:\n" +
+            "  (A) File MẪU TRỐNG có dấu chấm `.....`, gạch dưới `_____`, ô vuông `☐` / `□`, ô bảng trống; HOẶC\n" +
+            "  (B) File HỢP ĐỒNG ĐÃ ĐIỀN ĐẦY ĐỦ THÔNG TIN CỦA 1 KHÁCH HÀNG CŨ THỰC TẾ (có tên công ty cụ thể, MST cụ thể, địa chỉ, SĐT, email, người đại diện, số hợp đồng, ngày ký, gói cước, chu kỳ, đơn giá/thành tiền/VAT/tổng tiền/bằng chữ cụ thể, ô đã tích ☑ hoặc ☒).\n" +
+            "Hãy bốc tách toàn bộ các chỗ trống HOẶC các giá trị cụ thể của hợp đồng đó để chuyển thành biến trộn `{...}` chuẩn nhằm tái sử dụng làm Hợp đồng mẫu!\n\n" +
+            "QUY TẮC BẮT BUỘC:\n" +
+            "1. CHỈ sử dụng `suggestedTag` nằm đúng trong DANH MỤC MÃ BIẾN HỢP LỆ (giữ nguyên dấu ngoặc `{...}`). Tuyệt đối không tự chế tên biến mới.\n" +
+            "2. ĐỐI VỚI HỢP ĐỒNG ĐÃ ĐIỀN SẴN GIÁ TRỊ CỤ THỂ:\n" +
+            "   - Bắt buộc nhận diện và trích xuất chính xác giá trị thực tế làm `targetSnippet` (VD: `CÔNG TY TNHH ABC`, `0312345678`, `Số 12 Nguyễn Trãi...`, `Nguyễn Văn A`, `Giám đốc`, `12/05/2025`, `1.800.000`, `Một triệu chín trăm bốn mươi bốn nghìn đồng`, `VNPT-CA 3 năm`, `☑`/`☒`).\n" +
+            "   - Với ngày tháng năm dạng `ngày 15 tháng 03 năm 2025`, thay từng phần `15` -> `{ngay}`, `03` -> `{thang}`, `2025` -> `{nam}`, hoặc cả cụm sau `tại` -> `{ngay_thang_nam}`.\n" +
+            "   - Lưu ý phân biệt số tiền dịch vụ trước thuế (`{tien_truoc_thue_so}` hoặc `{tien_truoc_thue}`), thiết bị (`{phi_thiet_bi_so}`), VAT (`{tien_vat_so}`), tổng thanh toán (`{tong_sau_thue_so}` hoặc `{tong_sau_thue}`), bằng chữ (`{tien_bang_chu}`). Dùng biến đuôi `_so` nếu dòng gốc đã có sẵn chữ `đồng`/`VNĐ` ở ngay sau số tiền.\n" +
+            "3. PHÂN BIỆT RÕ BÊN A (Khách hàng) vs BÊN B (VNPT) vs ĐẦU MỐI BÀN GIAO:\n" +
+            "   - Khu vực BÊN A / Khách hàng / Tổ chức sử dụng: `{ten_khach_hang}` (hoặc `{ten_khach_hang_hoa}` nếu dòng đang viết IN HOA ở tiêu đề/ký tên), `{mst}`, `{dia_chi}`, `{nguoi_dai_dien}`, `{chuc_vu}`, `{cccd_dai_dien}`, `{ngay_cap_cccd}`, `{noi_cap_cccd}`, `{sdt_kh}`, `{email_kh}`, `{website_kh}`, `{stk_kh}`, `{ngan_hang_kh}`, `{so_dkdn}`, `{giay_uy_quyen}`.\n" +
+            "   - Khu vực Đầu mối bàn giao / Cán bộ sử dụng: `{ten_dau_moi}`, `{chuc_vu_dau_moi}`, `{cccd_dau_moi}`, `{ngay_cap_cccd_dau_moi}`, `{sdt_dau_moi}`, `{email_dau_moi}`.\n" +
+            "   - Khu vực BÊN B (VNPT): Nếu thông tin VNPT là thông tin đại diện/chức vụ/nhân viên/địa chỉ đơn vị VNPT cụ thể hoặc chỗ `....` muốn biến hóa theo cấu hình tài khoản, gắn `{don_vi}`, `{noi_lam_viec}`, `{nguoi_ky_b}`, `{chuc_vu_ky_b}`, `{nguoi_lap}`, `{ma_nv}`, `{sdt_nv}`. Giữ nguyên thông tin pháp lý cố định của VNPT nếu không cần đổi (nhưng nếu là tên chuyên viên/giám đốc chi nhánh cụ thể hoặc chỗ chấm trống thì nên gắn biến).\n" +
+            "4. XỬ LÝ NHIỀU VỊ TRÍ TRÊN CÙNG 1 DÒNG:\n" +
+            "   - Đặt `actionType` = 'REPLACE_TEXT'. `targetSnippet` CHỈ LÀ ĐOẠN GIÁ TRỊ/DẤU CHẤM/Ô VUÔNG CẦN THAY (KHÔNG bao gồm nhãn đứng trước như `Mã số thuế:` hay `Địa chỉ:`).\n" +
+            "   - `anchorText` là đoạn ngắn trích nguyên văn từ dòng đó chứa cả nhãn + `targetSnippet` để định vị chính xác.\n" +
+            "5. Ô BẢNG TRỐNG `[Ô_BẢNG_TRỐNG]`: đặt `actionType` = 'FILL_EMPTY', `anchorText` = '', `targetSnippet` = ''.\n" +
+            "6. Bỏ qua các vị trí `[ĐÃ_CÓ_BIẾN]` đã có sẵn `{...}` cho trường đó.\n" +
+            "7. Tự nhận diện metadata mẫu hợp đồng:\n" +
+            "   - `detectedServiceName`: Khớp đúng 1 tên trong Danh sách dịch vụ VNPT nếu tài liệu nói rõ về dịch vụ đó (VD: `VNPT-CA (Chữ ký số)`, `VNPT-Invoice (Hóa đơn điện tử)`, `VNPT-BHXH (Bảo hiểm xã hội)`...), nếu dùng chung nhiều dịch vụ trả `'ALL'`.\n" +
+            "   - `detectedDocKind`: Trả đúng 1 trong 3 mã `'CONTRACT'`, `'HANDOVER'`, `'APPENDIX'`.\n" +
+            "   - `suggestedTemplateName`: Đặt tên mẫu hợp đồng gọn đẹp bằng tiếng Việt (VD: `Mẫu Hợp đồng VNPT-CA (Chuẩn biến trộn)` hoặc `Biên bản bàn giao Hóa đơn điện tử`).\n" +
+            "   - `templateSummary`: 1-2 câu tiếng Việt tóm tắt dạng tài liệu (mẫu trống hay hợp đồng đã điền), dịch vụ nhận diện và số biến đã tách.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              templateSummary: { type: Type.STRING },
+              detectedServiceName: { type: Type.STRING },
+              detectedDocKind: { type: Type.STRING },
+              suggestedTemplateName: { type: Type.STRING },
+              mappings: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    slotId: { type: Type.STRING },
+                    actionType: { type: Type.STRING },
+                    anchorText: { type: Type.STRING },
+                    targetSnippet: { type: Type.STRING },
+                    suggestedTag: { type: Type.STRING },
+                    confidence: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                  },
+                  required: [
+                    "slotId",
+                    "actionType",
+                    "anchorText",
+                    "targetSnippet",
+                    "suggestedTag",
+                    "confidence",
+                    "reason",
+                  ],
+                },
+              },
+            },
+            required: [
+              "templateSummary",
+              "detectedServiceName",
+              "detectedDocKind",
+              "suggestedTemplateName",
+              "mappings",
+            ],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        templateSummary?: string;
+        detectedServiceName?: string;
+        detectedDocKind?: string;
+        suggestedTemplateName?: string;
+        mappings?: Array<{
+          slotId?: string;
+          actionType?: string;
+          anchorText?: string;
+          targetSnippet?: string;
+          suggestedTag?: string;
+          confidence?: string;
+          reason?: string;
+        }>;
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      const rawKind = String(parsed.detectedDocKind || docKind || "CONTRACT")
+        .trim()
+        .toUpperCase();
+      const detectedDocKind: "CONTRACT" | "HANDOVER" | "APPENDIX" =
+        rawKind === "HANDOVER"
+          ? "HANDOVER"
+          : rawKind === "APPENDIX"
+          ? "APPENDIX"
+          : "CONTRACT";
+
+      const rawSvc = String(parsed.detectedServiceName || serviceName || "ALL").trim();
+      const detectedServiceName =
+        rawSvc.toUpperCase() === "ALL"
+          ? "ALL"
+          : cleanServices.find((s) => s.toLowerCase() === rawSvc.toLowerCase()) ||
+            cleanServices.find((s) => s.toLowerCase().includes(rawSvc.toLowerCase()) || rawSvc.toLowerCase().includes(s.toLowerCase())) ||
+            rawSvc ||
+            "ALL";
+
+      const seenKeys = new Set<string>();
+      const validMappings = (Array.isArray(parsed.mappings) ? parsed.mappings : [])
+        .map((m, idx) => {
+          const slotId = String(m?.slotId || "").trim();
+          const slot = slotMap.get(slotId);
+          if (!slot) return null;
+
+          const rawTag = String(m?.suggestedTag || "").trim();
+          const normTagKey = (
+            rawTag.startsWith("{") && rawTag.endsWith("}")
+              ? rawTag
+              : `{${rawTag.replace(/[{}]/g, "")}}`
+          ).toLowerCase();
+          const canonicalTag = allowedTags.get(normTagKey);
+          if (!canonicalTag) return null;
+
+          let actionType: "REPLACE_TEXT" | "FILL_EMPTY" =
+            String(m?.actionType || "").trim().toUpperCase() === "FILL_EMPTY"
+              ? "FILL_EMPTY"
+              : "REPLACE_TEXT";
+          if (slot.isEmptyCell) {
+            actionType = "FILL_EMPTY";
+          }
+
+          const targetSnippet = actionType === "FILL_EMPTY" ? "" : String(m?.targetSnippet || "");
+          const anchorText = actionType === "FILL_EMPTY" ? "" : String(m?.anchorText || "");
+
+          if (actionType === "REPLACE_TEXT" && !targetSnippet.trim()) {
+            return null;
+          }
+
+          const dedupeKey = `${slotId}::${actionType}::${anchorText}::${targetSnippet}::${canonicalTag}`;
+          if (seenKeys.has(dedupeKey)) return null;
+          seenKeys.add(dedupeKey);
+
+          const confidence =
+            String(m?.confidence || "").trim().toUpperCase() === "MEDIUM" ? "MEDIUM" : "HIGH";
+
+          return {
+            id: `autotag_${Date.now()}_${idx}`,
+            slotId,
+            actionType,
+            anchorText,
+            targetSnippet,
+            suggestedTag: canonicalTag,
+            confidence: confidence as "HIGH" | "MEDIUM",
+            reason: String(m?.reason || "").trim(),
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item))
+        .slice(0, 120);
+
+      res.json({
+        templateSummary:
+          String(parsed.templateSummary || "").trim() ||
+          `Đã quét ${cleanSlots.length} dòng/ô bảng và đề xuất ${validMappings.length} vị trí gắn biến trộn.`,
+        detectedServiceName,
+        detectedDocKind,
+        suggestedTemplateName: String(parsed.suggestedTemplateName || templateName || "").trim(),
+        mappings: validMappings,
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể tự động phân tích biến trộn cho mẫu Word");
     }
   });
 
