@@ -1017,4 +1017,454 @@ export async function requestAiTemplateAutoTag(params: {
   };
 }
 
+export interface ConvertedTemplateSourcePayload {
+  name: string;
+  fileName: string;
+  originalFileName: string;
+  serviceName: string;
+  docKind: 'CONTRACT' | 'HANDOVER' | 'APPENDIX';
+  binary: ArrayBuffer;
+  templateSummary: string;
+  precomputedMappings: AiTemplateAutoTagSuggestion[];
+}
+
+export function buildConvertedDocxFileName(originalName: string): string {
+  const clean = String(originalName || 'Mau_Hop_Dong').trim();
+  const base = clean.replace(/\.[^.]+$/, '').trim() || 'Mau_Hop_Dong';
+  return `${base}.docx`;
+}
+
+export function isDocxTemplateFile(file: File): boolean {
+  return (
+    /\.docx$/i.test(file.name) ||
+    file.type ===
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  );
+}
+
+export function isImageTemplateFile(file: File): boolean {
+  return (
+    file.type.startsWith('image/') ||
+    /\.(jpg|jpeg|png|webp|gif|heic|heif)$/i.test(file.name)
+  );
+}
+
+function extractTextFromHtmlString(htmlRaw: string): string {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(htmlRaw, 'text/html');
+    doc.querySelectorAll('script,style,noscript,svg').forEach((el) => el.remove());
+
+    const lines: string[] = [];
+    const tableRows = doc.querySelectorAll('tr');
+    tableRows.forEach((tr) => {
+      const cells = Array.from(tr.querySelectorAll('th,td'))
+        .map((td) => (td.textContent || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+      if (cells.length > 0) {
+        tr.setAttribute('data-vnpt-row-done', '1');
+      }
+    });
+
+    const walkBlocks = (root: Element | null) => {
+      if (!root) return;
+      const blocks = root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,tr,div');
+      if (blocks.length === 0) {
+        const plain = (root.textContent || '').trim();
+        if (plain) lines.push(plain);
+        return;
+      }
+      blocks.forEach((el) => {
+        const tag = el.tagName.toLowerCase();
+        if (tag === 'tr') {
+          const cells = Array.from(el.querySelectorAll('th,td')).map((td) =>
+            (td.textContent || '').replace(/\s+/g, ' ').trim()
+          );
+          if (cells.some(Boolean)) {
+            lines.push(cells.join(' | '));
+          }
+          return;
+        }
+        if (el.closest('tr')) return;
+        if (tag === 'div' && el.querySelector('p,h1,h2,h3,h4,h5,h6,li,tr,div')) return;
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt) lines.push(txt);
+      });
+    };
+
+    walkBlocks(doc.body);
+    return lines.join('\n').trim();
+  } catch {
+    return htmlRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+}
+
+function extractTextFromRtfString(rtfRaw: string): string {
+  let s = rtfRaw
+    .replace(/\{\\\*\\[^{}]*\}/g, ' ')
+    .replace(/\\par\b|\\line\b/gi, '\n')
+    .replace(/\\tab\b/gi, ' | ');
+
+  // Decode RTF Unicode escapes like \u225? or \u-1234?
+  s = s.replace(/\\u(-?\d+)\??/g, (_full, codeStr: string) => {
+    let code = Number(codeStr);
+    if (code < 0) code += 65536;
+    return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+  });
+
+  // Remove remaining RTF control words and braces
+  s = s
+    .replace(/\\'[0-9a-fA-F]{2}/g, '')
+    .replace(/\\[a-zA-Z]+-?\d* ?/g, '')
+    .replace(/[{}]/g, '');
+
+  return s
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+export async function convertFilesToTemplateSource(params: {
+  files: File[];
+  docKindHint: 'CONTRACT' | 'HANDOVER' | 'APPENDIX' | 'AUTO';
+  serviceHint: string;
+  availableServices: string[];
+  tagCatalog: Array<{ tag: string; label: string; example: string }>;
+}): Promise<ConvertedTemplateSourcePayload> {
+  const { files, docKindHint, serviceHint, availableServices, tagCatalog } = params;
+  if (!files || files.length === 0) {
+    throw new Error('Chưa chọn tệp hợp đồng để nhập.');
+  }
+
+  const primary = files[0];
+  const lowerName = primary.name.toLowerCase();
+  const allImages = files.every(isImageTemplateFile);
+
+  let extractedText = '';
+  const payloadFiles: Array<{ dataUrl: string; mimeType: string }> = [];
+
+  if (allImages) {
+    const selectedImages = files.slice(0, 6);
+    for (const imgFile of selectedImages) {
+      const dataUrl = await prepareFileForOcr(imgFile);
+      const mimeMatch = /^data:([^;]+);/i.exec(dataUrl);
+      payloadFiles.push({
+        dataUrl,
+        mimeType: mimeMatch?.[1] || imgFile.type || 'image/jpeg',
+      });
+    }
+  } else if (lowerName.endsWith('.pdf') || primary.type === 'application/pdf') {
+    const dataUrl = await fileToDataUrl(primary);
+    payloadFiles.push({ dataUrl, mimeType: 'application/pdf' });
+  } else if (lowerName.endsWith('.doc')) {
+    const buf = await primary.arrayBuffer();
+    extractedText = extractReadableTextFromLegacyDoc(buf);
+    if (extractedText.length < 25) {
+      throw new Error(
+        'File .doc định dạng cũ không đọc được chữ rõ. Vui lòng lưu sang .docx hoặc PDF để AI trích xuất.'
+      );
+    }
+  } else if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+    const { extractTextFromExcelBuffer } = await import('./quoteParser');
+    const buf = await primary.arrayBuffer();
+    extractedText = extractTextFromExcelBuffer(buf);
+    if (!extractedText) {
+      throw new Error('File Excel không có dữ liệu bảng để chuyển thành mẫu hợp đồng.');
+    }
+  } else if (lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
+    const raw = await primary.text();
+    extractedText = extractTextFromHtmlString(raw);
+  } else if (lowerName.endsWith('.rtf')) {
+    const raw = await primary.text();
+    extractedText = extractTextFromRtfString(raw);
+  } else if (
+    lowerName.endsWith('.txt') ||
+    lowerName.endsWith('.md') ||
+    lowerName.endsWith('.csv') ||
+    primary.type.startsWith('text/')
+  ) {
+    extractedText = (await primary.text()).trim();
+  } else {
+    throw new Error(
+      'Định dạng tệp chưa hỗ trợ. Vui lòng chọn Word (.docx, .doc), PDF, Ảnh chụp (JPG, PNG, WEBP), TXT, HTML, RTF, Markdown hoặc Excel (.xlsx).'
+    );
+  }
+
+  if (!extractedText && payloadFiles.length === 0) {
+    throw new Error('Không đọc được nội dung từ tệp đã chọn.');
+  }
+
+  const displayOriginalName =
+    allImages && files.length > 1
+      ? `${primary.name} (+${files.length - 1} ảnh)`
+      : primary.name;
+
+  const responseData = await postAiJsonWithRetry<{
+    templateSummary: string;
+    detectedServiceName?: string;
+    detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'APPENDIX';
+    suggestedTemplateName?: string;
+    blocks: Array<{
+      blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
+      text?: string;
+      replacements?: Array<{
+        targetSnippet: string;
+        suggestedTag: string;
+        confidence: 'HIGH' | 'MEDIUM';
+        reason: string;
+      }>;
+      rows?: Array<{
+        cells: Array<{
+          text: string;
+          isHeader?: boolean;
+          replacements?: Array<{
+            targetSnippet: string;
+            suggestedTag: string;
+            confidence: 'HIGH' | 'MEDIUM';
+            reason: string;
+          }>;
+        }>;
+      }>;
+    }>;
+  }>(
+    '/api/ai/template-convert-to-blocks',
+    {
+      fileName: displayOriginalName,
+      docKind: docKindHint,
+      serviceName: serviceHint === 'ALL' ? 'Tự nhận diện' : serviceHint,
+      availableServices,
+      tagCatalog,
+      ...(extractedText ? { extractedText } : { files: payloadFiles }),
+    },
+    'Không thể chuyển đổi file hợp đồng sang mẫu Word (.docx) bằng AI.'
+  );
+
+  const { buildDocxFromConvertedBlocks } = await import('./customDocxMerge');
+  const built = await buildDocxFromConvertedBlocks(responseData.blocks || []);
+
+  const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'APPENDIX' =
+    docKindHint !== 'AUTO'
+      ? docKindHint
+      : responseData.detectedDocKind || 'CONTRACT';
+
+  const resolvedService =
+    serviceHint && serviceHint !== 'AUTO'
+      ? serviceHint
+      : responseData.detectedServiceName || 'ALL';
+
+  const resolvedName =
+    responseData.suggestedTemplateName?.trim() ||
+    primary.name.replace(/\.[^.]+$/, '').trim() ||
+    'Mẫu hợp đồng VNPT mới';
+
+  return {
+    name: resolvedName,
+    fileName: buildConvertedDocxFileName(primary.name),
+    originalFileName: displayOriginalName,
+    serviceName: resolvedService,
+    docKind: resolvedDocKind,
+    binary: built.binary,
+    templateSummary: responseData.templateSummary || '',
+    precomputedMappings: built.precomputedMappings,
+  };
+}
+
+export interface AiIndustryProposalServiceItem {
+  serviceName: string;
+  packageName: string;
+  cycleMonths: number;
+  estimatedFeePreTax: number;
+  equipmentFee: number;
+  whyThisIndustryNeedsIt: string;
+  priceSourceNote: string;
+}
+
+export interface AiIndustryProposalResult {
+  solutionTitle: string;
+  industryOverview: string;
+  painPoints: string[];
+  recommendedServices: AiIndustryProposalServiceItem[];
+  totalEstimatedPreTax: number;
+  comboBenefits: string[];
+  implementationTimeline: string;
+  zaloProposalMessage: string;
+}
+
+export async function requestAiIndustryProposal(params: {
+  industryName: string;
+  companyScale: string;
+  customerName?: string;
+  taxId?: string;
+  extraNeed?: string;
+  senderName?: string;
+  availableServices: string[];
+  quotePackages: Array<{
+    quoteName: string;
+    serviceName: string;
+    packageName: string;
+    cycleMonths: number;
+    feePreTax: number;
+    equipmentFee: number;
+    note: string;
+  }>;
+}): Promise<AiIndustryProposalResult> {
+  const data = await postAiJsonWithRetry<AiIndustryProposalResult>(
+    '/api/ai/industry-proposal',
+    params,
+    'Không thể tạo đề xuất giải pháp theo ngành bằng AI.'
+  );
+  return {
+    solutionTitle: data?.solutionTitle || '',
+    industryOverview: data?.industryOverview || '',
+    painPoints: Array.isArray(data?.painPoints) ? data.painPoints : [],
+    recommendedServices: Array.isArray(data?.recommendedServices)
+      ? data.recommendedServices
+      : [],
+    totalEstimatedPreTax: Number(data?.totalEstimatedPreTax) || 0,
+    comboBenefits: Array.isArray(data?.comboBenefits) ? data.comboBenefits : [],
+    implementationTimeline: data?.implementationTimeline || '',
+    zaloProposalMessage: data?.zaloProposalMessage || '',
+  };
+}
+
+export type RfqChecklistCategory =
+  | 'Hồ sơ pháp lý'
+  | 'Kỹ thuật & Dịch vụ'
+  | 'Tài chính & Báo giá'
+  | 'Nghiệm thu & Bàn giao';
+
+export interface AiRfqChecklistItem {
+  id: string;
+  category: RfqChecklistCategory;
+  priority: 'CRITICAL' | 'HIGH' | 'NORMAL';
+  title: string;
+  detail: string;
+  dueHint: string;
+  preparationTip: string;
+}
+
+export interface AiRfqChecklistResult {
+  documentTitle: string;
+  documentNumber: string;
+  issuingOrganization: string;
+  submissionDeadline: string;
+  estimatedBudgetText: string;
+  estimatedFeePreTax: number;
+  matchedServices: string[];
+  executiveSummary: string;
+  checklistItems: AiRfqChecklistItem[];
+  riskWarnings: string[];
+  draftConfirmMessage: string;
+}
+
+export async function requestAiRfqChecklist(params: {
+  files?: File[];
+  pastedText?: string;
+  extraNote?: string;
+  availableServices: string[];
+}): Promise<AiRfqChecklistResult> {
+  const { files = [], pastedText = '', extraNote = '', availableServices } = params;
+
+  let extractedText = pastedText.trim();
+  let fileName = 'NoiDungCongVan.txt';
+  const payloadFiles: Array<{ dataUrl: string; mimeType: string }> = [];
+
+  if (files.length > 0) {
+    const primary = files[0];
+    const lower = primary.name.toLowerCase();
+    fileName =
+      files.length > 1 ? `${primary.name} (+${files.length - 1} tệp)` : primary.name;
+
+    if (files.every(isImageTemplateFile)) {
+      for (const img of files.slice(0, 6)) {
+        const dataUrl = await prepareFileForOcr(img);
+        const m = /^data:([^;]+);/i.exec(dataUrl);
+        payloadFiles.push({
+          dataUrl,
+          mimeType: m?.[1] || img.type || 'image/jpeg',
+        });
+      }
+    } else if (lower.endsWith('.pdf') || primary.type === 'application/pdf') {
+      const dataUrl = await fileToDataUrl(primary);
+      payloadFiles.push({ dataUrl, mimeType: 'application/pdf' });
+    } else if (isDocxTemplateFile(primary)) {
+      const buf = await primary.arrayBuffer();
+      extractedText = [extractTextFromDocxBuffer(buf), extractedText]
+        .filter(Boolean)
+        .join('\n\n');
+    } else if (lower.endsWith('.doc')) {
+      const buf = await primary.arrayBuffer();
+      const docText = extractReadableTextFromLegacyDoc(buf);
+      if (docText.length < 25) {
+        throw new Error(
+          'File .doc định dạng cũ không đọc được rõ. Vui lòng chuyển sang .docx hoặc PDF.'
+        );
+      }
+      extractedText = [docText, extractedText].filter(Boolean).join('\n\n');
+    } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+      const { extractTextFromExcelBuffer } = await import('./quoteParser');
+      const buf = await primary.arrayBuffer();
+      extractedText = [extractTextFromExcelBuffer(buf), extractedText]
+        .filter(Boolean)
+        .join('\n\n');
+    } else if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+      const raw = await primary.text();
+      extractedText = [extractTextFromHtmlString(raw), extractedText]
+        .filter(Boolean)
+        .join('\n\n');
+    } else if (lower.endsWith('.rtf')) {
+      const raw = await primary.text();
+      extractedText = [extractTextFromRtfString(raw), extractedText]
+        .filter(Boolean)
+        .join('\n\n');
+    } else if (
+      lower.endsWith('.txt') ||
+      lower.endsWith('.md') ||
+      lower.endsWith('.csv') ||
+      primary.type.startsWith('text/')
+    ) {
+      const txt = (await primary.text()).trim();
+      extractedText = [txt, extractedText].filter(Boolean).join('\n\n');
+    } else {
+      throw new Error(
+        'Hỗ trợ tải lên Công văn dạng PDF, Ảnh chụp (JPG/PNG/WEBP), Word (.docx/.doc), TXT, HTML, RTF hoặc Excel (.xlsx).'
+      );
+    }
+  }
+
+  if (!extractedText && payloadFiles.length === 0) {
+    throw new Error('Vui lòng tải file công văn hoặc dán nội dung thư mời chào giá.');
+  }
+
+  const data = await postAiJsonWithRetry<AiRfqChecklistResult>(
+    '/api/ai/rfq-checklist',
+    {
+      fileName,
+      extraNote: extraNote.trim(),
+      availableServices,
+      ...(extractedText ? { extractedText } : {}),
+      ...(payloadFiles.length > 0 ? { files: payloadFiles } : {}),
+    },
+    'Không thể đọc công văn / tách checklist hồ sơ lúc này.'
+  );
+
+  return {
+    documentTitle: data?.documentTitle || '',
+    documentNumber: data?.documentNumber || '',
+    issuingOrganization: data?.issuingOrganization || '',
+    submissionDeadline: data?.submissionDeadline || '',
+    estimatedBudgetText: data?.estimatedBudgetText || '',
+    estimatedFeePreTax: Number(data?.estimatedFeePreTax) || 0,
+    matchedServices: Array.isArray(data?.matchedServices) ? data.matchedServices : [],
+    executiveSummary: data?.executiveSummary || '',
+    checklistItems: Array.isArray(data?.checklistItems) ? data.checklistItems : [],
+    riskWarnings: Array.isArray(data?.riskWarnings) ? data.riskWarnings : [],
+    draftConfirmMessage: data?.draftConfirmMessage || '',
+  };
+}
+
+
+
 

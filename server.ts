@@ -104,13 +104,16 @@ async function generateOcrWithFallback(
     systemInstruction: string;
     responseMimeType: string;
     responseSchema: Record<string, unknown>;
-  }
+  },
+  options?: { firstTimeoutMs?: number; retryTimeoutMs?: number }
 ) {
+  const firstMs = options?.firstTimeoutMs ?? 11000;
+  const retryMs = options?.retryTimeoutMs ?? 14000;
   const attempts: Array<{ model: string; useThinking: boolean; delayBeforeMs: number; timeoutMs: number }> = [
-    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 0, timeoutMs: 11000 },
-    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 250, timeoutMs: 14000 },
-    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 700, timeoutMs: 12000 },
-    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 1200, timeoutMs: 15000 },
+    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 0, timeoutMs: firstMs },
+    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 250, timeoutMs: retryMs },
+    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 700, timeoutMs: Math.max(firstMs, 12000) },
+    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 1200, timeoutMs: Math.max(retryMs, 15000) },
   ];
 
   let lastErr: unknown = null;
@@ -2882,6 +2885,843 @@ async function startServer() {
       });
     } catch (err: unknown) {
       sendGeminiErrorResponse(res, err, "Không thể tự động phân tích biến trộn cho mẫu Word");
+    }
+  });
+
+  app.post("/api/ai/template-convert-to-blocks", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để đọc và dựng mẫu hợp đồng bằng AI.",
+        });
+        return;
+      }
+
+      const {
+        fileName,
+        docKind,
+        serviceName,
+        availableServices,
+        tagCatalog,
+        extractedText,
+        files,
+      } = (req.body || {}) as {
+        fileName?: string;
+        docKind?: string;
+        serviceName?: string;
+        availableServices?: string[];
+        tagCatalog?: Array<{ tag?: string; label?: string; example?: string }>;
+        extractedText?: string;
+        files?: Array<{ dataUrl?: string; mimeType?: string }>;
+      };
+
+      const cleanFileName = String(fileName || "HopDong").trim();
+      const rawCatalog = Array.isArray(tagCatalog) ? tagCatalog.slice(0, 140) : [];
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+        : [];
+      const textBody = String(extractedText || "").trim();
+      const rawFiles = Array.isArray(files) ? files.slice(0, 6) : [];
+
+      if (rawCatalog.length === 0) {
+        res.status(400).json({ error: "Thiếu danh sách mã biến chuẩn để đối chiếu." });
+        return;
+      }
+      if (!textBody && rawFiles.length === 0) {
+        res.status(400).json({
+          error: "Thiếu nội dung file hợp đồng (PDF, ảnh chụp, DOC hoặc văn bản) để bốc tách.",
+        });
+        return;
+      }
+
+      const allowedTags = new Map<string, string>();
+      const catalogLines: string[] = [];
+      for (const item of rawCatalog) {
+        const rawTag = String(item?.tag || "").trim();
+        if (!rawTag || rawTag.startsWith("{#") || rawTag.startsWith("{/")) continue;
+        const normalizedTag =
+          rawTag.startsWith("{") && rawTag.endsWith("}")
+            ? rawTag
+            : `{${rawTag.replace(/[{}]/g, "")}}`;
+        allowedTags.set(normalizedTag.toLowerCase(), normalizedTag);
+        catalogLines.push(
+          `${normalizedTag} : ${String(item?.label || "").trim()} (VD: ${String(
+            item?.example || ""
+          ).trim()})`
+        );
+      }
+
+      const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
+      if (rawFiles.length > 0) {
+        const allowedMimes = new Set([
+          "application/pdf",
+          "image/jpeg",
+          "image/jpg",
+          "image/png",
+          "image/webp",
+          "image/gif",
+          "image/heic",
+          "image/heif",
+        ]);
+        for (const f of rawFiles) {
+          const parsed = parseDataUrl(f?.dataUrl || "", f?.mimeType || "application/pdf");
+          if (!parsed || !parsed.base64Data) continue;
+          const normalizedMime =
+            parsed.mimeType === "image/jpg" ? "image/jpeg" : parsed.mimeType;
+          if (!allowedMimes.has(normalizedMime)) {
+            res.status(400).json({
+              error: `Định dạng "${normalizedMime}" chưa hỗ trợ đọc trực tiếp.`,
+            });
+            return;
+          }
+          parts.push({
+            inlineData: {
+              mimeType: normalizedMime,
+              data: parsed.base64Data,
+            },
+          });
+        }
+      }
+
+      if (parts.length === 0 && !textBody) {
+        res.status(400).json({
+          error: "Dữ liệu tệp tải lên không hợp lệ hoặc bị trống.",
+        });
+        return;
+      }
+
+      const docKindLabel =
+        docKind === "HANDOVER"
+          ? "Biên bản bàn giao / nghiệm thu"
+          : docKind === "APPENDIX"
+          ? "Phụ lục gia hạn / bổ sung"
+          : docKind === "CONTRACT"
+          ? "Hợp đồng cung cấp dịch vụ"
+          : "Tự nhận diện theo nội dung tài liệu";
+
+      parts.push({
+        text:
+          `Tên tệp tải lên: "${cleanFileName}"\n` +
+          `Loại văn bản gợi ý: ${docKindLabel} | Dịch vụ gợi ý: ${String(
+            serviceName || "Tự nhận diện"
+          ).trim()}\n` +
+          (cleanServices.length > 0
+            ? `Danh sách dịch vụ VNPT trong hệ thống (ưu tiên khớp đúng tên): ${cleanServices.join(", ")}\n`
+            : "") +
+          `\nDANH MỤC MÃ BIẾN HỢP LỆ (CHỈ ĐƯỢC CHỌN TRONG DANH SÁCH NÀY):\n` +
+          `${catalogLines.join("\n")}\n\n` +
+          (textBody
+            ? `NỘI DUNG VĂN BẢN TRÍCH XUẤT TỪ FILE:\n---\n${textBody.slice(0, 75000)}\n---`
+            : "Hãy đọc toàn bộ các trang PDF / ảnh chụp hợp đồng đính kèm theo đúng thứ tự từ trên xuống dưới."),
+      });
+
+      const replacementItemSchema = {
+        type: Type.OBJECT,
+        properties: {
+          targetSnippet: { type: Type.STRING },
+          suggestedTag: { type: Type.STRING },
+          confidence: { type: Type.STRING },
+          reason: { type: Type.STRING },
+        },
+        required: ["targetSnippet", "suggestedTag", "confidence", "reason"],
+      };
+
+      const response = await generateOcrWithFallback(
+        ai,
+        { parts },
+        {
+          systemInstruction:
+            "Bạn là chuyên gia số hóa & chuẩn hóa Hợp đồng / Biên bản VNPT (Docxtemplater) tại Việt Nam.\n" +
+            "Nhiệm vụ: Nhận 1 tài liệu hợp đồng từ PDF, ảnh chụp nhiều trang, file .doc, Excel hoặc văn bản thô — sau đó:\n" +
+            "1) Tái dựng đầy đủ nội dung văn bản thành danh sách `blocks` theo đúng thứ tự từ đầu đến cuối để hệ thống dựng thành file Word (.docx) chuẩn đẹp.\n" +
+            "2) Đồng thời bốc tách các chỗ trống (`.....`, `_____`, `☐`) HOẶC thông tin cụ thể của khách hàng cũ (tên công ty, MST, địa chỉ, SĐT, email, đại diện, số hợp đồng, ngày ký, gói cước, chu kỳ, số tiền trước thuế/VAT/tổng tiền/bằng chữ, ô tích ☑) thành `replacements` dùng đúng mã biến `{...}` trong DANH MỤC MÃ BIẾN HỢP LỆ.\n\n" +
+            "QUY TẮC TÁI DỰNG BLOCKS:\n" +
+            "- `blockType` chỉ nhận 1 trong 5 giá trị: `'TITLE'` (tiêu đề hợp đồng/biên bản IN HOA căn giữa), `'CENTER_BOLD'` (quốc hiệu, tiêu ngữ, tên đơn vị căn giữa đậm), `'HEADING'` (tiêu đề mục/điều khoản đậm như `ĐIỀU 1:`, `BÊN A:`, `I. THÔNG TIN KHÁCH HÀNG`), `'PARAGRAPH'` (đoạn văn bản thường hoặc từng dòng trường thông tin), `'TABLE'` (bảng biểu cước phí / danh mục / chữ ký).\n" +
+            "- Với `'TITLE'`, `'CENTER_BOLD'`, `'HEADING'`, `'PARAGRAPH'`: điền `text` là nội dung nguyên văn của dòng/đoạn đó (KHÔNG thay biến thẳng vào `text`; hãy giữ nguyên văn chữ gốc trong `text` và khai báo đoạn cần thay trong `replacements`), đặt `rows: []`.\n" +
+            "- Với `'TABLE'`: đặt `text: ''`, điền `rows` (mỗi row có `cells`: `{ text, isHeader, replacements }`). Giữ đúng số cột của từng hàng.\n" +
+            "- QUAN TRỌNG: Trong `replacements`, `targetSnippet` BẮT BUỘC phải là chuỗi con xuất hiện nguyên văn bên trong `text` của block/cell đó (VD: `CÔNG TY TNHH ABC`, `0312345678`, `............`, `☐`). Nếu ô bảng đang trống cần điền biến, hãy để `text` của ô là `'........'` và `targetSnippet` là `'........'`.\n" +
+            "- Chỉ chọn `suggestedTag` trong DANH MỤC MÃ BIẾN HỢP LỆ. Phân biệt rõ Bên A (khách hàng), Đầu mối bàn giao, Bên B (VNPT).\n" +
+            "- Điền `detectedServiceName`, `detectedDocKind` (`'CONTRACT' | 'HANDOVER' | 'APPENDIX'`), `suggestedTemplateName`, `templateSummary`.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              templateSummary: { type: Type.STRING },
+              detectedServiceName: { type: Type.STRING },
+              detectedDocKind: { type: Type.STRING },
+              suggestedTemplateName: { type: Type.STRING },
+              blocks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    blockType: { type: Type.STRING },
+                    text: { type: Type.STRING },
+                    replacements: {
+                      type: Type.ARRAY,
+                      items: replacementItemSchema,
+                    },
+                    rows: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          cells: {
+                            type: Type.ARRAY,
+                            items: {
+                              type: Type.OBJECT,
+                              properties: {
+                                text: { type: Type.STRING },
+                                isHeader: { type: Type.BOOLEAN },
+                                replacements: {
+                                  type: Type.ARRAY,
+                                  items: replacementItemSchema,
+                                },
+                              },
+                              required: ["text", "isHeader", "replacements"],
+                            },
+                          },
+                        },
+                        required: ["cells"],
+                      },
+                    },
+                  },
+                  required: ["blockType", "text", "replacements", "rows"],
+                },
+              },
+            },
+            required: [
+              "templateSummary",
+              "detectedServiceName",
+              "detectedDocKind",
+              "suggestedTemplateName",
+              "blocks",
+            ],
+          },
+        },
+        { firstTimeoutMs: 28000, retryTimeoutMs: 32000 }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: {
+        templateSummary?: string;
+        detectedServiceName?: string;
+        detectedDocKind?: string;
+        suggestedTemplateName?: string;
+        blocks?: Array<{
+          blockType?: string;
+          text?: string;
+          replacements?: Array<{
+            targetSnippet?: string;
+            suggestedTag?: string;
+            confidence?: string;
+            reason?: string;
+          }>;
+          rows?: Array<{
+            cells?: Array<{
+              text?: string;
+              isHeader?: boolean;
+              replacements?: Array<{
+                targetSnippet?: string;
+                suggestedTag?: string;
+                confidence?: string;
+                reason?: string;
+              }>;
+            }>;
+          }>;
+        }>;
+      } = {};
+      try {
+        parsed = JSON.parse(rawText) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      const sanitizeReplacements = (
+        list?: Array<{
+          targetSnippet?: string;
+          suggestedTag?: string;
+          confidence?: string;
+          reason?: string;
+        }>
+      ) => {
+        if (!Array.isArray(list)) return [];
+        const seen = new Set<string>();
+        const out: Array<{
+          targetSnippet: string;
+          suggestedTag: string;
+          confidence: "HIGH" | "MEDIUM";
+          reason: string;
+        }> = [];
+        for (const r of list) {
+          const snippet = String(r?.targetSnippet || "");
+          if (!snippet.trim()) continue;
+          const rawTag = String(r?.suggestedTag || "").trim();
+          const normKey = (
+            rawTag.startsWith("{") && rawTag.endsWith("}")
+              ? rawTag
+              : `{${rawTag.replace(/[{}]/g, "")}}`
+          ).toLowerCase();
+          const canonical = allowedTags.get(normKey);
+          if (!canonical) continue;
+          const dedupe = `${snippet}::${canonical}`;
+          if (seen.has(dedupe)) continue;
+          seen.add(dedupe);
+          out.push({
+            targetSnippet: snippet,
+            suggestedTag: canonical,
+            confidence:
+              String(r?.confidence || "").trim().toUpperCase() === "MEDIUM"
+                ? "MEDIUM"
+                : "HIGH",
+            reason: String(r?.reason || "").trim(),
+          });
+        }
+        return out;
+      };
+
+      const validBlocks = (Array.isArray(parsed.blocks) ? parsed.blocks : [])
+        .map((b) => {
+          const rawType = String(b?.blockType || "PARAGRAPH").trim().toUpperCase();
+          const blockType: "TITLE" | "CENTER_BOLD" | "HEADING" | "PARAGRAPH" | "TABLE" =
+            rawType === "TITLE" ||
+            rawType === "CENTER_BOLD" ||
+            rawType === "HEADING" ||
+            rawType === "TABLE"
+              ? (rawType as "TITLE" | "CENTER_BOLD" | "HEADING" | "TABLE")
+              : "PARAGRAPH";
+
+          if (blockType === "TABLE") {
+            const cleanRows = (Array.isArray(b?.rows) ? b.rows : [])
+              .map((row) => ({
+                cells: (Array.isArray(row?.cells) ? row.cells : []).map((cell) => ({
+                  text: String(cell?.text ?? ""),
+                  isHeader: Boolean(cell?.isHeader),
+                  replacements: sanitizeReplacements(cell?.replacements),
+                })),
+              }))
+              .filter((r) => r.cells.length > 0);
+            if (cleanRows.length === 0) return null;
+            return {
+              blockType: "TABLE" as const,
+              rows: cleanRows,
+            };
+          }
+
+          const text = String(b?.text || "").trimEnd();
+          if (!text.trim()) return null;
+          return {
+            blockType,
+            text,
+            replacements: sanitizeReplacements(b?.replacements),
+          };
+        })
+        .filter((b): b is NonNullable<typeof b> => Boolean(b))
+        .slice(0, 260);
+
+      if (validBlocks.length === 0) {
+        res.status(422).json({
+          error:
+            "Không đọc được nội dung văn bản rõ ràng từ tệp tải lên. Vui lòng kiểm tra file không bị trống hoặc ảnh không quá mờ.",
+        });
+        return;
+      }
+
+      const rawKind = String(parsed.detectedDocKind || docKind || "CONTRACT")
+        .trim()
+        .toUpperCase();
+      const detectedDocKind: "CONTRACT" | "HANDOVER" | "APPENDIX" =
+        rawKind === "HANDOVER"
+          ? "HANDOVER"
+          : rawKind === "APPENDIX"
+          ? "APPENDIX"
+          : "CONTRACT";
+
+      const rawSvc = String(parsed.detectedServiceName || serviceName || "ALL").trim();
+      const detectedServiceName =
+        rawSvc.toUpperCase() === "ALL"
+          ? "ALL"
+          : cleanServices.find((s) => s.toLowerCase() === rawSvc.toLowerCase()) ||
+            cleanServices.find(
+              (s) =>
+                s.toLowerCase().includes(rawSvc.toLowerCase()) ||
+                rawSvc.toLowerCase().includes(s.toLowerCase())
+            ) ||
+            rawSvc ||
+            "ALL";
+
+      res.json({
+        templateSummary:
+          String(parsed.templateSummary || "").trim() ||
+          `Đã chuyển đổi tệp "${cleanFileName}" thành ${validBlocks.length} khối nội dung Word (.docx) và bốc tách biến tự động.`,
+        detectedServiceName,
+        detectedDocKind,
+        suggestedTemplateName: String(
+          parsed.suggestedTemplateName || cleanFileName.replace(/\.[^.]+$/, "")
+        ).trim(),
+        blocks: validBlocks,
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể đọc và chuyển đổi hợp đồng sang mẫu Word");
+    }
+  });
+
+  app.post("/api/ai/industry-proposal", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để tạo đề xuất giải pháp theo ngành.",
+        });
+        return;
+      }
+
+      const {
+        industryName,
+        companyScale,
+        customerName,
+        taxId,
+        extraNeed,
+        senderName,
+        availableServices,
+        quotePackages,
+      } = (req.body || {}) as {
+        industryName?: string;
+        companyScale?: string;
+        customerName?: string;
+        taxId?: string;
+        extraNeed?: string;
+        senderName?: string;
+        availableServices?: string[];
+        quotePackages?: Array<{
+          quoteName?: string;
+          serviceName?: string;
+          packageName?: string;
+          cycleMonths?: number;
+          feePreTax?: number;
+          equipmentFee?: number;
+          note?: string;
+        }>;
+      };
+
+      const cleanIndustry = String(industryName || "").trim();
+      if (!cleanIndustry) {
+        res.status(400).json({
+          error: "Vui lòng chọn hoặc nhập ngành nghề / lĩnh vực của khách hàng.",
+        });
+        return;
+      }
+
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+        : [];
+      const cleanQuotes = Array.isArray(quotePackages) ? quotePackages.slice(0, 120) : [];
+      const quoteCatalogText =
+        cleanQuotes.length > 0
+          ? cleanQuotes
+              .map(
+                (q, idx) =>
+                  `${idx + 1}. Dịch vụ: ${q.serviceName || "Chung"} | Gói: ${
+                    q.packageName || q.quoteName || ""
+                  } | Chu kỳ: ${q.cycleMonths || 12}T | Phí DV trước thuế: ${
+                    q.feePreTax || 0
+                  }đ | Phí TB: ${q.equipmentFee || 0}đ${q.note ? ` | Ghi chú: ${q.note}` : ""}`
+              )
+              .join("\n")
+          : "(Kho báo giá chưa có sẵn bảng giá chi tiết — hãy ước tính hợp lý theo mặt bằng VNPT và ghi rõ 'Ước tính tham khảo')";
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `Ngành nghề / Lĩnh vực khách hàng: ${cleanIndustry}\n` +
+                `Quy mô đơn vị: ${String(companyScale || "Vừa & nhỏ").trim()}\n` +
+                (customerName ? `Tên khách hàng: ${String(customerName).trim()}\n` : "") +
+                (taxId ? `MST/CCCD: ${String(taxId).trim()}\n` : "") +
+                (extraNeed ? `Yêu cầu/Bối cảnh bổ sung: ${String(extraNeed).trim()}\n` : "") +
+                (senderName ? `Chuyên viên VNPT phụ trách: ${String(senderName).trim()}\n` : "") +
+                `\nDANH SÁCH DỊCH VỤ VNPT TRONG HỆ THỐNG (ưu tiên khớp tên):\n${
+                  cleanServices.join(", ") || "VNPT-CA, VNPT-Invoice, VNPT-BHXH, VNPT SmartCA, Biên lai điện tử"
+                }\n\n` +
+                `KHO BÁO GIÁ ĐÃ LƯU TRONG HỆ THỐNG:\n${quoteCatalogText}`,
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là Chuyên gia Tư vấn Giải pháp Chuyển đổi số & B2B của VNPT tại Việt Nam.\n" +
+            "Nhiệm vụ: Dựa trên ngành nghề cụ thể của khách hàng (Trường học, Phòng khám/Nhà thuốc, Doanh nghiệp xây dựng, Hộ kinh doanh, Hợp tác xã, F&B, Cơ quan nhà nước...), thiết kế 1 Đề xuất giải pháp tổng thể & Combo gói cước VNPT thuyết phục, thực tế theo quy định pháp luật Việt Nam hiện hành.\n\n" +
+            "QUY TẮC BẮT BUỘC:\n" +
+            "1. `solutionTitle`: Tiêu đề bộ giải pháp chuyên nghiệp bằng tiếng Việt.\n" +
+            "2. `industryOverview`: 2–3 câu phân tích đặc thù vận hành & yêu cầu tuân thủ pháp luật/chuyển đổi số của ngành này.\n" +
+            "3. `painPoints`: 3–4 điểm đau / quy định bắt buộc ngành đó hay gặp (VD: Thông tư 78/NĐ123 hóa đơn máy tính tiền cho F&B/Nhà thuốc; Học bạ số & Biên lai điện tử cho Trường học; Ký số hồ sơ nghiệm thu/đấu thầu qua mạng cho Xây dựng).\n" +
+            "4. `recommendedServices`: 2–4 dịch vụ VNPT cốt lõi tạo thành combo (khớp đúng tên trong DANH SÁCH DỊCH VỤ VNPT nếu có). Nếu có gói khớp trong KHO BÁO GIÁ thì lấy đúng tên gói, chu kỳ, `estimatedFeePreTax`, `equipmentFee` và ghi `priceSourceNote: 'Theo kho báo giá hệ thống'`; nếu chưa có thì ước tính hợp lý và ghi `priceSourceNote: 'Ước tính tham khảo VNPT'`.\n" +
+            "5. `comboBenefits`: 3–4 lợi ích khi dùng đồng bộ hệ sinh thái VNPT.\n" +
+            "6. `implementationTimeline`: Lộ trình triển khai ngắn gọn (VD: 'Ngày 1: Ký hợp đồng & cấp tài khoản; Ngày 2: Tập huấn & nghiệm thu').\n" +
+            "7. `zaloProposalMessage`: 1 tin nhắn Zalo hoàn chỉnh, lịch sự, trình bày rõ combo + tổng chi phí dự kiến để nhân viên gửi ngay cho khách.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              solutionTitle: { type: Type.STRING },
+              industryOverview: { type: Type.STRING },
+              painPoints: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              recommendedServices: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    serviceName: { type: Type.STRING },
+                    packageName: { type: Type.STRING },
+                    cycleMonths: { type: Type.INTEGER },
+                    estimatedFeePreTax: { type: Type.NUMBER },
+                    equipmentFee: { type: Type.NUMBER },
+                    whyThisIndustryNeedsIt: { type: Type.STRING },
+                    priceSourceNote: { type: Type.STRING },
+                  },
+                  required: [
+                    "serviceName",
+                    "packageName",
+                    "cycleMonths",
+                    "estimatedFeePreTax",
+                    "equipmentFee",
+                    "whyThisIndustryNeedsIt",
+                    "priceSourceNote",
+                  ],
+                },
+              },
+              comboBenefits: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              implementationTimeline: { type: Type.STRING },
+              zaloProposalMessage: { type: Type.STRING },
+            },
+            required: [
+              "solutionTitle",
+              "industryOverview",
+              "painPoints",
+              "recommendedServices",
+              "comboBenefits",
+              "implementationTimeline",
+              "zaloProposalMessage",
+            ],
+          },
+        }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+
+      const rawItems = Array.isArray(parsed.recommendedServices)
+        ? (parsed.recommendedServices as Array<Record<string, unknown>>)
+        : [];
+      const recommendedServices = rawItems
+        .map((item) => {
+          const rawSvc = String(item?.serviceName || "").trim();
+          const matchedSvc =
+            cleanServices.find((s) => s.toLowerCase() === rawSvc.toLowerCase()) ||
+            cleanServices.find(
+              (s) =>
+                s.toLowerCase().includes(rawSvc.toLowerCase()) ||
+                rawSvc.toLowerCase().includes(s.toLowerCase())
+            ) ||
+            rawSvc;
+          return {
+            serviceName: matchedSvc || "Dịch vụ VNPT",
+            packageName: String(item?.packageName || "").trim(),
+            cycleMonths: Math.max(1, Math.round(Number(item?.cycleMonths) || 12)),
+            estimatedFeePreTax: Math.max(0, Math.round(Number(item?.estimatedFeePreTax) || 0)),
+            equipmentFee: Math.max(0, Math.round(Number(item?.equipmentFee) || 0)),
+            whyThisIndustryNeedsIt: String(item?.whyThisIndustryNeedsIt || "").trim(),
+            priceSourceNote: String(item?.priceSourceNote || "").trim(),
+          };
+        })
+        .slice(0, 6);
+
+      const totalEstimatedPreTax = recommendedServices.reduce(
+        (sum, s) => sum + s.estimatedFeePreTax + s.equipmentFee,
+        0
+      );
+
+      res.json({
+        solutionTitle:
+          String(parsed.solutionTitle || "").trim() ||
+          `Giải pháp Chuyển đổi số VNPT cho ${cleanIndustry}`,
+        industryOverview: String(parsed.industryOverview || "").trim(),
+        painPoints: Array.isArray(parsed.painPoints)
+          ? parsed.painPoints.map((x) => String(x || "").trim()).filter(Boolean)
+          : [],
+        recommendedServices,
+        totalEstimatedPreTax,
+        comboBenefits: Array.isArray(parsed.comboBenefits)
+          ? parsed.comboBenefits.map((x) => String(x || "").trim()).filter(Boolean)
+          : [],
+        implementationTimeline: String(parsed.implementationTimeline || "").trim(),
+        zaloProposalMessage: String(parsed.zaloProposalMessage || "").trim(),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể lập đề xuất giải pháp theo ngành bằng AI");
+    }
+  });
+
+  app.post("/api/ai/rfq-checklist", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            "Chưa cấu hình GEMINI_API_KEY trên máy chủ để đọc công văn / hồ sơ chào giá.",
+        });
+        return;
+      }
+
+      const { fileName, extractedText, files, extraNote, availableServices } =
+        (req.body || {}) as {
+          fileName?: string;
+          extractedText?: string;
+          files?: Array<{ dataUrl?: string; mimeType?: string }>;
+          extraNote?: string;
+          availableServices?: string[];
+        };
+
+      const cleanFileName = String(fileName || "CongVanChaoGia").trim();
+      const textBody = String(extractedText || "").trim();
+      const rawFiles = Array.isArray(files) ? files.slice(0, 6) : [];
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+        : [];
+
+      if (!textBody && rawFiles.length === 0) {
+        res.status(400).json({
+          error: "Vui lòng tải file công văn/thư mời chào giá hoặc dán nội dung yêu cầu.",
+        });
+        return;
+      }
+
+      const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
+      if (rawFiles.length > 0) {
+        const allowedMimes = new Set([
+          "application/pdf",
+          "image/jpeg",
+          "image/jpg",
+          "image/png",
+          "image/webp",
+          "image/gif",
+          "image/heic",
+          "image/heif",
+        ]);
+        for (const f of rawFiles) {
+          const parsed = parseDataUrl(f?.dataUrl || "", f?.mimeType || "application/pdf");
+          if (!parsed || !parsed.base64Data) continue;
+          const normalizedMime =
+            parsed.mimeType === "image/jpg" ? "image/jpeg" : parsed.mimeType;
+          if (!allowedMimes.has(normalizedMime)) {
+            res.status(400).json({
+              error: `Định dạng "${normalizedMime}" chưa hỗ trợ đọc trực tiếp.`,
+            });
+            return;
+          }
+          parts.push({
+            inlineData: {
+              mimeType: normalizedMime,
+              data: parsed.base64Data,
+            },
+          });
+        }
+      }
+
+      parts.push({
+        text:
+          `Tên tệp/tài liệu: "${cleanFileName}"\n` +
+          (extraNote ? `Ghi chú thêm từ chuyên viên VNPT: ${String(extraNote).trim()}\n` : "") +
+          (cleanServices.length > 0
+            ? `Danh sách dịch vụ VNPT trong hệ thống (ưu tiên khớp tên): ${cleanServices.join(", ")}\n`
+            : "") +
+          (textBody
+            ? `\nNỘI DUNG CÔNG VĂN / YÊU CẦU BÁO GIÁ:\n---\n${textBody.slice(0, 75000)}\n---`
+            : "\nHãy đọc toàn bộ các trang công văn / thư mời chào giá đính kèm và trích xuất checklist chuẩn bị hồ sơ."),
+      });
+
+      const response = await generateOcrWithFallback(
+        ai,
+        { parts },
+        {
+          systemInstruction:
+            "Bạn là Chuyên viên Hồ sơ Thầu & B2B của VNPT tại Việt Nam.\n" +
+            "Nhiệm vụ: Đọc Công văn / Thư mời chào giá / Yêu cầu kỹ thuật / Hồ sơ mời cung cấp dịch vụ CNTT-Viễn thông, rồi bốc tách thành Checklist công việc & giấy tờ cần chuẩn bị để không bị thiếu sót hoặc trượt hạn.\n\n" +
+            "QUY TẮC BẮT BUỘC:\n" +
+            "1. `documentTitle`: Tiêu đề ngắn gọn của công văn / gói chào giá.\n" +
+            "2. `documentNumber`: Số ký hiệu công văn (nếu có).\n" +
+            "3. `issuingOrganization`: Tên cơ quan / trường học / doanh nghiệp phát hành công văn (đơn vị mời).\n" +
+            "4. `submissionDeadline`: Hạn chót nộp hồ sơ / thời gian thực hiện ghi trong văn bản (nếu không ghi rõ trả 'Không nêu rõ trong văn bản').\n" +
+            "5. `estimatedBudgetText` & `estimatedFeePreTax`: Dự toán kinh phí / giá gói ghi trong công văn (số nguyên VND nếu có, không có thì 0).\n" +
+            "6. `matchedServices`: Danh sách dịch vụ VNPT liên quan (khớp với DANH SÁCH DỊCH VỤ VNPT trong hệ thống nếu phù hợp).\n" +
+            "7. `executiveSummary`: 2–3 câu tóm tắt yêu cầu trọng tâm.\n" +
+            "8. `checklistItems`: Danh sách 5–15 đầu việc cụ thể cần chuẩn bị. Mỗi item gồm:\n" +
+            "   - `category`: ĐÚNG 1 trong 4 nhóm: `'Hồ sơ pháp lý'`, `'Kỹ thuật & Dịch vụ'`, `'Tài chính & Báo giá'`, `'Nghiệm thu & Bàn giao'`.\n" +
+            "   - `priority`: `'CRITICAL'` (bắt buộc không thể thiếu), `'HIGH'` (quan trọng), `'NORMAL'`.\n" +
+            "   - `title`: Tên hạng mục ngắn gọn.\n" +
+            "   - `detail`: Yêu cầu chi tiết từ văn bản.\n" +
+            "   - `dueHint`: Mốc cần xong (VD: 'Trước ngày nộp hồ sơ 1 ngày', 'Khi ký hợp đồng').\n" +
+            "   - `preparationTip`: Gợi ý cách VNPT chuẩn bị nhanh (VD: 'Dùng Kho báo giá', 'Đính kèm GPKD + ủy quyền VNPT tỉnh').\n" +
+            "9. `riskWarnings`: 1–4 lưu ý đặc biệt / điều kiện dễ sai sót (niêm phong phong bì, hiệu lực báo giá, chữ ký nháy, VAT, chứng chỉ kỹ thuật...).\n" +
+            "10. `draftConfirmMessage`: Tin nhắn Zalo / Email lịch sự xác nhận đã nhận công văn và hẹn gửi báo giá / khảo sát.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              documentTitle: { type: Type.STRING },
+              documentNumber: { type: Type.STRING },
+              issuingOrganization: { type: Type.STRING },
+              submissionDeadline: { type: Type.STRING },
+              estimatedBudgetText: { type: Type.STRING },
+              estimatedFeePreTax: { type: Type.NUMBER },
+              matchedServices: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              executiveSummary: { type: Type.STRING },
+              checklistItems: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    category: { type: Type.STRING },
+                    priority: { type: Type.STRING },
+                    title: { type: Type.STRING },
+                    detail: { type: Type.STRING },
+                    dueHint: { type: Type.STRING },
+                    preparationTip: { type: Type.STRING },
+                  },
+                  required: [
+                    "category",
+                    "priority",
+                    "title",
+                    "detail",
+                    "dueHint",
+                    "preparationTip",
+                  ],
+                },
+              },
+              riskWarnings: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              draftConfirmMessage: { type: Type.STRING },
+            },
+            required: [
+              "documentTitle",
+              "documentNumber",
+              "issuingOrganization",
+              "submissionDeadline",
+              "estimatedBudgetText",
+              "estimatedFeePreTax",
+              "matchedServices",
+              "executiveSummary",
+              "checklistItems",
+              "riskWarnings",
+              "draftConfirmMessage",
+            ],
+          },
+        },
+        { firstTimeoutMs: 25000, retryTimeoutMs: 28000 }
+      );
+
+      const rawText = (response.text || "{}").trim();
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+
+      const rawSvcs = Array.isArray(parsed.matchedServices)
+        ? parsed.matchedServices.map((s) => String(s || "").trim()).filter(Boolean)
+        : [];
+      const matchedServices = Array.from(
+        new Set(
+          rawSvcs.map(
+            (s) =>
+              cleanServices.find((avail) => avail.toLowerCase() === s.toLowerCase()) ||
+              cleanServices.find(
+                (avail) =>
+                  avail.toLowerCase().includes(s.toLowerCase()) ||
+                  s.toLowerCase().includes(avail.toLowerCase())
+              ) ||
+              s
+          )
+        )
+      );
+
+      const allowedCategories = new Set([
+        "Hồ sơ pháp lý",
+        "Kỹ thuật & Dịch vụ",
+        "Tài chính & Báo giá",
+        "Nghiệm thu & Bàn giao",
+      ]);
+
+      const rawChecklist = Array.isArray(parsed.checklistItems)
+        ? (parsed.checklistItems as Array<Record<string, unknown>>)
+        : [];
+      const checklistItems = rawChecklist
+        .map((item, idx) => {
+          const catRaw = String(item?.category || "").trim();
+          const category = allowedCategories.has(catRaw) ? catRaw : "Hồ sơ pháp lý";
+          const prioRaw = String(item?.priority || "").trim().toUpperCase();
+          const priority: "CRITICAL" | "HIGH" | "NORMAL" =
+            prioRaw === "CRITICAL"
+              ? "CRITICAL"
+              : prioRaw === "HIGH"
+              ? "HIGH"
+              : "NORMAL";
+          const title = String(item?.title || "").trim();
+          if (!title) return null;
+          return {
+            id: `chk_${Date.now()}_${idx}`,
+            category,
+            priority,
+            title,
+            detail: String(item?.detail || "").trim(),
+            dueHint: String(item?.dueHint || "").trim(),
+            preparationTip: String(item?.preparationTip || "").trim(),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .slice(0, 30);
+
+      res.json({
+        documentTitle:
+          String(parsed.documentTitle || "").trim() ||
+          `Yêu cầu báo giá / Công văn (${cleanFileName})`,
+        documentNumber: String(parsed.documentNumber || "").trim(),
+        issuingOrganization: String(parsed.issuingOrganization || "").trim(),
+        submissionDeadline: String(parsed.submissionDeadline || "").trim(),
+        estimatedBudgetText: String(parsed.estimatedBudgetText || "").trim(),
+        estimatedFeePreTax: Math.max(0, Math.round(Number(parsed.estimatedFeePreTax) || 0)),
+        matchedServices,
+        executiveSummary: String(parsed.executiveSummary || "").trim(),
+        checklistItems,
+        riskWarnings: Array.isArray(parsed.riskWarnings)
+          ? parsed.riskWarnings.map((x) => String(x || "").trim()).filter(Boolean)
+          : [],
+        draftConfirmMessage: String(parsed.draftConfirmMessage || "").trim(),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể đọc công văn / tách checklist hồ sơ");
     }
   });
 

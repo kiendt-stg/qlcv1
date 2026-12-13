@@ -22,6 +22,8 @@ import {
 import { ToastType } from '../types';
 import {
   AiTemplateAutoTagSuggestion,
+  convertFilesToTemplateSource,
+  isDocxTemplateFile,
   requestAiTemplateAutoTag,
 } from '../utils/aiWorkspaceTools';
 import {
@@ -41,15 +43,21 @@ import {
   saveWordTemplate,
 } from '../utils/wordTemplateStore';
 
+const ACCEPTED_TEMPLATE_FILES =
+  '.docx,.doc,.pdf,.txt,.md,.html,.htm,.rtf,.xlsx,.xls,.csv,image/*,.jpg,.jpeg,.png,.webp,.heic,.heif';
+
 export interface AutoTagTemplateSource {
   existingTemplateId?: string;
   name: string;
   fileName: string;
+  originalFileName?: string;
   serviceName: string;
   docKind: CustomWordDocKind;
   isDefault: boolean;
   binary: ArrayBuffer;
   autoDetectMetadata?: boolean;
+  precomputedSummary?: string;
+  precomputedMappings?: AiTemplateAutoTagSuggestion[];
 }
 
 interface EditableAutoTagRow {
@@ -212,6 +220,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
   const [templateSummary, setTemplateSummary] = useState('');
   const [scanning, setScanning] = useState(false);
+  const [convertingLabel, setConvertingLabel] = useState('');
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [scanError, setScanError] = useState('');
   const [applying, setApplying] = useState(false);
   const [savedSuccessMeta, setSavedSuccessMeta] = useState<CustomWordTemplateMeta | null>(null);
@@ -284,7 +294,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     return map;
   }, [rows]);
 
-  const runScan = async (targetSource: AutoTagTemplateSource) => {
+  const runScan = async (targetSource: AutoTagTemplateSource, forceRescan = false) => {
     setScanning(true);
     setScanError('');
     setTemplateSummary('');
@@ -311,6 +321,29 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           /(\.{3,}|_{3,}|…{2,}|☐|□|\[\s*\])/.test(s.text || '')
         ) || extracted[0];
       setManualSlotId(firstCandidate?.slotId || '');
+
+      if (!forceRescan && Array.isArray(targetSource.precomputedMappings)) {
+        setTemplateSummary(
+          targetSource.precomputedSummary ||
+            `Đã chuyển đổi "${
+              targetSource.originalFileName || targetSource.fileName
+            }" sang mẫu Word (.docx) và bốc tách ${targetSource.precomputedMappings.length} vị trí biến.`
+        );
+        setRows(
+          targetSource.precomputedMappings.map((m) => ({
+            id: m.id,
+            slotId: m.slotId,
+            actionType: m.actionType,
+            anchorText: m.anchorText,
+            targetSnippet: m.targetSnippet,
+            tag: m.suggestedTag,
+            confidence: m.confidence,
+            reason: m.reason,
+            selected: true,
+          }))
+        );
+        return;
+      }
 
       const result = await requestAiTemplateAutoTag({
         templateName: targetSource.name || targetSource.fileName,
@@ -378,58 +411,110 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setSearchQuery('');
     setConfidenceFilter('ALL');
     setShowManualAdd(false);
-    void runScan(initialSource);
+    void runScan(initialSource, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSource]);
 
-  const handlePickUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processSelectedFiles = async (files: File[]) => {
+    if (files.length === 0) return;
 
-    if (!/\.docx$/i.test(file.name)) {
-      showToast('Chỉ hỗ trợ file Microsoft Word chuẩn .docx.', 'error');
-      return;
-    }
-    if (file.size > MAX_WORD_TEMPLATE_BYTES) {
-      showToast('Dung lượng file Word vượt quá giới hạn 15 MB.', 'error');
+    const totalSize = files.reduce((acc, f) => acc + f.size, 0);
+    if (totalSize > MAX_WORD_TEMPLATE_BYTES * 2 || files.some((f) => f.size > MAX_WORD_TEMPLATE_BYTES)) {
+      showToast('Dung lượng tệp vượt quá giới hạn 15 MB mỗi tệp.', 'error');
       return;
     }
 
+    const primary = files[0];
+
+    if (files.length === 1 && isDocxTemplateFile(primary)) {
+      try {
+        const arrayBuffer = await primary.arrayBuffer();
+        inspectDocxTemplate(arrayBuffer);
+
+        const resolvedDocKind: CustomWordDocKind =
+          uploadDocKindHint === 'AUTO' ? 'CONTRACT' : uploadDocKindHint;
+        const resolvedService = uploadServiceHint === 'AUTO' ? 'ALL' : uploadServiceHint;
+        const baseTitle = primary.name.replace(/\.docx$/i, '').trim();
+
+        const nextSource: AutoTagTemplateSource = {
+          name: baseTitle || 'Mẫu hợp đồng VNPT mới',
+          fileName: primary.name,
+          originalFileName: primary.name,
+          serviceName: resolvedService,
+          docKind: resolvedDocKind,
+          isDefault: true,
+          binary: arrayBuffer,
+          autoDetectMetadata:
+            uploadServiceHint === 'AUTO' || uploadDocKindHint === 'AUTO',
+        };
+
+        setSource(nextSource);
+        setMetaName(nextSource.name);
+        setMetaService(resolvedService);
+        setMetaDocKind(resolvedDocKind);
+        setMetaIsDefault(true);
+        setSearchQuery('');
+        setShowManualAdd(false);
+        void runScan(nextSource, true);
+      } catch (err: unknown) {
+        showToast(
+          err instanceof Error ? err.message : 'Không thể đọc file Word (.docx).',
+          'error'
+        );
+      }
+      return;
+    }
+
+    const label =
+      files.length > 1 ? `${primary.name} (+${files.length - 1} trang)` : primary.name;
+    setConvertingLabel(label);
+    setScanError('');
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      inspectDocxTemplate(arrayBuffer);
-
-      const resolvedDocKind: CustomWordDocKind =
-        uploadDocKindHint === 'AUTO' ? 'CONTRACT' : uploadDocKindHint;
-      const resolvedService = uploadServiceHint === 'AUTO' ? 'ALL' : uploadServiceHint;
-      const baseTitle = file.name.replace(/\.docx$/i, '').trim();
+      const converted = await convertFilesToTemplateSource({
+        files,
+        docKindHint: uploadDocKindHint,
+        serviceHint: uploadServiceHint,
+        availableServices: services,
+        tagCatalog: tagCatalogFlat,
+      });
 
       const nextSource: AutoTagTemplateSource = {
-        name: baseTitle || 'Mẫu hợp đồng VNPT mới',
-        fileName: file.name,
-        serviceName: resolvedService,
-        docKind: resolvedDocKind,
+        name: converted.name,
+        fileName: converted.fileName,
+        originalFileName: converted.originalFileName,
+        serviceName: converted.serviceName,
+        docKind: converted.docKind,
         isDefault: true,
-        binary: arrayBuffer,
-        autoDetectMetadata:
-          uploadServiceHint === 'AUTO' || uploadDocKindHint === 'AUTO',
+        binary: converted.binary,
+        autoDetectMetadata: false,
+        precomputedSummary: converted.templateSummary,
+        precomputedMappings: converted.precomputedMappings,
       };
 
       setSource(nextSource);
       setMetaName(nextSource.name);
-      setMetaService(resolvedService);
-      setMetaDocKind(resolvedDocKind);
+      setMetaService(nextSource.serviceName);
+      setMetaDocKind(nextSource.docKind);
       setMetaIsDefault(true);
       setSearchQuery('');
       setShowManualAdd(false);
-      void runScan(nextSource);
+      void runScan(nextSource, false);
     } catch (err: unknown) {
       showToast(
-        err instanceof Error ? err.message : 'Không thể đọc file Word (.docx).',
+        err instanceof Error
+          ? err.message
+          : 'Không thể đọc và chuyển đổi tệp hợp đồng sang mẫu Word.',
         'error'
       );
+    } finally {
+      setConvertingLabel('');
     }
+  };
+
+  const handlePickUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    await processSelectedFiles(files);
   };
 
   const handleLoadExistingTemplate = async (tpl: CustomWordTemplateMeta) => {
@@ -732,14 +817,15 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
   const selectedManualSlot = slotMap.get(manualSlotId);
 
-  // Empty state when user opens Builder inside Trợ lý AI before choosing a .docx file
+  // Empty state when user opens Builder inside Trợ lý AI before choosing a contract file
   if (!source) {
     return (
       <div className="space-y-4">
         <input
           ref={fileInputRef}
           type="file"
-          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          multiple
+          accept={ACCEPTED_TEMPLATE_FILES}
           onChange={(e) => void handlePickUploadFile(e)}
           className="hidden"
         />
@@ -751,7 +837,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 Tải 1 hợp đồng bất kỳ → AI bốc tách biến &amp; mở Khung sửa mẫu
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Hỗ trợ cả hợp đồng <strong>đã ký đầy đủ thông tin khách hàng</strong> lẫn <strong>file mẫu trắng dấu chấm / ô vuông ☐</strong> của mọi dịch vụ VNPT.
+                Hỗ trợ đa định dạng: <strong>Word (.docx, .doc)</strong>, <strong>PDF</strong>, <strong>Ảnh chụp/Scan nhiều trang (JPG, PNG, WEBP)</strong>, <strong>TXT / HTML / RTF / Excel</strong> — cả hợp đồng đã điền đủ thông tin lẫn mẫu trắng dấu chấm.
               </p>
             </div>
             {onOpenTemplatesLibrary && (
@@ -776,7 +862,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 onChange={(e) => setUploadServiceHint(e.target.value)}
                 className="w-full h-9 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-medium"
               >
-                <option value="AUTO">Tự nhận diện theo nội dung file Word (Khuyên dùng)</option>
+                <option value="AUTO">Tự nhận diện theo nội dung tài liệu (Khuyên dùng)</option>
                 <option value="ALL">Dùng chung mọi dịch vụ (ALL)</option>
                 {services.map((s) => (
                   <option key={s} value={s}>
@@ -805,24 +891,58 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           </div>
 
           <div
-            onClick={() => fileInputRef.current?.click()}
-            className="border-2 border-dashed border-blue-300 hover:border-[#005aab] bg-blue-50/40 hover:bg-blue-50/70 rounded-lg p-7 text-center cursor-pointer transition space-y-2.5"
+            onClick={() => {
+              if (!convertingLabel) fileInputRef.current?.click();
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(false);
+              if (convertingLabel) return;
+              const dropped = Array.from(e.dataTransfer.files || []);
+              void processSelectedFiles(dropped);
+            }}
+            className={`border-2 border-dashed rounded-lg p-7 text-center transition space-y-2.5 ${
+              convertingLabel
+                ? 'border-[#005aab] bg-blue-50/70 cursor-wait'
+                : isDraggingFile
+                ? 'border-[#005aab] bg-blue-100/50 cursor-pointer'
+                : 'border-blue-300 hover:border-[#005aab] bg-blue-50/40 hover:bg-blue-50/70 cursor-pointer'
+            }`}
           >
-            <div className="w-11 h-11 rounded-lg bg-white border border-blue-200 text-[#005aab] flex items-center justify-center mx-auto">
-              <FileUp className="w-5 h-5" />
-            </div>
-            <div className="text-sm font-bold text-slate-900">
-              Chọn 1 file Hợp đồng / Biên bản Word (.docx) bất kỳ
-            </div>
-            <p className="text-xs text-slate-600 max-w-lg mx-auto">
-              AI sẽ tự đọc toàn bộ văn bản &amp; bảng, tách tên công ty, MST, địa chỉ, đại diện, gói cước, số tiền thành biến trộn chuẩn {'{...}'}, sau đó mở Khung sửa chi tiết trước khi lưu vào Kho mẫu.
-            </p>
-            <div className="pt-1">
-              <span className="inline-flex h-9 px-4 rounded-md btn-primary-vnpt text-xs font-semibold items-center gap-1.5">
-                <Upload className="w-3.5 h-3.5" />
-                <span>Chọn file Word (.docx)</span>
-              </span>
-            </div>
+            {convertingLabel ? (
+              <>
+                <Loader2 className="w-9 h-9 text-[#005aab] animate-spin mx-auto" />
+                <div className="text-sm font-bold text-slate-900">
+                  AI đang đọc &amp; dựng mẫu Word từ &ldquo;{convertingLabel}&rdquo;...
+                </div>
+                <p className="text-xs text-slate-600 max-w-lg mx-auto">
+                  Đang số hóa toàn bộ nội dung, bảng biểu và bốc tách biến trộn chuẩn {'{...}'} để mở Khung chỉnh sửa.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="w-11 h-11 rounded-lg bg-white border border-blue-200 text-[#005aab] flex items-center justify-center mx-auto">
+                  <FileUp className="w-5 h-5" />
+                </div>
+                <div className="text-sm font-bold text-slate-900">
+                  Kéo thả hoặc chọn file Hợp đồng / Biên bản bất kỳ
+                </div>
+                <p className="text-xs text-slate-600 max-w-xl mx-auto">
+                  Nhận <strong>.docx, .doc, .pdf, ảnh chụp (chọn nhiều trang), .txt, .html, .rtf, .md, .xlsx</strong>. AI tự chuyển đổi thành Word chuẩn, tách tên công ty, MST, địa chỉ, giá trị thành biến {'{...}'} rồi mở Khung sửa trước khi lưu.
+                </p>
+                <div className="pt-1">
+                  <span className="inline-flex h-9 px-4 rounded-md btn-primary-vnpt text-xs font-semibold items-center gap-1.5">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Chọn file (Word, PDF, Ảnh, TXT...)</span>
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -868,7 +988,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        multiple
+        accept={ACCEPTED_TEMPLATE_FILES}
         onChange={(e) => void handlePickUploadFile(e)}
         className="hidden"
       />
@@ -881,10 +1002,16 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           </div>
           <div className="min-w-0">
             <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-              Khung sửa &amp; Chuẩn hóa Hợp đồng mẫu (.docx)
+              Khung sửa &amp; Chuẩn hóa Hợp đồng mẫu
             </h3>
             <p className="text-xs text-slate-600 truncate mt-0.5 tabular-nums">
-              File gốc: <strong className="text-slate-800">{source.fileName}</strong>
+              Nguồn gốc:{' '}
+              <strong className="text-slate-800">
+                {source.originalFileName || source.fileName}
+              </strong>
+              {source.originalFileName && source.originalFileName !== source.fileName
+                ? ` → ${source.fileName}`
+                : ''}
               {slots.length > 0 ? ` · ${slots.length} dòng/ô đã bốc tách` : ''}
             </p>
           </div>
@@ -894,18 +1021,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           {!isModal && (
             <button
               type="button"
-              disabled={scanning || applying}
+              disabled={scanning || applying || Boolean(convertingLabel)}
               onClick={() => fileInputRef.current?.click()}
               className="h-8 px-2.5 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
-              <Upload className="w-3.5 h-3.5 text-[#005aab]" />
-              <span>Tải hợp đồng khác</span>
+              {convertingLabel ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#005aab]" />
+              ) : (
+                <Upload className="w-3.5 h-3.5 text-[#005aab]" />
+              )}
+              <span>{convertingLabel ? 'Đang chuyển đổi...' : 'Tải hợp đồng khác'}</span>
             </button>
           )}
           <button
             type="button"
-            disabled={scanning || applying}
-            onClick={() => void runScan(source)}
+            disabled={scanning || applying || Boolean(convertingLabel)}
+            onClick={() => void runScan(source, true)}
             className="h-8 px-2.5 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />

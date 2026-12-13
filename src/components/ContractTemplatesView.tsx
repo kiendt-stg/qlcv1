@@ -33,6 +33,10 @@ import {
   AiTemplateAutoTagModal,
   AutoTagTemplateSource,
 } from './AiTemplateAutoTagModal';
+import {
+  convertFilesToTemplateSource,
+  isDocxTemplateFile,
+} from '../utils/aiWorkspaceTools';
 
 interface ContractTemplatesViewProps {
   targetUsername: string;
@@ -149,71 +153,110 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   };
 
   const handleUploadTemplateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
 
     setUploadError('');
-    if (!/\.docx$/i.test(file.name)) {
-      setUploadError('Chỉ hỗ trợ file Microsoft Word chuẩn .docx (không hỗ trợ .doc cũ).');
-      return;
-    }
-    if (file.size > MAX_WORD_TEMPLATE_BYTES) {
-      setUploadError('Dung lượng file mẫu vượt quá giới hạn 15 MB.');
+    if (files.some((f) => f.size > MAX_WORD_TEMPLATE_BYTES)) {
+      setUploadError('Dung lượng mỗi tệp tải lên vượt quá giới hạn 15 MB.');
       return;
     }
 
+    const primary = files[0];
     setUploading(true);
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
-      const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
+      if (files.length === 1 && isDocxTemplateFile(primary)) {
+        const arrayBuffer = await primary.arrayBuffer();
+        const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
+        const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
 
-      const cleanName =
-        uploadTemplateName.trim() ||
-        `${DOC_KIND_LABELS[uploadDocKind]}${
-          uploadServiceName !== 'ALL' ? ` - ${uploadServiceName}` : ' chuẩn VNPT'
-        } (${file.name.replace(/\.docx$/i, '')})`;
+        const cleanName =
+          uploadTemplateName.trim() ||
+          `${DOC_KIND_LABELS[uploadDocKind]}${
+            uploadServiceName !== 'ALL' ? ` - ${uploadServiceName}` : ' chuẩn VNPT'
+          } (${primary.name.replace(/\.docx$/i, '')})`;
 
-      const saved = await saveWordTemplate({
-        ownerUsername: targetUsername,
-        name: cleanName,
-        serviceName: uploadServiceName,
-        docKind: uploadDocKind,
-        fileName: file.name,
-        sizeBytes: file.size,
-        detectedTags,
-        delimiterMode,
-        isDefault: setAsDefaultOnUpload,
-        binary: arrayBuffer,
-      });
-
-      setUploadTemplateName('');
-      await onRefresh();
-
-      if (detectedTags.length > 0) {
-        showToast(
-          `Đã lưu mẫu "${saved.name}" (${detectedTags.length} biến trộn).`,
-          'success'
-        );
-      } else {
-        showToast(
-          `Đã lưu "${saved.name}". Đang mở AI tự động quét và gắn biến trộn...`,
-          'info'
-        );
-        setAutoTagSource({
-          existingTemplateId: saved.id,
-          name: saved.name,
-          fileName: saved.fileName,
-          serviceName: saved.serviceName,
-          docKind: saved.docKind,
-          isDefault: Boolean(saved.isDefault),
+        const saved = await saveWordTemplate({
+          ownerUsername: targetUsername,
+          name: cleanName,
+          serviceName: uploadServiceName,
+          docKind: uploadDocKind,
+          fileName: primary.name,
+          sizeBytes: primary.size,
+          detectedTags,
+          delimiterMode,
+          isDefault: setAsDefaultOnUpload,
           binary: arrayBuffer,
         });
+
+        setUploadTemplateName('');
+        await onRefresh();
+
+        if (detectedTags.length > 0) {
+          showToast(
+            `Đã lưu mẫu "${saved.name}" (${detectedTags.length} biến trộn).`,
+            'success'
+          );
+        } else {
+          showToast(
+            `Đã lưu "${saved.name}". Đang mở AI tự động quét và gắn biến trộn...`,
+            'info'
+          );
+          setAutoTagSource({
+            existingTemplateId: saved.id,
+            name: saved.name,
+            fileName: saved.fileName,
+            serviceName: saved.serviceName,
+            docKind: saved.docKind,
+            isDefault: Boolean(saved.isDefault),
+            binary: arrayBuffer,
+          });
+        }
+        return;
       }
+
+      // Non-DOCX file(s): PDF, images, .doc, .txt, .html, .rtf, .md, .xlsx/.xls
+      const tagCatalog = WORD_MERGE_TAG_GROUPS.flatMap((g) =>
+        g.items
+          .filter((item) => !item.tag.startsWith('{#') && !item.tag.startsWith('{/'))
+          .map((item) => ({
+            tag: item.tag,
+            label: item.label,
+            example: item.example,
+          }))
+      );
+
+      const converted = await convertFilesToTemplateSource({
+        files,
+        docKindHint: uploadDocKind,
+        serviceHint: uploadServiceName === 'ALL' ? 'AUTO' : uploadServiceName,
+        availableServices: serviceOptions,
+        tagCatalog,
+      });
+
+      const resolvedName = uploadTemplateName.trim() || converted.name;
+      setUploadTemplateName('');
+      showToast(
+        `Đã chuyển đổi "${converted.originalFileName}" sang mẫu Word. Vui lòng kiểm tra biến trong Khung sửa trước khi lưu.`,
+        'info'
+      );
+      setAutoTagSource({
+        name: resolvedName,
+        fileName: converted.fileName,
+        originalFileName: converted.originalFileName,
+        serviceName:
+          uploadServiceName !== 'ALL' ? uploadServiceName : converted.serviceName,
+        docKind: uploadDocKind || converted.docKind,
+        isDefault: setAsDefaultOnUpload,
+        binary: converted.binary,
+        autoDetectMetadata: false,
+        precomputedSummary: converted.templateSummary,
+        precomputedMappings: converted.precomputedMappings,
+      });
     } catch (err: unknown) {
       const msg =
-        err instanceof Error ? err.message : 'Không thể đọc hoặc lưu file mẫu .docx.';
+        err instanceof Error ? err.message : 'Không thể đọc hoặc chuyển đổi tệp hợp đồng.';
       setUploadError(msg);
       showToast(msg, 'error');
     } finally {
@@ -462,7 +505,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
           <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5">
             <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
               <FileUp className="w-4 h-4 text-[#005aab]" />
-              <span>Tải mẫu Word mới (.docx)</span>
+              <span>Tải mẫu hợp đồng mới (Word, PDF, Ảnh, TXT...)</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -525,7 +568,8 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              multiple
+              accept=".docx,.doc,.pdf,.txt,.md,.html,.htm,.rtf,.xlsx,.xls,.csv,image/*,.jpg,.jpeg,.png,.webp,.heic,.heif"
               onChange={(e) => void handleUploadTemplateFile(e)}
               className="hidden"
             />
@@ -537,7 +581,11 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
               className="w-full h-9 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
-              <span>Chọn file Word (.docx) để tải lên &amp; lưu</span>
+              <span>
+                {uploading
+                  ? 'AI đang đọc & dựng mẫu Word...'
+                  : 'Chọn file (.docx, .doc, PDF, Ảnh, TXT...)'}
+              </span>
             </button>
 
             {uploadError && (

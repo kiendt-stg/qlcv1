@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Briefcase,
   Building2,
   Calculator,
   Check,
   CheckCircle2,
+  ClipboardList,
   ClipboardPaste,
   Contact,
   FilePlus2,
@@ -64,6 +66,8 @@ import { AiSmartQuotePanel } from './AiSmartQuotePanel';
 import { AiBankReconcilePanel } from './AiBankReconcilePanel';
 import { AiExecutiveBriefPanel } from './AiExecutiveBriefPanel';
 import { AiTemplateBuilderPanel } from './AiTemplateBuilderPanel';
+import { AiIndustryProposalPanel } from './AiIndustryProposalPanel';
+import { AiRfqChecklistPanel } from './AiRfqChecklistPanel';
 import {
   AiTaxCrossCheckPanel,
   ApplyTaxFixOutcome,
@@ -74,6 +78,8 @@ export type AiHubTab =
   | 'zalo'
   | 'templateBuilder'
   | 'taxCheck'
+  | 'industryProposal'
+  | 'rfqChecklist'
   | 'quoteAdvisor'
   | 'outreach'
   | 'reconcile'
@@ -698,6 +704,8 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
             { id: 'zalo' as const, label: 'Bóc tách Zalo → HĐ', icon: Wand2 },
             { id: 'templateBuilder' as const, label: 'Tạo Hợp đồng mẫu', icon: FileUp },
             { id: 'taxCheck' as const, label: 'Đối soát MST (Thuế)', icon: ShieldAlert },
+            { id: 'industryProposal' as const, label: 'Giải pháp theo ngành', icon: Briefcase },
+            { id: 'rfqChecklist' as const, label: 'Checklist Công văn / Chào giá', icon: ClipboardList },
             { id: 'quoteAdvisor' as const, label: 'Tư vấn & Lập Báo giá', icon: Calculator },
             { id: 'outreach' as const, label: 'Soạn CSKH & Bán chéo', icon: MessageCircle },
             { id: 'reconcile' as const, label: 'Đối soát Chuyển khoản', icon: Landmark },
@@ -760,6 +768,26 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           quotes={quotes}
           senderName={senderName}
           onCreateUpsellRecord={onCreateUpsellRecord}
+          showToast={showToast}
+        />
+      ) : activeTab === 'industryProposal' ? (
+        <AiIndustryProposalPanel
+          services={services}
+          quotes={quotes}
+          customerDirectory={customerDirectory}
+          senderName={senderName}
+          onApplyPlanToWork={onApplyAiQuotePlan}
+          showToast={showToast}
+        />
+      ) : activeTab === 'rfqChecklist' ? (
+        <AiRfqChecklistPanel
+          services={services}
+          onCreateProjectWork={(params) =>
+            void onApplyAiQuotePlan({
+              ...params,
+              customer: null,
+            })
+          }
           showToast={showToast}
         />
       ) : activeTab === 'quoteAdvisor' ? (

@@ -2,10 +2,17 @@ import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
 import {
   AlignmentType,
+  BorderStyle,
   Document,
   Packer,
   Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableLayoutType,
+  TableRow,
   TextRun,
+  WidthType,
 } from 'docx';
 import { ContractRecord, UserProfile } from '../types';
 import {
@@ -1300,4 +1307,495 @@ export function applyDocxAutoTags(
     delimiterMode: inspection.delimiterMode,
   };
 }
+
+export interface ConvertedTemplateReplacement {
+  targetSnippet: string;
+  suggestedTag: string;
+  confidence: 'HIGH' | 'MEDIUM';
+  reason: string;
+}
+
+export interface ConvertedTemplateBlock {
+  blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
+  text?: string;
+  replacements?: ConvertedTemplateReplacement[];
+  rows?: Array<{
+    cells: Array<{
+      text: string;
+      isHeader?: boolean;
+      replacements?: ConvertedTemplateReplacement[];
+    }>;
+  }>;
+}
+
+export interface BuiltDocxFromBlocksResult {
+  binary: ArrayBuffer;
+  slots: DocxExtractedSlot[];
+  precomputedMappings: Array<{
+    id: string;
+    slotId: string;
+    actionType: 'REPLACE_TEXT' | 'FILL_EMPTY';
+    anchorText: string;
+    targetSnippet: string;
+    suggestedTag: string;
+    confidence: 'HIGH' | 'MEDIUM';
+    reason: string;
+  }>;
+}
+
+export async function buildDocxFromConvertedBlocks(
+  blocks: ConvertedTemplateBlock[]
+): Promise<BuiltDocxFromBlocksResult> {
+  const docChildren: Array<Paragraph | Table> = [];
+  const expectedParagraphs: Array<{
+    rawText: string;
+    replacements: ConvertedTemplateReplacement[];
+  }> = [];
+
+  const tableBorder = {
+    style: BorderStyle.SINGLE,
+    size: 4,
+    color: 'CBD5E1',
+  };
+
+  for (const block of blocks) {
+    if (block.blockType === 'TABLE' && Array.isArray(block.rows) && block.rows.length > 0) {
+      const maxCols = Math.max(
+        1,
+        ...block.rows.map((r) => (Array.isArray(r.cells) ? r.cells.length : 0))
+      );
+      const colWidth = Math.max(800, Math.floor(9355 / maxCols));
+
+      const tableRows = block.rows.map((row) => {
+        const paddedCells = [...(row.cells || [])];
+        while (paddedCells.length < maxCols) {
+          paddedCells.push({ text: '', isHeader: false, replacements: [] });
+        }
+
+        return new TableRow({
+          children: paddedCells.map((cell) => {
+            const cellReps = Array.isArray(cell.replacements) ? cell.replacements : [];
+            let cellText = String(cell.text ?? '').replace(/\r?\n/g, ' ').trim();
+            const normalizedReps = cellReps.map((r) => ({ ...r }));
+
+            if (!cellText && normalizedReps.length > 0) {
+              cellText = '........';
+              normalizedReps[0] = {
+                ...normalizedReps[0],
+                targetSnippet: '........',
+              };
+            }
+
+            if (cellText) {
+              expectedParagraphs.push({
+                rawText: cellText,
+                replacements: normalizedReps,
+              });
+            }
+
+            return new TableCell({
+              width: { size: colWidth, type: WidthType.DXA },
+              borders: {
+                top: tableBorder,
+                bottom: tableBorder,
+                left: tableBorder,
+                right: tableBorder,
+              },
+              margins: { top: 80, bottom: 80, left: 100, right: 100 },
+              ...(cell.isHeader
+                ? {
+                    shading: {
+                      type: ShadingType.CLEAR,
+                      fill: 'F1F5F9',
+                    },
+                  }
+                : {}),
+              children: [
+                new Paragraph({
+                  alignment: cell.isHeader ? AlignmentType.CENTER : AlignmentType.LEFT,
+                  spacing: { before: 20, after: 20, line: 260 },
+                  children: [
+                    new TextRun({
+                      text: cellText,
+                      font: 'Times New Roman',
+                      size: 23,
+                      bold: Boolean(cell.isHeader),
+                      color: '0F172A',
+                    }),
+                  ],
+                }),
+              ],
+            });
+          }),
+        });
+      });
+
+      docChildren.push(
+        new Table({
+          layout: TableLayoutType.FIXED,
+          width: { size: 9355, type: WidthType.DXA },
+          rows: tableRows,
+        })
+      );
+      continue;
+    }
+
+    const rawBlockText = String(block.text || '');
+    const lines = rawBlockText
+      .split(/\r?\n/)
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0);
+    const blockReps = Array.isArray(block.replacements) ? block.replacements : [];
+
+    for (const line of lines) {
+      const lineReps = blockReps.filter(
+        (r) =>
+          r.targetSnippet &&
+          (line.includes(r.targetSnippet) ||
+            line.toLowerCase().includes(r.targetSnippet.toLowerCase()))
+      );
+      expectedParagraphs.push({
+        rawText: line,
+        replacements: lineReps,
+      });
+
+      const isTitle = block.blockType === 'TITLE';
+      const isCenterBold = block.blockType === 'CENTER_BOLD';
+      const isHeading = block.blockType === 'HEADING';
+
+      docChildren.push(
+        new Paragraph({
+          alignment: isTitle || isCenterBold ? AlignmentType.CENTER : AlignmentType.LEFT,
+          spacing: {
+            before: isTitle ? 120 : isHeading ? 100 : 0,
+            after: isTitle ? 120 : isHeading ? 60 : 75,
+            line: 276,
+          },
+          children: [
+            new TextRun({
+              text: line,
+              font: 'Times New Roman',
+              size: isTitle ? 28 : isCenterBold ? 25 : 25,
+              bold: isTitle || isCenterBold || isHeading,
+              color: '0F172A',
+            }),
+          ],
+        })
+      );
+    }
+  }
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: {
+            size: { width: 11906, height: 16838 },
+            margin: { top: 1134, bottom: 1134, left: 1417, right: 1134 },
+          },
+        },
+        children:
+          docChildren.length > 0
+            ? docChildren
+            : [
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text: 'HỢP ĐỒNG CUNG CẤP DỊCH VỤ',
+                      font: 'Times New Roman',
+                      size: 28,
+                      bold: true,
+                    }),
+                  ],
+                }),
+              ],
+      },
+    ],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const binary = await blob.arrayBuffer();
+  const slots = extractDocxTaggableSlots(binary);
+
+  const normCmp = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const precomputedMappings: BuiltDocxFromBlocksResult['precomputedMappings'] = [];
+  let slotCursor = 0;
+
+  expectedParagraphs.forEach((exp, expIdx) => {
+    const expNorm = normCmp(exp.rawText);
+    let matchedSlot: DocxExtractedSlot | undefined;
+
+    for (let i = slotCursor; i < slots.length; i += 1) {
+      const candidate = slots[i];
+      const candNorm = normCmp(candidate.text || '');
+      if (candNorm && candNorm === expNorm) {
+        matchedSlot = candidate;
+        slotCursor = i + 1;
+        break;
+      }
+    }
+
+    if (!matchedSlot && exp.replacements.length > 0) {
+      const firstNeedle = normCmp(exp.replacements[0]?.targetSnippet || '');
+      for (let i = slotCursor; i < slots.length; i += 1) {
+        const candidate = slots[i];
+        const candNorm = normCmp(candidate.text || '');
+        if (firstNeedle && candNorm.includes(firstNeedle)) {
+          matchedSlot = candidate;
+          slotCursor = i + 1;
+          break;
+        }
+      }
+    }
+
+    if (!matchedSlot || exp.replacements.length === 0) return;
+
+    exp.replacements.forEach((rep, repIdx) => {
+      precomputedMappings.push({
+        id: `convtag_${Date.now()}_${expIdx}_${repIdx}`,
+        slotId: matchedSlot!.slotId,
+        actionType: matchedSlot!.isEmptyCell ? 'FILL_EMPTY' : 'REPLACE_TEXT',
+        anchorText: matchedSlot!.isEmptyCell ? '' : matchedSlot!.text,
+        targetSnippet: matchedSlot!.isEmptyCell ? '' : rep.targetSnippet,
+        suggestedTag: rep.suggestedTag,
+        confidence: rep.confidence,
+        reason: rep.reason || 'AI tự bốc tách khi chuyển đổi sang mẫu Word',
+      });
+    });
+  });
+
+  return {
+    binary,
+    slots,
+    precomputedMappings,
+  };
+}
+
+export async function generateIndustryProposalDocx(params: {
+  industryName: string;
+  companyScale: string;
+  customerName?: string;
+  senderName?: string;
+  result: {
+    solutionTitle: string;
+    industryOverview: string;
+    painPoints: string[];
+    recommendedServices: Array<{
+      serviceName: string;
+      packageName: string;
+      cycleMonths: number;
+      estimatedFeePreTax: number;
+      equipmentFee: number;
+      whyThisIndustryNeedsIt: string;
+      priceSourceNote: string;
+    }>;
+    totalEstimatedPreTax: number;
+    comboBenefits: string[];
+    implementationTimeline: string;
+  };
+}): Promise<{ blob: Blob; fileName: string }> {
+  const { industryName, companyScale, customerName, senderName, result } = params;
+  const blocks: ConvertedTemplateBlock[] = [
+    {
+      blockType: 'CENTER_BOLD',
+      text: 'VNPT — ĐỀ XUẤT GIẢI PHÁP CHUYỂN ĐỔI SỐ CHUYÊN NGÀNH',
+    },
+    {
+      blockType: 'TITLE',
+      text: result.solutionTitle.toUpperCase(),
+    },
+    {
+      blockType: 'PARAGRAPH',
+      text: [
+        customerName ? `Kính gửi: ${customerName}` : `Đối tượng áp dụng: ${industryName} (Quy mô: ${companyScale})`,
+        `Lĩnh vực hoạt động: ${industryName}`,
+        senderName ? `Chuyên viên tư vấn VNPT: ${senderName}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+    {
+      blockType: 'HEADING',
+      text: 'I. ĐẶC THÙ NGÀNH & NHU CẦU TUÂN THỦ PHÁP LÝ',
+    },
+    ...(result.industryOverview ? [{ blockType: 'PARAGRAPH' as const, text: result.industryOverview }] : []),
+    ...result.painPoints.map((pt, i) => ({
+      blockType: 'PARAGRAPH' as const,
+      text: `${i + 1}. ${pt}`,
+    })),
+    {
+      blockType: 'HEADING',
+      text: 'II. BỘ GIẢI PHÁP & DỰ TOÁN COMBO VNPT ĐỀ XUẤT',
+    },
+    {
+      blockType: 'TABLE',
+      rows: [
+        {
+          cells: [
+            { text: 'STT', isHeader: true },
+            { text: 'Dịch vụ / Gói cước', isHeader: true },
+            { text: 'Chu kỳ', isHeader: true },
+            { text: 'Giá dự kiến (Trước VAT)', isHeader: true },
+            { text: 'Lý do phù hợp ngành', isHeader: true },
+          ],
+        },
+        ...result.recommendedServices.map((item, idx) => ({
+          cells: [
+            { text: String(idx + 1), isHeader: false },
+            { text: `${item.serviceName}${item.packageName ? ` (${item.packageName})` : ''}`, isHeader: false },
+            { text: `${item.cycleMonths} tháng`, isHeader: false },
+            {
+              text: `${formatVND(item.estimatedFeePreTax + item.equipmentFee)}${
+                item.priceSourceNote ? ` (${item.priceSourceNote})` : ''
+              }`,
+              isHeader: false,
+            },
+            { text: item.whyThisIndustryNeedsIt, isHeader: false },
+          ],
+        })),
+      ],
+    },
+    {
+      blockType: 'PARAGRAPH',
+      text: `Tổng chi phí combo dự kiến (trước VAT): ${formatVND(result.totalEstimatedPreTax)}`,
+    },
+    {
+      blockType: 'HEADING',
+      text: 'III. LỢI ÍCH ĐỒNG BỘ & LỘ TRÌNH TRIỂN KHAI',
+    },
+    ...result.comboBenefits.map((b) => ({
+      blockType: 'PARAGRAPH' as const,
+      text: `• ${b}`,
+    })),
+    ...(result.implementationTimeline
+      ? [{ blockType: 'PARAGRAPH' as const, text: `Lộ trình triển khai: ${result.implementationTimeline}` }]
+      : []),
+  ];
+
+  const built = await buildDocxFromConvertedBlocks(blocks);
+  const blob = new Blob([built.binary], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  const slug = (customerName || industryName || 'VNPT')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .slice(0, 40);
+  return {
+    blob,
+    fileName: `DeXuat_GiaiPhap_${slug}.docx`,
+  };
+}
+
+export async function generateRfqChecklistDocx(params: {
+  result: {
+    documentTitle: string;
+    documentNumber: string;
+    issuingOrganization: string;
+    submissionDeadline: string;
+    estimatedBudgetText: string;
+    matchedServices: string[];
+    executiveSummary: string;
+    checklistItems: Array<{
+      category: string;
+      priority: string;
+      title: string;
+      detail: string;
+      dueHint: string;
+      preparationTip: string;
+      done?: boolean;
+    }>;
+    riskWarnings: string[];
+  };
+}): Promise<{ blob: Blob; fileName: string }> {
+  const { result } = params;
+  const blocks: ConvertedTemplateBlock[] = [
+    {
+      blockType: 'CENTER_BOLD',
+      text: 'CHECKLIST CHUẨN BỊ HỒ SƠ CHÀO GIÁ / CÔNG VĂN',
+    },
+    {
+      blockType: 'TITLE',
+      text: result.documentTitle.toUpperCase(),
+    },
+    {
+      blockType: 'PARAGRAPH',
+      text: [
+        result.issuingOrganization ? `Đơn vị phát hành: ${result.issuingOrganization}` : '',
+        result.documentNumber ? `Số ký hiệu: ${result.documentNumber}` : '',
+        result.submissionDeadline ? `Hạn nộp / Mốc thời gian: ${result.submissionDeadline}` : '',
+        result.estimatedBudgetText ? `Dự toán kinh phí: ${result.estimatedBudgetText}` : '',
+        result.matchedServices.length > 0 ? `Dịch vụ VNPT liên quan: ${result.matchedServices.join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+    ...(result.executiveSummary
+      ? [
+          { blockType: 'HEADING' as const, text: 'I. TÓM TẮT YÊU CẦU TRỌNG TÂM' },
+          { blockType: 'PARAGRAPH' as const, text: result.executiveSummary },
+        ]
+      : []),
+    {
+      blockType: 'HEADING',
+      text: 'II. DANH MỤC HỒ SƠ & ĐẦU VIỆC CẦN CHUẨN BỊ',
+    },
+    {
+      blockType: 'TABLE',
+      rows: [
+        {
+          cells: [
+            { text: 'TT', isHeader: true },
+            { text: 'Nhóm hồ sơ', isHeader: true },
+            { text: 'Hạng mục cần chuẩn bị', isHeader: true },
+            { text: 'Chi tiết & Mốc hạn', isHeader: true },
+            { text: 'Mức ưu tiên', isHeader: true },
+          ],
+        },
+        ...result.checklistItems.map((item, idx) => ({
+          cells: [
+            { text: `${item.done ? '☑' : '☐'} ${idx + 1}`, isHeader: false },
+            { text: item.category, isHeader: false },
+            { text: item.title, isHeader: false },
+            {
+              text: [item.detail, item.dueHint ? `Mốc: ${item.dueHint}` : '', item.preparationTip ? `Gợi ý: ${item.preparationTip}` : '']
+                .filter(Boolean)
+                .join(' — '),
+              isHeader: false,
+            },
+            {
+              text:
+                item.priority === 'CRITICAL'
+                  ? 'Bắt buộc'
+                  : item.priority === 'HIGH'
+                  ? 'Quan trọng'
+                  : 'Bổ sung',
+              isHeader: false,
+            },
+          ],
+        })),
+      ],
+    },
+    ...(result.riskWarnings.length > 0
+      ? [
+          { blockType: 'HEADING' as const, text: 'III. LƯU Ý QUAN TRỌNG TRÁNH SAI SÓT' },
+          ...result.riskWarnings.map((w) => ({
+            blockType: 'PARAGRAPH' as const,
+            text: `• ${w}`,
+          })),
+        ]
+      : []),
+  ];
+
+  const built = await buildDocxFromConvertedBlocks(blocks);
+  const blob = new Blob([built.binary], {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  });
+  return {
+    blob,
+    fileName: `Checklist_HoSo_ChaoGia_${new Date().toISOString().slice(0, 10)}.docx`,
+  };
+}
+
+
 
