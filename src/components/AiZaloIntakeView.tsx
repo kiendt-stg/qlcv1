@@ -22,6 +22,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -34,6 +35,7 @@ import {
 import {
   ContractRecord,
   CustomerDirectoryItem,
+  PairedTelegramChatEntry,
   SavedCustomerEntry,
   ToastType,
 } from '../types';
@@ -43,8 +45,9 @@ import {
   getTodayISODate,
   suggestNextContractNumber,
 } from '../utils/formatters';
-import { parseZaloMessageWithAi } from '../utils/aiZaloParser';
+import { ParsedZaloMessageData, parseZaloMessageWithAi } from '../utils/aiZaloParser';
 import {
+  TaxLookupResult,
   TaxMatchCheckResult,
   isEnterpriseTaxIdFormat,
   lookupEnterpriseByTaxId,
@@ -55,6 +58,7 @@ import { CustomWordTemplateMeta } from '../utils/wordTemplateStore';
 import { GeneratedContractMeta } from '../utils/generatedContractStore';
 import { prepareFileForOcr } from '../utils/ocr';
 import { AiQuotePlanOption } from '../utils/aiWorkspaceTools';
+import { TelegramInboxItem, fetchTelegramBotStatus } from '../utils/telegramBotApi';
 import { AiAuditPanel } from './AiAuditPanel';
 import { AiAnalyticsQaPanel } from './AiAnalyticsQaPanel';
 import {
@@ -68,6 +72,7 @@ import { AiExecutiveBriefPanel } from './AiExecutiveBriefPanel';
 import { AiTemplateBuilderPanel } from './AiTemplateBuilderPanel';
 import { AiIndustryProposalPanel } from './AiIndustryProposalPanel';
 import { AiRfqChecklistPanel } from './AiRfqChecklistPanel';
+import { AiTelegramBotPanel } from './AiTelegramBotPanel';
 import {
   AiTaxCrossCheckPanel,
   ApplyTaxFixOutcome,
@@ -76,6 +81,7 @@ import {
 
 export type AiHubTab =
   | 'zalo'
+  | 'telegram'
   | 'templateBuilder'
   | 'taxCheck'
   | 'industryProposal'
@@ -134,6 +140,9 @@ interface AiZaloIntakeViewProps {
   ownerUsername: string;
   initialTab?: AiHubTab;
   initialTabRequestKey?: number;
+  initialTelegramItemId?: string;
+  savedPairedTelegramChats?: PairedTelegramChatEntry[];
+  onSavePairedTelegramChats?: (chats: PairedTelegramChatEntry[]) => Promise<void> | void;
   lockedPeriods: Record<string, boolean>;
   selectedPeriod: string;
   monthlyTarget: number;
@@ -253,6 +262,9 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   ownerUsername,
   initialTab = 'zalo',
   initialTabRequestKey = 0,
+  initialTelegramItemId = '',
+  savedPairedTelegramChats = [],
+  onSavePairedTelegramChats,
   lockedPeriods,
   selectedPeriod,
   monthlyTarget,
@@ -290,11 +302,18 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
     name: string;
   } | null>(null);
   const [manualContractEdited, setManualContractEdited] = useState(false);
+  const [telegramPendingCount, setTelegramPendingCount] = useState(0);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab, initialTabRequestKey]);
+
+  useEffect(() => {
+    void fetchTelegramBotStatus(false)
+      .then((st) => setTelegramPendingCount(st.pendingCount || 0))
+      .catch(() => undefined);
+  }, [activeTab]);
 
   useEffect(() => {
     if (activeTab !== 'zalo') return;
@@ -371,6 +390,115 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
     handoverContactPhone: prev.handoverContactPhone || cust.handoverContactPhone || '',
     handoverContactEmail: prev.handoverContactEmail || cust.handoverContactEmail || '',
   });
+
+  const buildDraftFromParsedIntake = (params: {
+    parsed: ParsedZaloMessageData;
+    rawText: string;
+    matchedCustomer: CustomerDirectoryItem | null;
+    taxLookup?: TaxLookupResult | null;
+  }): AiIntakeFormDraft => {
+    const { parsed, rawText, matchedCustomer, taxLookup } = params;
+    const matchedKnownServices: string[] = [];
+    const candidateList =
+      parsed.services.length > 0
+        ? parsed.services
+        : parsed.serviceName
+          ? [parsed.serviceName]
+          : [];
+    candidateList.forEach((rawSvc) => {
+      const exact = services.find((s) => s.toLowerCase() === rawSvc.toLowerCase());
+      if (exact) {
+        if (!matchedKnownServices.includes(exact)) matchedKnownServices.push(exact);
+      } else {
+        const fuzzy = services.find(
+          (s) =>
+            s.toLowerCase().includes(rawSvc.toLowerCase()) ||
+            rawSvc.toLowerCase().includes(s.toLowerCase())
+        );
+        if (fuzzy && !matchedKnownServices.includes(fuzzy)) {
+          matchedKnownServices.push(fuzzy);
+        } else if (!matchedKnownServices.includes(rawSvc)) {
+          matchedKnownServices.push(rawSvc);
+        }
+      }
+    });
+
+    const resolvedSvcs =
+      matchedKnownServices.length > 0
+        ? matchedKnownServices
+        : services[0]
+          ? [services[0]]
+          : [];
+    const quoteCandidates = collectSuggestedPackages(quotes, resolvedSvcs, '');
+    const matchedQuoteItem =
+      (parsed.matchedQuotePackageName &&
+        quoteCandidates.find(
+          (q) =>
+            q.pkg.packageName.trim().toLowerCase() ===
+            parsed.matchedQuotePackageName.trim().toLowerCase()
+        )) ||
+      (parsed.packageName &&
+        quoteCandidates.find((q) => {
+          const qPkg = q.pkg.packageName.trim().toLowerCase();
+          const pPkg = parsed.packageName.trim().toLowerCase();
+          return qPkg === pPkg || qPkg.includes(pPkg) || pPkg.includes(qPkg);
+        })) ||
+      null;
+
+    const today = getTodayISODate();
+    const suggestedNo = suggestNextContractNumber(
+      resolvedSvcs,
+      today,
+      records,
+      generatedContracts
+    );
+
+    const resolvedCycle =
+      parsed.cycleMonths > 0 ? parsed.cycleMonths : matchedQuoteItem?.pkg.cycleMonths ?? 12;
+    const resolvedFee =
+      parsed.feePreTax > 0 ? parsed.feePreTax : matchedQuoteItem?.pkg.feePreTax ?? 0;
+    const resolvedEquipFee =
+      parsed.equipmentFee > 0
+        ? parsed.equipmentFee
+        : matchedQuoteItem?.pkg.equipmentFee ?? 0;
+    const resolvedEquipQty =
+      parsed.equipmentQty > 0
+        ? parsed.equipmentQty
+        : matchedQuoteItem?.pkg.equipmentQty ?? 0;
+
+    let built: AiIntakeFormDraft = {
+      ...createEmptyDraft(services[0] || ''),
+      zaloRawText: rawText,
+      aiSummaryNote: parsed.summaryNote || '',
+      taxId: parsed.taxId || taxLookup?.taxId || '',
+      customerName: parsed.customerName || taxLookup?.customerName || '',
+      customerAddress: parsed.customerAddress || taxLookup?.address || '',
+      representativeName: parsed.representativeName || taxLookup?.representativeName || '',
+      representativeTitle: parsed.representativeTitle || '',
+      representativeIdCard: parsed.representativeIdCard || '',
+      customerPhone: parsed.phone || '',
+      customerEmail: parsed.email || '',
+      handoverContactName: parsed.handoverContactName || '',
+      handoverContactPhone: parsed.handoverContactPhone || '',
+      services: resolvedSvcs,
+      registrationType: parsed.registrationType || 'NEW',
+      packageName: matchedQuoteItem?.pkg.packageName || parsed.packageName || '',
+      cycleMonths: String(resolvedCycle),
+      serviceQty: String(parsed.serviceQty || 1),
+      feePreTax: String(resolvedFee),
+      equipmentFee: String(resolvedEquipFee),
+      equipmentQty: String(resolvedEquipQty),
+      contractDate: today,
+      contractNumber: suggestedNo,
+      note: parsed.note || '',
+      customerMatchMode: taxLookup?.found ? 'NEW_TAX_FOUND' : 'NEW_MANUAL',
+    };
+
+    if (matchedCustomer) {
+      built = applyExistingCustomerToDraft(built, matchedCustomer);
+    }
+    return built;
+  };
 
   const handleAnalyzeZalo = async () => {
     if (analyzing) return;
@@ -702,6 +830,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
         <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-full">
           {[
             { id: 'zalo' as const, label: 'Bóc tách Zalo → HĐ', icon: Wand2 },
+            { id: 'telegram' as const, label: 'Bot Telegram', icon: Send, badge: telegramPendingCount },
             { id: 'templateBuilder' as const, label: 'Tạo Hợp đồng mẫu', icon: FileUp },
             { id: 'taxCheck' as const, label: 'Đối soát MST (Thuế)', icon: ShieldAlert },
             { id: 'industryProposal' as const, label: 'Giải pháp theo ngành', icon: Briefcase },
@@ -729,13 +858,69 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
+                {typeof tab.badge === 'number' && tab.badge > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-bold">
+                    {tab.badge}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
       </div>
 
-      {activeTab === 'templateBuilder' ? (
+      {activeTab === 'telegram' ? (
+        <AiTelegramBotPanel
+          ownerUsername={ownerUsername}
+          ownerDisplayName={senderName}
+          records={records}
+          monthlyTarget={monthlyTarget}
+          selectedPeriod={selectedPeriod}
+          services={services}
+          quotes={quotes}
+          customerDirectory={customerDirectory}
+          initialSelectedItemId={initialTelegramItemId}
+          savedPairedChats={savedPairedTelegramChats}
+          onSavePairedChats={onSavePairedTelegramChats}
+          onLinkToZaloDraft={(tgItem, matchedCustomer) => {
+            const nextDraft = buildDraftFromParsedIntake({
+              parsed: tgItem.parsed,
+              rawText: tgItem.rawText,
+              matchedCustomer,
+              taxLookup: tgItem.taxLookup,
+            });
+            setDraft(nextDraft);
+            setAttachedImagePreview(null);
+            setManualContractEdited(false);
+            setActiveTab('zalo');
+            showToast(
+              `Đã link thông tin từ Telegram (${
+                nextDraft.customerName || nextDraft.taxId || tgItem.senderName
+              }) sang biểu mẫu tạo hợp đồng!`,
+              'success'
+            );
+          }}
+          onCreateWorkFromTelegram={async (tgItem, matchedCustomer, options) => {
+            const nextDraft = buildDraftFromParsedIntake({
+              parsed: tgItem.parsed,
+              rawText: tgItem.rawText,
+              matchedCustomer,
+              taxLookup: tgItem.taxLookup,
+            });
+            await onCreateWorkRecord(nextDraft, options);
+          }}
+          onExportDraftFromTelegram={async (tgItem, matchedCustomer) => {
+            const nextDraft = buildDraftFromParsedIntake({
+              parsed: tgItem.parsed,
+              rawText: tgItem.rawText,
+              matchedCustomer,
+              taxLookup: tgItem.taxLookup,
+            });
+            await onExportContractOnly(nextDraft);
+          }}
+          showToast={showToast}
+        />
+      ) : activeTab === 'templateBuilder' ? (
         <div className="p-4 sm:p-5 flex-1">
           <AiTemplateBuilderPanel
             ownerUsername={ownerUsername}

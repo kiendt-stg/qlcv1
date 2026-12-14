@@ -1,10 +1,29 @@
+import crypto from "crypto";
 import "dotenv/config";
 import express from "express";
 import fs from "fs";
 import http from "http";
+import os from "os";
 import path from "path";
+import PizZip from "pizzip";
 import { fileURLToPath } from "url";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import {
+  type CompactContractRecord,
+  type ProjectWorkspaceData,
+  TELEGRAM_BOT_COMMANDS,
+  TELEGRAM_PRESET_TEMPLATES,
+  type TelegramInlineKeyboardMarkup,
+  answerTelegramProjectQuestion,
+  buildMenuIntroReply,
+  buildTelegramMenuKeyboard,
+  classifyTelegramTextIntent,
+  fetchUserProjectFromFirestore,
+  findPairedOwnerFromFirestore,
+  formatPresetTelegramReply,
+  invalidateProjectCache,
+  sanitizeCompactRecord,
+} from "./serverTelegramProjectQa.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -899,179 +918,218 @@ async function startServer() {
     }
   });
 
+  type ServerTaxLookupResult = {
+    found: boolean;
+    taxId: string;
+    customerName: string;
+    shortName: string;
+    internationalName: string;
+    address: string;
+    representativeName: string;
+    businessLicenseNo: string;
+    status: string;
+    source: string;
+    sourceUrl: string;
+  };
+
   const taxLookupServerCache = new Map<
     string,
-    { expiresAt: number; payload: Record<string, unknown> }
+    { expiresAt: number; payload: ServerTaxLookupResult }
   >();
+
+  function normalizeEnterpriseTaxInputServer(rawTax: string): {
+    normalizedTax: string;
+    stripped: string;
+    isCccd: boolean;
+    valid: boolean;
+  } {
+    const stripped = String(rawTax || "")
+      .trim()
+      .replace(/^mst[:\s]*/i, "")
+      .replace(/\s+/g, "");
+    let normalizedTax = stripped;
+    if (/^\d{13}$/.test(stripped)) {
+      normalizedTax = `${stripped.slice(0, 10)}-${stripped.slice(10)}`;
+    }
+    const valid = /^\d{10}(?:-\d{3})?$/.test(normalizedTax);
+    const isCccd = /^\d{12}$/.test(stripped);
+    return { normalizedTax, stripped, isCccd, valid };
+  }
+
+  async function lookupEnterpriseByTaxServer(
+    rawTax: string
+  ): Promise<
+    | { ok: true; payload: ServerTaxLookupResult }
+    | { ok: false; status: number; error: string }
+  > {
+    const { normalizedTax, isCccd, valid } = normalizeEnterpriseTaxInputServer(rawTax);
+    if (!valid) {
+      if (isCccd) {
+        return {
+          ok: false,
+          status: 400,
+          error:
+            "Số có 12 chữ số là CCCD cá nhân. Tra cứu online chỉ hỗ trợ Mã số thuế doanh nghiệp (10 số hoặc 13 số dạng xxxxxxxxxx-xxx).",
+        };
+      }
+      return {
+        ok: false,
+        status: 400,
+        error:
+          "Mã số thuế không hợp lệ. Vui lòng nhập đúng 10 chữ số (hoặc 13 số cho chi nhánh).",
+      };
+    }
+
+    const cleanCompanyName = (name: string) =>
+      name
+        .replace(/\s*\(Loại hình:[^)]*\)\s*$/i, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    const cachedHit = taxLookupServerCache.get(normalizedTax);
+    if (cachedHit && cachedHit.expiresAt > Date.now()) {
+      return { ok: true, payload: cachedHit.payload };
+    }
+
+    try {
+      const vietQrResp = await fetch(
+        `https://api.vietqr.io/v2/business/${encodeURIComponent(normalizedTax)}`,
+        {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(6500),
+        }
+      );
+
+      if (vietQrResp.ok) {
+        const body = (await vietQrResp.json().catch(() => null)) as {
+          code?: string;
+          data?: {
+            id?: string;
+            name?: string;
+            shortName?: string | null;
+            internationalName?: string | null;
+            address?: string;
+            status?: string;
+          } | null;
+          metadata?: {
+            source?: string;
+            updatedAt?: string;
+          };
+        } | null;
+
+        if (body?.code === "00" && body.data?.name) {
+          const okPayload: ServerTaxLookupResult = {
+            found: true,
+            taxId: String(body.data.id || normalizedTax).trim(),
+            customerName: cleanCompanyName(String(body.data.name || "")),
+            shortName: String(body.data.shortName || "").trim(),
+            internationalName: String(body.data.internationalName || "").trim(),
+            address: String(body.data.address || "").trim(),
+            representativeName: "",
+            businessLicenseNo: String(body.data.id || normalizedTax).trim(),
+            status: String(body.data.status || "").trim(),
+            source: "Cổng thông tin ĐKDN / Tổng cục Thuế",
+            sourceUrl: body.metadata?.source || "https://www.gdt.gov.vn",
+          };
+          taxLookupServerCache.set(normalizedTax, {
+            expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+            payload: okPayload,
+          });
+          return { ok: true, payload: okPayload };
+        }
+      }
+    } catch (err) {
+      console.warn("[TaxLookup] VietQR primary lookup failed:", err);
+    }
+
+    const ai = getGeminiClient();
+    if (ai) {
+      const searchPrompt =
+        `Tra cứu thông tin doanh nghiệp / hộ kinh doanh tại Việt Nam có Mã số thuế "${normalizedTax}" trên các trang công khai (tracuunnt.gdt.gov.vn, masothue.com, thuvienphapluat.vn, hosocongty.vn).\n` +
+        `Chỉ trả về đúng 1 JSON object hợp lệ (không thêm giải thích ngoài JSON) với các trường:\n` +
+        `{\n` +
+        `  "found": true/false,\n` +
+        `  "customerName": "Tên công ty viết bằng tiếng Việt đầy đủ",\n` +
+        `  "address": "Địa chỉ trụ sở chính đầy đủ",\n` +
+        `  "representativeName": "Tên người đại diện theo pháp luật nếu tìm thấy hoặc chuỗi rỗng",\n` +
+        `  "status": "Tình trạng hoạt động nếu có hoặc chuỗi rỗng"\n` +
+        `}\n` +
+        `Nếu không tìm thấy thông tin chính xác cho đúng MST ${normalizedTax}, đặt "found": false.`;
+
+      for (const model of ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]) {
+        try {
+          const aiResp = await ai.models.generateContent({
+            model,
+            contents: searchPrompt,
+            config: {
+              tools: [{ googleSearch: {} }],
+            },
+          });
+
+          const text = String(aiResp.text || "").trim();
+          const jsonMatch = /\{[\s\S]*\}/.exec(text);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]) as {
+              found?: boolean;
+              customerName?: string;
+              address?: string;
+              representativeName?: string;
+              status?: string;
+            };
+            const foundName = cleanCompanyName(String(parsed.customerName || ""));
+            if (parsed.found !== false && foundName) {
+              const chunks = aiResp.candidates?.[0]?.groundingMetadata?.groundingChunks as
+                | Array<{ web?: { uri?: string; title?: string } }>
+                | undefined;
+              const firstWeb = chunks?.find((c) => c.web?.uri)?.web;
+              const okPayload: ServerTaxLookupResult = {
+                found: true,
+                taxId: normalizedTax,
+                customerName: foundName,
+                shortName: "",
+                internationalName: "",
+                address: String(parsed.address || "").trim(),
+                representativeName: String(parsed.representativeName || "").trim(),
+                businessLicenseNo: normalizedTax,
+                status: String(parsed.status || "").trim(),
+                source: firstWeb?.title || "Tra cứu trực tuyến (Google Search)",
+                sourceUrl: firstWeb?.uri || "",
+              };
+              taxLookupServerCache.set(normalizedTax, {
+                expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+                payload: okPayload,
+              });
+              return { ok: true, payload: okPayload };
+            }
+          }
+          break;
+        } catch (err) {
+          if (!isRetryableGeminiError(err)) {
+            break;
+          }
+        }
+      }
+    }
+
+    return {
+      ok: false,
+      status: 404,
+      error: `Không tìm thấy doanh nghiệp mang MST ${normalizedTax} trên hệ thống thuế công khai.`,
+    };
+  }
 
   app.post("/api/tax-lookup", async (req, res) => {
     try {
       const rawTax = String((req.body as { taxId?: string } | undefined)?.taxId || "").trim();
-      const stripped = rawTax
-        .replace(/^mst[:\s]*/i, "")
-        .replace(/\s+/g, "");
-
-      let normalizedTax = stripped;
-      if (/^\d{13}$/.test(stripped)) {
-        normalizedTax = `${stripped.slice(0, 10)}-${stripped.slice(10)}`;
-      }
-
-      if (!/^\d{10}(?:-\d{3})?$/.test(normalizedTax)) {
-        if (/^\d{12}$/.test(stripped)) {
-          res.status(400).json({
-            error:
-              "Số có 12 chữ số là CCCD cá nhân. Tra cứu online chỉ hỗ trợ Mã số thuế doanh nghiệp (10 số hoặc 13 số dạng xxxxxxxxxx-xxx).",
-          });
-          return;
-        }
-        res.status(400).json({
-          error:
-            "Mã số thuế không hợp lệ. Vui lòng nhập đúng 10 chữ số (hoặc 13 số cho chi nhánh).",
-        });
-        return;
-      }
-
-      const cleanCompanyName = (name: string) =>
-        name
-          .replace(/\s*\(Loại hình:[^)]*\)\s*$/i, "")
-          .replace(/\s+/g, " ")
-          .trim();
-
-      const cachedHit = taxLookupServerCache.get(normalizedTax);
-      if (cachedHit && cachedHit.expiresAt > Date.now()) {
-        res.json(cachedHit.payload);
-        return;
-      }
-
-      // 1. Primary: Official VietQR / GDT Business Registry API (fast, no API key required)
-      try {
-        const vietQrResp = await fetch(
-          `https://api.vietqr.io/v2/business/${encodeURIComponent(normalizedTax)}`,
-          {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            signal: AbortSignal.timeout(6500),
-          }
+      const result = await lookupEnterpriseByTaxServer(rawTax);
+      if (!result.ok) {
+        res.status(result.status).json(
+          result.status === 404 ? { found: false, error: result.error } : { error: result.error }
         );
-
-        if (vietQrResp.ok) {
-          const body = (await vietQrResp.json().catch(() => null)) as {
-            code?: string;
-            data?: {
-              id?: string;
-              name?: string;
-              shortName?: string | null;
-              internationalName?: string | null;
-              address?: string;
-              status?: string;
-            } | null;
-            metadata?: {
-              source?: string;
-              updatedAt?: string;
-            };
-          } | null;
-
-          if (body?.code === "00" && body.data?.name) {
-            const okPayload = {
-              found: true,
-              taxId: String(body.data.id || normalizedTax).trim(),
-              customerName: cleanCompanyName(String(body.data.name || "")),
-              shortName: String(body.data.shortName || "").trim(),
-              internationalName: String(body.data.internationalName || "").trim(),
-              address: String(body.data.address || "").trim(),
-              representativeName: "",
-              businessLicenseNo: String(body.data.id || normalizedTax).trim(),
-              status: String(body.data.status || "").trim(),
-              source: "Cổng thông tin ĐKDN / Tổng cục Thuế",
-              sourceUrl: body.metadata?.source || "https://www.gdt.gov.vn",
-            };
-            taxLookupServerCache.set(normalizedTax, {
-              expiresAt: Date.now() + 6 * 60 * 60 * 1000,
-              payload: okPayload,
-            });
-            res.json(okPayload);
-            return;
-          }
-        }
-      } catch (err) {
-        console.warn("[TaxLookup] VietQR primary lookup failed:", err);
+        return;
       }
-
-      // 2. Fallback: Gemini + Google Search Grounding (masothue / tracuuthue / dichvucong)
-      const ai = getGeminiClient();
-      if (ai) {
-        const searchPrompt =
-          `Tra cứu thông tin doanh nghiệp / hộ kinh doanh tại Việt Nam có Mã số thuế "${normalizedTax}" trên các trang công khai (tracuunnt.gdt.gov.vn, masothue.com, thuvienphapluat.vn, hosocongty.vn).\n` +
-          `Chỉ trả về đúng 1 JSON object hợp lệ (không thêm giải thích ngoài JSON) với các trường:\n` +
-          `{\n` +
-          `  "found": true/false,\n` +
-          `  "customerName": "Tên công ty viết bằng tiếng Việt đầy đủ",\n` +
-          `  "address": "Địa chỉ trụ sở chính đầy đủ",\n` +
-          `  "representativeName": "Tên người đại diện theo pháp luật nếu tìm thấy hoặc chuỗi rỗng",\n` +
-          `  "status": "Tình trạng hoạt động nếu có hoặc chuỗi rỗng"\n` +
-          `}\n` +
-          `Nếu không tìm thấy thông tin chính xác cho đúng MST ${normalizedTax}, đặt "found": false.`;
-
-        for (const model of ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]) {
-          try {
-            const aiResp = await ai.models.generateContent({
-              model,
-              contents: searchPrompt,
-              config: {
-                tools: [{ googleSearch: {} }],
-              },
-            });
-
-            const text = String(aiResp.text || "").trim();
-            const jsonMatch = /\{[\s\S]*\}/.exec(text);
-            if (jsonMatch) {
-              const parsed = JSON.parse(jsonMatch[0]) as {
-                found?: boolean;
-                customerName?: string;
-                address?: string;
-                representativeName?: string;
-                status?: string;
-              };
-              const foundName = cleanCompanyName(String(parsed.customerName || ""));
-              if (parsed.found !== false && foundName) {
-                const chunks = aiResp.candidates?.[0]?.groundingMetadata?.groundingChunks as
-                  | Array<{ web?: { uri?: string; title?: string } }>
-                  | undefined;
-                const firstWeb = chunks?.find((c) => c.web?.uri)?.web;
-                const okPayload = {
-                  found: true,
-                  taxId: normalizedTax,
-                  customerName: foundName,
-                  shortName: "",
-                  internationalName: "",
-                  address: String(parsed.address || "").trim(),
-                  representativeName: String(parsed.representativeName || "").trim(),
-                  businessLicenseNo: normalizedTax,
-                  status: String(parsed.status || "").trim(),
-                  source: firstWeb?.title || "Tra cứu trực tuyến (Google Search)",
-                  sourceUrl: firstWeb?.uri || "",
-                };
-                taxLookupServerCache.set(normalizedTax, {
-                  expiresAt: Date.now() + 6 * 60 * 60 * 1000,
-                  payload: okPayload,
-                });
-                res.json(okPayload);
-                return;
-              }
-            }
-            break;
-          } catch (err) {
-            if (!isRetryableGeminiError(err)) {
-              break;
-            }
-          }
-        }
-      }
-
-      res.status(404).json({
-        found: false,
-        error: `Không tìm thấy doanh nghiệp mang MST ${normalizedTax} trên hệ thống thuế công khai.`,
-      });
+      res.json(result.payload);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Lỗi máy chủ khi tra cứu MST.";
       res.status(500).json({ error: `Không thể tra cứu MST: ${msg}` });
@@ -1204,6 +1262,247 @@ async function startServer() {
     }
   });
 
+  type QuotePackageSummaryItem = {
+    quoteName?: string;
+    serviceName?: string;
+    packageName?: string;
+    cycleMonths?: number;
+    feePreTax?: number;
+    equipmentFee?: number;
+    equipmentQty?: number;
+  };
+
+  type ParsedContractIntakeResult = {
+    taxId: string;
+    customerName: string;
+    customerAddress: string;
+    representativeName: string;
+    representativeTitle: string;
+    representativeIdCard: string;
+    phone: string;
+    email: string;
+    handoverContactName: string;
+    handoverContactPhone: string;
+    serviceName: string;
+    services: string[];
+    registrationType: "NEW" | "RENEW";
+    packageName: string;
+    matchedQuotePackageName: string;
+    cycleMonths: number;
+    serviceQty: number;
+    feePreTax: number;
+    equipmentFee: number;
+    equipmentQty: number;
+    note: string;
+    summaryNote: string;
+  };
+
+  async function parseContractIntakeWithGemini(params: {
+    ai: GoogleGenAI;
+    messageText?: string;
+    dataUrl?: string;
+    mimeType?: string;
+    sourceLabel?: string;
+    availableServices?: string[];
+    quotePackagesSummary?: QuotePackageSummaryItem[];
+  }): Promise<ParsedContractIntakeResult> {
+    const cleanMsg = String(params.messageText || "").trim().slice(0, 30000);
+    const parsedImg = params.dataUrl
+      ? parseDataUrl(params.dataUrl, params.mimeType || "image/jpeg")
+      : null;
+
+    const cleanServices = Array.isArray(params.availableServices)
+      ? params.availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+      : [];
+    const cleanQuotes = Array.isArray(params.quotePackagesSummary)
+      ? params.quotePackagesSummary
+          .filter((q) => q && q.packageName)
+          .slice(0, 80)
+          .map((q) => ({
+            quoteName: String(q.quoteName || "").trim(),
+            serviceName: String(q.serviceName || "").trim(),
+            packageName: String(q.packageName || "").trim(),
+            cycleMonths: Math.max(0, Math.round(Number(q.cycleMonths) || 0)),
+            feePreTax: Math.max(0, Math.round(Number(q.feePreTax) || 0)),
+            equipmentFee: Math.max(0, Math.round(Number(q.equipmentFee) || 0)),
+            equipmentQty: Math.max(0, Math.round(Number(q.equipmentQty) || 0)),
+          }))
+      : [];
+
+    const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
+    if (parsedImg && parsedImg.base64Data) {
+      const normalizedMime =
+        parsedImg.mimeType === "image/jpg" ? "image/jpeg" : parsedImg.mimeType;
+      parts.push({
+        inlineData: {
+          mimeType: normalizedMime,
+          data: parsedImg.base64Data,
+        },
+      });
+    }
+
+    const sourceChannel = params.sourceLabel || "Zalo";
+    parts.push({
+      text:
+        `Hãy đọc kỹ thông tin hợp đồng / tin nhắn từ ${sourceChannel} dưới đây và bóc tách chính xác các thông tin để lập công việc & hợp đồng VNPT.\n` +
+        (cleanServices.length > 0
+          ? `Danh sách dịch vụ VNPT hiện có trong hệ thống (ưu tiên khớp đúng tên): ${cleanServices.join(", ")}.\n`
+          : "") +
+        (cleanQuotes.length > 0
+          ? `Danh sách gói cước từ Báo giá đã lưu:\n${cleanQuotes
+              .map(
+                (q, idx) =>
+                  `${idx + 1}. [${q.serviceName || "Chung"}] ${q.packageName} | ${
+                    q.cycleMonths > 0 ? `${q.cycleMonths} tháng` : "theo gói"
+                  } | Giá trước thuế: ${q.feePreTax}đ${
+                    q.equipmentFee > 0 ? ` | Thiết bị: ${q.equipmentFee}đ x${q.equipmentQty}` : ""
+                  }`
+              )
+              .join("\n")}\n`
+          : "") +
+        (cleanMsg
+          ? `\nNội dung tin nhắn / tài liệu:\n---\n${cleanMsg}\n---`
+          : "\nHãy đọc nội dung từ ảnh / tệp đính kèm."),
+    });
+
+    const response = await generateOcrWithFallback(
+      params.ai,
+      { parts },
+      {
+        systemInstruction:
+          "Bạn là trợ lý kinh doanh AI chuyên nghiệp cho nhân viên VNPT tại Việt Nam.\n" +
+          "Nhiệm vụ: Bóc tách tin nhắn, ảnh chụp hoặc tài liệu hợp đồng khách hàng/nhân viên gửi vào thành dữ liệu chuẩn để tìm khách hàng/tra MST và tạo công việc + hợp đồng VNPT.\n" +
+          "Quy tắc bắt buộc:\n" +
+          "1. taxId: Trích xuất Mã số thuế doanh nghiệp (10 số hoặc 13 số dạng xxxxxxxxxx-xxx) hoặc số CCCD (12 số). Bỏ chữ 'MST:', 'CCCD:' và dấu cách thừa.\n" +
+          "2. services & serviceName: Khớp đúng nhất với danh sách dịch vụ hệ thống cung cấp (VD: 'VNPT-CA (Chữ ký số)', 'VNPT-Invoice (Hóa đơn điện tử)', 'VNPT-BHXH (Bảo hiểm xã hội)', 'VNPT-SmartCA (Ký số từ xa)', 'Biên lai điện tử', 'Học bạ điện tử'...). Viết hoa/chuẩn theo danh sách nếu có.\n" +
+          "3. registrationType: Chọn 'RENEW' nếu nội dung nói gia hạn / nối hạn / đóng tiếp / sắp hết hạn / nâng cấp tiếp; chọn 'NEW' nếu cấp mới / đăng ký mới / làm mới / lần đầu / chưa rõ.\n" +
+          "4. packageName & matchedQuotePackageName: Ghi tên gói cước khách chọn (VD: 'CA 3 năm + Token', 'HĐĐT 1.000 số', 'SmartCA cá nhân 12 tháng'). Nếu khớp với 1 gói trong Danh sách gói cước từ Báo giá, điền đúng tên gói đó vào matchedQuotePackageName và lấy chu kỳ/đơn giá tương ứng.\n" +
+          "5. cycleMonths: Số tháng chu kỳ (1 năm = 12, 2 năm = 24, 3 năm = 36, 4 năm = 48, 6 tháng = 6; gói bán theo số lượng hóa đơn/biên lai không theo tháng để 0).\n" +
+          "6. serviceQty: Số lượng dịch vụ (mặc định 1).\n" +
+          "7. feePreTax, equipmentFee, equipmentQty: Nếu nội dung ghi rõ số tiền trước thuế hoặc khớp từ Báo giá thì điền số nguyên VNĐ, nếu không rõ để 0.\n" +
+          "8. Thông tin khách hàng có trong nội dung (không tự bịa nếu không có): customerName, customerAddress, representativeName, representativeTitle, representativeIdCard, phone, email, handoverContactName, handoverContactPhone, note.\n" +
+          "9. summaryNote: Tóm tắt ngắn gọn 1 câu những gì đã nhận diện được.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            taxId: { type: Type.STRING },
+            customerName: { type: Type.STRING },
+            customerAddress: { type: Type.STRING },
+            representativeName: { type: Type.STRING },
+            representativeTitle: { type: Type.STRING },
+            representativeIdCard: { type: Type.STRING },
+            phone: { type: Type.STRING },
+            email: { type: Type.STRING },
+            handoverContactName: { type: Type.STRING },
+            handoverContactPhone: { type: Type.STRING },
+            serviceName: { type: Type.STRING },
+            services: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            registrationType: { type: Type.STRING },
+            packageName: { type: Type.STRING },
+            matchedQuotePackageName: { type: Type.STRING },
+            cycleMonths: { type: Type.INTEGER },
+            serviceQty: { type: Type.INTEGER },
+            feePreTax: { type: Type.NUMBER },
+            equipmentFee: { type: Type.NUMBER },
+            equipmentQty: { type: Type.INTEGER },
+            note: { type: Type.STRING },
+            summaryNote: { type: Type.STRING },
+          },
+          required: ["taxId", "serviceName", "registrationType", "packageName", "cycleMonths"],
+        },
+      },
+      { firstTimeoutMs: 16000, retryTimeoutMs: 20000 }
+    );
+
+    const rawText = (response.text || "{}").trim();
+    let parsed: {
+      taxId?: string;
+      customerName?: string;
+      customerAddress?: string;
+      representativeName?: string;
+      representativeTitle?: string;
+      representativeIdCard?: string;
+      phone?: string;
+      email?: string;
+      handoverContactName?: string;
+      handoverContactPhone?: string;
+      serviceName?: string;
+      services?: string[];
+      registrationType?: string;
+      packageName?: string;
+      matchedQuotePackageName?: string;
+      cycleMonths?: number;
+      serviceQty?: number;
+      feePreTax?: number;
+      equipmentFee?: number;
+      equipmentQty?: number;
+      note?: string;
+      summaryNote?: string;
+    } = {};
+    try {
+      parsed = JSON.parse(rawText) as typeof parsed;
+    } catch {
+      parsed = {};
+    }
+
+    const rawTax = String(parsed.taxId || "")
+      .replace(/^mst[:\s]*/i, "")
+      .replace(/\s+/g, "")
+      .trim();
+    const normalizedTax = /^\d{13}$/.test(rawTax)
+      ? `${rawTax.slice(0, 10)}-${rawTax.slice(10)}`
+      : rawTax;
+
+    const rawServices = Array.isArray(parsed.services)
+      ? parsed.services.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
+    const primarySvc = String(parsed.serviceName || rawServices[0] || "").trim();
+    const combinedServices = Array.from(new Set([primarySvc, ...rawServices].filter(Boolean))).map(
+      (s) =>
+        cleanServices.find((avail) => avail.toLowerCase() === s.toLowerCase()) ||
+        cleanServices.find(
+          (avail) =>
+            avail.toLowerCase().includes(s.toLowerCase()) ||
+            s.toLowerCase().includes(avail.toLowerCase())
+        ) ||
+        s
+    );
+
+    const regType =
+      String(parsed.registrationType || "").trim().toUpperCase() === "RENEW"
+        ? "RENEW"
+        : "NEW";
+
+    return {
+      taxId: normalizedTax,
+      customerName: String(parsed.customerName || "").trim(),
+      customerAddress: String(parsed.customerAddress || "").trim(),
+      representativeName: String(parsed.representativeName || "").trim(),
+      representativeTitle: String(parsed.representativeTitle || "").trim(),
+      representativeIdCard: String(parsed.representativeIdCard || "").trim(),
+      phone: String(parsed.phone || "").trim(),
+      email: String(parsed.email || "").trim(),
+      handoverContactName: String(parsed.handoverContactName || "").trim(),
+      handoverContactPhone: String(parsed.handoverContactPhone || "").trim(),
+      serviceName: combinedServices[0] || "",
+      services: combinedServices,
+      registrationType: regType,
+      packageName: String(parsed.packageName || "").trim(),
+      matchedQuotePackageName: String(parsed.matchedQuotePackageName || "").trim(),
+      cycleMonths: Math.max(0, Math.round(Number(parsed.cycleMonths) || 0)),
+      serviceQty: Math.max(1, Math.round(Number(parsed.serviceQty) || 1)),
+      feePreTax: Math.max(0, Math.round(Number(parsed.feePreTax) || 0)),
+      equipmentFee: Math.max(0, Math.round(Number(parsed.equipmentFee) || 0)),
+      equipmentQty: Math.max(0, Math.round(Number(parsed.equipmentQty) || 0)),
+      note: String(parsed.note || "").trim(),
+      summaryNote: String(parsed.summaryNote || "").trim(),
+    };
+  }
+
   app.post("/api/ai/zalo-parse", async (req, res) => {
     try {
       const ai = getGeminiClient();
@@ -1221,15 +1520,7 @@ async function startServer() {
           dataUrl?: string;
           mimeType?: string;
           availableServices?: string[];
-          quotePackagesSummary?: Array<{
-            quoteName?: string;
-            serviceName?: string;
-            packageName?: string;
-            cycleMonths?: number;
-            feePreTax?: number;
-            equipmentFee?: number;
-            equipmentQty?: number;
-          }>;
+          quotePackagesSummary?: QuotePackageSummaryItem[];
         };
 
       const cleanMsg = String(messageText || "").trim().slice(0, 15000);
@@ -1242,194 +1533,17 @@ async function startServer() {
         return;
       }
 
-      const cleanServices = Array.isArray(availableServices)
-        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
-        : [];
-      const cleanQuotes = Array.isArray(quotePackagesSummary)
-        ? quotePackagesSummary
-            .filter((q) => q && q.packageName)
-            .slice(0, 80)
-            .map((q) => ({
-              quoteName: String(q.quoteName || "").trim(),
-              serviceName: String(q.serviceName || "").trim(),
-              packageName: String(q.packageName || "").trim(),
-              cycleMonths: Math.max(0, Math.round(Number(q.cycleMonths) || 0)),
-              feePreTax: Math.max(0, Math.round(Number(q.feePreTax) || 0)),
-              equipmentFee: Math.max(0, Math.round(Number(q.equipmentFee) || 0)),
-              equipmentQty: Math.max(0, Math.round(Number(q.equipmentQty) || 0)),
-            }))
-        : [];
-
-      const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
-      if (parsedImg && parsedImg.base64Data) {
-        const normalizedMime =
-          parsedImg.mimeType === "image/jpg" ? "image/jpeg" : parsedImg.mimeType;
-        parts.push({
-          inlineData: {
-            mimeType: normalizedMime,
-            data: parsedImg.base64Data,
-          },
-        });
-      }
-
-      parts.push({
-        text:
-          `Hãy đọc kỹ tin nhắn Zalo của khách hàng dưới đây và bóc tách chính xác các thông tin để lập công việc & hợp đồng VNPT.\n` +
-          (cleanServices.length > 0
-            ? `Danh sách dịch vụ VNPT hiện có trong hệ thống (ưu tiên khớp đúng tên): ${cleanServices.join(", ")}.\n`
-            : "") +
-          (cleanQuotes.length > 0
-            ? `Danh sách gói cước từ Báo giá đã lưu:\n${cleanQuotes
-                .map(
-                  (q, idx) =>
-                    `${idx + 1}. [${q.serviceName || "Chung"}] ${q.packageName} | ${
-                      q.cycleMonths > 0 ? `${q.cycleMonths} tháng` : "theo gói"
-                    } | Giá trước thuế: ${q.feePreTax}đ${
-                      q.equipmentFee > 0 ? ` | Thiết bị: ${q.equipmentFee}đ x${q.equipmentQty}` : ""
-                    }`
-                )
-                .join("\n")}\n`
-            : "") +
-          (cleanMsg ? `\nNội dung tin nhắn Zalo:\n---\n${cleanMsg}\n---` : "\nHãy đọc nội dung từ ảnh chụp tin nhắn Zalo đính kèm."),
-      });
-
-      const response = await generateOcrWithFallback(
+      const result = await parseContractIntakeWithGemini({
         ai,
-        { parts },
-        {
-          systemInstruction:
-            "Bạn là trợ lý kinh doanh AI chuyên nghiệp cho nhân viên VNPT tại Việt Nam.\n" +
-            "Nhiệm vụ: Bóc tách tin nhắn Zalo khách hàng gửi (văn bản hoặc ảnh chụp màn hình Zalo) thành dữ liệu chuẩn để tìm khách hàng/tra MST và tạo công việc + hợp đồng VNPT.\n" +
-            "Quy tắc bắt buộc:\n" +
-            "1. taxId: Trích xuất Mã số thuế doanh nghiệp (10 số hoặc 13 số dạng xxxxxxxxxx-xxx) hoặc số CCCD (12 số). Bỏ chữ 'MST:', 'CCCD:' và dấu cách thừa.\n" +
-            "2. services & serviceName: Khớp đúng nhất với danh sách dịch vụ hệ thống cung cấp (VD: 'VNPT-CA (Chữ ký số)', 'VNPT-Invoice (Hóa đơn điện tử)', 'VNPT-BHXH (Bảo hiểm xã hội)', 'VNPT-SmartCA (Ký số từ xa)', 'Biên lai điện tử', 'Học bạ điện tử'...). Viết hoa/chuẩn theo danh sách nếu có.\n" +
-            "3. registrationType: Chọn 'RENEW' nếu tin nhắn nói gia hạn / nối hạn / đóng tiếp / sắp hết hạn / nâng cấp tiếp; chọn 'NEW' nếu cấp mới / đăng ký mới / làm mới / lần đầu / chưa rõ.\n" +
-            "4. packageName & matchedQuotePackageName: Ghi tên gói cước khách chọn (VD: 'CA 3 năm + Token', 'HĐĐT 1.000 số', 'SmartCA cá nhân 12 tháng'). Nếu khớp với 1 gói trong Danh sách gói cước từ Báo giá, điền đúng tên gói đó vào matchedQuotePackageName và lấy chu kỳ/đơn giá tương ứng.\n" +
-            "5. cycleMonths: Số tháng chu kỳ (1 năm = 12, 2 năm = 24, 3 năm = 36, 4 năm = 48, 6 tháng = 6; gói bán theo số lượng hóa đơn/biên lai không theo tháng để 0).\n" +
-            "6. serviceQty: Số lượng dịch vụ (mặc định 1).\n" +
-            "7. feePreTax, equipmentFee, equipmentQty: Nếu tin nhắn ghi rõ số tiền trước thuế hoặc khớp từ Báo giá thì điền số nguyên VNĐ, nếu không rõ để 0.\n" +
-            "8. Thông tin khách hàng có trong tin nhắn (không tự bịa nếu tin nhắn không có): customerName, customerAddress, representativeName, representativeTitle, representativeIdCard, phone, email, handoverContactName, handoverContactPhone, note.\n" +
-            "9. summaryNote: Tóm tắt ngắn gọn 1 câu những gì đã nhận diện được từ tin nhắn.",
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              taxId: { type: Type.STRING },
-              customerName: { type: Type.STRING },
-              customerAddress: { type: Type.STRING },
-              representativeName: { type: Type.STRING },
-              representativeTitle: { type: Type.STRING },
-              representativeIdCard: { type: Type.STRING },
-              phone: { type: Type.STRING },
-              email: { type: Type.STRING },
-              handoverContactName: { type: Type.STRING },
-              handoverContactPhone: { type: Type.STRING },
-              serviceName: { type: Type.STRING },
-              services: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-              },
-              registrationType: { type: Type.STRING },
-              packageName: { type: Type.STRING },
-              matchedQuotePackageName: { type: Type.STRING },
-              cycleMonths: { type: Type.INTEGER },
-              serviceQty: { type: Type.INTEGER },
-              feePreTax: { type: Type.NUMBER },
-              equipmentFee: { type: Type.NUMBER },
-              equipmentQty: { type: Type.INTEGER },
-              note: { type: Type.STRING },
-              summaryNote: { type: Type.STRING },
-            },
-            required: ["taxId", "serviceName", "registrationType", "packageName", "cycleMonths"],
-          },
-        }
-      );
-
-      const rawText = (response.text || "{}").trim();
-      let parsed: {
-        taxId?: string;
-        customerName?: string;
-        customerAddress?: string;
-        representativeName?: string;
-        representativeTitle?: string;
-        representativeIdCard?: string;
-        phone?: string;
-        email?: string;
-        handoverContactName?: string;
-        handoverContactPhone?: string;
-        serviceName?: string;
-        services?: string[];
-        registrationType?: string;
-        packageName?: string;
-        matchedQuotePackageName?: string;
-        cycleMonths?: number;
-        serviceQty?: number;
-        feePreTax?: number;
-        equipmentFee?: number;
-        equipmentQty?: number;
-        note?: string;
-        summaryNote?: string;
-      } = {};
-      try {
-        parsed = JSON.parse(rawText) as typeof parsed;
-      } catch {
-        parsed = {};
-      }
-
-      const rawTax = String(parsed.taxId || "")
-        .replace(/^mst[:\s]*/i, "")
-        .replace(/\s+/g, "")
-        .trim();
-      const normalizedTax = /^\d{13}$/.test(rawTax)
-        ? `${rawTax.slice(0, 10)}-${rawTax.slice(10)}`
-        : rawTax;
-
-      const rawServices = Array.isArray(parsed.services)
-        ? parsed.services.map((s) => String(s || "").trim()).filter(Boolean)
-        : [];
-      const primarySvc = String(parsed.serviceName || rawServices[0] || "").trim();
-      const combinedServices = Array.from(
-        new Set([primarySvc, ...rawServices].filter(Boolean))
-      ).map(
-        (s) =>
-          cleanServices.find((avail) => avail.toLowerCase() === s.toLowerCase()) ||
-          cleanServices.find(
-            (avail) =>
-              avail.toLowerCase().includes(s.toLowerCase()) ||
-              s.toLowerCase().includes(avail.toLowerCase())
-          ) ||
-          s
-      );
-
-      const regType =
-        String(parsed.registrationType || "").trim().toUpperCase() === "RENEW"
-          ? "RENEW"
-          : "NEW";
-
-      res.json({
-        taxId: normalizedTax,
-        customerName: String(parsed.customerName || "").trim(),
-        customerAddress: String(parsed.customerAddress || "").trim(),
-        representativeName: String(parsed.representativeName || "").trim(),
-        representativeTitle: String(parsed.representativeTitle || "").trim(),
-        representativeIdCard: String(parsed.representativeIdCard || "").trim(),
-        phone: String(parsed.phone || "").trim(),
-        email: String(parsed.email || "").trim(),
-        handoverContactName: String(parsed.handoverContactName || "").trim(),
-        handoverContactPhone: String(parsed.handoverContactPhone || "").trim(),
-        serviceName: combinedServices[0] || "",
-        services: combinedServices,
-        registrationType: regType,
-        packageName: String(parsed.packageName || "").trim(),
-        matchedQuotePackageName: String(parsed.matchedQuotePackageName || "").trim(),
-        cycleMonths: Math.max(0, Math.round(Number(parsed.cycleMonths) || 0)),
-        serviceQty: Math.max(1, Math.round(Number(parsed.serviceQty) || 1)),
-        feePreTax: Math.max(0, Math.round(Number(parsed.feePreTax) || 0)),
-        equipmentFee: Math.max(0, Math.round(Number(parsed.equipmentFee) || 0)),
-        equipmentQty: Math.max(0, Math.round(Number(parsed.equipmentQty) || 0)),
-        note: String(parsed.note || "").trim(),
-        summaryNote: String(parsed.summaryNote || "").trim(),
+        messageText: cleanMsg,
+        dataUrl,
+        mimeType,
+        sourceLabel: "Zalo",
+        availableServices,
+        quotePackagesSummary,
       });
+
+      res.json(result);
     } catch (err: unknown) {
       sendGeminiErrorResponse(res, err, "Không thể phân tích tin nhắn Zalo bằng AI");
     }
@@ -3967,6 +4081,1564 @@ async function startServer() {
     }
   });
 
+  // ==================== TELEGRAM BOT INTEGRATION ====================
+  interface PairedTelegramChat {
+    chatId: string;
+    title: string;
+    username: string;
+    pairedAt: string;
+    ownerUsername?: string;
+  }
+
+  interface TelegramInboxItem {
+    id: string;
+    updateId: number;
+    messageId: number;
+    chatId: string;
+    chatTitle: string;
+    senderName: string;
+    senderUsername: string;
+    receivedAt: string;
+    sourceKind: "TEXT" | "PHOTO" | "PDF" | "DOCX" | "TEXT_FILE";
+    fileName?: string;
+    rawText: string;
+    parsed: ParsedContractIntakeResult;
+    taxLookup: ServerTaxLookupResult | null;
+    status: "NEW" | "LINKED" | "IGNORED";
+    linkedContractNote?: string;
+    linkedAt?: string;
+  }
+
+  interface TelegramPersistedState {
+    updateOffset: number;
+    pairedChats: PairedTelegramChat[];
+    items: TelegramInboxItem[];
+    activeOwnerUsername?: string;
+    workspaceCache?: Record<string, ProjectWorkspaceData>;
+  }
+
+  interface TelegramUser {
+    id: number;
+    is_bot?: boolean;
+    first_name?: string;
+    last_name?: string;
+    username?: string;
+  }
+
+  interface TelegramChat {
+    id: number;
+    type: string;
+    title?: string;
+    username?: string;
+    first_name?: string;
+    last_name?: string;
+  }
+
+  interface TelegramPhotoSize {
+    file_id: string;
+    file_size?: number;
+    width?: number;
+    height?: number;
+  }
+
+  interface TelegramDocument {
+    file_id: string;
+    file_name?: string;
+    mime_type?: string;
+    file_size?: number;
+  }
+
+  interface TelegramMessage {
+    message_id: number;
+    date: number;
+    from?: TelegramUser;
+    chat: TelegramChat;
+    text?: string;
+    caption?: string;
+    photo?: TelegramPhotoSize[];
+    document?: TelegramDocument;
+  }
+
+  interface TelegramCallbackQuery {
+    id: string;
+    from: TelegramUser;
+    message?: TelegramMessage;
+    data?: string;
+  }
+
+  interface TelegramUpdate {
+    update_id: number;
+    message?: TelegramMessage;
+    channel_post?: TelegramMessage;
+    callback_query?: TelegramCallbackQuery;
+  }
+
+  const TELEGRAM_STATE_FILE = path.join(os.tmpdir(), "vnpt-telegram-bot-state.json");
+  const MAX_TELEGRAM_ITEMS = 60;
+  const MAX_TELEGRAM_FILE_BYTES = 15 * 1024 * 1024;
+
+  function loadTelegramState(): TelegramPersistedState {
+    try {
+      if (fs.existsSync(TELEGRAM_STATE_FILE)) {
+        const raw = fs.readFileSync(TELEGRAM_STATE_FILE, "utf-8");
+        const parsed = JSON.parse(raw) as Partial<TelegramPersistedState>;
+        const envOwner = String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase();
+        return {
+          updateOffset: Number(parsed.updateOffset) || 0,
+          pairedChats: Array.isArray(parsed.pairedChats) ? parsed.pairedChats.slice(0, 50) : [],
+          items: Array.isArray(parsed.items) ? parsed.items.slice(0, MAX_TELEGRAM_ITEMS) : [],
+          activeOwnerUsername:
+            String(parsed.activeOwnerUsername || envOwner || "").trim().toLowerCase() || undefined,
+          workspaceCache:
+            parsed.workspaceCache && typeof parsed.workspaceCache === "object"
+              ? parsed.workspaceCache
+              : {},
+        };
+      }
+    } catch (err) {
+      console.warn("[Telegram] Failed to load state file:", err);
+    }
+    const envOwner = String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase();
+    return {
+      updateOffset: 0,
+      pairedChats: [],
+      items: [],
+      ...(envOwner ? { activeOwnerUsername: envOwner } : {}),
+      workspaceCache: {},
+    };
+  }
+
+  const telegramState: TelegramPersistedState = loadTelegramState();
+
+  function saveTelegramState() {
+    try {
+      const payload = JSON.stringify(
+        {
+          updateOffset: telegramState.updateOffset,
+          pairedChats: telegramState.pairedChats.slice(0, 50),
+          items: telegramState.items.slice(0, MAX_TELEGRAM_ITEMS),
+          ...(telegramState.activeOwnerUsername
+            ? { activeOwnerUsername: telegramState.activeOwnerUsername }
+            : {}),
+          ...(telegramState.workspaceCache ? { workspaceCache: telegramState.workspaceCache } : {}),
+        },
+        null,
+        2
+      );
+      const tmpPath = `${TELEGRAM_STATE_FILE}.tmp`;
+      fs.writeFileSync(tmpPath, payload, "utf-8");
+      fs.renameSync(tmpPath, TELEGRAM_STATE_FILE);
+    } catch (err) {
+      console.warn("[Telegram] Failed to persist state file:", err);
+    }
+  }
+
+  let cachedBotMeta: {
+    expiresAt: number;
+    username: string;
+    firstName: string;
+    canJoinGroups: boolean;
+    webhookUrl: string;
+  } | null = null;
+
+  let activePairingCode: { code: string; expiresAt: number } | null = null;
+  let lastTelegramSyncAt = "";
+  let lastTelegramSyncError = "";
+  let isSyncingTelegram = false;
+  const processedTelegramUpdateIds = new Set<number>(
+    telegramState.items.map((it) => it.updateId).filter((n) => Number.isFinite(n) && n > 0)
+  );
+  const linkFailuresByChat = new Map<string, number[]>();
+
+  let telegramCatalogContext: {
+    availableServices: string[];
+    quotePackagesSummary: QuotePackageSummaryItem[];
+  } = {
+    availableServices: [
+      "VNPT-CA (Chữ ký số)",
+      "VNPT-Invoice (Hóa đơn điện tử)",
+      "VNPT-BHXH (Bảo hiểm xã hội)",
+      "VNPT-SmartCA (Ký số từ xa)",
+      "Biên lai điện tử",
+      "Hợp đồng điện tử (VNPT eContract)",
+      "VNPT-HKD",
+      "Internet FiberVNN",
+    ],
+    quotePackagesSummary: [],
+  };
+
+  function getTelegramBotToken(): string {
+    return (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  }
+
+  function getTelegramAllowedEnvChatIds(): Set<string> {
+    const raw = (process.env.TELEGRAM_ALLOWED_CHAT_IDS || "").trim();
+    return new Set(
+      raw
+        .split(/[,\s;]+/)
+        .map((s) => s.trim())
+        .filter((s) => /^-?\d+$/.test(s))
+    );
+  }
+
+  function isTelegramChatAuthorized(chatId: string): boolean {
+    if (getTelegramAllowedEnvChatIds().has(chatId)) return true;
+    return telegramState.pairedChats.some((c) => c.chatId === chatId);
+  }
+
+  function getTelegramWebhookSecret(botToken: string): string {
+    const envSecret = (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim();
+    if (envSecret) return envSecret.slice(0, 128);
+    return crypto
+      .createHmac("sha256", botToken)
+      .update("vnpt-tg-webhook-secret-v1")
+      .digest("hex")
+      .slice(0, 32);
+  }
+
+  function resolveAppPublicBaseUrl(req?: express.Request): string {
+    const envUrl = (process.env.APP_URL || "").trim();
+    if (envUrl && envUrl !== "MY_APP_URL" && /^https?:\/\//i.test(envUrl)) {
+      return envUrl.replace(/\/+$/, "");
+    }
+    if (req) {
+      const origin = String(req.headers.origin || "").trim();
+      if (/^https?:\/\//i.test(origin)) return origin.replace(/\/+$/, "");
+      const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").trim();
+      const proto = String(req.headers["x-forwarded-proto"] || "https").split(",")[0].trim();
+      if (host) return `${proto}://${host}`.replace(/\/+$/, "");
+    }
+    return "";
+  }
+
+  function escapeTelegramHtml(text: string): string {
+    return String(text || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatVndServer(num: number): string {
+    return `${new Intl.NumberFormat("vi-VN").format(Math.max(0, Math.round(num || 0)))}đ`;
+  }
+
+  async function callTelegramApi<T>(
+    botToken: string,
+    method: string,
+    payload?: Record<string, unknown>,
+    timeoutMs = 12000
+  ): Promise<T> {
+    const resp = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+      method: payload ? "POST" : "GET",
+      headers: payload ? { "Content-Type": "application/json" } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: T;
+      description?: string;
+    } | null;
+    if (!resp.ok || !data?.ok || data.result === undefined) {
+      throw new Error(data?.description || `Telegram API ${method} HTTP ${resp.status}`);
+    }
+    return data.result;
+  }
+
+  async function sendTelegramMessage(
+    botToken: string,
+    chatId: string,
+    htmlText: string,
+    options?: {
+      replyToMessageId?: number;
+      inlineUrl?: string;
+      inlineLabel?: string;
+      replyMarkup?: TelegramInlineKeyboardMarkup;
+    }
+  ): Promise<void> {
+    const replyMarkup =
+      options?.replyMarkup ||
+      (options?.inlineUrl && /^https:\/\//i.test(options.inlineUrl)
+        ? {
+            inline_keyboard: [
+              [
+                {
+                  text: options.inlineLabel || "🔗 Mở & Tạo Hợp đồng ngay",
+                  url: options.inlineUrl,
+                },
+              ],
+            ],
+          }
+        : undefined);
+
+    const basePayload: Record<string, unknown> = {
+      chat_id: chatId,
+      text: htmlText.slice(0, 4000),
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      ...(options?.replyToMessageId ? { reply_to_message_id: options.replyToMessageId } : {}),
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    };
+
+    try {
+      await callTelegramApi(botToken, "sendMessage", basePayload);
+    } catch {
+      const plain = htmlText.replace(/<[^>]+>/g, "");
+      await callTelegramApi(botToken, "sendMessage", {
+        chat_id: chatId,
+        text: plain.slice(0, 4000),
+        disable_web_page_preview: true,
+        ...(options?.replyToMessageId ? { reply_to_message_id: options.replyToMessageId } : {}),
+      }).catch(() => undefined);
+    }
+  }
+
+  let telegramCommandsRegistered = false;
+
+  async function refreshBotMeta(botToken: string, force = false) {
+    if (!botToken) return null;
+    if (!force && cachedBotMeta && cachedBotMeta.expiresAt > Date.now()) {
+      return cachedBotMeta;
+    }
+    const [me, webhookInfo] = await Promise.all([
+      callTelegramApi<{ username?: string; first_name?: string; can_join_groups?: boolean }>(
+        botToken,
+        "getMe"
+      ),
+      callTelegramApi<{ url?: string }>(botToken, "getWebhookInfo").catch(() => ({ url: "" })),
+    ]);
+    if (!telegramCommandsRegistered || force) {
+      telegramCommandsRegistered = true;
+      void callTelegramApi(botToken, "setMyCommands", {
+        commands: TELEGRAM_BOT_COMMANDS,
+      }).catch(() => {
+        telegramCommandsRegistered = false;
+      });
+    }
+    cachedBotMeta = {
+      expiresAt: Date.now() + 30_000,
+      username: String(me.username || "").trim(),
+      firstName: String(me.first_name || "VNPT Contract Bot").trim(),
+      canJoinGroups: Boolean(me.can_join_groups),
+      webhookUrl: String(webhookInfo.url || "").trim(),
+    };
+    return cachedBotMeta;
+  }
+
+  async function resolveProjectDataForTelegramChat(
+    chatId: string
+  ): Promise<ProjectWorkspaceData | null> {
+    const paired = telegramState.pairedChats.find((c) => c.chatId === chatId);
+    const envOwner = String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase();
+    let owner =
+      paired?.ownerUsername || telegramState.activeOwnerUsername || envOwner || "";
+
+    if (!owner) {
+      const discovered = await findPairedOwnerFromFirestore(chatId);
+      if (discovered) {
+        owner = discovered;
+      }
+    }
+
+    if (!owner) return null;
+
+    if (owner !== telegramState.activeOwnerUsername || (paired && !paired.ownerUsername)) {
+      telegramState.activeOwnerUsername = owner;
+      if (paired && !paired.ownerUsername) {
+        paired.ownerUsername = owner;
+      }
+      saveTelegramState();
+    }
+
+    const fromFirestore = await fetchUserProjectFromFirestore(owner);
+    if (fromFirestore) return fromFirestore;
+    return telegramState.workspaceCache?.[owner] || null;
+  }
+
+  async function downloadTelegramFile(
+    botToken: string,
+    fileId: string,
+    fallbackMime: string
+  ): Promise<{ buffer: Buffer; filePath: string; mimeType: string }> {
+    const fileInfo = await callTelegramApi<{ file_path?: string; file_size?: number }>(
+      botToken,
+      "getFile",
+      { file_id: fileId }
+    );
+    const filePath = String(fileInfo.file_path || "").trim();
+    if (!filePath || filePath.includes("..")) {
+      throw new Error("Không lấy được đường dẫn tệp hợp lệ từ Telegram.");
+    }
+    if (Number(fileInfo.file_size || 0) > MAX_TELEGRAM_FILE_BYTES) {
+      throw new Error("Tệp vượt quá giới hạn 15MB.");
+    }
+
+    const resp = await fetch(`https://api.telegram.org/file/bot${botToken}/${filePath}`, {
+      method: "GET",
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!resp.ok) {
+      throw new Error(`Không thể tải tệp từ Telegram (HTTP ${resp.status}).`);
+    }
+    const arrBuf = await resp.arrayBuffer();
+    if (arrBuf.byteLength > MAX_TELEGRAM_FILE_BYTES) {
+      throw new Error("Tệp vượt quá giới hạn 15MB.");
+    }
+    const respMime = String(resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    return {
+      buffer: Buffer.from(arrBuf),
+      filePath,
+      mimeType: respMime && respMime !== "application/octet-stream" ? respMime : fallbackMime,
+    };
+  }
+
+  function extractTextFromDocxBuffer(buf: Buffer): string {
+    const zip = new PizZip(buf);
+    const xmlFiles = Object.keys(zip.files)
+      .filter((name) => !zip.files[name].dir && /^word\/(document|header\d+|footer\d+)\.xml$/i.test(name))
+      .sort((a, b) => {
+        if (a === "word/document.xml") return -1;
+        if (b === "word/document.xml") return 1;
+        return a.localeCompare(b);
+      });
+    const chunks: string[] = [];
+    for (const fileName of xmlFiles) {
+      const xml = zip.file(fileName)?.asText() || "";
+      const text = xml
+        .replace(/<\/w:p>/gi, "\n")
+        .replace(/<\/w:tr>/gi, "\n")
+        .replace(/<\/w:tc>/gi, "\t")
+        .replace(/<w:tab[^>]*\/>/gi, "\t")
+        .replace(/<w:br[^>]*\/>/gi, "\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      if (text) chunks.push(text);
+    }
+    return chunks.join("\n\n").trim();
+  }
+
+  async function processTelegramUpdate(
+    botToken: string,
+    update: TelegramUpdate,
+    appBaseUrlHint?: string
+  ): Promise<TelegramInboxItem | null> {
+    if (!update || typeof update.update_id !== "number") return null;
+    if (processedTelegramUpdateIds.has(update.update_id)) {
+      return null;
+    }
+    processedTelegramUpdateIds.add(update.update_id);
+    if (processedTelegramUpdateIds.size > 400) {
+      const oldest = processedTelegramUpdateIds.values().next().value;
+      if (typeof oldest === "number") processedTelegramUpdateIds.delete(oldest);
+    }
+
+    if (update.update_id >= telegramState.updateOffset) {
+      telegramState.updateOffset = update.update_id + 1;
+      saveTelegramState();
+    }
+
+    if (update.callback_query) {
+      const cq = update.callback_query;
+      const cqChatId = cq.message?.chat?.id ? String(cq.message.chat.id) : "";
+      const cbData = String(cq.data || "").trim();
+      await callTelegramApi(botToken, "answerCallbackQuery", {
+        callback_query_id: cq.id,
+      }).catch(() => undefined);
+      if (!cqChatId || !isTelegramChatAuthorized(cqChatId)) {
+        return null;
+      }
+
+      const appBaseUrl = appBaseUrlHint || resolveAppPublicBaseUrl();
+      const projectData = await resolveProjectDataForTelegramChat(cqChatId);
+      if (cbData === "q:menu") {
+        const menuReply = buildMenuIntroReply(projectData, appBaseUrl);
+        await sendTelegramMessage(botToken, cqChatId, menuReply.html, {
+          replyMarkup: menuReply.replyMarkup,
+        });
+        return null;
+      }
+      if (cbData.startsWith("q:")) {
+        const presetId = cbData.slice(2);
+        if (!projectData) {
+          await sendTelegramMessage(
+            botToken,
+            cqChatId,
+            "⚠️ Chưa đồng bộ được dữ liệu dự án. Hãy mở lại web app 1 lần để tự động đồng bộ."
+          );
+          return null;
+        }
+        const reply = formatPresetTelegramReply(presetId, projectData, { appBaseUrl });
+        await sendTelegramMessage(botToken, cqChatId, reply.html, {
+          replyMarkup: reply.replyMarkup,
+        });
+      }
+      return null;
+    }
+
+    const msg = update.message || update.channel_post;
+    if (!msg || !msg.chat) return null;
+
+    const chatId = String(msg.chat.id);
+    const isGroupChat = msg.chat.type === "group" || msg.chat.type === "supergroup";
+    const chatTitle =
+      msg.chat.title ||
+      [msg.chat.first_name, msg.chat.last_name].filter(Boolean).join(" ").trim() ||
+      (msg.chat.username ? `@${msg.chat.username}` : `Chat ${chatId}`);
+    const senderName =
+      [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(" ").trim() || chatTitle;
+    const senderUsername = msg.from?.username ? `@${msg.from.username}` : "";
+
+    const rawTextOrCaption = String(msg.text || msg.caption || "").trim();
+    const cmdText = String(msg.text || "").trim();
+    const cleanCmd = cmdText.split(/\s+/)[0]?.split("@")[0]?.toLowerCase() || "";
+    const cmdArg = cmdText.replace(/^\/\S+(?:@\S+)?\s*/, "").trim();
+    const appBaseUrl = appBaseUrlHint || resolveAppPublicBaseUrl();
+
+    if (cleanCmd === "/start" || cleanCmd === "/help") {
+      const authorized = isTelegramChatAuthorized(chatId);
+      const helpMsg =
+        `<b>Xin chào ${escapeTelegramHtml(senderName)}!</b>\n` +
+        `Tôi là Bot trợ lý dự án &amp; hợp đồng VNPT.\n\n` +
+        `• Chat ID của bạn: <code>${escapeTelegramHtml(chatId)}</code>\n` +
+        `• Trạng thái quyền: ${authorized ? "✅ <b>Đã kết nối</b>" : "⏳ <b>Chưa ghép nối</b>"}\n\n` +
+        `<b>Bạn có thể làm gì ngay tại đây?</b>\n` +
+        (authorized
+          ? `1. <b>Hỏi số liệu dự án trực tiếp</b> (không tạo hợp đồng nhầm):\n` +
+            `   • Gõ tự nhiên: <i>"Doanh thu hiện tại là bao nhiêu?"</i>, <i>"Hồ sơ nào chưa thanh toán?"</i>...\n` +
+            `   • Hoặc gõ <code>/menu</code> để bấm các nút câu hỏi mẫu.\n` +
+            `   • Lệnh nhanh: <code>/doanhthu</code>, <code>/kpi</code>, <code>/congno</code>, <code>/chuaxuathd</code>, <code>/hethan</code>, <code>/luong</code>, <code>/dichvu</code>, <code>/topkh</code>, <code>/tim &lt;tên/MST&gt;</code>.\n` +
+            `2. <b>Tạo hợp đồng tự động:</b> CHỈ khi bạn nhắn bắt đầu bằng <code>tạo hợp đồng ...</code>, dùng lệnh <code>/taohd ...</code>, hoặc gửi ảnh GPKD/CCCD, file PDF/Word.\n` +
+            `3. Gõ <code>/mst 1801234567</code> để tra MST thuế • <code>/recent</code> xem 3 tin tạo HĐ gần nhất.`
+          : `1. Mở app → <b>Trợ lý AI → Bot Telegram</b> → bấm <b>Tạo mã ghép nối</b>.\n` +
+            `2. Gửi lệnh <code>/link MÃ_GHÉP_NỐI</code> tại đây để cấp quyền sử dụng lâu dài.`);
+      await sendTelegramMessage(botToken, chatId, helpMsg, {
+        replyToMessageId: msg.message_id,
+        ...(authorized ? { replyMarkup: buildTelegramMenuKeyboard(appBaseUrl) } : {}),
+      });
+      return null;
+    }
+
+    if (cleanCmd === "/link" || cleanCmd === "/pair") {
+      const now = Date.now();
+      const recentFails = (linkFailuresByChat.get(chatId) || []).filter(
+        (t) => now - t < 5 * 60 * 1000
+      );
+      if (recentFails.length >= 5) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "⚠️ Bạn đã nhập sai mã ghép nối quá nhiều lần. Vui lòng thử lại sau 5 phút.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+
+      const submittedCode = cmdArg.toUpperCase();
+      if (
+        !submittedCode ||
+        !activePairingCode ||
+        now > activePairingCode.expiresAt ||
+        activePairingCode.code.length !== submittedCode.length ||
+        !crypto.timingSafeEqual(
+          Buffer.from(activePairingCode.code),
+          Buffer.from(submittedCode)
+        )
+      ) {
+        linkFailuresByChat.set(chatId, [...recentFails, now]);
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "❌ Mã ghép nối không đúng hoặc đã hết hạn. Vui lòng tạo mã mới trong <b>Trợ lý AI → Bot Telegram</b>.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+
+      linkFailuresByChat.delete(chatId);
+      const existingIdx = telegramState.pairedChats.findIndex((c) => c.chatId === chatId);
+      const pairedRecord: PairedTelegramChat = {
+        chatId,
+        title: chatTitle,
+        username: senderUsername,
+        pairedAt: new Date().toISOString(),
+        ...(telegramState.activeOwnerUsername
+          ? { ownerUsername: telegramState.activeOwnerUsername }
+          : {}),
+      };
+      if (existingIdx >= 0) {
+        telegramState.pairedChats[existingIdx] = pairedRecord;
+      } else {
+        telegramState.pairedChats.push(pairedRecord);
+      }
+      saveTelegramState();
+
+      const openUrl = appBaseUrl ? `${appBaseUrl}/?tab=ai&aiTab=telegram` : "";
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `✅ <b>Đã ghép nối thành công (sử dụng lâu dài)!</b>\n` +
+          `• Để hỏi đáp dự án: nhắn tự nhiên hoặc gõ <code>/menu</code>.\n` +
+          `• Để tạo hợp đồng VNPT: nhắn bắt đầu bằng <code>tạo hợp đồng ...</code>, gõ <code>/taohd ...</code> hoặc gửi ảnh/PDF/Word.` +
+          (openUrl ? `\n\n🔗 Mở hộp thư Telegram trong app:\n${escapeTelegramHtml(openUrl)}` : ""),
+        {
+          replyToMessageId: msg.message_id,
+          inlineUrl: openUrl || undefined,
+          inlineLabel: "🚀 Mở Hộp thư Bot Telegram",
+        }
+      );
+      return null;
+    }
+
+    if (!isTelegramChatAuthorized(chatId)) {
+      if (!isGroupChat || cleanCmd.startsWith("/")) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `🔒 Chat <code>${escapeTelegramHtml(chatId)}</code> chưa được ghép nối với phần mềm.\n` +
+            `Vui lòng mở <b>Trợ lý AI → Bot Telegram</b> để lấy mã và gửi <code>/link MÃ</code> vào đây.`,
+          { replyToMessageId: msg.message_id }
+        );
+      }
+      return null;
+    }
+
+    const commandPresetMap: Record<string, string> = {
+      "/doanhthu": "revenue_now",
+      "/kpi": "kpi_month",
+      "/homnay": "today",
+      "/thangtruoc": "prev_month",
+      "/congno": "unpaid",
+      "/chuaxuathd": "unbilled",
+      "/hethan": "expiring",
+      "/topkh": "top_customers",
+      "/luong": "salary",
+      "/dichvu": "services",
+      "/hdgannhat": "recent_contracts",
+      "/tim": "search_customer",
+      "/search": "search_customer",
+    };
+
+    if (
+      cleanCmd === "/menu" ||
+      cleanCmd === "/hoidap" ||
+      cleanCmd === "/cauhoi" ||
+      cleanCmd === "/mau" ||
+      cleanCmd === "/templates"
+    ) {
+      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const menuReply = buildMenuIntroReply(projectData, appBaseUrl);
+      await sendTelegramMessage(botToken, chatId, menuReply.html, {
+        replyToMessageId: msg.message_id,
+        replyMarkup: menuReply.replyMarkup,
+      });
+      return null;
+    }
+
+    if (commandPresetMap[cleanCmd]) {
+      await callTelegramApi(botToken, "sendChatAction", {
+        chat_id: chatId,
+        action: "typing",
+      }).catch(() => undefined);
+      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      if (!projectData) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "⚠️ Chưa tìm thấy dữ liệu dự án liên kết với Telegram này. Vui lòng mở lại web app 1 lần để đồng bộ tự động.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      const presetReply = formatPresetTelegramReply(commandPresetMap[cleanCmd], projectData, {
+        appBaseUrl,
+        searchQuery: cmdArg,
+      });
+      await sendTelegramMessage(botToken, chatId, presetReply.html, {
+        replyToMessageId: msg.message_id,
+        replyMarkup: presetReply.replyMarkup,
+      });
+      return null;
+    }
+
+    if (cleanCmd === "/mst") {
+      if (!cmdArg) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "Vui lòng nhập kèm Mã số thuế, ví dụ: <code>/mst 1801234567</code>",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      const taxRes = await lookupEnterpriseByTaxServer(cmdArg);
+      if (!taxRes.ok) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `⚠️ ${escapeTelegramHtml(taxRes.error)}`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      const p = taxRes.payload;
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `🏢 <b>${escapeTelegramHtml(p.customerName)}</b>\n` +
+          `• MST: <code>${escapeTelegramHtml(p.taxId)}</code>\n` +
+          (p.address ? `• Địa chỉ: ${escapeTelegramHtml(p.address)}\n` : "") +
+          (p.representativeName ? `• Đại diện: ${escapeTelegramHtml(p.representativeName)}\n` : "") +
+          (p.status ? `• Trạng thái: ${escapeTelegramHtml(p.status)}\n` : "") +
+          `<i>Nguồn: ${escapeTelegramHtml(p.source)}</i>`,
+        { replyToMessageId: msg.message_id }
+      );
+      return null;
+    }
+
+    if (cleanCmd === "/recent") {
+      const recent = telegramState.items.filter((it) => it.chatId === chatId).slice(0, 3);
+      if (recent.length === 0) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "📭 Chưa có hợp đồng nào được gửi từ chat này.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      const lines = recent.map((it, idx) => {
+        const name = it.parsed.customerName || it.taxLookup?.customerName || "Chưa rõ tên KH";
+        const svc = it.parsed.services.join(", ") || it.parsed.serviceName || "Chưa rõ DV";
+        const statusLabel =
+          it.status === "LINKED" ? "✅ Đã tạo HĐ" : it.status === "IGNORED" ? "Ẩn" : "⏳ Chờ tạo HĐ";
+        const linkLine = appBaseUrl ? `\n   🔗 ${appBaseUrl}/?tab=ai&aiTab=telegram&tgItem=${it.id}` : "";
+        return `${idx + 1}. <b>${escapeTelegramHtml(name)}</b> (${escapeTelegramHtml(
+          it.parsed.taxId || "Chưa rõ MST"
+        )})\n   • ${escapeTelegramHtml(svc)} — ${statusLabel}${escapeTelegramHtml(linkLine)}`;
+      });
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `📋 <b>3 hợp đồng gần nhất:</b>\n\n${lines.join("\n\n")}`,
+        { replyToMessageId: msg.message_id }
+      );
+      return null;
+    }
+
+    if (cleanCmd === "/taohd" || cleanCmd === "/taohopdong" || cleanCmd === "/hopdong") {
+      if (!cmdArg) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `📝 Để tạo hợp đồng mới, hãy nhắn theo 1 trong 2 cách:\n` +
+            `• Gửi kèm nội dung sau lệnh: <code>/taohd Tạo hợp đồng CKS 3 năm cho Công ty ABC MST 1801234567 SĐT 0912345678</code>\n` +
+            `• Hoặc nhắn tự nhiên bắt đầu bằng <b>"tạo hợp đồng ..."</b> / gửi ảnh GPKD, CCCD, PDF, Word.`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+    }
+
+    const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+    const hasDoc = Boolean(msg.document?.file_id);
+    if (!rawTextOrCaption && !hasPhoto && !hasDoc) {
+      return null;
+    }
+
+    await callTelegramApi(botToken, "sendChatAction", {
+      chat_id: chatId,
+      action: "typing",
+    }).catch(() => undefined);
+
+    const ai = getGeminiClient();
+    const isExplicitCreateCmd =
+      cleanCmd === "/taohd" || cleanCmd === "/taohopdong" || cleanCmd === "/hopdong";
+
+    if (!hasPhoto && !hasDoc && rawTextOrCaption && !isExplicitCreateCmd) {
+      const intentRes = await classifyTelegramTextIntent(rawTextOrCaption, ai);
+      if (intentRes.intent === "GENERAL_HELP") {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `👋 <b>Chào ${escapeTelegramHtml(senderName)}!</b>\n` +
+            `• Để hỏi số liệu dự án (doanh thu, KPI, công nợ, hết hạn, tìm khách hàng...): cứ nhắn câu hỏi tự nhiên hoặc bấm nút bên dưới.\n` +
+            `• Để <b>tạo hợp đồng mới</b>: hãy nhắn rõ <code>tạo hợp đồng ...</code> hoặc <code>/taohd ...</code> (hoặc gửi ảnh/PDF/Word).\n` +
+            `<i>(Tin nhắn chào hỏi hoặc hỏi đáp thông thường sẽ không tự tạo hợp đồng.)</i>`,
+          {
+            replyToMessageId: msg.message_id,
+            replyMarkup: buildTelegramMenuKeyboard(appBaseUrl),
+          }
+        );
+        return null;
+      }
+
+      if (intentRes.intent === "PROJECT_QUERY") {
+        try {
+          const projectData = await resolveProjectDataForTelegramChat(chatId);
+          if (!projectData) {
+            await sendTelegramMessage(
+              botToken,
+              chatId,
+              "⚠️ Chưa tìm thấy dữ liệu dự án để trả lời. Vui lòng mở web app một lần để tự động đồng bộ.",
+              { replyToMessageId: msg.message_id }
+            );
+            return null;
+          }
+          const reply =
+            intentRes.presetId && intentRes.presetId !== "custom"
+              ? formatPresetTelegramReply(intentRes.presetId, projectData, {
+                  appBaseUrl,
+                  periodHint: intentRes.periodHint,
+                  searchQuery: intentRes.searchQuery,
+                })
+              : await answerTelegramProjectQuestion({
+                  question: rawTextOrCaption,
+                  projectData,
+                  ai,
+                  appBaseUrl,
+                });
+          await sendTelegramMessage(botToken, chatId, reply.html, {
+            replyToMessageId: msg.message_id,
+            replyMarkup: reply.replyMarkup,
+          });
+        } catch (qaErr) {
+          console.warn("[Telegram] Q&A reply error:", qaErr);
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            "⚠️ Có lỗi tạm thời khi tra cứu dữ liệu dự án. Bạn hãy thử gõ <code>/menu</code> hoặc hỏi lại sau vài giây.",
+            {
+              replyToMessageId: msg.message_id,
+              replyMarkup: buildTelegramMenuKeyboard(appBaseUrl),
+            }
+          );
+        }
+        return null;
+      }
+    }
+
+    if (!ai) {
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        "⚠️ Máy chủ chưa cấu hình <code>GEMINI_API_KEY</code> để bóc tách hợp đồng AI.",
+        { replyToMessageId: msg.message_id }
+      );
+      return null;
+    }
+
+    let sourceKind: TelegramInboxItem["sourceKind"] = "TEXT";
+    let fileName = "";
+    let dataUrl = "";
+    let mimeType = "";
+    let combinedMessageText = isExplicitCreateCmd ? cmdArg : rawTextOrCaption;
+
+    try {
+      if (hasPhoto && msg.photo) {
+        sourceKind = "PHOTO";
+        const sortedPhotos = [...msg.photo].sort(
+          (a, b) => Number(b.file_size || 0) - Number(a.file_size || 0)
+        );
+        const chosen =
+          sortedPhotos.find((p) => Number(p.file_size || 0) <= MAX_TELEGRAM_FILE_BYTES) ||
+          sortedPhotos[sortedPhotos.length - 1];
+        const dl = await downloadTelegramFile(botToken, chosen.file_id, "image/jpeg");
+        dataUrl = `data:${dl.mimeType};base64,${dl.buffer.toString("base64")}`;
+        mimeType = dl.mimeType;
+        fileName = path.basename(dl.filePath) || "anh_telegram.jpg";
+      } else if (hasDoc && msg.document) {
+        const doc = msg.document;
+        fileName = path.basename(String(doc.file_name || "tai_lieu")).slice(0, 140);
+        const lowerName = fileName.toLowerCase();
+        const docMime = String(doc.mime_type || "").toLowerCase();
+
+        if (Number(doc.file_size || 0) > MAX_TELEGRAM_FILE_BYTES) {
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            `⚠️ Tệp <b>${escapeTelegramHtml(fileName)}</b> vượt quá 15MB. Vui lòng gửi tệp nhỏ hơn hoặc chia nhỏ.`,
+            { replyToMessageId: msg.message_id }
+          );
+          return null;
+        }
+
+        if (lowerName.endsWith(".docx") || docMime.includes("wordprocessingml")) {
+          sourceKind = "DOCX";
+          const dl = await downloadTelegramFile(
+            botToken,
+            doc.file_id,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          );
+          const extractedDocx = extractTextFromDocxBuffer(dl.buffer);
+          if (!extractedDocx && !combinedMessageText) {
+            throw new Error("File Word trống hoặc không đọc được văn bản.");
+          }
+          combinedMessageText = [
+            combinedMessageText,
+            `[Nội dung trích từ file Word "${fileName}"]\n${extractedDocx}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+        } else if (
+          lowerName.endsWith(".txt") ||
+          lowerName.endsWith(".md") ||
+          lowerName.endsWith(".csv") ||
+          docMime.startsWith("text/")
+        ) {
+          sourceKind = "TEXT_FILE";
+          const dl = await downloadTelegramFile(botToken, doc.file_id, "text/plain");
+          const plainDoc = dl.buffer.toString("utf-8").trim();
+          combinedMessageText = [
+            combinedMessageText,
+            `[Nội dung file "${fileName}"]\n${plainDoc}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+        } else if (
+          lowerName.endsWith(".pdf") ||
+          docMime === "application/pdf" ||
+          docMime.startsWith("image/") ||
+          /\.(jpe?g|png|webp|heic|heif)$/i.test(lowerName)
+        ) {
+          sourceKind = lowerName.endsWith(".pdf") || docMime === "application/pdf" ? "PDF" : "PHOTO";
+          const fallbackMime = sourceKind === "PDF" ? "application/pdf" : "image/jpeg";
+          const dl = await downloadTelegramFile(botToken, doc.file_id, docMime || fallbackMime);
+          dataUrl = `data:${dl.mimeType};base64,${dl.buffer.toString("base64")}`;
+          mimeType = dl.mimeType;
+        } else {
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            `⚠️ Định dạng tệp <b>${escapeTelegramHtml(fileName)}</b> chưa được hỗ trợ.\n` +
+              `Bot hỗ trợ: <b>Tin nhắn chữ, Ảnh (JPG/PNG/WebP), PDF, Word (.docx), TXT/CSV</b>.`,
+            { replyToMessageId: msg.message_id }
+          );
+          return null;
+        }
+      }
+
+      const parsed = await parseContractIntakeWithGemini({
+        ai,
+        messageText: combinedMessageText,
+        dataUrl,
+        mimeType,
+        sourceLabel: "Telegram Bot",
+        availableServices: telegramCatalogContext.availableServices,
+        quotePackagesSummary: telegramCatalogContext.quotePackagesSummary,
+      });
+
+      let taxLookup: ServerTaxLookupResult | null = null;
+      if (parsed.taxId && normalizeEnterpriseTaxInputServer(parsed.taxId).valid) {
+        const taxRes = await lookupEnterpriseByTaxServer(parsed.taxId).catch(() => null);
+        if (taxRes?.ok) {
+          taxLookup = taxRes.payload;
+          if (!parsed.customerName && taxLookup.customerName) {
+            parsed.customerName = taxLookup.customerName;
+          }
+          if (!parsed.customerAddress && taxLookup.address) {
+            parsed.customerAddress = taxLookup.address;
+          }
+          if (!parsed.representativeName && taxLookup.representativeName) {
+            parsed.representativeName = taxLookup.representativeName;
+          }
+        }
+      }
+
+      const itemId = `tg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      const item: TelegramInboxItem = {
+        id: itemId,
+        updateId: update.update_id,
+        messageId: msg.message_id,
+        chatId,
+        chatTitle,
+        senderName,
+        senderUsername,
+        receivedAt: new Date((msg.date || Math.floor(Date.now() / 1000)) * 1000).toISOString(),
+        sourceKind,
+        ...(fileName ? { fileName } : {}),
+        rawText: rawTextOrCaption.slice(0, 4000) || (fileName ? `[Tệp: ${fileName}]` : ""),
+        parsed,
+        taxLookup,
+        status: "NEW",
+      };
+
+      telegramState.items = [item, ...telegramState.items].slice(0, MAX_TELEGRAM_ITEMS);
+      saveTelegramState();
+
+      const deepLinkUrl = appBaseUrl
+        ? `${appBaseUrl}/?tab=ai&aiTab=telegram&tgItem=${encodeURIComponent(item.id)}`
+        : "";
+
+      const displayCustomer =
+        parsed.customerName || taxLookup?.customerName || "(Chưa rõ tên khách hàng)";
+      const displayServices =
+        parsed.services.length > 0
+          ? parsed.services.join(", ")
+          : parsed.serviceName || "(Chưa rõ dịch vụ)";
+      const regLabel = parsed.registrationType === "RENEW" ? "Gia hạn" : "Cấp mới";
+
+      const replyHtml =
+        `✅ <b>Đã nhận &amp; bóc tách thông tin hợp đồng</b>\n` +
+        `• Khách hàng: <b>${escapeTelegramHtml(displayCustomer)}</b>\n` +
+        `• MST/CCCD: <code>${escapeTelegramHtml(parsed.taxId || "Chưa có")}</code>` +
+        (taxLookup?.found ? " <i>(Đã đối chiếu Thuế)</i>" : "") +
+        `\n` +
+        (parsed.customerAddress
+          ? `• Địa chỉ: ${escapeTelegramHtml(parsed.customerAddress)}\n`
+          : "") +
+        `• Dịch vụ: <b>${escapeTelegramHtml(displayServices)}</b> (${regLabel})\n` +
+        (parsed.packageName
+          ? `• Gói cước: ${escapeTelegramHtml(parsed.packageName)}${
+              parsed.cycleMonths > 0 ? ` (${parsed.cycleMonths} tháng)` : ""
+            }\n`
+          : "") +
+        (parsed.feePreTax > 0
+          ? `• Phí trước thuế: <b>${escapeTelegramHtml(formatVndServer(parsed.feePreTax))}</b>\n`
+          : "") +
+        (parsed.handoverContactName || parsed.phone
+          ? `• Đầu mối / SĐT: ${escapeTelegramHtml(
+              [parsed.handoverContactName || parsed.representativeName, parsed.handoverContactPhone || parsed.phone]
+                .filter(Boolean)
+                .join(" - ")
+            )}\n`
+          : "") +
+        (parsed.summaryNote
+          ? `\n📝 <i>${escapeTelegramHtml(parsed.summaryNote)}</i>\n`
+          : "") +
+        (deepLinkUrl
+          ? `\n🔗 <b>Link tạo hợp đồng ngay:</b>\n${escapeTelegramHtml(deepLinkUrl)}`
+          : `\n💡 Mở <b>Trợ lý AI → Bot Telegram</b> trên phần mềm để bấm link tạo hợp đồng.`);
+
+      await sendTelegramMessage(botToken, chatId, replyHtml, {
+        replyToMessageId: msg.message_id,
+        inlineUrl: deepLinkUrl || undefined,
+        inlineLabel: "📄 Link Tạo Hợp đồng VNPT",
+      });
+
+      return item;
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "Lỗi xử lý tin nhắn";
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `⚠️ Không thể bóc tách tự động tin nhắn này: ${escapeTelegramHtml(errMsg.slice(0, 180))}`,
+        { replyToMessageId: msg.message_id }
+      );
+      return null;
+    }
+  }
+
+  async function syncTelegramUpdates(appBaseUrlHint?: string): Promise<{
+    synced: boolean;
+    newCount: number;
+    skippedBecauseWebhook?: boolean;
+  }> {
+    const botToken = getTelegramBotToken();
+    if (!botToken) {
+      return { synced: false, newCount: 0 };
+    }
+    if (isSyncingTelegram) {
+      return { synced: false, newCount: 0 };
+    }
+    isSyncingTelegram = true;
+    try {
+      const meta = await refreshBotMeta(botToken);
+      if (meta?.webhookUrl) {
+        return { synced: false, newCount: 0, skippedBecauseWebhook: true };
+      }
+
+      const updates = await callTelegramApi<TelegramUpdate[]>(
+        botToken,
+        "getUpdates",
+        {
+          offset: telegramState.updateOffset,
+          limit: 20,
+          timeout: 0,
+          allowed_updates: ["message", "channel_post", "callback_query"],
+        },
+        10000
+      );
+
+      let newCount = 0;
+      for (const upd of Array.isArray(updates) ? updates : []) {
+        const created = await processTelegramUpdate(botToken, upd, appBaseUrlHint);
+        if (created) newCount += 1;
+      }
+
+      lastTelegramSyncAt = new Date().toISOString();
+      lastTelegramSyncError = "";
+      return { synced: true, newCount };
+    } catch (err: unknown) {
+      lastTelegramSyncError = err instanceof Error ? err.message : "Không thể đồng bộ Telegram.";
+      throw err;
+    } finally {
+      isSyncingTelegram = false;
+    }
+  }
+
+  app.get("/api/telegram/status", async (req, res) => {
+    try {
+      const botToken = getTelegramBotToken();
+      const appBaseUrl = resolveAppPublicBaseUrl(req);
+      if (!botToken) {
+        res.json({
+          configured: false,
+          botUsername: "",
+          botName: "",
+          canJoinGroups: false,
+          mode: "unconfigured",
+          webhookUrl: "",
+          appBaseUrl,
+          pairedChats: telegramState.pairedChats,
+          allowedEnvCount: getTelegramAllowedEnvChatIds().size,
+          activePairingCode: null,
+          pendingCount: telegramState.items.filter((it) => it.status === "NEW").length,
+          totalCount: telegramState.items.length,
+          lastSyncAt: lastTelegramSyncAt,
+          lastError: "",
+          presetQuestions: TELEGRAM_PRESET_TEMPLATES,
+          projectSync: null,
+        });
+        return;
+      }
+
+      const meta = await refreshBotMeta(botToken, req.query.refresh === "1");
+      const validPairing =
+        activePairingCode && activePairingCode.expiresAt > Date.now()
+          ? {
+              code: activePairingCode.code,
+              expiresAt: new Date(activePairingCode.expiresAt).toISOString(),
+            }
+          : null;
+
+      const activeOwner = telegramState.activeOwnerUsername || "";
+      const cachedProject = activeOwner ? telegramState.workspaceCache?.[activeOwner] : undefined;
+
+      res.json({
+        configured: true,
+        botUsername: meta?.username || "",
+        botName: meta?.firstName || "VNPT Bot",
+        canJoinGroups: Boolean(meta?.canJoinGroups),
+        mode: meta?.webhookUrl ? "webhook" : "polling",
+        webhookUrl: meta?.webhookUrl || "",
+        appBaseUrl,
+        pairedChats: telegramState.pairedChats,
+        allowedEnvCount: getTelegramAllowedEnvChatIds().size,
+        activePairingCode: validPairing,
+        pendingCount: telegramState.items.filter((it) => it.status === "NEW").length,
+        totalCount: telegramState.items.length,
+        lastSyncAt: lastTelegramSyncAt,
+        lastError: lastTelegramSyncError,
+        presetQuestions: TELEGRAM_PRESET_TEMPLATES,
+        projectSync: cachedProject
+          ? {
+              ownerUsername: cachedProject.ownerUsername,
+              displayName: cachedProject.displayName,
+              recordCount: cachedProject.records.length,
+              monthlyTarget: cachedProject.monthlyTarget,
+              syncedAt: cachedProject.syncedAt,
+            }
+          : activeOwner
+            ? {
+                ownerUsername: activeOwner,
+                displayName: activeOwner,
+                recordCount: 0,
+                monthlyTarget: 0,
+                syncedAt: "",
+              }
+            : null,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không thể kiểm tra Bot Telegram.";
+      res.status(502).json({
+        configured: true,
+        error: `Không kết nối được Bot Telegram (kiểm tra lại TELEGRAM_BOT_TOKEN): ${msg}`,
+      });
+    }
+  });
+
+  app.post("/api/telegram/context", (req, res) => {
+    const {
+      ownerUsername,
+      displayName,
+      monthlyTarget,
+      selectedPeriod,
+      availableServices,
+      quotePackagesSummary,
+      records,
+    } = (req.body || {}) as {
+      ownerUsername?: string;
+      displayName?: string;
+      monthlyTarget?: number;
+      selectedPeriod?: string;
+      availableServices?: string[];
+      quotePackagesSummary?: QuotePackageSummaryItem[];
+      records?: unknown[];
+    };
+
+    const cleanServices = Array.isArray(availableServices)
+      ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+      : [];
+    if (cleanServices.length > 0) {
+      telegramCatalogContext.availableServices = cleanServices;
+    }
+    if (Array.isArray(quotePackagesSummary)) {
+      telegramCatalogContext.quotePackagesSummary = quotePackagesSummary
+        .filter((q) => q && q.packageName)
+        .slice(0, 80);
+    }
+
+    const cleanOwner = String(ownerUsername || "").trim().toLowerCase();
+    if (/^[a-z0-9._-]{1,64}$/.test(cleanOwner)) {
+      telegramState.activeOwnerUsername = cleanOwner;
+      for (const pc of telegramState.pairedChats) {
+        if (!pc.ownerUsername) {
+          pc.ownerUsername = cleanOwner;
+        }
+      }
+      if (Array.isArray(records)) {
+        const sanitizedRecords: CompactContractRecord[] = records
+          .slice(0, 1000)
+          .map((r) => sanitizeCompactRecord(r))
+          .filter((r): r is CompactContractRecord => Boolean(r));
+        const snapshot: ProjectWorkspaceData = {
+          ownerUsername: cleanOwner,
+          displayName: String(displayName || cleanOwner).trim().slice(0, 120),
+          monthlyTarget: Math.max(0, Math.round(Number(monthlyTarget) || 0)),
+          selectedPeriod: String(selectedPeriod || "ALL").trim().slice(0, 16),
+          services:
+            cleanServices.length > 0 ? cleanServices : telegramCatalogContext.availableServices,
+          records: sanitizedRecords,
+          syncedAt: new Date().toISOString(),
+          source: "memory",
+        };
+        telegramState.workspaceCache = {
+          ...(telegramState.workspaceCache || {}),
+          [cleanOwner]: snapshot,
+        };
+        invalidateProjectCache(cleanOwner);
+      }
+      saveTelegramState();
+    }
+
+    res.json({
+      ok: true,
+      ownerUsername: cleanOwner || telegramState.activeOwnerUsername || "",
+      recordCount: cleanOwner
+        ? telegramState.workspaceCache?.[cleanOwner]?.records.length || 0
+        : 0,
+    });
+  });
+
+  app.post("/api/telegram/send-preset", async (req, res) => {
+    try {
+      const botToken = getTelegramBotToken();
+      if (!botToken) {
+        res.status(503).json({
+          error: "Chưa cấu hình TELEGRAM_BOT_TOKEN trong Settings > Secrets.",
+        });
+        return;
+      }
+
+      const { presetId, question, ownerUsername, chatId } = (req.body || {}) as {
+        presetId?: string;
+        question?: string;
+        ownerUsername?: string;
+        chatId?: string;
+      };
+
+      const targetChatIds = new Set<string>();
+      const cleanRequestedChat = String(chatId || "").trim();
+      if (cleanRequestedChat) {
+        if (
+          !/^-?\d{3,24}$/.test(cleanRequestedChat) ||
+          !isTelegramChatAuthorized(cleanRequestedChat)
+        ) {
+          res.status(400).json({ error: "Chat ID Telegram chưa được cấp quyền." });
+          return;
+        }
+        targetChatIds.add(cleanRequestedChat);
+      } else {
+        for (const pc of telegramState.pairedChats) {
+          targetChatIds.add(pc.chatId);
+        }
+        for (const envId of getTelegramAllowedEnvChatIds()) {
+          targetChatIds.add(envId);
+        }
+      }
+
+      if (targetChatIds.size === 0) {
+        res.status(400).json({
+          error: "Chưa có đoạn chat Telegram nào được ghép nối để gửi tin.",
+        });
+        return;
+      }
+
+      const cleanOwner = String(ownerUsername || telegramState.activeOwnerUsername || "")
+        .trim()
+        .toLowerCase();
+      let projectData: ProjectWorkspaceData | null = null;
+      if (/^[a-z0-9._-]{1,64}$/.test(cleanOwner)) {
+        projectData =
+          (await fetchUserProjectFromFirestore(cleanOwner)) ||
+          telegramState.workspaceCache?.[cleanOwner] ||
+          null;
+      }
+      if (!projectData) {
+        const firstChat = Array.from(targetChatIds)[0];
+        projectData = await resolveProjectDataForTelegramChat(firstChat);
+      }
+
+      const appBaseUrl = resolveAppPublicBaseUrl(req);
+      const cleanPreset = String(presetId || "").trim();
+      const cleanQuestion = String(question || "").trim().slice(0, 1500);
+
+      let reply;
+      if (cleanPreset === "menu" || (!cleanPreset && !cleanQuestion)) {
+        reply = buildMenuIntroReply(projectData, appBaseUrl);
+      } else if (!projectData) {
+        res.status(400).json({
+          error: "Chưa có dữ liệu dự án để trả lời. Vui lòng thử đồng bộ lại.",
+        });
+        return;
+      } else if (cleanQuestion) {
+        reply = await answerTelegramProjectQuestion({
+          question: cleanQuestion,
+          projectData,
+          ai: getGeminiClient(),
+          appBaseUrl,
+        });
+      } else {
+        reply = formatPresetTelegramReply(cleanPreset, projectData, { appBaseUrl });
+      }
+
+      let sentCount = 0;
+      for (const cid of targetChatIds) {
+        await sendTelegramMessage(botToken, cid, reply.html, {
+          replyMarkup: reply.replyMarkup,
+        });
+        sentCount += 1;
+      }
+
+      res.json({
+        ok: true,
+        sentCount,
+        previewText: reply.html.replace(/<[^>]+>/g, ""),
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không thể gửi mẫu câu hỏi lên Telegram.";
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post("/api/telegram/pairing-code", (_req, res) => {
+    const botToken = getTelegramBotToken();
+    if (!botToken) {
+      res.status(503).json({
+        error: "Chưa cấu hình TELEGRAM_BOT_TOKEN trong Settings > Secrets.",
+      });
+      return;
+    }
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const bytes = crypto.randomBytes(6);
+    let code = "";
+    for (let i = 0; i < 6; i++) {
+      code += alphabet[bytes[i] % alphabet.length];
+    }
+    const expiresAt = Date.now() + 15 * 60 * 1000;
+    activePairingCode = { code, expiresAt };
+    res.json({
+      code,
+      expiresAt: new Date(expiresAt).toISOString(),
+    });
+  });
+
+  app.delete("/api/telegram/paired-chats/:chatId", (req, res) => {
+    const chatId = String(req.params.chatId || "").trim();
+    telegramState.pairedChats = telegramState.pairedChats.filter((c) => c.chatId !== chatId);
+    saveTelegramState();
+    res.json({ pairedChats: telegramState.pairedChats });
+  });
+
+  app.post("/api/telegram/restore-paired-chats", (req, res) => {
+    const { chats, ownerUsername } = (req.body || {}) as {
+      chats?: Array<{
+        chatId?: string;
+        title?: string;
+        username?: string;
+        pairedAt?: string;
+      }>;
+      ownerUsername?: string;
+    };
+    const cleanOwner = String(ownerUsername || "").trim().toLowerCase();
+    const validOwner = /^[a-z0-9._-]{1,64}$/.test(cleanOwner) ? cleanOwner : "";
+    if (validOwner) {
+      telegramState.activeOwnerUsername = validOwner;
+    }
+    const incoming = Array.isArray(chats) ? chats.slice(0, 50) : [];
+    let added = 0;
+    let updatedOwner = false;
+    for (const item of incoming) {
+      const chatId = String(item?.chatId || "").trim();
+      if (!/^-?\d{3,24}$/.test(chatId)) continue;
+      const existing = telegramState.pairedChats.find((c) => c.chatId === chatId);
+      if (!existing) {
+        telegramState.pairedChats.push({
+          chatId,
+          title: String(item?.title || `Chat ${chatId}`).trim().slice(0, 120),
+          username: String(item?.username || "").trim().slice(0, 80),
+          pairedAt: String(item?.pairedAt || new Date().toISOString()).trim(),
+          ...(validOwner ? { ownerUsername: validOwner } : {}),
+        });
+        added += 1;
+      } else if (validOwner && !existing.ownerUsername) {
+        existing.ownerUsername = validOwner;
+        updatedOwner = true;
+      }
+    }
+    if (added > 0 || updatedOwner || validOwner) {
+      saveTelegramState();
+    }
+    res.json({ pairedChats: telegramState.pairedChats, added });
+  });
+
+  app.get("/api/telegram/inbox", (_req, res) => {
+    res.json({ items: telegramState.items });
+  });
+
+  app.post("/api/telegram/sync", async (req, res) => {
+    try {
+      const botToken = getTelegramBotToken();
+      if (!botToken) {
+        res.status(503).json({
+          error: "Chưa cấu hình TELEGRAM_BOT_TOKEN trong Settings > Secrets.",
+        });
+        return;
+      }
+      const appBaseUrl = resolveAppPublicBaseUrl(req);
+      const result = await syncTelegramUpdates(appBaseUrl);
+      res.json({
+        ...result,
+        items: telegramState.items,
+        pairedChats: telegramState.pairedChats,
+        lastSyncAt: lastTelegramSyncAt,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không thể đồng bộ Telegram.";
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.patch("/api/telegram/inbox/:id", (req, res) => {
+    const id = String(req.params.id || "").trim();
+    const { status, linkedContractNote } = (req.body || {}) as {
+      status?: string;
+      linkedContractNote?: string;
+    };
+    const idx = telegramState.items.findIndex((it) => it.id === id);
+    if (idx < 0) {
+      res.status(404).json({ error: "Không tìm thấy tin nhắn Telegram này." });
+      return;
+    }
+    const nextStatus =
+      status === "LINKED" || status === "IGNORED" || status === "NEW" ? status : undefined;
+    if (!nextStatus) {
+      res.status(400).json({ error: "Trạng thái cập nhật không hợp lệ." });
+      return;
+    }
+    telegramState.items[idx] = {
+      ...telegramState.items[idx],
+      status: nextStatus,
+      ...(linkedContractNote !== undefined
+        ? { linkedContractNote: String(linkedContractNote).trim().slice(0, 200) }
+        : {}),
+      ...(nextStatus === "LINKED" ? { linkedAt: new Date().toISOString() } : {}),
+    };
+    saveTelegramState();
+    res.json({ item: telegramState.items[idx] });
+  });
+
+  app.delete("/api/telegram/inbox/:id", (req, res) => {
+    const id = String(req.params.id || "").trim();
+    telegramState.items = telegramState.items.filter((it) => it.id !== id);
+    saveTelegramState();
+    res.json({ ok: true });
+  });
+
+  app.post("/api/telegram/webhook-config", async (req, res) => {
+    try {
+      const botToken = getTelegramBotToken();
+      if (!botToken) {
+        res.status(503).json({
+          error: "Chưa cấu hình TELEGRAM_BOT_TOKEN trong Settings > Secrets.",
+        });
+        return;
+      }
+      const { enable } = (req.body || {}) as { enable?: boolean };
+      if (!enable) {
+        await callTelegramApi(botToken, "deleteWebhook", { drop_pending_updates: false });
+        const meta = await refreshBotMeta(botToken, true);
+        res.json({ mode: "polling", webhookUrl: meta?.webhookUrl || "" });
+        return;
+      }
+
+      const baseUrl = resolveAppPublicBaseUrl(req);
+      if (!baseUrl || !baseUrl.startsWith("https://")) {
+        res.status(400).json({
+          error:
+            "Webhook Telegram bắt buộc chạy trên URL HTTPS công khai (APP_URL). Bạn hãy giữ chế độ Tự động đồng bộ (Polling) để nhận tin nhắn trực tiếp.",
+        });
+        return;
+      }
+
+      const webhookUrl = `${baseUrl}/api/telegram/webhook`;
+      const secretToken = getTelegramWebhookSecret(botToken);
+      await callTelegramApi(botToken, "setWebhook", {
+        url: webhookUrl,
+        secret_token: secretToken,
+        allowed_updates: ["message", "channel_post", "callback_query"],
+      });
+      const meta = await refreshBotMeta(botToken, true);
+      res.json({ mode: "webhook", webhookUrl: meta?.webhookUrl || webhookUrl });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không thể cấu hình Webhook Telegram.";
+      res.status(502).json({ error: msg });
+    }
+  });
+
+  app.post("/api/telegram/webhook", async (req, res) => {
+    const botToken = getTelegramBotToken();
+    if (!botToken) {
+      res.status(503).json({ ok: false });
+      return;
+    }
+    const expectedSecret = getTelegramWebhookSecret(botToken);
+    const providedSecret = String(req.headers["x-telegram-bot-api-secret-token"] || "").trim();
+    const expectedBuf = Buffer.from(expectedSecret);
+    const providedBuf = Buffer.from(providedSecret);
+    if (
+      !providedSecret ||
+      expectedBuf.length !== providedBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, providedBuf)
+    ) {
+      res.status(401).json({ ok: false });
+      return;
+    }
+
+    res.status(200).json({ ok: true });
+    const update = req.body as TelegramUpdate;
+    void processTelegramUpdate(botToken, update, resolveAppPublicBaseUrl(req)).catch((err) => {
+      console.warn("[Telegram] Webhook async processing error:", err);
+    });
+  });
+
   if (!isProd) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -3987,9 +5659,39 @@ async function startServer() {
     }
   }
 
+  httpServer.on("error", (err) => {
+    console.error("[Server] HTTP server error:", err);
+  });
+
+  const scheduleTelegramPoll = () => {
+    setTimeout(async () => {
+      try {
+        if (getTelegramBotToken()) {
+          await syncTelegramUpdates();
+        }
+      } catch {
+        // Non-fatal; retry on next poll interval
+      } finally {
+        scheduleTelegramPoll();
+      }
+    }, 5000);
+  };
+
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
+    if (getTelegramBotToken()) {
+      setTimeout(() => {
+        scheduleTelegramPoll();
+      }, 2500);
+    }
   });
 }
 
-void startServer();
+process.on("unhandledRejection", (reason) => {
+  console.warn("[Server] Unhandled promise rejection:", reason);
+});
+
+startServer().catch((err) => {
+  console.error("[Server] Fatal startup error:", err);
+  process.exit(1);
+});

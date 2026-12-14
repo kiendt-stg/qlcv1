@@ -272,6 +272,9 @@ function normalizeUserAccount(uname: string, raw?: Partial<UserAccountData> | nu
       ? { monthlyTarget: Math.round(data.monthlyTarget) }
       : {}),
     googleClientId: data.googleClientId || '',
+    pairedTelegramChats: Array.isArray(data.pairedTelegramChats)
+      ? data.pairedTelegramChats
+      : [],
     auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : [],
   };
 }

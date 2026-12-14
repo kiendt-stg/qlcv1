@@ -1,0 +1,1403 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  BarChart3,
+  Bot,
+  Building2,
+  CheckCircle2,
+  Copy,
+  Database,
+  ExternalLink,
+  FileImage,
+  FilePlus2,
+  FileSignature,
+  FileText,
+  KeyRound,
+  LayoutGrid,
+  Link2,
+  Loader2,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Unlink,
+  UserCheck,
+  Wand2,
+} from 'lucide-react';
+import {
+  ContractRecord,
+  CustomerDirectoryItem,
+  PairedTelegramChatEntry,
+  ToastType,
+} from '../types';
+import { formatVND } from '../utils/formatters';
+import { QuoteTemplateMeta } from '../utils/quoteStore';
+import {
+  TelegramBotStatus,
+  TelegramInboxItem,
+  TelegramPresetQuestion,
+  configureTelegramWebhook,
+  deleteTelegramInboxItem,
+  fetchTelegramBotStatus,
+  fetchTelegramInbox,
+  generateTelegramPairingCode,
+  pushTelegramCatalogContext,
+  removePairedTelegramChat,
+  restorePairedTelegramChats,
+  sendTelegramPresetOrQuestion,
+  syncTelegramInboxNow,
+  updateTelegramInboxStatus,
+} from '../utils/telegramBotApi';
+
+interface AiTelegramBotPanelProps {
+  ownerUsername?: string;
+  ownerDisplayName?: string;
+  records?: ContractRecord[];
+  monthlyTarget?: number;
+  selectedPeriod?: string;
+  services: string[];
+  quotes: QuoteTemplateMeta[];
+  customerDirectory: CustomerDirectoryItem[];
+  initialSelectedItemId?: string;
+  savedPairedChats?: PairedTelegramChatEntry[];
+  onSavePairedChats?: (chats: PairedTelegramChatEntry[]) => Promise<void> | void;
+  onLinkToZaloDraft: (
+    item: TelegramInboxItem,
+    matchedCustomer: CustomerDirectoryItem | null
+  ) => void;
+  onCreateWorkFromTelegram: (
+    item: TelegramInboxItem,
+    matchedCustomer: CustomerDirectoryItem | null,
+    options: { openFullModal: boolean; openWordExportAfterSave: boolean }
+  ) => Promise<void> | void;
+  onExportDraftFromTelegram: (
+    item: TelegramInboxItem,
+    matchedCustomer: CustomerDirectoryItem | null
+  ) => Promise<void> | void;
+  showToast: (msg: string, type?: ToastType) => void;
+}
+
+function normalizeTaxCompare(val?: string): string {
+  return String(val || '')
+    .replace(/^mst[:\s]*/i, '')
+    .replace(/[\s-]+/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function formatTimeShort(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+  });
+}
+
+function sourceKindLabel(kind: TelegramInboxItem['sourceKind']): string {
+  switch (kind) {
+    case 'PHOTO':
+      return 'Ảnh chụp';
+    case 'PDF':
+      return 'Tệp PDF';
+    case 'DOCX':
+      return 'Tệp Word';
+    case 'TEXT_FILE':
+      return 'Tệp văn bản';
+    default:
+      return 'Tin nhắn';
+  }
+}
+
+export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
+  ownerUsername = '',
+  ownerDisplayName = '',
+  records = [],
+  monthlyTarget = 0,
+  selectedPeriod = 'ALL',
+  services,
+  quotes,
+  customerDirectory,
+  initialSelectedItemId,
+  savedPairedChats = [],
+  onSavePairedChats,
+  onLinkToZaloDraft,
+  onCreateWorkFromTelegram,
+  onExportDraftFromTelegram,
+  showToast,
+}) => {
+  const [status, setStatus] = useState<TelegramBotStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [items, setItems] = useState<TelegramInboxItem[]>([]);
+  const [inboxLoading, setInboxLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [webhookBusy, setWebhookBusy] = useState(false);
+  const [syncingProject, setSyncingProject] = useState(false);
+  const [sendingPresetId, setSendingPresetId] = useState('');
+  const [customQuestion, setCustomQuestion] = useState('');
+  const [presetCategoryFilter, setPresetCategoryFilter] = useState<
+    'ALL' | TelegramPresetQuestion['category']
+  >('ALL');
+  const [creatingId, setCreatingId] = useState('');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'NEW' | 'LINKED'>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string>(initialSelectedItemId || '');
+
+  const loadAll = useCallback(async (forceStatusRefresh = false) => {
+    try {
+      let [st, list] = await Promise.all([
+        fetchTelegramBotStatus(forceStatusRefresh),
+        fetchTelegramInbox().catch(() => [] as TelegramInboxItem[]),
+      ]);
+
+      // Restore any saved paired chats from Firestore if the server restarted
+      if (st.configured && savedPairedChats.length > 0) {
+        const missingOnServer = savedPairedChats.some(
+          (saved) => !st.pairedChats.some((srv) => srv.chatId === saved.chatId)
+        );
+        if (missingOnServer) {
+          const restored = await restorePairedTelegramChats(
+            savedPairedChats,
+            ownerUsername
+          ).catch(() => st.pairedChats);
+          st = { ...st, pairedChats: restored };
+        }
+      }
+
+      // Persist newly paired chats from server into Firestore for long-term use
+      if (onSavePairedChats && st.pairedChats.length > 0) {
+        const missingInAccount = st.pairedChats.some(
+          (srv) => !savedPairedChats.some((saved) => saved.chatId === srv.chatId)
+        );
+        if (missingInAccount) {
+          const mergedMap = new Map<string, PairedTelegramChatEntry>();
+          savedPairedChats.forEach((c) => mergedMap.set(c.chatId, c));
+          st.pairedChats.forEach((c) => mergedMap.set(c.chatId, c));
+          void onSavePairedChats(Array.from(mergedMap.values()));
+        }
+      }
+
+      setStatus(st);
+      setItems(list);
+      setSelectedId((prev) => {
+        if (initialSelectedItemId && list.some((it) => it.id === initialSelectedItemId)) {
+          return initialSelectedItemId;
+        }
+        if (prev && list.some((it) => it.id === prev)) return prev;
+        return list.find((it) => it.status === 'NEW')?.id || list[0]?.id || '';
+      });
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể tải trạng thái Bot Telegram.',
+        'error'
+      );
+    } finally {
+      setStatusLoading(false);
+      setInboxLoading(false);
+    }
+  }, [initialSelectedItemId, onSavePairedChats, ownerUsername, savedPairedChats, showToast]);
+
+  useEffect(() => {
+    void loadAll(false);
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (initialSelectedItemId) {
+      setSelectedId(initialSelectedItemId);
+    }
+  }, [initialSelectedItemId]);
+
+  useEffect(() => {
+    void pushTelegramCatalogContext({
+      availableServices: services,
+      quotes,
+      ownerUsername,
+      displayName: ownerDisplayName,
+      monthlyTarget,
+      selectedPeriod,
+      records,
+    });
+  }, [services, quotes, ownerUsername, ownerDisplayName, monthlyTarget, selectedPeriod, records]);
+
+  useEffect(() => {
+    if (!status?.configured) return;
+    const timer = window.setInterval(() => {
+      void fetchTelegramInbox()
+        .then((list) => {
+          setItems(list);
+        })
+        .catch(() => undefined);
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [status?.configured]);
+
+  const handleSyncNow = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const res = await syncTelegramInboxNow();
+      setItems(res.items);
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              pairedChats: res.pairedChats,
+              lastSyncAt: res.lastSyncAt,
+              pendingCount: res.items.filter((it) => it.status === 'NEW').length,
+              totalCount: res.items.length,
+            }
+          : prev
+      );
+      if (res.skippedBecauseWebhook) {
+        showToast('Bot đang nhận tin tức thời qua Webhook HTTPS.', 'info');
+      } else if (res.newCount > 0) {
+        setSelectedId(res.items[0]?.id || '');
+        showToast(`Đã đồng bộ ${res.newCount} tin nhắn hợp đồng mới từ Telegram!`, 'success');
+      } else {
+        showToast('Không có tin nhắn Telegram mới.', 'info');
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể đồng bộ Telegram.', 'error');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleGeneratePairingCode = async () => {
+    if (pairingBusy) return;
+    setPairingBusy(true);
+    try {
+      const pairing = await generateTelegramPairingCode();
+      setStatus((prev) => (prev ? { ...prev, activePairingCode: pairing } : prev));
+      showToast(`Đã tạo mã ghép nối /link ${pairing.code} (hiệu lực 15 phút).`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể tạo mã ghép nối.', 'error');
+    } finally {
+      setPairingBusy(false);
+    }
+  };
+
+  const handleUnpairChat = async (chatId: string) => {
+    try {
+      const nextPaired = await removePairedTelegramChat(chatId);
+      setStatus((prev) => (prev ? { ...prev, pairedChats: nextPaired } : prev));
+      if (onSavePairedChats) {
+        const nextSaved = savedPairedChats.filter((c) => c.chatId !== chatId);
+        await onSavePairedChats(nextSaved);
+      }
+      showToast('Đã ngắt kết nối chat Telegram này.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể ngắt kết nối.', 'error');
+    }
+  };
+
+  const handleToggleWebhook = async (enable: boolean) => {
+    if (webhookBusy) return;
+    setWebhookBusy(true);
+    try {
+      const res = await configureTelegramWebhook(enable);
+      setStatus((prev) =>
+        prev ? { ...prev, mode: res.mode, webhookUrl: res.webhookUrl } : prev
+      );
+      showToast(
+        res.mode === 'webhook'
+          ? 'Đã bật chế độ Webhook nhận tin tức thời.'
+          : 'Đã chuyển về chế độ Tự động đồng bộ (Polling).',
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể đổi chế độ nhận tin.', 'error');
+    } finally {
+      setWebhookBusy(false);
+    }
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Đã sao chép ${label}.`, 'success');
+    } catch {
+      showToast('Trình duyệt không cho phép sao chép tự động.', 'warning');
+    }
+  };
+
+  const handleSyncProjectNow = async () => {
+    if (syncingProject) return;
+    setSyncingProject(true);
+    try {
+      const res = await pushTelegramCatalogContext({
+        availableServices: services,
+        quotes,
+        ownerUsername,
+        displayName: ownerDisplayName,
+        monthlyTarget,
+        selectedPeriod,
+        records,
+      });
+      await loadAll(false);
+      showToast(
+        `Đã đồng bộ ${res?.recordCount ?? records.length} hợp đồng lên Bot Telegram!`,
+        'success'
+      );
+    } catch {
+      showToast('Không thể đồng bộ dữ liệu dự án lên Telegram.', 'error');
+    } finally {
+      setSyncingProject(false);
+    }
+  };
+
+  const handleSendPresetToTelegram = async (presetId: string, label?: string) => {
+    if (sendingPresetId) return;
+    setSendingPresetId(presetId);
+    try {
+      const res = await sendTelegramPresetOrQuestion({
+        presetId,
+        ownerUsername,
+      });
+      showToast(
+        `Đã gửi ${label || 'báo cáo'} tới ${res.sentCount} đoạn chat Telegram!`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể gửi câu hỏi lên Telegram.',
+        'error'
+      );
+    } finally {
+      setSendingPresetId('');
+    }
+  };
+
+  const handleSendCustomQuestionToTelegram = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const q = customQuestion.trim();
+    if (!q || sendingPresetId) return;
+    setSendingPresetId('custom');
+    try {
+      const res = await sendTelegramPresetOrQuestion({
+        question: q,
+        ownerUsername,
+      });
+      setCustomQuestion('');
+      showToast(`Đã trả lời và gửi kết quả tới ${res.sentCount} đoạn chat Telegram!`, 'success');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể hỏi Bot Telegram.',
+        'error'
+      );
+    } finally {
+      setSendingPresetId('');
+    }
+  };
+
+  const presetQuestions = useMemo(
+    () => (Array.isArray(status?.presetQuestions) ? status.presetQuestions : []),
+    [status?.presetQuestions]
+  );
+
+  const filteredPresets = useMemo(() => {
+    if (presetCategoryFilter === 'ALL') return presetQuestions;
+    return presetQuestions.filter((p) => p.category === presetCategoryFilter);
+  }, [presetQuestions, presetCategoryFilter]);
+
+  const hasAuthorizedChats =
+    Boolean(status) && (status!.pairedChats.length > 0 || status!.allowedEnvCount > 0);
+
+  const filteredItems = useMemo(() => {
+    const kw = searchQuery.trim().toLowerCase();
+    return items.filter((it) => {
+      if (filterStatus === 'NEW' && it.status !== 'NEW') return false;
+      if (filterStatus === 'LINKED' && it.status !== 'LINKED') return false;
+      if (!kw) return true;
+      const hay = [
+        it.parsed.customerName,
+        it.parsed.taxId,
+        it.parsed.services.join(' '),
+        it.parsed.packageName,
+        it.senderName,
+        it.senderUsername,
+        it.chatTitle,
+        it.rawText,
+        it.fileName || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(kw);
+    });
+  }, [items, filterStatus, searchQuery]);
+
+  const selectedItem = useMemo(
+    () => items.find((it) => it.id === selectedId) || filteredItems[0] || null,
+    [items, selectedId, filteredItems]
+  );
+
+  const findCustomerMatch = useCallback(
+    (item: TelegramInboxItem | null): CustomerDirectoryItem | null => {
+      if (!item) return null;
+      const normTax = normalizeTaxCompare(item.parsed.taxId || item.taxLookup?.taxId);
+      if (normTax) {
+        const byTax = customerDirectory.find(
+          (c) => normalizeTaxCompare(c.taxId) === normTax
+        );
+        if (byTax) return byTax;
+      }
+      const normName = String(item.parsed.customerName || '').trim().toLowerCase();
+      if (normName) {
+        const byName = customerDirectory.find(
+          (c) => (c.customerName || '').trim().toLowerCase() === normName
+        );
+        if (byName) return byName;
+      }
+      return null;
+    },
+    [customerDirectory]
+  );
+
+  const selectedMatchedCustomer = useMemo(
+    () => findCustomerMatch(selectedItem),
+    [findCustomerMatch, selectedItem]
+  );
+
+  const markLinkedLocally = async (item: TelegramInboxItem, note: string) => {
+    try {
+      const updated = await updateTelegramInboxStatus(item.id, 'LINKED', note);
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+    } catch {
+      // Non-fatal UI sync
+    }
+  };
+
+  const handleTriggerAction = async (
+    item: TelegramInboxItem,
+    action: 'zalo' | 'modal' | 'saveWord' | 'exportDraft'
+  ) => {
+    const matched = findCustomerMatch(item);
+    if (action === 'zalo') {
+      await markLinkedLocally(item, 'Đã chuyển sang Form bóc tách');
+      onLinkToZaloDraft(item, matched);
+      return;
+    }
+
+    setCreatingId(item.id);
+    try {
+      if (action === 'exportDraft') {
+        await onExportDraftFromTelegram(item, matched);
+        await markLinkedLocally(item, 'Đã mở xuất Word hợp đồng nháp');
+        return;
+      }
+      await onCreateWorkFromTelegram(item, matched, {
+        openFullModal: action === 'modal',
+        openWordExportAfterSave: action === 'saveWord',
+      });
+      await markLinkedLocally(
+        item,
+        action === 'saveWord' ? 'Đã tạo công việc & xuất HĐ' : 'Đã mở form tạo công việc'
+      );
+    } finally {
+      setCreatingId('');
+    }
+  };
+
+  const handleToggleIgnore = async (item: TelegramInboxItem) => {
+    const next = item.status === 'IGNORED' ? 'NEW' : 'IGNORED';
+    try {
+      const updated = await updateTelegramInboxStatus(item.id, next);
+      setItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      showToast(
+        next === 'IGNORED' ? 'Đã đánh dấu ẩn tin nhắn này.' : 'Đã khôi phục về Chờ tạo HĐ.',
+        'info'
+      );
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể cập nhật.', 'error');
+    }
+  };
+
+  const handleDeleteItem = async (item: TelegramInboxItem) => {
+    try {
+      await deleteTelegramInboxItem(item.id);
+      setItems((prev) => prev.filter((it) => it.id !== item.id));
+      showToast('Đã xóa tin nhắn khỏi hộp thư Telegram.', 'info');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể xóa tin nhắn.', 'error');
+    }
+  };
+
+  const pendingCount = useMemo(
+    () => items.filter((it) => it.status === 'NEW').length,
+    [items]
+  );
+
+  if (statusLoading) {
+    return (
+      <div className="p-8 flex items-center justify-center gap-2 text-xs font-medium text-slate-500">
+        <Loader2 className="w-4 h-4 animate-spin text-[#005aab]" />
+        <span>Đang kiểm tra kết nối Bot Telegram...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-4 sm:p-5 flex-1 flex flex-col gap-4">
+      {/* Top Status & Bot Connection Card */}
+      <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-sky-50/80 via-white to-indigo-50/50 p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <Send className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Bot Telegram Nhận Hợp Đồng Tự Động
+                </h3>
+                {status?.configured && !status.error ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Đã kết nối</span>
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10.5px] font-bold">
+                    Chưa cấu hình Token
+                  </span>
+                )}
+                {status?.botUsername && (
+                  <a
+                    href={`https://t.me/${status.botUsername}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2 py-0.5 rounded-full bg-sky-100 hover:bg-sky-200 text-sky-800 text-[10.5px] font-bold inline-flex items-center gap-1 transition"
+                  >
+                    <Bot className="w-3 h-3" />
+                    <span>@{status.botUsername}</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                )}
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                Nhắn bắt đầu bằng <strong className="text-slate-800">&ldquo;tạo hợp đồng ...&rdquo;</strong>, lệnh <code className="px-1 py-0.5 rounded bg-slate-100 font-mono text-[11px] text-[#005aab]">/taohd ...</code> hoặc gửi ảnh GPKD/CCCD, file PDF/Word — Bot tự bóc tách thông tin, tra MST thuế và trả link tạo hợp đồng. Tin nhắn hỏi đáp thông thường sẽ không tạo hợp đồng.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadAll(true)}
+              className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Kiểm tra</span>
+            </button>
+            {status?.configured && !status.error && (
+              <>
+                <button
+                  type="button"
+                  disabled={pairingBusy}
+                  onClick={() => void handleGeneratePairingCode()}
+                  className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {pairingBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <KeyRound className="w-3.5 h-3.5" />
+                  )}
+                  <span>Tạo mã ghép nối</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={() => void handleSyncNow()}
+                  className="h-8 px-3 rounded-lg btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {syncing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>Đồng bộ tin mới</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Setup Guide when unconfigured or error */}
+        {(!status?.configured || status.error) && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 space-y-2.5 text-xs text-amber-950">
+            {status?.error && (
+              <div className="font-semibold text-rose-700">{status.error}</div>
+            )}
+            <div className="font-bold flex items-center gap-1.5 text-amber-900">
+              <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Hướng dẫn kích hoạt Bot Telegram riêng của bạn (chỉ 2 phút):</span>
+            </div>
+            <ol className="list-decimal list-inside space-y-1.5 text-[11.5px] leading-relaxed">
+              <li>
+                Mở ứng dụng Telegram, tìm <strong>@BotFather</strong> → gửi lệnh{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-amber-200 font-mono">
+                  /newbot
+                </code>{' '}
+                để đặt tên bot và nhận <strong>Bot Token</strong>.
+              </li>
+              <li>
+                Mở mục <strong>Settings → Secrets</strong> của ứng dụng, thêm biến môi trường{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-amber-200 font-mono font-bold">
+                  TELEGRAM_BOT_TOKEN
+                </code>{' '}
+                với token vừa tạo (tuỳ chọn thêm{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-amber-200 font-mono">
+                  TELEGRAM_ALLOWED_CHAT_IDS
+                </code>{' '}
+                nếu muốn cố định Chat ID).
+              </li>
+              <li>
+                Bấm nút <strong>Kiểm tra</strong> ở góc trên → tạo mã ghép nối{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-amber-200 font-mono">
+                  /link
+                </code>{' '}
+                và nhắn thử hợp đồng lên Telegram!
+              </li>
+            </ol>
+          </div>
+        )}
+
+        {/* Active Pairing & Chat Controls when configured */}
+        {status?.configured && !status.error && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-1">
+            {/* Pairing Code Box */}
+            <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-3 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-bold text-slate-800 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                  <span>Ghép nối tài khoản / nhóm Telegram</span>
+                </span>
+                <span className="text-[10.5px] text-slate-500">
+                  Chế độ:{' '}
+                  <strong className="text-slate-700">
+                    {status.mode === 'webhook' ? 'Webhook HTTPS' : 'Tự động đồng bộ'}
+                  </strong>
+                </span>
+              </div>
+
+              {status.activePairingCode ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-200">
+                  <div className="text-xs text-indigo-950">
+                    Gửi lệnh này cho <strong>@{status.botUsername || 'bot'}</strong>:{' '}
+                    <code className="ml-1 px-2 py-0.5 rounded bg-white border border-indigo-200 font-mono font-bold text-indigo-700">
+                      /link {status.activePairingCode.code}
+                    </code>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopyText(
+                        `/link ${status.activePairingCode?.code || ''}`,
+                        'lệnh ghép nối'
+                      )
+                    }
+                    className="h-7 px-2 rounded-md bg-white hover:bg-indigo-100 border border-indigo-200 text-[11px] font-semibold text-indigo-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>Sao chép</span>
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  Bấm <strong>Tạo mã ghép nối</strong> rồi gửi{' '}
+                  <code className="font-mono text-slate-700">/link MÃ</code> vào chat Telegram
+                  (hoặc nhóm Telegram có bot) để cấp quyền gửi hợp đồng.
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  Lệnh trên Telegram:{' '}
+                  <code className="font-mono text-slate-700">/mst &lt;mã thuế&gt;</code>,{' '}
+                  <code className="font-mono text-slate-700">/recent</code>
+                </span>
+                {status.appBaseUrl.startsWith('https://') && (
+                  <button
+                    type="button"
+                    disabled={webhookBusy}
+                    onClick={() => void handleToggleWebhook(status.mode !== 'webhook')}
+                    className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer disabled:opacity-60"
+                  >
+                    {webhookBusy
+                      ? 'Đang đổi...'
+                      : status.mode === 'webhook'
+                        ? 'Chuyển sang Polling'
+                        : 'Bật Webhook tức thời'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Paired Chats Box */}
+            <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-bold text-slate-800 flex items-center gap-1.5">
+                  <MessageSquare className="w-4 h-4 text-sky-600" />
+                  <span>
+                    Chat đã cấp quyền ({status.pairedChats.length + status.allowedEnvCount})
+                  </span>
+                </span>
+                {status.lastSyncAt && (
+                  <span className="text-[10.5px] text-slate-400">
+                    Đồng bộ lúc {formatTimeShort(status.lastSyncAt)}
+                  </span>
+                )}
+              </div>
+
+              {status.pairedChats.length === 0 && status.allowedEnvCount === 0 ? (
+                <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+                  Chưa có chat Telegram nào được ghép nối. Hãy tạo mã ghép nối và nhắn{' '}
+                  <code className="font-mono font-semibold">/link</code> cho bot trên Telegram.
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                  {status.allowedEnvCount > 0 && (
+                    <span className="px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] font-medium text-emerald-800">
+                      {status.allowedEnvCount} Chat ID cố định (Secrets)
+                    </span>
+                  )}
+                  {status.pairedChats.map((c) => (
+                    <span
+                      key={c.chatId}
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700"
+                    >
+                      <span className="font-semibold">{c.title}</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText(c.chatId, `Chat ID ${c.chatId}`)}
+                        title="Sao chép Chat ID (có thể dán vào TELEGRAM_ALLOWED_CHAT_IDS trong Settings > Secrets)"
+                        className="text-slate-500 hover:text-[#005aab] font-mono text-[10px] inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <span>{c.chatId}</span>
+                        <Copy className="w-2.5 h-2.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleUnpairChat(c.chatId)}
+                        title="Ngắt kết nối chat này"
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        <Unlink className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {(status.pairedChats.length > 0 || status.allowedEnvCount > 0) && (
+                <p className="text-[10.5px] text-emerald-700">
+                  ✓ Đã tự động lưu vào tài khoản để dùng lâu dài — không cần nhập lại mã /link mỗi lần vào web.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Interactive Project Q&A & Preset Templates Card */}
+      {status?.configured && !status.error && (
+        <div className="rounded-xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/50 via-white to-sky-50/50 p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <BarChart3 className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Hỏi – đáp Dự án trực tiếp trên Telegram (Không cần mở Web)
+                  </h4>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold inline-flex items-center gap-1">
+                    <Database className="w-3 h-3" />
+                    <span>
+                      {records.length || status.projectSync?.recordCount || 0} HĐ
+                      {ownerUsername || status.projectSync?.ownerUsername
+                        ? ` • @${ownerUsername || status.projectSync?.ownerUsername}`
+                        : ''}
+                    </span>
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Trên Telegram, nhắn tự nhiên như <em>&ldquo;doanh thu hiện tại là bao nhiêu&rdquo;</em>, gõ{' '}
+                  <code className="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono text-[11px] text-indigo-700">
+                    /menu
+                  </code>{' '}
+                  để mở danh sách nút bấm (mọi câu hỏi/trò chuyện đều trả lời trực tiếp, không tạo hợp đồng nhầm). Chỉ khi nhắn <strong className="text-slate-800">&ldquo;tạo hợp đồng ...&rdquo;</strong> hoặc <code className="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono text-[11px] text-[#005aab]">/taohd ...</code> mới tạo hợp đồng mới.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={syncingProject}
+                onClick={() => void handleSyncProjectNow()}
+                className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {syncingProject ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>Đồng bộ số liệu</span>
+              </button>
+              <button
+                type="button"
+                disabled={!hasAuthorizedChats || sendingPresetId === 'menu'}
+                onClick={() => void handleSendPresetToTelegram('menu', 'Menu câu hỏi nhanh')}
+                className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs"
+              >
+                {sendingPresetId === 'menu' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                )}
+                <span>Gửi Menu câu hỏi lên Telegram</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Category filter pills */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'ALL' as const, label: 'Tất cả mẫu (12)' },
+                { id: 'revenue' as const, label: 'Doanh thu & KPI' },
+                { id: 'debt' as const, label: 'Công nợ & Hóa đơn' },
+                { id: 'renewal' as const, label: 'Gia hạn & Khách hàng' },
+                { id: 'income' as const, label: 'Thu nhập & Dịch vụ' },
+              ].map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setPresetCategoryFilter(cat.id)}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
+                    presetCategoryFilter === cat.id
+                      ? 'bg-[#005aab] text-white shadow-xs'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+            {!hasAuthorizedChats && (
+              <span className="text-[11px] text-amber-700 font-medium">
+                Hãy ghép nối Telegram (/link) trước để bật nút &ldquo;Hỏi thử lên Tele&rdquo;.
+              </span>
+            )}
+          </div>
+
+          {/* Preset question cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {filteredPresets.map((preset) => {
+              const isSearchTemplate = preset.id === 'search_customer';
+              const busy = sendingPresetId === preset.id;
+              return (
+                <div
+                  key={preset.id}
+                  className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col justify-between gap-2 hover:border-indigo-300 transition"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 truncate">
+                        {preset.buttonLabel}
+                      </span>
+                      <code className="px-1.5 py-0.5 rounded bg-slate-100 text-[#005aab] font-mono text-[10.5px] font-bold shrink-0">
+                        {preset.command}
+                      </code>
+                    </div>
+                    <p className="text-[11.5px] font-medium text-indigo-900">
+                      &ldquo;{preset.sampleQuestion}&rdquo;
+                    </p>
+                    <p className="text-[10.5px] text-slate-500 leading-relaxed">
+                      {preset.description}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyText(
+                          isSearchTemplate ? '/tim ' : preset.sampleQuestion,
+                          `câu hỏi mẫu (${preset.command})`
+                        )
+                      }
+                      className="h-7 px-2 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Sao chép</span>
+                    </button>
+
+                    {!isSearchTemplate ? (
+                      <button
+                        type="button"
+                        disabled={!hasAuthorizedChats || Boolean(sendingPresetId)}
+                        onClick={() =>
+                          void handleSendPresetToTelegram(preset.id, preset.buttonLabel)
+                        }
+                        className="h-7 px-2.5 rounded-md bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[11px] font-bold text-[#005aab] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {busy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Send className="w-3 h-3" />
+                        )}
+                        <span>Hỏi thử lên Tele</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setCustomQuestion('Tìm hợp đồng của khách hàng ')}
+                        className="h-7 px-2.5 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[11px] font-bold text-indigo-700 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Search className="w-3 h-3" />
+                        <span>Điền tên KH dưới</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Free-form Question Bar */}
+          <form
+            onSubmit={(e) => void handleSendCustomQuestionToTelegram(e)}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1"
+          >
+            <div className="relative flex-1">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={customQuestion}
+                onChange={(e) => setCustomQuestion(e.target.value)}
+                placeholder="Hỏi thử bất kỳ câu nào lên Bot Telegram (vd: tháng này còn thiếu bao nhiêu đạt KPI, tìm khách hàng...)"
+                className="w-full h-9 pl-8 pr-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!hasAuthorizedChats || !customQuestion.trim() || Boolean(sendingPresetId)}
+              className="h-9 px-3.5 rounded-lg btn-primary-vnpt text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {sendingPresetId === 'custom' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              <span>Hỏi ngay trên Telegram</span>
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Main Inbox Split Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-[420px]">
+        {/* Left List */}
+        <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white flex flex-col overflow-hidden">
+          <div className="p-3 border-b border-slate-100 space-y-2.5 bg-slate-50/70">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800">
+                Hộp thư hợp đồng từ Telegram ({items.length})
+              </span>
+              {pendingCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10.5px] font-bold">
+                  {pendingCount} chờ tạo HĐ
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm tên KH, MST, dịch vụ..."
+                  className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#005aab]/25"
+                />
+              </div>
+              <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 shrink-0">
+                {[
+                  { id: 'ALL' as const, label: 'Tất cả' },
+                  { id: 'NEW' as const, label: 'Chờ tạo' },
+                  { id: 'LINKED' as const, label: 'Đã link' },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFilterStatus(f.id)}
+                    className={`h-6 px-2 rounded-md text-[11px] font-semibold cursor-pointer ${
+                      filterStatus === f.id
+                        ? 'bg-[#005aab] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+            {inboxLoading ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                Đang tải hộp thư Telegram...
+              </div>
+            ) : filteredItems.length === 0 ? (
+              <div className="p-8 text-center space-y-2 text-slate-500">
+                <Bot className="w-8 h-8 mx-auto text-slate-300" />
+                <p className="text-xs font-semibold text-slate-700">
+                  Chưa có tin nhắn hợp đồng nào từ Telegram
+                </p>
+                <p className="text-[11px] leading-relaxed">
+                  Khi bạn nhắn tin, gửi ảnh GPKD/Zalo hoặc gửi PDF/Word cho bot trên Telegram, AI sẽ bóc tách và hiện ngay tại đây để bạn bấm tạo hợp đồng.
+                </p>
+              </div>
+            ) : (
+              filteredItems.map((it) => {
+                const active = selectedItem?.id === it.id;
+                const customerLabel =
+                  it.parsed.customerName ||
+                  it.taxLookup?.customerName ||
+                  it.parsed.taxId ||
+                  'Chưa rõ khách hàng';
+                const svcLabel =
+                  it.parsed.services.join(', ') || it.parsed.serviceName || 'Chưa rõ dịch vụ';
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => setSelectedId(it.id)}
+                    className={`w-full text-left p-3 transition cursor-pointer flex flex-col gap-1.5 ${
+                      active
+                        ? 'bg-sky-50/90 border-l-4 border-l-[#005aab]'
+                        : 'hover:bg-slate-50 border-l-4 border-l-transparent'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900 line-clamp-1">
+                        {customerLabel}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                          it.status === 'LINKED'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : it.status === 'IGNORED'
+                              ? 'bg-slate-100 text-slate-500'
+                              : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {it.status === 'LINKED'
+                          ? 'Đã tạo HĐ'
+                          : it.status === 'IGNORED'
+                            ? 'Đã ẩn'
+                            : 'Chờ tạo HĐ'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                      {it.parsed.taxId && (
+                        <span className="font-mono font-semibold text-slate-700">
+                          MST: {it.parsed.taxId}
+                        </span>
+                      )}
+                      <span className="text-[#005aab] font-semibold truncate">{svcLabel}</span>
+                      {it.parsed.feePreTax > 0 && (
+                        <span className="font-bold text-emerald-700 tabular-nums">
+                          • {formatVND(it.parsed.feePreTax)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] text-slate-400">
+                      <span className="inline-flex items-center gap-1 truncate">
+                        {it.sourceKind === 'PHOTO' ? (
+                          <FileImage className="w-3 h-3 text-indigo-500" />
+                        ) : (
+                          <FileText className="w-3 h-3 text-sky-500" />
+                        )}
+                        <span>
+                          {sourceKindLabel(it.sourceKind)} • {it.senderName}
+                        </span>
+                      </span>
+                      <span className="shrink-0">{formatTimeShort(it.receivedAt)}</span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right Detail & Link to Contract Actions */}
+        <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white flex flex-col overflow-hidden">
+          {!selectedItem ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400 space-y-2">
+              <Link2 className="w-9 h-9 text-slate-300" />
+              <p className="text-xs font-semibold text-slate-600">
+                Chọn một tin nhắn Telegram bên trái để xem thông tin bóc tách và link tạo hợp đồng
+              </p>
+            </div>
+          ) : (
+            <div className="p-4 space-y-4 flex-1 flex flex-col">
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm font-bold text-slate-900">
+                      {selectedItem.parsed.customerName ||
+                        selectedMatchedCustomer?.customerName ||
+                        selectedItem.taxLookup?.customerName ||
+                        'Hồ sơ chưa rõ tên đơn vị'}
+                    </h4>
+                    {selectedMatchedCustomer ? (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold inline-flex items-center gap-1">
+                        <UserCheck className="w-3 h-3" />
+                        <span>Khách hàng cũ ({selectedMatchedCustomer.contractCount} HĐ)</span>
+                      </span>
+                    ) : selectedItem.taxLookup?.found ? (
+                      <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10.5px] font-bold inline-flex items-center gap-1">
+                        <Building2 className="w-3 h-3" />
+                        <span>Đã đối chiếu Thuế</span>
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Gửi từ <strong>{selectedItem.senderName}</strong>{' '}
+                    {selectedItem.senderUsername && `(${selectedItem.senderUsername})`} •{' '}
+                    {formatTimeShort(selectedItem.receivedAt)}
+                    {selectedItem.fileName ? ` • Tệp: ${selectedItem.fileName}` : ''}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleIgnore(selectedItem)}
+                    className="h-7 px-2.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-600 cursor-pointer"
+                  >
+                    {selectedItem.status === 'IGNORED' ? 'Khôi phục' : 'Ẩn tin'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteItem(selectedItem)}
+                    className="h-7 w-7 rounded-lg border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-400 inline-flex items-center justify-center cursor-pointer"
+                    title="Xóa tin nhắn"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Raw Message & AI Summary */}
+              {selectedItem.rawText && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
+                  <div className="text-[10.5px] font-bold uppercase tracking-wide text-slate-500">
+                    Nội dung gốc gửi từ Telegram
+                  </div>
+                  <p className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">
+                    {selectedItem.rawText}
+                  </p>
+                </div>
+              )}
+
+              {selectedItem.parsed.summaryNote && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-950 flex items-start gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                  <span>{selectedItem.parsed.summaryNote}</span>
+                </div>
+              )}
+
+              {/* Structured Extracted Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                  <div className="font-bold text-slate-800 border-b border-slate-100 pb-1">
+                    Thông tin Bên A (Khách hàng)
+                  </div>
+                  <div>
+                    <span className="text-slate-500">MST / CCCD: </span>
+                    <strong className="font-mono text-slate-900">
+                      {selectedItem.parsed.taxId || selectedMatchedCustomer?.taxId || '—'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Đơn vị: </span>
+                    <span className="font-semibold text-slate-800">
+                      {selectedMatchedCustomer?.customerName ||
+                        selectedItem.parsed.customerName ||
+                        selectedItem.taxLookup?.customerName ||
+                        '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Địa chỉ: </span>
+                    <span className="text-slate-700">
+                      {selectedMatchedCustomer?.customerAddress ||
+                        selectedItem.parsed.customerAddress ||
+                        selectedItem.taxLookup?.address ||
+                        '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Đại diện: </span>
+                    <span className="text-slate-700">
+                      {selectedMatchedCustomer?.representativeName ||
+                        selectedItem.parsed.representativeName ||
+                        selectedItem.taxLookup?.representativeName ||
+                        '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Đầu mối / SĐT / Email: </span>
+                    <span className="text-slate-700">
+                      {[
+                        selectedItem.parsed.handoverContactName ||
+                          selectedMatchedCustomer?.handoverContactName,
+                        selectedItem.parsed.handoverContactPhone ||
+                          selectedItem.parsed.phone ||
+                          selectedMatchedCustomer?.customerPhone,
+                        selectedItem.parsed.email || selectedMatchedCustomer?.customerEmail,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ') || '—'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+                  <div className="font-bold text-slate-800 border-b border-slate-100 pb-1">
+                    Dịch vụ &amp; Giá trị Hợp đồng
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Dịch vụ: </span>
+                    <strong className="text-[#005aab]">
+                      {selectedItem.parsed.services.join(', ') ||
+                        selectedItem.parsed.serviceName ||
+                        '—'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Hình thức: </span>
+                    <span className="font-semibold text-slate-800">
+                      {selectedItem.parsed.registrationType === 'RENEW' ? 'Gia hạn' : 'Cấp mới'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Gói cước: </span>
+                    <span className="font-semibold text-slate-800">
+                      {selectedItem.parsed.matchedQuotePackageName ||
+                        selectedItem.parsed.packageName ||
+                        '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Chu kỳ / SL: </span>
+                    <span className="text-slate-800">
+                      {selectedItem.parsed.cycleMonths > 0
+                        ? `${selectedItem.parsed.cycleMonths} tháng`
+                        : 'Theo gói'}{' '}
+                      • SL: {selectedItem.parsed.serviceQty || 1}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Phí DV trước thuế: </span>
+                    <strong className="text-emerald-700 tabular-nums">
+                      {selectedItem.parsed.feePreTax > 0
+                        ? formatVND(selectedItem.parsed.feePreTax)
+                        : 'Chưa rõ (nhập hoặc chọn báo giá)'}
+                    </strong>
+                  </div>
+                  {selectedItem.parsed.equipmentFee > 0 && (
+                    <div>
+                      <span className="text-slate-500">Thiết bị / Token: </span>
+                      <span className="font-semibold text-slate-800 tabular-nums">
+                        {formatVND(selectedItem.parsed.equipmentFee)} (x
+                        {selectedItem.parsed.equipmentQty || 1})
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {selectedItem.linkedContractNote && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11.5px] text-emerald-800 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    {selectedItem.linkedContractNote}
+                    {selectedItem.linkedAt
+                      ? ` (${formatTimeShort(selectedItem.linkedAt)})`
+                      : ''}
+                  </span>
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              <div className="mt-auto pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={creatingId === selectedItem.id}
+                  onClick={() => void handleTriggerAction(selectedItem, 'zalo')}
+                  className="h-9 px-3.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  <span>Đưa sang Bóc tách &amp; Sửa chi tiết</span>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={creatingId === selectedItem.id}
+                    onClick={() => void handleTriggerAction(selectedItem, 'modal')}
+                    className="h-9 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5 text-[#005aab]" />
+                    <span>Mở form Công việc</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={creatingId === selectedItem.id}
+                    onClick={() => void handleTriggerAction(selectedItem, 'exportDraft')}
+                    className="h-9 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <FileSignature className="w-3.5 h-3.5" />
+                    <span>Xuất Word HĐ</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={creatingId === selectedItem.id}
+                    onClick={() => void handleTriggerAction(selectedItem, 'saveWord')}
+                    className="h-9 px-3.5 rounded-lg btn-primary-vnpt text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shadow-xs"
+                  >
+                    {creatingId === selectedItem.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <span>Lưu CV &amp; Xuất HĐ</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

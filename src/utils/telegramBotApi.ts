@@ -1,0 +1,357 @@
+import { ContractRecord } from '../types';
+import { ParsedZaloMessageData } from './aiZaloParser';
+import { QuoteTemplateMeta, getQuotePackages } from './quoteStore';
+import { TaxLookupResult } from './taxLookup';
+
+export interface PairedTelegramChat {
+  chatId: string;
+  title: string;
+  username: string;
+  pairedAt: string;
+}
+
+export interface TelegramPresetQuestion {
+  id: string;
+  command: string;
+  category: 'revenue' | 'debt' | 'renewal' | 'income';
+  categoryLabel: string;
+  buttonLabel: string;
+  sampleQuestion: string;
+  description: string;
+}
+
+export interface TelegramProjectSyncInfo {
+  ownerUsername: string;
+  displayName: string;
+  recordCount: number;
+  monthlyTarget: number;
+  syncedAt: string;
+}
+
+export interface TelegramBotStatus {
+  configured: boolean;
+  botUsername: string;
+  botName: string;
+  canJoinGroups: boolean;
+  mode: 'unconfigured' | 'polling' | 'webhook';
+  webhookUrl: string;
+  appBaseUrl: string;
+  pairedChats: PairedTelegramChat[];
+  allowedEnvCount: number;
+  activePairingCode: { code: string; expiresAt: string } | null;
+  pendingCount: number;
+  totalCount: number;
+  lastSyncAt: string;
+  lastError: string;
+  presetQuestions?: TelegramPresetQuestion[];
+  projectSync?: TelegramProjectSyncInfo | null;
+  error?: string;
+}
+
+export interface TelegramInboxItem {
+  id: string;
+  updateId: number;
+  messageId: number;
+  chatId: string;
+  chatTitle: string;
+  senderName: string;
+  senderUsername: string;
+  receivedAt: string;
+  sourceKind: 'TEXT' | 'PHOTO' | 'PDF' | 'DOCX' | 'TEXT_FILE';
+  fileName?: string;
+  rawText: string;
+  parsed: ParsedZaloMessageData;
+  taxLookup: TaxLookupResult | null;
+  status: 'NEW' | 'LINKED' | 'IGNORED';
+  linkedContractNote?: string;
+  linkedAt?: string;
+}
+
+export async function fetchTelegramBotStatus(forceRefresh = false): Promise<TelegramBotStatus> {
+  const resp = await fetch(`/api/telegram/status${forceRefresh ? '?refresh=1' : ''}`);
+  const data = (await resp.json().catch(() => ({}))) as Partial<TelegramBotStatus> & {
+    error?: string;
+  };
+  if (!resp.ok && !data.configured) {
+    throw new Error(data.error || 'Không thể kiểm tra trạng thái Bot Telegram.');
+  }
+  return {
+    configured: Boolean(data.configured),
+    botUsername: String(data.botUsername || ''),
+    botName: String(data.botName || ''),
+    canJoinGroups: Boolean(data.canJoinGroups),
+    mode:
+      data.mode === 'webhook'
+        ? 'webhook'
+        : data.mode === 'polling'
+          ? 'polling'
+          : 'unconfigured',
+    webhookUrl: String(data.webhookUrl || ''),
+    appBaseUrl: String(data.appBaseUrl || ''),
+    pairedChats: Array.isArray(data.pairedChats) ? data.pairedChats : [],
+    allowedEnvCount: Number(data.allowedEnvCount) || 0,
+    activePairingCode: data.activePairingCode || null,
+    pendingCount: Number(data.pendingCount) || 0,
+    totalCount: Number(data.totalCount) || 0,
+    lastSyncAt: String(data.lastSyncAt || ''),
+    lastError: String(data.lastError || ''),
+    presetQuestions: Array.isArray(data.presetQuestions) ? data.presetQuestions : [],
+    projectSync: data.projectSync || null,
+    ...(data.error ? { error: String(data.error) } : {}),
+  };
+}
+
+export async function pushTelegramCatalogContext(params: {
+  availableServices: string[];
+  quotes: QuoteTemplateMeta[];
+  ownerUsername?: string;
+  displayName?: string;
+  monthlyTarget?: number;
+  selectedPeriod?: string;
+  records?: ContractRecord[];
+}): Promise<{ ok?: boolean; ownerUsername?: string; recordCount?: number } | undefined> {
+  const quotePackagesSummary = params.quotes
+    .flatMap((q) => {
+      const pkgs = getQuotePackages(q);
+      return pkgs.map((pkg) => ({
+        quoteName: q.name,
+        serviceName:
+          pkg.serviceName && pkg.serviceName !== 'ALL'
+            ? pkg.serviceName
+            : q.serviceName !== 'ALL'
+              ? q.serviceName
+              : '',
+        packageName: pkg.packageName,
+        cycleMonths: pkg.cycleMonths || 0,
+        feePreTax: pkg.feePreTax || 0,
+        equipmentFee: pkg.equipmentFee || 0,
+        equipmentQty: pkg.equipmentQty || 0,
+      }));
+    })
+    .slice(0, 80);
+
+  const compactRecords = Array.isArray(params.records)
+    ? params.records.slice(0, 1000).map((r) => ({
+        id: r.id,
+        contractDate: r.contractDate || '',
+        docStatus: r.docStatus || '',
+        paymentCode: r.paymentCode || '',
+        subscriberCode: r.subscriberCode || '',
+        services: Array.isArray(r.services) ? r.services : [],
+        service: r.service || '',
+        taxId: r.taxId || '',
+        customerName: r.customerName || '',
+        ...(r.customerPhone ? { customerPhone: r.customerPhone } : {}),
+        packageName: r.packageName || '',
+        cycleMonths: r.cycleMonths || 0,
+        feePreTax: r.feePreTax || 0,
+        equipmentFee: r.equipmentFee || 0,
+        equipmentQty: r.equipmentQty || 0,
+        invoiceDate: r.invoiceDate || '',
+        invoiceNo: r.invoiceNo || '',
+        paymentDate: r.paymentDate || '',
+        unitSalaryPct: r.unitSalaryPct || 0,
+        commissionPct: r.commissionPct || 0,
+        ...(r.contractNumber ? { contractNumber: r.contractNumber } : {}),
+        note: (r.note || '').slice(0, 300),
+      }))
+    : undefined;
+
+  const resp = await fetch('/api/telegram/context', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      availableServices: params.availableServices,
+      quotePackagesSummary,
+      ...(params.ownerUsername ? { ownerUsername: params.ownerUsername } : {}),
+      ...(params.displayName ? { displayName: params.displayName } : {}),
+      ...(typeof params.monthlyTarget === 'number'
+        ? { monthlyTarget: params.monthlyTarget }
+        : {}),
+      ...(params.selectedPeriod ? { selectedPeriod: params.selectedPeriod } : {}),
+      ...(compactRecords ? { records: compactRecords } : {}),
+    }),
+  }).catch(() => undefined);
+
+  if (!resp || !resp.ok) return undefined;
+  return (await resp.json().catch(() => undefined)) as
+    | { ok?: boolean; ownerUsername?: string; recordCount?: number }
+    | undefined;
+}
+
+export async function generateTelegramPairingCode(): Promise<{
+  code: string;
+  expiresAt: string;
+}> {
+  const resp = await fetch('/api/telegram/pairing-code', { method: 'POST' });
+  const data = (await resp.json().catch(() => ({}))) as {
+    code?: string;
+    expiresAt?: string;
+    error?: string;
+  };
+  if (!resp.ok || !data.code) {
+    throw new Error(data.error || 'Không thể tạo mã ghép nối Telegram.');
+  }
+  return {
+    code: data.code,
+    expiresAt: String(data.expiresAt || ''),
+  };
+}
+
+export async function removePairedTelegramChat(
+  chatId: string
+): Promise<PairedTelegramChat[]> {
+  const resp = await fetch(`/api/telegram/paired-chats/${encodeURIComponent(chatId)}`, {
+    method: 'DELETE',
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    pairedChats?: PairedTelegramChat[];
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(data.error || 'Không thể hủy ghép nối chat Telegram.');
+  }
+  return Array.isArray(data.pairedChats) ? data.pairedChats : [];
+}
+
+export async function restorePairedTelegramChats(
+  chats: PairedTelegramChat[],
+  ownerUsername?: string
+): Promise<PairedTelegramChat[]> {
+  if (!Array.isArray(chats) || chats.length === 0) return [];
+  const resp = await fetch('/api/telegram/restore-paired-chats', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chats,
+      ...(ownerUsername ? { ownerUsername } : {}),
+    }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    pairedChats?: PairedTelegramChat[];
+  };
+  return Array.isArray(data.pairedChats) ? data.pairedChats : [];
+}
+
+export async function sendTelegramPresetOrQuestion(params: {
+  presetId?: string;
+  question?: string;
+  ownerUsername?: string;
+  chatId?: string;
+}): Promise<{ ok: boolean; sentCount: number; previewText: string }> {
+  const resp = await fetch('/api/telegram/send-preset', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    sentCount?: number;
+    previewText?: string;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Không thể gửi câu hỏi lên Telegram.');
+  }
+  return {
+    ok: true,
+    sentCount: Number(data.sentCount) || 0,
+    previewText: String(data.previewText || ''),
+  };
+}
+
+export async function fetchTelegramInbox(): Promise<TelegramInboxItem[]> {
+  const resp = await fetch('/api/telegram/inbox');
+  const data = (await resp.json().catch(() => ({}))) as {
+    items?: TelegramInboxItem[];
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(data.error || 'Không thể tải hộp thư Telegram.');
+  }
+  return Array.isArray(data.items) ? data.items : [];
+}
+
+export async function syncTelegramInboxNow(): Promise<{
+  synced: boolean;
+  newCount: number;
+  skippedBecauseWebhook?: boolean;
+  items: TelegramInboxItem[];
+  pairedChats: PairedTelegramChat[];
+  lastSyncAt: string;
+}> {
+  const resp = await fetch('/api/telegram/sync', { method: 'POST' });
+  const data = (await resp.json().catch(() => ({}))) as {
+    synced?: boolean;
+    newCount?: number;
+    skippedBecauseWebhook?: boolean;
+    items?: TelegramInboxItem[];
+    pairedChats?: PairedTelegramChat[];
+    lastSyncAt?: string;
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(data.error || 'Không thể đồng bộ tin nhắn từ Telegram.');
+  }
+  return {
+    synced: Boolean(data.synced),
+    newCount: Number(data.newCount) || 0,
+    skippedBecauseWebhook: Boolean(data.skippedBecauseWebhook),
+    items: Array.isArray(data.items) ? data.items : [],
+    pairedChats: Array.isArray(data.pairedChats) ? data.pairedChats : [],
+    lastSyncAt: String(data.lastSyncAt || ''),
+  };
+}
+
+export async function updateTelegramInboxStatus(
+  id: string,
+  status: 'NEW' | 'LINKED' | 'IGNORED',
+  linkedContractNote?: string
+): Promise<TelegramInboxItem> {
+  const resp = await fetch(`/api/telegram/inbox/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status, linkedContractNote }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    item?: TelegramInboxItem;
+    error?: string;
+  };
+  if (!resp.ok || !data.item) {
+    throw new Error(data.error || 'Không thể cập nhật trạng thái tin nhắn Telegram.');
+  }
+  return data.item;
+}
+
+export async function deleteTelegramInboxItem(id: string): Promise<void> {
+  const resp = await fetch(`/api/telegram/inbox/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  if (!resp.ok) {
+    const data = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Không thể xóa tin nhắn Telegram.');
+  }
+}
+
+export async function configureTelegramWebhook(enable: boolean): Promise<{
+  mode: 'polling' | 'webhook';
+  webhookUrl: string;
+}> {
+  const resp = await fetch('/api/telegram/webhook-config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enable }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    mode?: 'polling' | 'webhook';
+    webhookUrl?: string;
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(data.error || 'Không thể thay đổi chế độ nhận tin Telegram.');
+  }
+  return {
+    mode: data.mode === 'webhook' ? 'webhook' : 'polling',
+    webhookUrl: String(data.webhookUrl || ''),
+  };
+}

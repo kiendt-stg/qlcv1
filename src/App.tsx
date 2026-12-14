@@ -165,6 +165,7 @@ import {
   DisplayMode,
   KpiMetricId,
   KpiTotals,
+  PairedTelegramChatEntry,
   SavedCustomerEntry,
   ThemeMode,
   ToastItem,
@@ -174,6 +175,11 @@ import {
   UserProfile,
   WorkspaceMenu,
 } from './types';
+import {
+  fetchTelegramBotStatus,
+  pushTelegramCatalogContext,
+  restorePairedTelegramChats,
+} from './utils/telegramBotApi';
 import {
   compareRecordsByContractDateAsc,
   compareRecordsByContractDateDesc,
@@ -376,6 +382,7 @@ export default function App() {
   const [docStatuses, setDocStatuses] = useState<string[]>([...DEFAULT_DOC_STATUSES]);
   const [lockedPeriods, setLockedPeriods] = useState<Record<string, boolean>>({});
   const [googleClientId, setGoogleClientId] = useState('');
+  const [pairedTelegramChats, setPairedTelegramChats] = useState<PairedTelegramChatEntry[]>([]);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'saved' | 'saving' | 'local-only'>('saved');
 
   // UI Preferences
@@ -434,8 +441,50 @@ export default function App() {
   const [dashboardTargetEditOpen, setDashboardTargetEditOpen] = useState(false);
   const [dashboardTargetDraft, setDashboardTargetDraft] = useState('');
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
-  const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>('records');
-  const [aiHubInitialTab, setAiHubInitialTab] = useState<AiHubTab>('zalo');
+  const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('tab') === 'ai' || p.get('aiTab') || p.get('tgItem')) {
+        return 'aiAssistant';
+      }
+    } catch {
+      // ignore URL parse error
+    }
+    return 'records';
+  });
+  const [aiHubInitialTab, setAiHubInitialTab] = useState<AiHubTab>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      const aiTab = p.get('aiTab');
+      if (aiTab === 'telegram' || p.get('tgItem')) return 'telegram';
+      if (
+        aiTab === 'zalo' ||
+        aiTab === 'templateBuilder' ||
+        aiTab === 'taxCheck' ||
+        aiTab === 'industryProposal' ||
+        aiTab === 'rfqChecklist' ||
+        aiTab === 'quoteAdvisor' ||
+        aiTab === 'outreach' ||
+        aiTab === 'reconcile' ||
+        aiTab === 'audit' ||
+        aiTab === 'qa' ||
+        aiTab === 'kpiPlan' ||
+        aiTab === 'importDoc'
+      ) {
+        return aiTab;
+      }
+    } catch {
+      // ignore URL parse error
+    }
+    return 'zalo';
+  });
+  const [initialTelegramItemId] = useState<string>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('tgItem') || '';
+    } catch {
+      return '';
+    }
+  });
   const [aiHubTabRequestKey, setAiHubTabRequestKey] = useState(0);
   const [quotes, setQuotes] = useState<QuoteTemplateMeta[]>([]);
   const [quotesLoading, setQuotesLoading] = useState(false);
@@ -562,6 +611,7 @@ export default function App() {
     lockedPeriods,
     monthlyTarget,
     googleClientId,
+    pairedTelegramChats,
   });
 
   useEffect(() => {
@@ -581,6 +631,7 @@ export default function App() {
       lockedPeriods,
       monthlyTarget,
       googleClientId,
+      pairedTelegramChats,
     };
   }, [
     activeUsername,
@@ -598,6 +649,7 @@ export default function App() {
     lockedPeriods,
     monthlyTarget,
     googleClientId,
+    pairedTelegramChats,
   ]);
 
   const showToast = useCallback((message: string, type: ToastType = 'info') => {
@@ -724,6 +776,7 @@ export default function App() {
       lockedPeriods: cur.lockedPeriods,
       ...(cur.monthlyTarget > 0 ? { monthlyTarget: cur.monthlyTarget } : {}),
       googleClientId: cur.googleClientId,
+      pairedTelegramChats: cur.pairedTelegramChats,
       updatedAt: new Date().toISOString(),
     };
     setLocalUsersStore(store);
@@ -787,6 +840,7 @@ export default function App() {
     setRecords([]);
     setTrashedRecords([]);
     setSavedCustomers([]);
+    setPairedTelegramChats([]);
     setQuotes([]);
     setGeneratedContracts([]);
     setWordTemplates([]);
@@ -875,6 +929,9 @@ export default function App() {
         expectedUsername
       );
       const nextGoogleClientId = remoteData.googleClientId || '';
+      const nextPairedTelegramChats = Array.isArray(remoteData.pairedTelegramChats)
+        ? remoteData.pairedTelegramChats
+        : [];
 
       const nextProfileName = remoteData.displayName || expectedUsername;
       const nextProfile = createDefaultProfile({
@@ -905,6 +962,7 @@ export default function App() {
         lockedPeriods: cur.lockedPeriods,
         monthlyTarget: cur.monthlyTarget,
         googleClientId: cur.googleClientId,
+        pairedTelegramChats: cur.pairedTelegramChats,
         profileName: curProfileName,
         profile: {
           employeeCode: curProfile.employeeCode,
@@ -926,6 +984,7 @@ export default function App() {
         lockedPeriods: nextLockedPeriods,
         monthlyTarget: nextMonthlyTarget,
         googleClientId: nextGoogleClientId,
+        pairedTelegramChats: nextPairedTelegramChats,
         profileName: nextProfileName,
         profile: {
           employeeCode: nextProfile.employeeCode,
@@ -951,6 +1010,7 @@ export default function App() {
         safeStorage.setItem(`vnpt_rev_target_v1_${expectedUsername}`, String(nextMonthlyTarget));
         safeStorage.setItem('vnpt_rev_target_v1_default', String(nextMonthlyTarget));
         setGoogleClientId(nextGoogleClientId);
+        setPairedTelegramChats(nextPairedTelegramChats);
 
         if (currentlyViewingMember) {
           setViewedMemberDisplayName(nextProfileName);
@@ -1230,6 +1290,13 @@ export default function App() {
       safeStorage.setItem(`vnpt_rev_target_v1_${uname}`, String(resolvedTarget));
       safeStorage.setItem('vnpt_rev_target_v1_default', String(resolvedTarget));
       setGoogleClientId(userData.googleClientId || '');
+      const initialPairedChats = Array.isArray(userData.pairedTelegramChats)
+        ? userData.pairedTelegramChats
+        : [];
+      setPairedTelegramChats(initialPairedChats);
+      if (initialPairedChats.length > 0) {
+        void restorePairedTelegramChats(initialPairedChats, uname).catch(() => undefined);
+      }
       setSelectedPeriod('ALL');
       setIdleLogoutNotice('');
 
@@ -1401,6 +1468,87 @@ export default function App() {
   useEffect(() => {
     void reloadQuotes();
   }, [reloadQuotes]);
+
+  const telegramReconciledKeyRef = useRef('');
+
+  useEffect(() => {
+    if (!activeUsername || isViewingMember) return;
+    const currentKey = `${activeUsername}:${pairedTelegramChats
+      .map((c) => c.chatId)
+      .sort()
+      .join(',')}`;
+    if (telegramReconciledKeyRef.current === currentKey) return;
+    telegramReconciledKeyRef.current = currentKey;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const st = await fetchTelegramBotStatus(false);
+        if (cancelled || !st.configured) return;
+
+        const missingOnServer = pairedTelegramChats.some(
+          (saved) => !st.pairedChats.some((srv) => srv.chatId === saved.chatId)
+        );
+        let latestServerPaired = st.pairedChats;
+        if (missingOnServer && pairedTelegramChats.length > 0) {
+          latestServerPaired = await restorePairedTelegramChats(
+            pairedTelegramChats,
+            activeUsername
+          ).catch(() => st.pairedChats);
+        } else if (st.pairedChats.length > 0) {
+          await restorePairedTelegramChats(st.pairedChats, activeUsername).catch(
+            () => undefined
+          );
+        }
+
+        if (cancelled) return;
+        const missingInCloud = latestServerPaired.some(
+          (srv) => !pairedTelegramChats.some((saved) => saved.chatId === srv.chatId)
+        );
+        if (missingInCloud && latestServerPaired.length > 0) {
+          const mergedMap = new Map<string, PairedTelegramChatEntry>();
+          pairedTelegramChats.forEach((c) => mergedMap.set(c.chatId, c));
+          latestServerPaired.forEach((c) => mergedMap.set(c.chatId, c));
+          const nextChats = Array.from(mergedMap.values());
+          setPairedTelegramChats(nextChats);
+          await executeCloudMutation({
+            type: 'updateFields',
+            fields: { pairedTelegramChats: nextChats },
+          });
+        }
+      } catch {
+        // Ignore if Telegram bot is unconfigured or offline
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeUsername, isViewingMember, pairedTelegramChats, executeCloudMutation]);
+
+  useEffect(() => {
+    if (!targetUsername) return;
+    const timer = window.setTimeout(() => {
+      void pushTelegramCatalogContext({
+        availableServices: services,
+        quotes,
+        ownerUsername: targetUsername,
+        displayName: targetProfile.displayName || targetUsername,
+        monthlyTarget,
+        selectedPeriod,
+        records,
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    targetUsername,
+    targetProfile.displayName,
+    services,
+    quotes,
+    monthlyTarget,
+    selectedPeriod,
+    records,
+  ]);
 
   // Real-time Firestore listener + focus/visibility/online re-sync & 10-minute periodic auto-sync
   useEffect(() => {
@@ -4853,6 +5001,15 @@ export default function App() {
             ownerUsername={targetUsername}
             initialTab={aiHubInitialTab}
             initialTabRequestKey={aiHubTabRequestKey}
+            initialTelegramItemId={initialTelegramItemId}
+            savedPairedTelegramChats={pairedTelegramChats}
+            onSavePairedTelegramChats={async (nextChats) => {
+              setPairedTelegramChats(nextChats);
+              await executeCloudMutation({
+                type: 'updateFields',
+                fields: { pairedTelegramChats: nextChats },
+              });
+            }}
             lockedPeriods={lockedPeriods}
             selectedPeriod={selectedPeriod}
             monthlyTarget={monthlyTarget}

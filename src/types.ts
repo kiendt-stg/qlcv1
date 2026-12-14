@@ -97,6 +97,13 @@ export interface AuditLogEntry {
   details?: string;
 }
 
+export interface PairedTelegramChatEntry {
+  chatId: string;
+  title: string;
+  username: string;
+  pairedAt: string;
+}
+
 export interface UserAccountData extends UserProfile {
   username: string;
   displayName: string;
@@ -113,6 +120,7 @@ export interface UserAccountData extends UserProfile {
   records: ContractRecord[];
   trashedRecords?: TrashedContractRecord[];
   savedCustomers?: SavedCustomerEntry[];
+  pairedTelegramChats?: PairedTelegramChatEntry[];
   services: string[];
   docStatuses: string[];
   lockedPeriods: Record<string, boolean>;
