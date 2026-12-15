@@ -14,6 +14,7 @@ import {
   TELEGRAM_BOT_COMMANDS,
   TELEGRAM_PRESET_TEMPLATES,
   type TelegramInlineKeyboardMarkup,
+  type TelegramRecordQuickActionKind,
   answerTelegramProjectQuestion,
   buildMenuIntroReply,
   buildTelegramMenuKeyboard,
@@ -21,9 +22,25 @@ import {
   fetchUserProjectFromFirestore,
   findPairedOwnerFromFirestore,
   formatPresetTelegramReply,
+  getVietnamNowInfo,
   invalidateProjectCache,
   sanitizeCompactRecord,
 } from "./serverTelegramProjectQa.ts";
+import {
+  type TelegramContractDraftInput,
+  buildCustomerReminderMessage,
+  buildMorningDigestReply,
+  fetchFullUserDocFromFirestore,
+  formatTelegramQuoteReply,
+  generateTelegramContractDocx,
+  generateTelegramVietQrPhoto,
+  matchReceiptToProjectRecords,
+  parseCustomerCardWithGemini,
+  parsePaymentOrInvoiceReceiptWithGemini,
+  transcribeTelegramVoiceWithGemini,
+  updateRecordBillingOrPaymentInFirestore,
+  upsertSavedCustomerInFirestore,
+} from "./serverTelegramFeatures.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4109,12 +4126,20 @@ async function startServer() {
     linkedAt?: string;
   }
 
+  interface TelegramMorningDigestConfig {
+    enabled: boolean;
+    hourVN: number;
+    minuteVN: number;
+    lastSentByChat: Record<string, string>;
+  }
+
   interface TelegramPersistedState {
     updateOffset: number;
     pairedChats: PairedTelegramChat[];
     items: TelegramInboxItem[];
     activeOwnerUsername?: string;
     workspaceCache?: Record<string, ProjectWorkspaceData>;
+    morningDigest?: TelegramMorningDigestConfig;
   }
 
   interface TelegramUser {
@@ -4148,6 +4173,14 @@ async function startServer() {
     file_size?: number;
   }
 
+  interface TelegramVoiceOrAudio {
+    file_id: string;
+    duration?: number;
+    mime_type?: string;
+    file_size?: number;
+    file_name?: string;
+  }
+
   interface TelegramMessage {
     message_id: number;
     date: number;
@@ -4157,6 +4190,8 @@ async function startServer() {
     caption?: string;
     photo?: TelegramPhotoSize[];
     document?: TelegramDocument;
+    voice?: TelegramVoiceOrAudio;
+    audio?: TelegramVoiceOrAudio;
   }
 
   interface TelegramCallbackQuery {
@@ -4177,6 +4212,27 @@ async function startServer() {
   const MAX_TELEGRAM_ITEMS = 60;
   const MAX_TELEGRAM_FILE_BYTES = 15 * 1024 * 1024;
 
+  function sanitizeMorningDigestConfig(
+    raw?: Partial<TelegramMorningDigestConfig>
+  ): TelegramMorningDigestConfig {
+    const h = Number(raw?.hourVN);
+    const m = Number(raw?.minuteVN);
+    const lastSentByChat: Record<string, string> = {};
+    if (raw?.lastSentByChat && typeof raw.lastSentByChat === "object") {
+      for (const [k, v] of Object.entries(raw.lastSentByChat)) {
+        if (/^-?\d+$/.test(k) && typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
+          lastSentByChat[k] = v;
+        }
+      }
+    }
+    return {
+      enabled: raw?.enabled !== undefined ? Boolean(raw.enabled) : true,
+      hourVN: Number.isFinite(h) && h >= 0 && h <= 23 ? Math.round(h) : 8,
+      minuteVN: Number.isFinite(m) && m >= 0 && m <= 59 ? Math.round(m) : 0,
+      lastSentByChat,
+    };
+  }
+
   function loadTelegramState(): TelegramPersistedState {
     try {
       if (fs.existsSync(TELEGRAM_STATE_FILE)) {
@@ -4193,6 +4249,7 @@ async function startServer() {
             parsed.workspaceCache && typeof parsed.workspaceCache === "object"
               ? parsed.workspaceCache
               : {},
+          morningDigest: sanitizeMorningDigestConfig(parsed.morningDigest),
         };
       }
     } catch (err) {
@@ -4205,6 +4262,7 @@ async function startServer() {
       items: [],
       ...(envOwner ? { activeOwnerUsername: envOwner } : {}),
       workspaceCache: {},
+      morningDigest: sanitizeMorningDigestConfig(),
     };
   }
 
@@ -4221,6 +4279,7 @@ async function startServer() {
             ? { activeOwnerUsername: telegramState.activeOwnerUsername }
             : {}),
           ...(telegramState.workspaceCache ? { workspaceCache: telegramState.workspaceCache } : {}),
+          ...(telegramState.morningDigest ? { morningDigest: telegramState.morningDigest } : {}),
         },
         null,
         2
@@ -4394,6 +4453,286 @@ async function startServer() {
     }
   }
 
+  async function sendTelegramDocument(
+    botToken: string,
+    chatId: string,
+    buffer: Buffer,
+    fileName: string,
+    captionHtml?: string,
+    options?: {
+      replyToMessageId?: number;
+      replyMarkup?: TelegramInlineKeyboardMarkup;
+    }
+  ): Promise<void> {
+    const form = new FormData();
+    form.append("chat_id", chatId);
+    form.append(
+      "document",
+      new Blob([new Uint8Array(buffer)], {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      }),
+      fileName
+    );
+    if (captionHtml) {
+      form.append("caption", captionHtml.slice(0, 1000));
+      form.append("parse_mode", "HTML");
+    }
+    if (options?.replyToMessageId) {
+      form.append("reply_to_message_id", String(options.replyToMessageId));
+    }
+    if (options?.replyMarkup) {
+      form.append("reply_markup", JSON.stringify(options.replyMarkup));
+    }
+    const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendDocument`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(22000),
+    });
+    const data = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+    } | null;
+    if (!resp.ok || !data?.ok) {
+      throw new Error(data?.description || `Telegram sendDocument HTTP ${resp.status}`);
+    }
+  }
+
+  async function sendTelegramPhoto(
+    botToken: string,
+    chatId: string,
+    pngBuffer: Buffer,
+    fileName: string,
+    captionHtml?: string,
+    options?: {
+      replyToMessageId?: number;
+      replyMarkup?: TelegramInlineKeyboardMarkup;
+    }
+  ): Promise<void> {
+    const form = new FormData();
+    form.append("chat_id", chatId);
+    form.append("photo", new Blob([new Uint8Array(pngBuffer)], { type: "image/png" }), fileName);
+    if (captionHtml) {
+      form.append("caption", captionHtml.slice(0, 1000));
+      form.append("parse_mode", "HTML");
+    }
+    if (options?.replyToMessageId) {
+      form.append("reply_to_message_id", String(options.replyToMessageId));
+    }
+    if (options?.replyMarkup) {
+      form.append("reply_markup", JSON.stringify(options.replyMarkup));
+    }
+    const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(22000),
+    });
+    const data = (await resp.json().catch(() => null)) as {
+      ok?: boolean;
+      description?: string;
+    } | null;
+    if (!resp.ok || !data?.ok) {
+      throw new Error(data?.description || `Telegram sendPhoto HTTP ${resp.status}`);
+    }
+  }
+
+  interface PendingTelegramRecordAction {
+    kind: TelegramRecordQuickActionKind | "rec_pay" | "rec_inv";
+    record: CompactContractRecord;
+    ownerUsername?: string;
+    dateISO?: string;
+    invoiceNo?: string;
+    createdAt: number;
+  }
+
+  const telegramActionCache = new Map<string, PendingTelegramRecordAction>();
+
+  function registerTelegramAction(
+    action: Omit<PendingTelegramRecordAction, "createdAt">
+  ): string {
+    const token = crypto.randomBytes(4).toString("hex");
+    telegramActionCache.set(token, { ...action, createdAt: Date.now() });
+    if (telegramActionCache.size > 400) {
+      const oldest = telegramActionCache.keys().next().value;
+      if (typeof oldest === "string") telegramActionCache.delete(oldest);
+    }
+    return token;
+  }
+
+  function normalizeLooseTextServer(s: string): string {
+    return String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase();
+  }
+
+  function findMatchingRecordsForQuery(
+    records: CompactContractRecord[],
+    query: string
+  ): CompactContractRecord[] {
+    const q = normalizeLooseTextServer(query).trim();
+    if (!q) return [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return records
+      .map((r) => {
+        const hay = normalizeLooseTextServer(
+          [
+            r.customerName,
+            r.taxId,
+            r.paymentCode,
+            r.subscriberCode,
+            r.contractNumber || "",
+            r.invoiceNo,
+            r.packageName,
+            r.services.join(" "),
+            r.service,
+          ].join(" ")
+        );
+        let score = 0;
+        if (r.taxId && q.replace(/[\s-]+/g, "") === r.taxId.replace(/[\s-]+/g, "").toLowerCase()) {
+          score += 100;
+        }
+        if (hay.includes(q)) score += 60;
+        for (const t of tokens) {
+          if (hay.includes(t)) score += 15;
+        }
+        return { r, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return (b.r.contractDate || "").localeCompare(a.r.contractDate || "");
+      })
+      .map((x) => x.r);
+  }
+
+  function draftFromTelegramInboxItem(it: TelegramInboxItem): TelegramContractDraftInput {
+    const p = it.parsed;
+    const tax = it.taxLookup;
+    const resolvedTaxId = p.taxId || tax?.taxId || "";
+    const cleanTax = resolvedTaxId.replace(/[\s-]+/g, "");
+    return {
+      id: it.id,
+      customerName: p.customerName || tax?.customerName || "",
+      taxId: resolvedTaxId,
+      customerAddress: p.customerAddress || tax?.address || "",
+      representativeName: p.representativeName || tax?.representativeName || "",
+      representativeTitle: p.representativeTitle || "",
+      representativeIdCard: p.representativeIdCard || "",
+      phone: p.phone || "",
+      email: p.email || "",
+      customerCategory: /^\d{12}$/.test(cleanTax) ? "INDIVIDUAL" : "ORG",
+      registrationType: p.registrationType || "NEW",
+      handoverContactName: p.handoverContactName || "",
+      handoverContactPhone: p.handoverContactPhone || "",
+      services:
+        p.services.length > 0 ? p.services : p.serviceName ? [p.serviceName] : ["VNPT-CA (Chữ ký số)"],
+      serviceName: p.serviceName || p.services[0] || "VNPT-CA (Chữ ký số)",
+      packageName: p.packageName || "",
+      cycleMonths: p.cycleMonths || 12,
+      serviceQty: p.serviceQty || 1,
+      feePreTax: p.feePreTax || 0,
+      equipmentFee: p.equipmentFee || 0,
+      equipmentQty: p.equipmentQty || 0,
+      contractDate: getVietnamNowInfo().todayISO,
+      note: p.note || p.summaryNote || "",
+    };
+  }
+
+  async function draftFromCompactRecord(
+    rec: CompactContractRecord,
+    ownerUsername?: string
+  ): Promise<TelegramContractDraftInput> {
+    let custExtra: Record<string, unknown> | undefined;
+    if (ownerUsername) {
+      const fullDoc = await fetchFullUserDocFromFirestore(ownerUsername).catch(() => null);
+      if (fullDoc && Array.isArray(fullDoc.data.savedCustomers)) {
+        const normTax = String(rec.taxId || "").replace(/[\s-]+/g, "").toLowerCase();
+        const normName = String(rec.customerName || "").trim().toLowerCase();
+        custExtra = (fullDoc.data.savedCustomers as Array<Record<string, unknown>>).find((c) => {
+          const cTax = String(c?.taxId || "").replace(/[\s-]+/g, "").toLowerCase();
+          const cName = String(c?.customerName || "").trim().toLowerCase();
+          if (normTax && cTax && normTax === cTax) return true;
+          if (normName && cName && normName === cName) return true;
+          return false;
+        });
+      }
+    }
+
+    const svcList =
+      rec.services && rec.services.length > 0
+        ? rec.services
+        : rec.service
+          ? [rec.service]
+          : ["VNPT-CA (Chữ ký số)"];
+
+    return {
+      id: rec.id,
+      customerName: rec.customerName || String(custExtra?.customerName || ""),
+      taxId: rec.taxId || String(custExtra?.taxId || ""),
+      customerAddress: String(custExtra?.customerAddress || ""),
+      representativeName: String(custExtra?.representativeName || ""),
+      representativeTitle: String(custExtra?.representativeTitle || ""),
+      representativeIdCard: String(custExtra?.representativeIdCard || ""),
+      representativeIdDate: String(custExtra?.representativeIdDate || ""),
+      representativeIdPlace: String(custExtra?.representativeIdPlace || ""),
+      phone: rec.customerPhone || String(custExtra?.customerPhone || ""),
+      email: String(custExtra?.customerEmail || ""),
+      customerCategory:
+        custExtra?.customerCategory === "INDIVIDUAL" ||
+        custExtra?.customerCategory === "INDIVIDUAL_IN_ORG"
+          ? custExtra.customerCategory
+          : "ORG",
+      registrationType: "NEW",
+      services: svcList,
+      serviceName: svcList[0] || rec.service || "VNPT-CA (Chữ ký số)",
+      packageName: rec.packageName || "",
+      cycleMonths: rec.cycleMonths || 12,
+      serviceQty: 1,
+      feePreTax: rec.feePreTax || 0,
+      equipmentFee: rec.equipmentFee || 0,
+      equipmentQty: rec.equipmentQty || 0,
+      contractDate: rec.contractDate || getVietnamNowInfo().todayISO,
+      contractNumber: rec.contractNumber || "",
+      paymentCode: rec.paymentCode || "",
+      subscriberCode: rec.subscriberCode || "",
+      invoiceDate: rec.invoiceDate || "",
+      invoiceNo: rec.invoiceNo || "",
+      paymentDate: rec.paymentDate || "",
+      note: rec.note || "",
+    };
+  }
+
+  function syncWorkspaceCacheRecordBilling(
+    ownerUsername: string,
+    recordId: string,
+    mode: "PAY" | "INVOICE",
+    dateISO: string,
+    invoiceNo?: string
+  ) {
+    const uname = String(ownerUsername || "").trim().toLowerCase();
+    const ws = telegramState.workspaceCache?.[uname];
+    if (!ws) return;
+    ws.records = ws.records.map((r) => {
+      if (r.id !== recordId) return r;
+      if (mode === "PAY") {
+        return {
+          ...r,
+          paymentDate: dateISO,
+          invoiceDate: r.invoiceDate || dateISO,
+        };
+      }
+      return {
+        ...r,
+        invoiceDate: dateISO,
+        ...(invoiceNo ? { invoiceNo } : {}),
+      };
+    });
+    ws.syncedAt = new Date().toISOString();
+    saveTelegramState();
+  }
+
   let telegramCommandsRegistered = false;
 
   async function refreshBotMeta(botToken: string, force = false) {
@@ -4557,6 +4896,14 @@ async function startServer() {
 
       const appBaseUrl = appBaseUrlHint || resolveAppPublicBaseUrl();
       const projectData = await resolveProjectDataForTelegramChat(cqChatId);
+      const ownerForChat =
+        projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+
+      if (cbData === "act:cancel") {
+        await sendTelegramMessage(botToken, cqChatId, "✖️ Đã hủy thao tác.");
+        return null;
+      }
+
       if (cbData === "q:menu") {
         const menuReply = buildMenuIntroReply(projectData, appBaseUrl);
         await sendTelegramMessage(botToken, cqChatId, menuReply.html, {
@@ -4564,6 +4911,34 @@ async function startServer() {
         });
         return null;
       }
+
+      if (cbData === "q:quote_all") {
+        const qReply = await formatTelegramQuoteReply({
+          query: "",
+          ownerUsername: ownerForChat,
+          memoryPackages: telegramCatalogContext.quotePackagesSummary,
+          appBaseUrl,
+        });
+        await sendTelegramMessage(botToken, cqChatId, qReply.html);
+        return null;
+      }
+
+      if (cbData === "q:digest_now") {
+        if (!projectData) {
+          await sendTelegramMessage(
+            botToken,
+            cqChatId,
+            "⚠️ Chưa đồng bộ được dữ liệu dự án để tạo bản tin nhắc việc."
+          );
+          return null;
+        }
+        const digest = buildMorningDigestReply(projectData, appBaseUrl);
+        await sendTelegramMessage(botToken, cqChatId, digest.html, {
+          replyMarkup: digest.replyMarkup,
+        });
+        return null;
+      }
+
       if (cbData.startsWith("q:")) {
         const presetId = cbData.slice(2);
         if (!projectData) {
@@ -4574,10 +4949,223 @@ async function startServer() {
           );
           return null;
         }
-        const reply = formatPresetTelegramReply(presetId, projectData, { appBaseUrl });
+        const reply = formatPresetTelegramReply(presetId, projectData, {
+          appBaseUrl,
+          registerAction: (act) =>
+            registerTelegramAction({ ...act, ownerUsername: projectData.ownerUsername }),
+        });
         await sendTelegramMessage(botToken, cqChatId, reply.html, {
           replyMarkup: reply.replyMarkup,
         });
+        return null;
+      }
+
+      if (cbData.startsWith("w:")) {
+        const itemId = cbData.slice(2);
+        const foundItem = telegramState.items.find((it) => it.id === itemId);
+        if (!foundItem) {
+          await sendTelegramMessage(
+            botToken,
+            cqChatId,
+            "⚠️ Yêu cầu hợp đồng này không còn trong danh sách gần đây. Hãy dùng <code>/xuatword tên_KH</code> để tạo lại file Word."
+          );
+          return null;
+        }
+        await callTelegramApi(botToken, "sendChatAction", {
+          chat_id: cqChatId,
+          action: "upload_document",
+        }).catch(() => undefined);
+        const draft = draftFromTelegramInboxItem(foundItem);
+        const docRes = await generateTelegramContractDocx({
+          ownerUsername: ownerForChat,
+          draft,
+        });
+        await sendTelegramDocument(
+          botToken,
+          cqChatId,
+          docRes.buffer,
+          docRes.fileName,
+          `📄 <b>Hợp đồng Word (.docx)</b>\n• Khách hàng: <b>${escapeTelegramHtml(
+            draft.customerName || draft.taxId || "Khách hàng"
+          )}</b>\n• Mẫu sử dụng: <i>${escapeTelegramHtml(docRes.templateName)}</i>`
+        );
+        return null;
+      }
+
+      if (cbData.startsWith("act:")) {
+        const parts = cbData.split(":");
+        const op = parts[1] || "";
+        const tok = parts[2] || "";
+        const pending = telegramActionCache.get(tok);
+        if (!pending) {
+          await sendTelegramMessage(
+            botToken,
+            cqChatId,
+            "⚠️ Nút thao tác nhanh này đã hết hạn. Vui lòng gõ lại lệnh (vd: <code>/congno</code>, <code>/chuaxuathd</code>, <code>/hdgannhat</code>)."
+          );
+          return null;
+        }
+        const rec = pending.record;
+        const ownerUname = pending.ownerUsername || ownerForChat;
+        const afterTax =
+          Math.round((Number(rec.feePreTax) || 0) * 1.08) +
+          Math.round((Number(rec.equipmentFee) || 0) * 1.08);
+        const custLabel = rec.customerName || rec.taxId || "Khách hàng";
+        const todayInfo = getVietnamNowInfo();
+
+        if (op === "qr") {
+          await callTelegramApi(botToken, "sendChatAction", {
+            chat_id: cqChatId,
+            action: "upload_photo",
+          }).catch(() => undefined);
+          const qr = await generateTelegramVietQrPhoto({
+            customerName: custLabel,
+            amountAfterTax: afterTax,
+            paymentCode: rec.paymentCode,
+            invoiceNo: rec.invoiceNo,
+            serviceLabel: rec.services.join(", ") || rec.service,
+          });
+          await sendTelegramPhoto(
+            botToken,
+            cqChatId,
+            qr.pngBuffer,
+            `vietqr_${rec.taxId || "vnpt"}.png`,
+            qr.captionHtml
+          );
+          return null;
+        }
+
+        if (op === "msg") {
+          const msgReply = buildCustomerReminderMessage({
+            record: rec,
+            kind: pending.kind === "msg_renew" ? "RENEWAL" : "DEBT",
+          });
+          await sendTelegramMessage(botToken, cqChatId, msgReply.html);
+          return null;
+        }
+
+        if (op === "word") {
+          await callTelegramApi(botToken, "sendChatAction", {
+            chat_id: cqChatId,
+            action: "upload_document",
+          }).catch(() => undefined);
+          const draft = await draftFromCompactRecord(rec, ownerUname);
+          const docRes = await generateTelegramContractDocx({
+            ownerUsername: ownerUname,
+            draft,
+          });
+          await sendTelegramDocument(
+            botToken,
+            cqChatId,
+            docRes.buffer,
+            docRes.fileName,
+            `📄 <b>Hợp đồng Word (.docx)</b>\n• Khách hàng: <b>${escapeTelegramHtml(
+              custLabel
+            )}</b>\n• Mẫu sử dụng: <i>${escapeTelegramHtml(docRes.templateName)}</i>`
+          );
+          return null;
+        }
+
+        if (op === "pay") {
+          await sendTelegramMessage(
+            botToken,
+            cqChatId,
+            `⏳ <b>XÁC NHẬN THU TIỀN</b>\n` +
+              `Đánh dấu <b>ĐÃ THU TIỀN</b> cho hợp đồng:\n` +
+              `• Khách hàng: <b>${escapeTelegramHtml(custLabel)}</b>\n` +
+              `• Số tiền sau thuế: <b>${escapeTelegramHtml(formatVndServer(afterTax))}</b>\n` +
+              `• Ngày thanh toán ghi nhận: <b>${todayInfo.todayVN}</b>`,
+            {
+              replyMarkup: {
+                inline_keyboard: [
+                  [
+                    { text: "✅ Xác nhận Đã thu tiền", callback_data: `act:payok:${tok}` },
+                    { text: "❌ Hủy", callback_data: "act:cancel" },
+                  ],
+                ],
+              },
+            }
+          );
+          return null;
+        }
+
+        if (op === "inv") {
+          await sendTelegramMessage(
+            botToken,
+            cqChatId,
+            `🧾 <b>XÁC NHẬN XUẤT HÓA ĐƠN</b>\n` +
+              `Cập nhật <b>ĐÃ XUẤT HÓA ĐƠN</b> cho hợp đồng:\n` +
+              `• Khách hàng: <b>${escapeTelegramHtml(custLabel)}</b>\n` +
+              `• Giá trị sau thuế: <b>${escapeTelegramHtml(formatVndServer(afterTax))}</b>\n` +
+              `• Ngày xuất HĐ ghi nhận: <b>${todayInfo.todayVN}</b>`,
+            {
+              replyMarkup: {
+                inline_keyboard: [
+                  [
+                    { text: "🧾 Xác nhận Đã xuất HĐ", callback_data: `act:invok:${tok}` },
+                    { text: "❌ Hủy", callback_data: "act:cancel" },
+                  ],
+                ],
+              },
+            }
+          );
+          return null;
+        }
+
+        if (op === "payok" || op === "invok" || op === "recok") {
+          const mode: "PAY" | "INVOICE" =
+            op === "invok" || pending.kind === "rec_inv" || pending.kind === "inv"
+              ? "INVOICE"
+              : "PAY";
+          const targetDateISO = pending.dateISO || todayInfo.todayISO;
+          const updRes = await updateRecordBillingOrPaymentInFirestore({
+            username: ownerUname,
+            recordId: rec.id,
+            mode,
+            dateISO: targetDateISO,
+            invoiceNo: pending.invoiceNo,
+          });
+          telegramActionCache.delete(tok);
+          if (!updRes.ok) {
+            await sendTelegramMessage(
+              botToken,
+              cqChatId,
+              `⚠️ Không thể cập nhật trên hệ thống: ${escapeTelegramHtml(
+                updRes.error || "Lỗi không xác định"
+              )}`
+            );
+            return null;
+          }
+          syncWorkspaceCacheRecordBilling(
+            ownerUname,
+            rec.id,
+            mode,
+            targetDateISO,
+            pending.invoiceNo
+          );
+          const vnDate = `${targetDateISO.slice(8, 10)}/${targetDateISO.slice(
+            5,
+            7
+          )}/${targetDateISO.slice(0, 4)}`;
+          await sendTelegramMessage(
+            botToken,
+            cqChatId,
+            mode === "PAY"
+              ? `✅ <b>ĐÃ GẠCH NỢ THU TIỀN THÀNH CÔNG!</b>\n` +
+                  `• Khách hàng: <b>${escapeTelegramHtml(updRes.customerName || custLabel)}</b>\n` +
+                  `• Số tiền: <b>${escapeTelegramHtml(
+                    formatVndServer(updRes.amountAfterTax || afterTax)
+                  )}</b>\n` +
+                  `• Ngày thu: <b>${vnDate}</b> (đã đồng bộ ngay về Web App)`
+              : `🧾 <b>ĐÃ CẬP NHẬT XUẤT HÓA ĐƠN THÀNH CÔNG!</b>\n` +
+                  `• Khách hàng: <b>${escapeTelegramHtml(updRes.customerName || custLabel)}</b>\n` +
+                  (pending.invoiceNo
+                    ? `• Số hóa đơn: <code>${escapeTelegramHtml(pending.invoiceNo)}</code>\n`
+                    : "") +
+                  `• Ngày xuất HĐ: <b>${vnDate}</b> (đã đồng bộ ngay về Web App)`
+          );
+          return null;
+        }
       }
       return null;
     }
@@ -4596,7 +5184,7 @@ async function startServer() {
     const senderUsername = msg.from?.username ? `@${msg.from.username}` : "";
 
     const rawTextOrCaption = String(msg.text || msg.caption || "").trim();
-    const cmdText = String(msg.text || "").trim();
+    const cmdText = String(msg.text || msg.caption || "").trim();
     const cleanCmd = cmdText.split(/\s+/)[0]?.split("@")[0]?.toLowerCase() || "";
     const cmdArg = cmdText.replace(/^\/\S+(?:@\S+)?\s*/, "").trim();
     const appBaseUrl = appBaseUrlHint || resolveAppPublicBaseUrl();
@@ -4610,12 +5198,17 @@ async function startServer() {
         `• Trạng thái quyền: ${authorized ? "✅ <b>Đã kết nối</b>" : "⏳ <b>Chưa ghép nối</b>"}\n\n` +
         `<b>Bạn có thể làm gì ngay tại đây?</b>\n` +
         (authorized
-          ? `1. <b>Hỏi số liệu dự án trực tiếp</b> (không tạo hợp đồng nhầm):\n` +
-            `   • Gõ tự nhiên: <i>"Doanh thu hiện tại là bao nhiêu?"</i>, <i>"Hồ sơ nào chưa thanh toán?"</i>...\n` +
-            `   • Hoặc gõ <code>/menu</code> để bấm các nút câu hỏi mẫu.\n` +
-            `   • Lệnh nhanh: <code>/doanhthu</code>, <code>/kpi</code>, <code>/congno</code>, <code>/chuaxuathd</code>, <code>/hethan</code>, <code>/luong</code>, <code>/dichvu</code>, <code>/topkh</code>, <code>/tim &lt;tên/MST&gt;</code>.\n` +
-            `2. <b>Tạo hợp đồng tự động:</b> CHỈ khi bạn nhắn bắt đầu bằng <code>tạo hợp đồng ...</code>, dùng lệnh <code>/taohd ...</code>, hoặc gửi ảnh GPKD/CCCD, file PDF/Word.\n` +
-            `3. Gõ <code>/mst 1801234567</code> để tra MST thuế • <code>/recent</code> xem 3 tin tạo HĐ gần nhất.`
+          ? `1. <b>Hỏi số liệu &amp; giọng nói (Voice):</b> Nhắn tự nhiên hoặc gửi Voice note hỏi doanh thu, KPI, công nợ, hết hạn... hoặc bấm <code>/menu</code>.\n` +
+            `2. <b>Công cụ nghiệp vụ 1 chạm:</b>\n` +
+            `   • <code>/baogia [từ khóa]</code> — Tra bảng giá gói cước VNPT.\n` +
+            `   • <code>/qr [tên/MST/số tiền]</code> — Tạo ảnh mã VietQR thu tiền.\n` +
+            `   • <code>/xuatword [tên/MST]</code> — Xuất &amp; gửi file Word (.docx) hợp đồng.\n` +
+            `   • <code>/nhackh [tên/MST]</code> — Soạn mẫu tin nhắn Zalo nhắc nợ / gia hạn.\n` +
+            `   • <code>/luukh [ảnh GPKD/CCCD hoặc chữ]</code> — Lưu khách hàng vào Danh bạ.\n` +
+            `   • <code>/nhacviec [on|off|08:00|test]</code> — Bản tin nhắc việc buổi sáng.\n` +
+            `   • <b>Gửi ảnh UNC / Hóa đơn</b> kèm chữ <i>"đối soát"</i> hoặc <i>"đã thu"</i> để gạch nợ 1 chạm.\n` +
+            `3. <b>Tạo hợp đồng tự động:</b> CHỈ khi nhắn bắt đầu bằng <code>tạo hợp đồng ...</code>, lệnh <code>/taohd ...</code>, hoặc gửi ảnh GPKD/CCCD, PDF, Word.\n` +
+            `4. Tra MST thuế: <code>/mst 1801234567</code> • Xem 3 tin tạo HĐ gần nhất: <code>/recent</code>.`
           : `1. Mở app → <b>Trợ lý AI → Bot Telegram</b> → bấm <b>Tạo mã ghép nối</b>.\n` +
             `2. Gửi lệnh <code>/link MÃ_GHÉP_NỐI</code> tại đây để cấp quyền sử dụng lâu dài.`);
       await sendTelegramMessage(botToken, chatId, helpMsg, {
@@ -4684,7 +5277,7 @@ async function startServer() {
         botToken,
         chatId,
         `✅ <b>Đã ghép nối thành công (sử dụng lâu dài)!</b>\n` +
-          `• Để hỏi đáp dự án: nhắn tự nhiên hoặc gõ <code>/menu</code>.\n` +
+          `• Để hỏi đáp dự án: nhắn tự nhiên, gửi Voice hoặc gõ <code>/menu</code>.\n` +
           `• Để tạo hợp đồng VNPT: nhắn bắt đầu bằng <code>tạo hợp đồng ...</code>, gõ <code>/taohd ...</code> hoặc gửi ảnh/PDF/Word.` +
           (openUrl ? `\n\n🔗 Mở hộp thư Telegram trong app:\n${escapeTelegramHtml(openUrl)}` : ""),
         {
@@ -4759,11 +5352,317 @@ async function startServer() {
       const presetReply = formatPresetTelegramReply(commandPresetMap[cleanCmd], projectData, {
         appBaseUrl,
         searchQuery: cmdArg,
+        registerAction: (act) =>
+          registerTelegramAction({ ...act, ownerUsername: projectData.ownerUsername }),
       });
       await sendTelegramMessage(botToken, chatId, presetReply.html, {
         replyToMessageId: msg.message_id,
         replyMarkup: presetReply.replyMarkup,
       });
+      return null;
+    }
+
+    if (cleanCmd === "/baogia" || cleanCmd === "/gia" || cleanCmd === "/quote") {
+      await callTelegramApi(botToken, "sendChatAction", {
+        chat_id: chatId,
+        action: "typing",
+      }).catch(() => undefined);
+      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const ownerUname =
+        projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+      const quoteReply = await formatTelegramQuoteReply({
+        query: cmdArg,
+        ownerUsername: ownerUname,
+        memoryPackages: telegramCatalogContext.quotePackagesSummary,
+        appBaseUrl,
+      });
+      await sendTelegramMessage(botToken, chatId, quoteReply.html, {
+        replyToMessageId: msg.message_id,
+      });
+      return null;
+    }
+
+    if (cleanCmd === "/qr") {
+      if (!cmdArg) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `💳 <b>TẠO ẢNH VIETQR THU TIỀN NHANH</b>\n` +
+            `• Theo khách hàng/MST: <code>/qr Công ty ABC</code> hoặc <code>/qr 1801234567</code>\n` +
+            `• Theo số tiền trực tiếp: <code>/qr 1500000 Gia hạn CKS</code>`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      await callTelegramApi(botToken, "sendChatAction", {
+        chat_id: chatId,
+        action: "upload_photo",
+      }).catch(() => undefined);
+      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const rawAmtMatch = cmdArg.match(/^(\d[\d.,]{2,})(?:\s+(.*))?$/);
+      const parsedNumericStr = rawAmtMatch ? rawAmtMatch[1].replace(/[.,]/g, "") : "";
+      const looksLikeTaxId = /^\d{10}(?:\d{3})?$/.test(parsedNumericStr);
+
+      let matchedRec: CompactContractRecord | undefined;
+      if (projectData && (looksLikeTaxId || !rawAmtMatch)) {
+        const hits = findMatchingRecordsForQuery(projectData.records, cmdArg);
+        matchedRec =
+          hits.find((r) => Boolean(r.invoiceDate?.trim()) && !r.paymentDate?.trim()) || hits[0];
+      }
+
+      if (matchedRec) {
+        const afterTax =
+          Math.round((Number(matchedRec.feePreTax) || 0) * 1.08) +
+          Math.round((Number(matchedRec.equipmentFee) || 0) * 1.08);
+        const qr = await generateTelegramVietQrPhoto({
+          customerName: matchedRec.customerName || matchedRec.taxId || "Khách hàng",
+          amountAfterTax: afterTax,
+          paymentCode: matchedRec.paymentCode,
+          invoiceNo: matchedRec.invoiceNo,
+          serviceLabel: matchedRec.services.join(", ") || matchedRec.service,
+        });
+        await sendTelegramPhoto(
+          botToken,
+          chatId,
+          qr.pngBuffer,
+          `vietqr_${matchedRec.taxId || "vnpt"}.png`,
+          qr.captionHtml,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+
+      if (rawAmtMatch && !looksLikeTaxId) {
+        const amt = Math.max(0, Number(parsedNumericStr) || 0);
+        const note = String(rawAmtMatch[2] || "Thanh toán dịch vụ VNPT").trim();
+        const qr = await generateTelegramVietQrPhoto({
+          customerName: note,
+          amountAfterTax: amt,
+          paymentCode: note,
+        });
+        await sendTelegramPhoto(botToken, chatId, qr.pngBuffer, "vietqr_vnpt.png", qr.captionHtml, {
+          replyToMessageId: msg.message_id,
+        });
+        return null;
+      }
+
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `🔎 Không tìm thấy hồ sơ khớp với <b>"${escapeTelegramHtml(
+          cmdArg
+        )}"</b>. Bạn có thể gõ kèm số tiền, ví dụ: <code>/qr 1500000 ${escapeTelegramHtml(
+          cmdArg.slice(0, 30)
+        )}</code>.`,
+        { replyToMessageId: msg.message_id }
+      );
+      return null;
+    }
+
+    if (cleanCmd === "/xuatword" || cleanCmd === "/word" || cleanCmd === "/fileword") {
+      if (!cmdArg) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `📄 <b>XUẤT FILE WORD HỢP ĐỒNG (.DOCX)</b>\nGõ <code>/xuatword tên_khách_hàng</code> hoặc <code>/xuatword mã_số_thuế</code> để xuất và tải ngay file Word chuẩn mẫu của bạn.`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      await callTelegramApi(botToken, "sendChatAction", {
+        chat_id: chatId,
+        action: "upload_document",
+      }).catch(() => undefined);
+      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const ownerUname =
+        projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+      const hits = projectData ? findMatchingRecordsForQuery(projectData.records, cmdArg) : [];
+      if (hits.length > 0) {
+        const primary = hits[0];
+        const draft = await draftFromCompactRecord(primary, ownerUname);
+        const docRes = await generateTelegramContractDocx({ ownerUsername: ownerUname, draft });
+        const extraRows = hits.slice(1, 3).map((r, i) => {
+          const tok = registerTelegramAction({ kind: "word", record: r, ownerUsername: ownerUname });
+          return [
+            {
+              text: `📄 Xuất thêm #${i + 2}: ${String(r.packageName || r.service || r.customerName).slice(
+                0,
+                22
+              )}`,
+              callback_data: `act:word:${tok}`,
+            },
+          ];
+        });
+        await sendTelegramDocument(
+          botToken,
+          chatId,
+          docRes.buffer,
+          docRes.fileName,
+          `📄 <b>Hợp đồng Word (.docx)</b>\n• Khách hàng: <b>${escapeTelegramHtml(
+            draft.customerName || draft.taxId
+          )}</b>\n• Dịch vụ: ${escapeTelegramHtml(draft.services.join(", "))}\n• Mẫu: <i>${escapeTelegramHtml(
+            docRes.templateName
+          )}</i>`,
+          {
+            replyToMessageId: msg.message_id,
+            ...(extraRows.length > 0 ? { replyMarkup: { inline_keyboard: extraRows } } : {}),
+          }
+        );
+        return null;
+      }
+
+      // Check Telegram inbox items too
+      const normQ = normalizeLooseTextServer(cmdArg);
+      const inboxMatch = telegramState.items.find((it) =>
+        normalizeLooseTextServer(
+          `${it.parsed.customerName} ${it.parsed.taxId} ${it.taxLookup?.customerName || ""}`
+        ).includes(normQ)
+      );
+      if (inboxMatch) {
+        const draft = draftFromTelegramInboxItem(inboxMatch);
+        const docRes = await generateTelegramContractDocx({ ownerUsername: ownerUname, draft });
+        await sendTelegramDocument(
+          botToken,
+          chatId,
+          docRes.buffer,
+          docRes.fileName,
+          `📄 <b>Hợp đồng Word (.docx) từ hộp thư Telegram</b>\n• Khách hàng: <b>${escapeTelegramHtml(
+            draft.customerName || draft.taxId
+          )}</b>`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `🔎 Không tìm thấy hợp đồng khớp với <b>"${escapeTelegramHtml(cmdArg)}"</b> để xuất Word.`,
+        { replyToMessageId: msg.message_id }
+      );
+      return null;
+    }
+
+    if (cleanCmd === "/nhackh" || cleanCmd === "/tinnhan" || cleanCmd === "/nhac") {
+      if (!cmdArg) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `✉️ <b>SOẠN TIN NHẮC GỬI KHÁCH HÀNG</b>\nGõ <code>/nhackh tên_khách_hàng</code> hoặc <code>/nhackh MST</code> — Bot tự nhận diện đang còn công nợ hay sắp gia hạn để soạn mẫu tin nhắn copy gửi Zalo.`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const hits = projectData ? findMatchingRecordsForQuery(projectData.records, cmdArg) : [];
+      if (hits.length === 0) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `🔎 Không tìm thấy hồ sơ khớp với <b>"${escapeTelegramHtml(cmdArg)}"</b>.`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      const targetRec =
+        hits.find((r) => Boolean(r.invoiceDate?.trim()) && !r.paymentDate?.trim()) || hits[0];
+      const kind =
+        Boolean(targetRec.invoiceDate?.trim()) && !targetRec.paymentDate?.trim()
+          ? "DEBT"
+          : "RENEWAL";
+      const msgReply = buildCustomerReminderMessage({ record: targetRec, kind });
+      await sendTelegramMessage(botToken, chatId, msgReply.html, {
+        replyToMessageId: msg.message_id,
+      });
+      return null;
+    }
+
+    if (cleanCmd === "/nhacviec" || cleanCmd === "/digest") {
+      const argLower = cmdArg.toLowerCase();
+      const digestCfg = sanitizeMorningDigestConfig(telegramState.morningDigest);
+
+      if (argLower === "test" || argLower === "ngay" || argLower === "now") {
+        const projectData = await resolveProjectDataForTelegramChat(chatId);
+        if (!projectData) {
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            "⚠️ Chưa tìm thấy dữ liệu dự án để tạo bản tin nhắc việc.",
+            { replyToMessageId: msg.message_id }
+          );
+          return null;
+        }
+        const digest = buildMorningDigestReply(projectData, appBaseUrl);
+        await sendTelegramMessage(botToken, chatId, digest.html, {
+          replyToMessageId: msg.message_id,
+          replyMarkup: digest.replyMarkup,
+        });
+        return null;
+      }
+
+      if (argLower === "off" || argLower === "tat" || argLower === "tắt") {
+        digestCfg.enabled = false;
+        telegramState.morningDigest = digestCfg;
+        saveTelegramState();
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "🔕 Đã <b>tắt</b> bản tin nhắc việc tự động buổi sáng. Bạn có thể bật lại bất cứ lúc nào bằng <code>/nhacviec on</code>.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+
+      if (argLower === "on" || argLower === "bat" || argLower === "bật") {
+        digestCfg.enabled = true;
+        telegramState.morningDigest = digestCfg;
+        saveTelegramState();
+        const hh = String(digestCfg.hourVN).padStart(2, "0");
+        const mm = String(digestCfg.minuteVN).padStart(2, "0");
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `☀️ Đã <b>bật</b> bản tin nhắc việc buổi sáng lúc <b>${hh}:${mm}</b> (Thứ 2 – Thứ 7 hàng tuần).`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+
+      const timeMatch = argLower.match(/^(\d{1,2})[:hH](\d{2})$/);
+      if (timeMatch) {
+        const hh = Number(timeMatch[1]);
+        const mm = Number(timeMatch[2]);
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+          digestCfg.enabled = true;
+          digestCfg.hourVN = hh;
+          digestCfg.minuteVN = mm;
+          telegramState.morningDigest = digestCfg;
+          saveTelegramState();
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            `☀️ Đã hẹn giờ gửi bản tin nhắc việc lúc <b>${String(hh).padStart(2, "0")}:${String(
+              mm
+            ).padStart(2, "0")}</b> (Thứ 2 – Thứ 7 giờ Việt Nam).`,
+            { replyToMessageId: msg.message_id }
+          );
+          return null;
+        }
+      }
+
+      const hh = String(digestCfg.hourVN).padStart(2, "0");
+      const mm = String(digestCfg.minuteVN).padStart(2, "0");
+      await sendTelegramMessage(
+        botToken,
+        chatId,
+        `☀️ <b>CÀI ĐẶT NHẮC VIỆC BUỔI SÁNG</b>\n` +
+          `• Trạng thái: ${digestCfg.enabled ? "✅ <b>Đang bật</b>" : "🔕 <b>Đang tắt</b>"}\n` +
+          `• Giờ gửi (Thứ 2 – Thứ 7): <b>${hh}:${mm}</b> (giờ VN)\n\n` +
+          `• Đổi giờ: <code>/nhacviec 08:30</code>\n` +
+          `• Bật / Tắt: <code>/nhacviec on</code> hoặc <code>/nhacviec off</code>\n` +
+          `• Xem ngay thử nghiệm: <code>/nhacviec test</code>`,
+        { replyToMessageId: msg.message_id }
+      );
       return null;
     }
 
@@ -4848,7 +5747,9 @@ async function startServer() {
 
     const hasPhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
     const hasDoc = Boolean(msg.document?.file_id);
-    if (!rawTextOrCaption && !hasPhoto && !hasDoc) {
+    const voiceOrAudio = msg.voice || msg.audio;
+    const hasVoice = Boolean(voiceOrAudio?.file_id);
+    if (!rawTextOrCaption && !hasPhoto && !hasDoc && !hasVoice) {
       return null;
     }
 
@@ -4858,24 +5759,211 @@ async function startServer() {
     }).catch(() => undefined);
 
     const ai = getGeminiClient();
+
+    // Feature 7: Save customer card directly to Danh ba (/luukh) via text or photo/doc
+    if (cleanCmd === "/luukh" || cleanCmd === "/savekh") {
+      if (!ai) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "⚠️ Máy chủ chưa cấu hình <code>GEMINI_API_KEY</code> để trích xuất danh bạ khách hàng.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      if (!cmdArg && !hasPhoto && !hasDoc) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `📇 <b>LƯU KHÁCH HÀNG VÀO DANH BẠ</b>\n` +
+            `• Gửi ảnh GPKD / CCCD kèm chú thích <code>/luukh</code>\n` +
+            `• Hoặc nhắn: <code>/luukh Công ty TNHH ABC MST 1801234567 SĐT 0912345678</code>`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+
+      try {
+        let base64Data = "";
+        let mimeType = "";
+        let cardText = cmdArg;
+
+        if (hasPhoto && msg.photo) {
+          const sortedPhotos = [...msg.photo].sort(
+            (a, b) => Number(b.file_size || 0) - Number(a.file_size || 0)
+          );
+          const chosen =
+            sortedPhotos.find((p) => Number(p.file_size || 0) <= MAX_TELEGRAM_FILE_BYTES) ||
+            sortedPhotos[sortedPhotos.length - 1];
+          const dl = await downloadTelegramFile(botToken, chosen.file_id, "image/jpeg");
+          base64Data = dl.buffer.toString("base64");
+          mimeType = dl.mimeType;
+        } else if (hasDoc && msg.document) {
+          const doc = msg.document;
+          const lowerName = String(doc.file_name || "").toLowerCase();
+          const docMime = String(doc.mime_type || "").toLowerCase();
+          if (lowerName.endsWith(".docx") || docMime.includes("wordprocessingml")) {
+            const dl = await downloadTelegramFile(
+              botToken,
+              doc.file_id,
+              "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            );
+            cardText = [cardText, extractTextFromDocxBuffer(dl.buffer)].filter(Boolean).join("\n");
+          } else {
+            const dl = await downloadTelegramFile(
+              botToken,
+              doc.file_id,
+              docMime || "application/pdf"
+            );
+            base64Data = dl.buffer.toString("base64");
+            mimeType = dl.mimeType;
+          }
+        }
+
+        const profile = await parseCustomerCardWithGemini(ai, {
+          text: cardText,
+          ...(base64Data ? { base64Data, mimeType } : {}),
+        });
+        if (profile.taxId && normalizeEnterpriseTaxInputServer(profile.taxId).valid) {
+          const taxRes = await lookupEnterpriseByTaxServer(profile.taxId).catch(() => null);
+          if (taxRes?.ok) {
+            if (!profile.customerName && taxRes.payload.customerName) {
+              profile.customerName = taxRes.payload.customerName;
+            }
+            if (!profile.customerAddress && taxRes.payload.address) {
+              profile.customerAddress = taxRes.payload.address;
+            }
+            if (!profile.representativeName && taxRes.payload.representativeName) {
+              profile.representativeName = taxRes.payload.representativeName;
+            }
+          }
+        }
+
+        const projectData = await resolveProjectDataForTelegramChat(chatId);
+        const ownerUname =
+          projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+        const saved = await upsertSavedCustomerInFirestore(ownerUname, profile);
+        if (!saved.ok) {
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            `⚠️ Không thể lưu khách hàng: ${escapeTelegramHtml(saved.error || "Lỗi Firestore")}`,
+            { replyToMessageId: msg.message_id }
+          );
+          return null;
+        }
+
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `📇 <b>${saved.isNew ? "ĐÃ THÊM MỚI" : "ĐÃ CẬP NHẬT"} KHÁCH HÀNG VÀO DANH BẠ</b>\n` +
+            `• Tên KH: <b>${escapeTelegramHtml(profile.customerName || "Chưa rõ")}</b>\n` +
+            (profile.taxId ? `• MST/CCCD: <code>${escapeTelegramHtml(profile.taxId)}</code>\n` : "") +
+            (profile.customerAddress
+              ? `• Địa chỉ: ${escapeTelegramHtml(profile.customerAddress)}\n`
+              : "") +
+            (profile.representativeName
+              ? `• Đại diện: ${escapeTelegramHtml(profile.representativeName)}\n`
+              : "") +
+            (profile.customerPhone ? `• SĐT: ${escapeTelegramHtml(profile.customerPhone)}\n` : "") +
+            `• Tổng danh bạ hiện có: <b>${saved.totalCustomers}</b> khách hàng (đã đồng bộ Web App).`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : "Lỗi đọc thông tin khách hàng";
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `⚠️ Không đọc được thông tin khách hàng: ${escapeTelegramHtml(errMsg.slice(0, 160))}`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+    }
+
+    // Feature 4: Voice Note / Audio transcription -> strict Q&A / Quote / Explicit Contract routing
+    let effectiveTextInput = rawTextOrCaption;
+    let voiceTranscriptEcho = "";
+    if (!hasPhoto && !hasDoc && hasVoice && voiceOrAudio) {
+      if (!ai) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "⚠️ Máy chủ chưa cấu hình <code>GEMINI_API_KEY</code> để nhận dạng ghi âm.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      if (Number(voiceOrAudio.file_size || 0) > MAX_TELEGRAM_FILE_BYTES) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "⚠️ File ghi âm vượt quá giới hạn 15MB.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      try {
+        const dlVoice = await downloadTelegramFile(
+          botToken,
+          voiceOrAudio.file_id,
+          voiceOrAudio.mime_type || "audio/ogg"
+        );
+        const transcript = await transcribeTelegramVoiceWithGemini(
+          ai,
+          dlVoice.buffer.toString("base64"),
+          dlVoice.mimeType
+        );
+        effectiveTextInput = [rawTextOrCaption, transcript].filter(Boolean).join(" ").trim();
+        voiceTranscriptEcho = `🎤 <i>Nghe được: "${escapeTelegramHtml(transcript)}"</i>\n\n`;
+      } catch (voiceErr: unknown) {
+        const errMsg = voiceErr instanceof Error ? voiceErr.message : "Lỗi nhận dạng giọng nói";
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `⚠️ Không nghe rõ đoạn ghi âm này: ${escapeTelegramHtml(errMsg.slice(0, 160))}`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+    }
+
     const isExplicitCreateCmd =
       cleanCmd === "/taohd" || cleanCmd === "/taohopdong" || cleanCmd === "/hopdong";
 
-    if (!hasPhoto && !hasDoc && rawTextOrCaption && !isExplicitCreateCmd) {
-      const intentRes = await classifyTelegramTextIntent(rawTextOrCaption, ai);
+    if (!hasPhoto && !hasDoc && effectiveTextInput && !isExplicitCreateCmd) {
+      const intentRes = await classifyTelegramTextIntent(effectiveTextInput, ai);
       if (intentRes.intent === "GENERAL_HELP") {
         await sendTelegramMessage(
           botToken,
           chatId,
-          `👋 <b>Chào ${escapeTelegramHtml(senderName)}!</b>\n` +
-            `• Để hỏi số liệu dự án (doanh thu, KPI, công nợ, hết hạn, tìm khách hàng...): cứ nhắn câu hỏi tự nhiên hoặc bấm nút bên dưới.\n` +
-            `• Để <b>tạo hợp đồng mới</b>: hãy nhắn rõ <code>tạo hợp đồng ...</code> hoặc <code>/taohd ...</code> (hoặc gửi ảnh/PDF/Word).\n` +
+          `${voiceTranscriptEcho}👋 <b>Chào ${escapeTelegramHtml(senderName)}!</b>\n` +
+            `• Để hỏi số liệu dự án (doanh thu, KPI, công nợ, hết hạn, tìm khách hàng...): cứ nhắn hoặc gửi ghi âm câu hỏi tự nhiên.\n` +
+            `• Để tra bảng giá: gõ <code>/baogia [từ khóa]</code> • Tạo QR thu tiền: <code>/qr [tên/MST]</code>.\n` +
+            `• Để <b>tạo hợp đồng mới</b>: hãy nói hoặc nhắn rõ <code>tạo hợp đồng ...</code> hoặc <code>/taohd ...</code> (hoặc gửi ảnh/PDF/Word).\n` +
             `<i>(Tin nhắn chào hỏi hoặc hỏi đáp thông thường sẽ không tự tạo hợp đồng.)</i>`,
           {
             replyToMessageId: msg.message_id,
             replyMarkup: buildTelegramMenuKeyboard(appBaseUrl),
           }
         );
+        return null;
+      }
+
+      if (intentRes.intent === "QUOTE_LOOKUP") {
+        const projectData = await resolveProjectDataForTelegramChat(chatId);
+        const ownerUname =
+          projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+        const quoteReply = await formatTelegramQuoteReply({
+          query: intentRes.searchQuery || effectiveTextInput,
+          ownerUsername: ownerUname,
+          memoryPackages: telegramCatalogContext.quotePackagesSummary,
+          appBaseUrl,
+        });
+        await sendTelegramMessage(botToken, chatId, `${voiceTranscriptEcho}${quoteReply.html}`, {
+          replyToMessageId: msg.message_id,
+        });
         return null;
       }
 
@@ -4886,7 +5974,7 @@ async function startServer() {
             await sendTelegramMessage(
               botToken,
               chatId,
-              "⚠️ Chưa tìm thấy dữ liệu dự án để trả lời. Vui lòng mở web app một lần để tự động đồng bộ.",
+              `${voiceTranscriptEcho}⚠️ Chưa tìm thấy dữ liệu dự án để trả lời. Vui lòng mở web app một lần để tự động đồng bộ.`,
               { replyToMessageId: msg.message_id }
             );
             return null;
@@ -4897,14 +5985,16 @@ async function startServer() {
                   appBaseUrl,
                   periodHint: intentRes.periodHint,
                   searchQuery: intentRes.searchQuery,
+                  registerAction: (act) =>
+                    registerTelegramAction({ ...act, ownerUsername: projectData.ownerUsername }),
                 })
               : await answerTelegramProjectQuestion({
-                  question: rawTextOrCaption,
+                  question: effectiveTextInput,
                   projectData,
                   ai,
                   appBaseUrl,
                 });
-          await sendTelegramMessage(botToken, chatId, reply.html, {
+          await sendTelegramMessage(botToken, chatId, `${voiceTranscriptEcho}${reply.html}`, {
             replyToMessageId: msg.message_id,
             replyMarkup: reply.replyMarkup,
           });
@@ -4913,7 +6003,7 @@ async function startServer() {
           await sendTelegramMessage(
             botToken,
             chatId,
-            "⚠️ Có lỗi tạm thời khi tra cứu dữ liệu dự án. Bạn hãy thử gõ <code>/menu</code> hoặc hỏi lại sau vài giây.",
+            `${voiceTranscriptEcho}⚠️ Có lỗi tạm thời khi tra cứu dữ liệu dự án. Bạn hãy thử gõ <code>/menu</code> hoặc hỏi lại sau vài giây.`,
             {
               replyToMessageId: msg.message_id,
               replyMarkup: buildTelegramMenuKeyboard(appBaseUrl),
@@ -4938,7 +6028,8 @@ async function startServer() {
     let fileName = "";
     let dataUrl = "";
     let mimeType = "";
-    let combinedMessageText = isExplicitCreateCmd ? cmdArg : rawTextOrCaption;
+    let rawBase64Only = "";
+    let combinedMessageText = isExplicitCreateCmd ? cmdArg : effectiveTextInput;
 
     try {
       if (hasPhoto && msg.photo) {
@@ -4950,7 +6041,8 @@ async function startServer() {
           sortedPhotos.find((p) => Number(p.file_size || 0) <= MAX_TELEGRAM_FILE_BYTES) ||
           sortedPhotos[sortedPhotos.length - 1];
         const dl = await downloadTelegramFile(botToken, chosen.file_id, "image/jpeg");
-        dataUrl = `data:${dl.mimeType};base64,${dl.buffer.toString("base64")}`;
+        rawBase64Only = dl.buffer.toString("base64");
+        dataUrl = `data:${dl.mimeType};base64,${rawBase64Only}`;
         mimeType = dl.mimeType;
         fileName = path.basename(dl.filePath) || "anh_telegram.jpg";
       } else if (hasDoc && msg.document) {
@@ -5010,18 +6102,106 @@ async function startServer() {
           sourceKind = lowerName.endsWith(".pdf") || docMime === "application/pdf" ? "PDF" : "PHOTO";
           const fallbackMime = sourceKind === "PDF" ? "application/pdf" : "image/jpeg";
           const dl = await downloadTelegramFile(botToken, doc.file_id, docMime || fallbackMime);
-          dataUrl = `data:${dl.mimeType};base64,${dl.buffer.toString("base64")}`;
+          rawBase64Only = dl.buffer.toString("base64");
+          dataUrl = `data:${dl.mimeType};base64,${rawBase64Only}`;
           mimeType = dl.mimeType;
         } else {
           await sendTelegramMessage(
             botToken,
             chatId,
             `⚠️ Định dạng tệp <b>${escapeTelegramHtml(fileName)}</b> chưa được hỗ trợ.\n` +
-              `Bot hỗ trợ: <b>Tin nhắn chữ, Ảnh (JPG/PNG/WebP), PDF, Word (.docx), TXT/CSV</b>.`,
+              `Bot hỗ trợ: <b>Tin nhắn chữ, Ghi âm (Voice), Ảnh (JPG/PNG/WebP), PDF, Word (.docx), TXT/CSV</b>.`,
             { replyToMessageId: msg.message_id }
           );
           return null;
         }
+      }
+
+      // Feature 3b: OCR Receipt / UNC / Electronic Invoice Reconciliation (does NOT create contract)
+      const looksLikeReceiptCaption =
+        (hasPhoto || hasDoc) &&
+        !isExplicitCreateCmd &&
+        !/t[aạ]o\s+h[oợ]p\s*[đd][oồ]ng/i.test(rawTextOrCaption) &&
+        /(?:\bđối\s*soát\b|\bdoi\s*soat\b|\bunc\b|\buỷ\s*nhiệm\s*chi\b|\bủy\s*nhiệm\s*chi\b|chuyển\s*khoản|chuyen\s*khoan|\bgạch\s*nợ\b|\bgach\s*no\b|\bđã\s*thu\b|\bthu\s*tiền\b|biên\s*lai\s*thu|\bxuất\s*hóa\s*đơn\b|\bhóa\s*đơn\s*vừa\s*xuất\b|cập\s*nhật\s*hđ|đã\s*xuất\s*hđ)/i.test(
+          rawTextOrCaption
+        );
+
+      if (looksLikeReceiptCaption) {
+        const extracted = await parsePaymentOrInvoiceReceiptWithGemini(ai, {
+          text: combinedMessageText,
+          ...(rawBase64Only ? { base64Data: rawBase64Only, mimeType } : {}),
+        });
+        const projectData = await resolveProjectDataForTelegramChat(chatId);
+        const ownerUname =
+          projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+        const matches = projectData
+          ? matchReceiptToProjectRecords(extracted, projectData.records)
+          : [];
+        const targetDateISO = extracted.dateISO || getVietnamNowInfo().todayISO;
+
+        const matchButtons = matches.map((m, idx) => {
+          const isInv = extracted.docKind === "INVOICE";
+          const tok = registerTelegramAction({
+            kind: isInv ? "rec_inv" : "rec_pay",
+            record: m.record,
+            ownerUsername: ownerUname,
+            dateISO: targetDateISO,
+            ...(extracted.invoiceNo ? { invoiceNo: extracted.invoiceNo } : {}),
+          });
+          const labelPrefix = isInv ? "🧾 Cập nhật xuất HĐ" : "✅ Gạch nợ Đã thu";
+          return [
+            {
+              text: `${labelPrefix} #${idx + 1}: ${String(
+                m.record.customerName || m.record.taxId
+              ).slice(0, 22)}`,
+              callback_data: `act:recok:${tok}`,
+            },
+          ];
+        });
+        if (matchButtons.length > 0) {
+          matchButtons.push([{ text: "❌ Không phải các hồ sơ trên", callback_data: "act:cancel" }]);
+        }
+
+        const matchDesc =
+          matches.length > 0
+            ? matches
+                .map(
+                  (m, idx) =>
+                    `${idx + 1}. <b>${escapeTelegramHtml(m.record.customerName || m.record.taxId)}</b>` +
+                    ` — <b>${escapeTelegramHtml(formatVndServer(m.afterTax))}</b>\n   <i>(${escapeTelegramHtml(
+                      m.reason
+                    )})</i>`
+                )
+                .join("\n")
+            : `<i>Chưa tìm thấy hợp đồng nào khớp tự động trong dự án. Bạn có thể dùng <code>/congno</code> hoặc <code>/chuaxuathd</code> để cập nhật thủ công.</i>`;
+
+        const ocrHtml =
+          `🧾 <b>ĐỐI SOÁT CHỨNG TỪ (${
+            extracted.docKind === "INVOICE" ? "HÓA ĐƠN GTGT" : "ỦY NHIỆM CHI / CHUYỂN KHOẢN"
+          })</b>\n` +
+          (extracted.payerName
+            ? `• Đơn vị/Người chuyển: <b>${escapeTelegramHtml(extracted.payerName)}</b>\n`
+            : "") +
+          (extracted.taxId ? `• MST: <code>${escapeTelegramHtml(extracted.taxId)}</code>\n` : "") +
+          (extracted.amount > 0
+            ? `• Số tiền đọc được: <b>${escapeTelegramHtml(formatVndServer(extracted.amount))}</b>\n`
+            : "") +
+          (extracted.invoiceNo
+            ? `• Số hóa đơn: <code>${escapeTelegramHtml(extracted.invoiceNo)}</code>\n`
+            : "") +
+          (extracted.dateISO ? `• Ngày chứng từ: <b>${escapeTelegramHtml(extracted.dateISO)}</b>\n` : "") +
+          (extracted.transferNote
+            ? `• Nội dung CK: <i>${escapeTelegramHtml(extracted.transferNote.slice(0, 140))}</i>\n`
+            : "") +
+          `\n<b>Hồ sơ khớp gợi ý:</b>\n${matchDesc}`;
+
+        await sendTelegramMessage(botToken, chatId, ocrHtml, {
+          replyToMessageId: msg.message_id,
+          ...(matchButtons.length > 0
+            ? { replyMarkup: { inline_keyboard: matchButtons } }
+            : {}),
+        });
+        return null;
       }
 
       const parsed = await parseContractIntakeWithGemini({
@@ -5116,10 +6296,18 @@ async function startServer() {
           ? `\n🔗 <b>Link tạo hợp đồng ngay:</b>\n${escapeTelegramHtml(deepLinkUrl)}`
           : `\n💡 Mở <b>Trợ lý AI → Bot Telegram</b> trên phần mềm để bấm link tạo hợp đồng.`);
 
-      await sendTelegramMessage(botToken, chatId, replyHtml, {
+      const intakeButtons: Array<{ text: string; url?: string; callback_data?: string }> = [];
+      if (deepLinkUrl && /^https:\/\//i.test(deepLinkUrl)) {
+        intakeButtons.push({ text: "📄 Link Tạo Hợp đồng VNPT", url: deepLinkUrl });
+      }
+      intakeButtons.push({
+        text: "📥 Tải file Word HĐ (.docx)",
+        callback_data: `w:${item.id}`,
+      });
+
+      await sendTelegramMessage(botToken, chatId, `${voiceTranscriptEcho}${replyHtml}`, {
         replyToMessageId: msg.message_id,
-        inlineUrl: deepLinkUrl || undefined,
-        inlineLabel: "📄 Link Tạo Hợp đồng VNPT",
+        replyMarkup: { inline_keyboard: [intakeButtons] },
       });
 
       return item;
@@ -5205,6 +6393,7 @@ async function startServer() {
           lastError: "",
           presetQuestions: TELEGRAM_PRESET_TEMPLATES,
           projectSync: null,
+          morningDigest: sanitizeMorningDigestConfig(telegramState.morningDigest),
         });
         return;
       }
@@ -5237,6 +6426,7 @@ async function startServer() {
         lastSyncAt: lastTelegramSyncAt,
         lastError: lastTelegramSyncError,
         presetQuestions: TELEGRAM_PRESET_TEMPLATES,
+        morningDigest: sanitizeMorningDigestConfig(telegramState.morningDigest),
         projectSync: cachedProject
           ? {
               ownerUsername: cachedProject.ownerUsername,
@@ -5261,6 +6451,98 @@ async function startServer() {
         configured: true,
         error: `Không kết nối được Bot Telegram (kiểm tra lại TELEGRAM_BOT_TOKEN): ${msg}`,
       });
+    }
+  });
+
+  async function dispatchMorningDigestToChats(params: {
+    botToken: string;
+    appBaseUrl?: string;
+    forceTestNow?: boolean;
+  }): Promise<number> {
+    const { botToken, appBaseUrl, forceTestNow = false } = params;
+    const digestCfg = sanitizeMorningDigestConfig(telegramState.morningDigest);
+    if (!forceTestNow && !digestCfg.enabled) return 0;
+
+    const nowInfo = getVietnamNowInfo();
+    if (!forceTestNow) {
+      if (nowInfo.dayOfWeek === 0) return 0; // Nghỉ Chủ nhật
+      const [hStr, mStr] = nowInfo.timeVN.split(":");
+      const nowMinutes = (Number(hStr) || 0) * 60 + (Number(mStr) || 0);
+      const targetMinutes = digestCfg.hourVN * 60 + digestCfg.minuteVN;
+      if (nowMinutes < targetMinutes) return 0;
+    }
+
+    const chatIds = new Set<string>();
+    for (const pc of telegramState.pairedChats) chatIds.add(pc.chatId);
+    for (const envId of getTelegramAllowedEnvChatIds()) chatIds.add(envId);
+
+    let sentCount = 0;
+    for (const cid of chatIds) {
+      if (!forceTestNow && digestCfg.lastSentByChat[cid] === nowInfo.todayISO) {
+        continue;
+      }
+      const projectData = await resolveProjectDataForTelegramChat(cid);
+      if (!projectData) continue;
+      const digestReply = buildMorningDigestReply(projectData, appBaseUrl);
+      await sendTelegramMessage(botToken, cid, digestReply.html, {
+        replyMarkup: digestReply.replyMarkup,
+      });
+      if (!forceTestNow) {
+        digestCfg.lastSentByChat[cid] = nowInfo.todayISO;
+      }
+      sentCount += 1;
+    }
+    if (sentCount > 0 && !forceTestNow) {
+      telegramState.morningDigest = digestCfg;
+      saveTelegramState();
+    }
+    return sentCount;
+  }
+
+  app.post("/api/telegram/digest-config", async (req, res) => {
+    try {
+      const { enabled, hourVN, minuteVN, testNow } = (req.body || {}) as {
+        enabled?: boolean;
+        hourVN?: number;
+        minuteVN?: number;
+        testNow?: boolean;
+      };
+      const current = sanitizeMorningDigestConfig(telegramState.morningDigest);
+      const nextCfg = sanitizeMorningDigestConfig({
+        ...current,
+        ...(typeof enabled === "boolean" ? { enabled } : {}),
+        ...(hourVN !== undefined ? { hourVN: Number(hourVN) } : {}),
+        ...(minuteVN !== undefined ? { minuteVN: Number(minuteVN) } : {}),
+      });
+      telegramState.morningDigest = nextCfg;
+      saveTelegramState();
+
+      let sentCount = 0;
+      if (testNow) {
+        const botToken = getTelegramBotToken();
+        if (!botToken) {
+          res.status(503).json({
+            error: "Chưa cấu hình TELEGRAM_BOT_TOKEN trong Settings > Secrets.",
+          });
+          return;
+        }
+        sentCount = await dispatchMorningDigestToChats({
+          botToken,
+          appBaseUrl: resolveAppPublicBaseUrl(req),
+          forceTestNow: true,
+        });
+        if (sentCount === 0) {
+          res.status(400).json({
+            error: "Chưa có chat Telegram nào được ghép nối hoặc chưa có dữ liệu dự án.",
+          });
+          return;
+        }
+      }
+
+      res.json({ ok: true, morningDigest: nextCfg, sentCount });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không thể cập nhật lịch nhắc việc.";
+      res.status(500).json({ error: msg });
     }
   });
 
@@ -5677,12 +6959,30 @@ async function startServer() {
     }, 5000);
   };
 
+  const scheduleMorningDigestCheck = () => {
+    setTimeout(async () => {
+      try {
+        const botToken = getTelegramBotToken();
+        if (botToken) {
+          await dispatchMorningDigestToChats({ botToken, forceTestNow: false });
+        }
+      } catch {
+        // Non-fatal; retry next minute
+      } finally {
+        scheduleMorningDigestCheck();
+      }
+    }, 60_000);
+  };
+
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);
     if (getTelegramBotToken()) {
       setTimeout(() => {
         scheduleTelegramPoll();
       }, 2500);
+      setTimeout(() => {
+        scheduleMorningDigestCheck();
+      }, 10_000);
     }
   });
 }

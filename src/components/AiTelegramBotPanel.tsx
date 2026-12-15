@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Bell,
   Bot,
   Building2,
   CheckCircle2,
@@ -16,7 +17,10 @@ import {
   Link2,
   Loader2,
   MessageSquare,
+  Mic,
   Plus,
+  QrCode,
+  Receipt,
   RefreshCw,
   Search,
   Send,
@@ -25,6 +29,7 @@ import {
   Trash2,
   Unlink,
   UserCheck,
+  UserPlus,
   Wand2,
 } from 'lucide-react';
 import {
@@ -49,6 +54,7 @@ import {
   restorePairedTelegramChats,
   sendTelegramPresetOrQuestion,
   syncTelegramInboxNow,
+  updateTelegramDigestConfig,
   updateTelegramInboxStatus,
 } from '../utils/telegramBotApi';
 
@@ -146,6 +152,8 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
     'ALL' | TelegramPresetQuestion['category']
   >('ALL');
   const [creatingId, setCreatingId] = useState('');
+  const [digestBusy, setDigestBusy] = useState(false);
+  const [digestTimeInput, setDigestTimeInput] = useState('08:00');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'NEW' | 'LINKED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(initialSelectedItemId || '');
@@ -185,6 +193,13 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
       }
 
       setStatus(st);
+      if (st.morningDigest) {
+        setDigestTimeInput(
+          `${String(st.morningDigest.hourVN).padStart(2, '0')}:${String(
+            st.morningDigest.minuteVN
+          ).padStart(2, '0')}`
+        );
+      }
       setItems(list);
       setSelectedId((prev) => {
         if (initialSelectedItemId && list.some((it) => it.id === initialSelectedItemId)) {
@@ -394,6 +409,49 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
       );
     } finally {
       setSendingPresetId('');
+    }
+  };
+
+  const handleSaveDigestConfig = async (opts: {
+    enabled?: boolean;
+    timeStr?: string;
+    testNow?: boolean;
+  }) => {
+    if (digestBusy) return;
+    setDigestBusy(true);
+    try {
+      const timeSource = opts.timeStr ?? digestTimeInput;
+      const [hRaw, mRaw] = timeSource.split(':');
+      const hourVN = Math.min(23, Math.max(0, Number(hRaw) || 0));
+      const minuteVN = Math.min(59, Math.max(0, Number(mRaw) || 0));
+      const res = await updateTelegramDigestConfig({
+        ...(typeof opts.enabled === 'boolean' ? { enabled: opts.enabled } : {}),
+        hourVN,
+        minuteVN,
+        ...(opts.testNow ? { testNow: true } : {}),
+      });
+      setStatus((prev) => (prev ? { ...prev, morningDigest: res.morningDigest } : prev));
+      setDigestTimeInput(
+        `${String(res.morningDigest.hourVN).padStart(2, '0')}:${String(
+          res.morningDigest.minuteVN
+        ).padStart(2, '0')}`
+      );
+      if (opts.testNow) {
+        showToast(`Đã gửi bản tin nhắc việc buổi sáng tới ${res.sentCount} đoạn chat!`, 'success');
+      } else {
+        showToast(
+          res.morningDigest.enabled
+            ? `Đã bật nhắc việc buổi sáng lúc ${String(res.morningDigest.hourVN).padStart(2, '0')}:${String(
+                res.morningDigest.minuteVN
+              ).padStart(2, '0')} (Thứ 2 – Thứ 7).`
+            : 'Đã tắt bản tin nhắc việc buổi sáng.',
+          'info'
+        );
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể cập nhật nhắc việc.', 'error');
+    } finally {
+      setDigestBusy(false);
     }
   };
 
@@ -1000,6 +1058,134 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
               <span>Hỏi ngay trên Telegram</span>
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Automation & 7 Power Features Summary Card */}
+      {status?.configured && !status.error && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-slate-100">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center shrink-0">
+                <Bell className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-slate-900">
+                  Bản tin nhắc việc tự động buổi sáng (Thứ 2 – Thứ 7)
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  Tự động tổng hợp % KPI, Top 3 HĐ sắp hết hạn, Top 3 công nợ &amp; hồ sơ chưa xuất HĐ gửi về Telegram.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={digestBusy}
+                  checked={Boolean(status.morningDigest?.enabled ?? true)}
+                  onChange={(e) => void handleSaveDigestConfig({ enabled: e.target.checked })}
+                  className="rounded border-slate-300 text-[#005aab] focus:ring-[#005aab]"
+                />
+                <span>{status.morningDigest?.enabled ? 'Đang bật' : 'Đang tắt'}</span>
+              </label>
+
+              <input
+                type="time"
+                value={digestTimeInput}
+                disabled={digestBusy}
+                onChange={(e) => setDigestTimeInput(e.target.value)}
+                onBlur={(e) => void handleSaveDigestConfig({ timeStr: e.target.value })}
+                className="h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-800"
+              />
+
+              <button
+                type="button"
+                disabled={!hasAuthorizedChats || digestBusy}
+                onClick={() => void handleSaveDigestConfig({ testNow: true })}
+                className="h-8 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {digestBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>Gửi thử bản tin</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px]">
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 flex items-start gap-2">
+              <FileSignature className="w-4 h-4 text-[#005aab] shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-slate-800">
+                  Xuất Word (.docx) — <code className="font-mono text-[#005aab]">/xuatword</code>
+                </div>
+                <div className="text-slate-500">
+                  Tải file Word chuẩn mẫu VNPT trực tiếp trong Telegram bằng nút bấm hoặc lệnh.
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 flex items-start gap-2">
+              <QrCode className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-slate-800">
+                  Báo giá &amp; VietQR — <code className="font-mono text-[#005aab]">/baogia</code>,{' '}
+                  <code className="font-mono text-[#005aab]">/qr</code>
+                </div>
+                <div className="text-slate-500">
+                  Tra nhanh giá gói cước và gửi ảnh mã QR SHB kèm đúng số tiền chuyển tiếp khách.
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 flex items-start gap-2">
+              <Receipt className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-slate-800">Gạch nợ 1 chạm &amp; OCR UNC/HĐ</div>
+                <div className="text-slate-500">
+                  Bấm nút Thu tiền / Xuất HĐ trong <code className="font-mono">/congno</code> hoặc gửi ảnh UNC kèm chữ &ldquo;đối soát&rdquo;.
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 flex items-start gap-2">
+              <Mic className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-slate-800">Ra lệnh bằng Giọng nói (Voice)</div>
+                <div className="text-slate-500">
+                  Gửi ghi âm hỏi doanh thu, công nợ, báo giá hoặc đọc &ldquo;tạo hợp đồng...&rdquo; khi di chuyển.
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 flex items-start gap-2">
+              <MessageSquare className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-slate-800">
+                  Soạn tin nhắc khách — <code className="font-mono text-[#005aab]">/nhackh</code>
+                </div>
+                <div className="text-slate-500">
+                  Tự soạn tin nhắn thanh toán/gia hạn chuẩn lịch sự để chạm copy gửi Zalo khách.
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 flex items-start gap-2">
+              <UserPlus className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-slate-800">
+                  Lưu danh bạ KH — <code className="font-mono text-[#005aab]">/luukh</code>
+                </div>
+                <div className="text-slate-500">
+                  Gửi ảnh GPKD/CCCD hoặc text kèm <code className="font-mono">/luukh</code> để lưu vào Danh bạ web.
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

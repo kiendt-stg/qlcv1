@@ -28,6 +28,12 @@ export interface TelegramProjectSyncInfo {
   syncedAt: string;
 }
 
+export interface TelegramMorningDigestConfig {
+  enabled: boolean;
+  hourVN: number;
+  minuteVN: number;
+}
+
 export interface TelegramBotStatus {
   configured: boolean;
   botUsername: string;
@@ -45,6 +51,7 @@ export interface TelegramBotStatus {
   lastError: string;
   presetQuestions?: TelegramPresetQuestion[];
   projectSync?: TelegramProjectSyncInfo | null;
+  morningDigest?: TelegramMorningDigestConfig;
   error?: string;
 }
 
@@ -97,6 +104,7 @@ export async function fetchTelegramBotStatus(forceRefresh = false): Promise<Tele
     lastError: String(data.lastError || ''),
     presetQuestions: Array.isArray(data.presetQuestions) ? data.presetQuestions : [],
     projectSync: data.projectSync || null,
+    morningDigest: data.morningDigest || { enabled: true, hourVN: 8, minuteVN: 0 },
     ...(data.error ? { error: String(data.error) } : {}),
   };
 }
@@ -353,5 +361,32 @@ export async function configureTelegramWebhook(enable: boolean): Promise<{
   return {
     mode: data.mode === 'webhook' ? 'webhook' : 'polling',
     webhookUrl: String(data.webhookUrl || ''),
+  };
+}
+
+export async function updateTelegramDigestConfig(params: {
+  enabled?: boolean;
+  hourVN?: number;
+  minuteVN?: number;
+  testNow?: boolean;
+}): Promise<{ ok: boolean; morningDigest: TelegramMorningDigestConfig; sentCount: number }> {
+  const resp = await fetch('/api/telegram/digest-config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    morningDigest?: TelegramMorningDigestConfig;
+    sentCount?: number;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok || !data.morningDigest) {
+    throw new Error(data.error || 'Không thể cập nhật lịch nhắc việc buổi sáng.');
+  }
+  return {
+    ok: true,
+    morningDigest: data.morningDigest,
+    sentCount: Number(data.sentCount) || 0,
   };
 }

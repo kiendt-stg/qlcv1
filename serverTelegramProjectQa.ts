@@ -61,6 +61,14 @@ export interface TelegramFormattedReply {
   replyMarkup?: TelegramInlineKeyboardMarkup;
 }
 
+export type TelegramRecordQuickActionKind =
+  | "qr"
+  | "pay"
+  | "inv"
+  | "msg_debt"
+  | "msg_renew"
+  | "word";
+
 export const TELEGRAM_PRESET_TEMPLATES: TelegramPresetTemplate[] = [
   {
     id: "revenue_now",
@@ -186,10 +194,16 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: "thangtruoc", description: "So sánh doanh thu tháng trước" },
   { command: "hdgannhat", description: "5 hợp đồng gần nhất" },
   { command: "tim", description: "Tìm khách hàng / hợp đồng theo tên, MST" },
+  { command: "baogia", description: "Tra cứu nhanh bảng báo giá gói cước" },
+  { command: "qr", description: "Tạo ảnh mã QR VietQR thu tiền" },
+  { command: "xuatword", description: "Xuất & tải file Word (.docx) hợp đồng" },
+  { command: "nhackh", description: "Soạn tin nhắn nhắc thanh toán / gia hạn" },
+  { command: "luukh", description: "Lưu khách hàng (text/ảnh) vào Danh bạ" },
+  { command: "nhacviec", description: "Cài đặt bản tin nhắc việc buổi sáng" },
   { command: "taohd", description: "Tạo hợp đồng mới từ nội dung nhắn" },
   { command: "mst", description: "Tra cứu MST doanh nghiệp (Thuế)" },
   { command: "recent", description: "3 tin tạo hợp đồng gửi từ Telegram" },
-  { command: "help", description: "Hướng dẫn dùng Bot & tạo hợp đồng" },
+  { command: "help", description: "Hướng dẫn dùng Bot & các lệnh nhanh" },
 ];
 
 const FIRESTORE_PROJECT_ID = "congviec-f0f8c";
@@ -505,6 +519,7 @@ export function getVietnamNowInfo(): {
   prevMonth: string;
   dayOfMonth: number;
   daysInMonth: number;
+  dayOfWeek: number;
   timeVN: string;
 } {
   const now = new Date();
@@ -533,6 +548,7 @@ export function getVietnamNowInfo(): {
     prevDate.getUTCMonth() + 1
   ).padStart(2, "0")}`;
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const dayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 
   return {
     todayISO: `${yStr}-${mStr}-${dStr}`,
@@ -541,6 +557,7 @@ export function getVietnamNowInfo(): {
     prevMonth,
     dayOfMonth: day,
     daysInMonth,
+    dayOfWeek,
     timeVN: `${hour}:${minute}`,
   };
 }
@@ -775,6 +792,10 @@ export function buildTelegramMenuKeyboard(appBaseUrl?: string): TelegramInlineKe
     }));
     rows.push(pair);
   }
+  rows.push([
+    { text: "🏷️ Tra bảng báo giá", callback_data: "q:quote_all" },
+    { text: "☀️ Bản tin nhắc việc", callback_data: "q:digest_now" },
+  ]);
   if (appBaseUrl && /^https:\/\//i.test(appBaseUrl)) {
     rows.push([
       {
@@ -868,16 +889,31 @@ function getTargetPeriodSummary(
   return { nowInfo, monthSum, allSum, activePeriod, activeSum, prevSum };
 }
 
+function truncateBtnLabel(name: string, max = 14): string {
+  const clean = String(name || "").trim();
+  if (clean.length <= max) return clean;
+  return `${clean.slice(0, max - 1)}…`;
+}
+
 export function formatPresetTelegramReply(
   presetId: string,
   projectData: ProjectWorkspaceData,
-  options?: { appBaseUrl?: string; periodHint?: string; searchQuery?: string }
+  options?: {
+    appBaseUrl?: string;
+    periodHint?: string;
+    searchQuery?: string;
+    registerAction?: (action: {
+      kind: TelegramRecordQuickActionKind;
+      record: CompactContractRecord;
+    }) => string;
+  }
 ): TelegramFormattedReply {
   const appBaseUrl = options?.appBaseUrl;
   const { nowInfo, monthSum, allSum, activePeriod, activeSum, prevSum } =
     getTargetPeriodSummary(projectData, options?.periodHint);
   const target = projectData.monthlyTarget || 30_000_000;
   const followUp = buildFollowUpKeyboard(presetId, appBaseUrl);
+  const regAct = options?.registerAction;
 
   switch (presetId) {
     case "revenue_now": {
@@ -1038,6 +1074,20 @@ export function formatPresetTelegramReply(
         );
       });
 
+      const actionRows: TelegramInlineButton[][] = [];
+      if (regAct) {
+        for (const [idx, rec] of unpaidList.slice(0, 3).entries()) {
+          const qrTok = regAct({ kind: "qr", record: rec });
+          const payTok = regAct({ kind: "pay", record: rec });
+          const msgTok = regAct({ kind: "msg_debt", record: rec });
+          actionRows.push([
+            { text: `💳 QR #${idx + 1}`, callback_data: `act:qr:${qrTok}` },
+            { text: `✅ Thu tiền #${idx + 1}`, callback_data: `act:pay:${payTok}` },
+            { text: `✉️ Nhắc #${idx + 1}`, callback_data: `act:msg:${msgTok}` },
+          ]);
+        }
+      }
+
       const html =
         `⏳ <b>HỒ SƠ ĐÃ XUẤT HÓA ĐƠN — CHƯA THANH TOÁN</b>\n` +
         `Tổng: <b>${unpaidList.length} hồ sơ</b> • Công nợ: <b>${formatVnd(
@@ -1046,8 +1096,16 @@ export function formatPresetTelegramReply(
         lines.join("\n") +
         (unpaidList.length > 10
           ? `\n\n<i>... và còn ${unpaidList.length - 10} hồ sơ công nợ khác.</i>`
+          : "") +
+        (actionRows.length > 0
+          ? `\n\n<i>Bấm nút nhanh bên dưới cho 3 hồ sơ đầu:</i>`
           : "");
-      return { html, replyMarkup: followUp };
+      return {
+        html,
+        replyMarkup: {
+          inline_keyboard: [...actionRows, ...followUp.inline_keyboard],
+        },
+      };
     }
 
     case "unbilled": {
@@ -1079,6 +1137,19 @@ export function formatPresetTelegramReply(
         );
       });
 
+      const actionRows: TelegramInlineButton[][] = [];
+      if (regAct) {
+        for (const [idx, rec] of unbilledList.slice(0, 3).entries()) {
+          const invTok = regAct({ kind: "inv", record: rec });
+          const wordTok = regAct({ kind: "word", record: rec });
+          const shortName = truncateBtnLabel(rec.customerName || rec.taxId || `HS ${idx + 1}`, 12);
+          actionRows.push([
+            { text: `🧾 Xuất HĐ #${idx + 1} (${shortName})`, callback_data: `act:inv:${invTok}` },
+            { text: `📄 Word #${idx + 1}`, callback_data: `act:word:${wordTok}` },
+          ]);
+        }
+      }
+
       const html =
         `🧾 <b>HỒ SƠ CHƯA XUẤT HÓA ĐƠN</b>\n` +
         `Tổng: <b>${unbilledList.length} hồ sơ</b> • Chờ xuất: <b>${formatVnd(
@@ -1088,7 +1159,12 @@ export function formatPresetTelegramReply(
         (unbilledList.length > 10
           ? `\n\n<i>... và còn ${unbilledList.length - 10} hồ sơ chưa xuất HĐ khác.</i>`
           : "");
-      return { html, replyMarkup: followUp };
+      return {
+        html,
+        replyMarkup: {
+          inline_keyboard: [...actionRows, ...followUp.inline_keyboard],
+        },
+      };
     }
 
     case "expiring": {
@@ -1121,6 +1197,22 @@ export function formatPresetTelegramReply(
         );
       });
 
+      const actionRows: TelegramInlineButton[][] = [];
+      if (regAct) {
+        for (const [idx, row] of renewalRows.slice(0, 3).entries()) {
+          const msgTok = regAct({ kind: "msg_renew", record: row.rec });
+          const wordTok = regAct({ kind: "word", record: row.rec });
+          const shortName = truncateBtnLabel(
+            row.rec.customerName || row.rec.taxId || `HĐ ${idx + 1}`,
+            12
+          );
+          actionRows.push([
+            { text: `✉️ Nhắc GH #${idx + 1} (${shortName})`, callback_data: `act:msg:${msgTok}` },
+            { text: `📄 Word #${idx + 1}`, callback_data: `act:word:${wordTok}` },
+          ]);
+        }
+      }
+
       const html =
         `⏰ <b>CẢNH BÁO GIA HẠN HỢP ĐỒNG</b>\n` +
         `🔴 Đã hết hạn: <b>${expiredCount}</b> • 🟠 Sắp hết hạn (≤60 ngày): <b>${soonCount}</b>\n\n` +
@@ -1128,7 +1220,12 @@ export function formatPresetTelegramReply(
         (renewalRows.length > 10
           ? `\n\n<i>... và còn ${renewalRows.length - 10} hợp đồng khác cần gia hạn.</i>`
           : "");
-      return { html, replyMarkup: followUp };
+      return {
+        html,
+        replyMarkup: {
+          inline_keyboard: [...actionRows, ...followUp.inline_keyboard],
+        },
+      };
     }
 
     case "top_customers": {
@@ -1275,9 +1372,24 @@ export function formatPresetTelegramReply(
         );
       });
 
+      const actionRows: TelegramInlineButton[][] = [];
+      if (regAct) {
+        for (const [idx, rec] of sorted.slice(0, 3).entries()) {
+          const wordTok = regAct({ kind: "word", record: rec });
+          const qrTok = regAct({ kind: "qr", record: rec });
+          const shortName = truncateBtnLabel(rec.customerName || rec.taxId || `HĐ ${idx + 1}`, 12);
+          actionRows.push([
+            { text: `📄 Word #${idx + 1} (${shortName})`, callback_data: `act:word:${wordTok}` },
+            { text: `💳 QR #${idx + 1}`, callback_data: `act:qr:${qrTok}` },
+          ]);
+        }
+      }
+
       return {
         html: `📄 <b>5 HỢP ĐỒNG GẦN NHẤT TRÊN HỆ THỐNG</b>\n\n${lines.join("\n\n")}`,
-        replyMarkup: followUp,
+        replyMarkup: {
+          inline_keyboard: [...actionRows, ...followUp.inline_keyboard],
+        },
       };
     }
 
@@ -1359,7 +1471,7 @@ export function formatPresetTelegramReply(
 // ==================== INTENT CLASSIFIER & CUSTOM AI Q&A ====================
 
 export interface IntentClassificationResult {
-  intent: "PROJECT_QUERY" | "CONTRACT_INTAKE" | "GENERAL_HELP";
+  intent: "PROJECT_QUERY" | "QUOTE_LOOKUP" | "CONTRACT_INTAKE" | "GENERAL_HELP";
   presetId?: string;
   searchQuery?: string;
   periodHint?: string;
@@ -1475,6 +1587,16 @@ export async function classifyTelegramTextIntent(
   const explicitCreate = hasExplicitContractCreateDirective(text);
   if (explicitCreate && !asksQuestionOrLookup) {
     return { intent: "CONTRACT_INTAKE" };
+  }
+
+  // Deterministic quote price lookup (never creates contract)
+  if (
+    !explicitCreate &&
+    /(b[aá]o\s*gi[aá]|b[aả]ng\s*gi[aá]|xin\s*gi[aá]|gi[aá]\s*g[oó]i|gi[aá]\s*c[uư][oớ]c|g[oó]i\s*(?:cks|h[đd]đt|bhxh|smartca|vnpt).*bao\s*nhi[êe]u)/i.test(
+      lower
+    )
+  ) {
+    return { intent: "QUOTE_LOOKUP", searchQuery: text };
   }
 
   // Deterministic project Q&A template matching (fast, zero-LLM-latency for common queries)
