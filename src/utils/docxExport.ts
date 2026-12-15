@@ -57,6 +57,7 @@ export interface WordExportFormValues {
   handoverContactEmail?: string;
   serviceQty?: number;
   handoverNote: string;
+  customMergeVars?: Record<string, string>;
 }
 
 const FONT_NAME = 'Times New Roman';

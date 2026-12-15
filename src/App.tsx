@@ -7255,7 +7255,9 @@ export default function App() {
         }}
         onConvertDraftToRecord={handleConvertWordModalDraftToRecord}
         onTemplateLibraryChanged={() => void reloadWordTemplates()}
-        onClose={() => setWordExportRecord(null)}
+        onClose={() => {
+          setWordExportRecord(null);
+        }}
         showToast={showToast}
       />
 

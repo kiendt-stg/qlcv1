@@ -13,6 +13,7 @@ import {
   FolderOpen,
   Globe,
   Loader2,
+  Plus,
   Save,
   Search,
   Sparkles,
@@ -45,8 +46,10 @@ import type {
 } from '../utils/docxExport';
 import {
   ALL_KNOWN_MERGE_TAGS,
+  CA_HANDOVER_VARIABLE_DEFS,
   CustomWordTemplateMeta,
   MAX_WORD_TEMPLATE_BYTES,
+  STANDARD_FORM_COVERED_TAGS,
   WORD_MERGE_TAG_GROUPS,
   deleteWordTemplate,
   findMatchingCustomTemplate,
@@ -251,6 +254,9 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [customMergeVars, setCustomMergeVars] = useState<Record<string, string>>({});
+  const [newVarKey, setNewVarKey] = useState('');
+  const [newVarValue, setNewVarValue] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const manualDocNumberRef = useRef(false);
 
@@ -379,6 +385,9 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     setUploadTemplateName('');
     setUploadError('');
     setConfirmDeleteId(null);
+    setCustomMergeVars({});
+    setNewVarKey('');
+    setNewVarValue('');
     manualDocNumberRef.current = Boolean(existingDocNum);
     setDocumentNumber(existingDocNum || suggestedDocNum || `${refSuffix}/${year}/VNPT-KD`);
     setDocumentDateISO(today);
@@ -429,7 +438,11 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     setDraftPkgFilter('');
     setShowAllDraftPackages(false);
 
-    void reloadTemplates(initialDraftSvcs, 'CONTRACT', record.preferredTemplateId);
+    void reloadTemplates(
+      initialDraftSvcs,
+      'CONTRACT',
+      record.preferredTemplateId
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, record, fallbackDir, targetUsername]);
 
@@ -501,6 +514,62 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         : null,
     [customTemplates, selectedCustomTemplateId]
   );
+
+  const dynamicVariableFields = useMemo(() => {
+    const keys = new Map<string, { label: string; placeholder: string; fromTemplate?: boolean; fromExternal?: boolean }>();
+    const caLabelMap = new Map(CA_HANDOVER_VARIABLE_DEFS.map((d) => [d.key, d]));
+
+    // 1. All extra / CA tags detected inside the selected .docx template
+    if (selectedCustomTemplate) {
+      for (const rawTag of selectedCustomTemplate.detectedTags) {
+        const clean = rawTag.trim();
+        if (
+          !clean ||
+          clean.startsWith('#') ||
+          clean.startsWith('/') ||
+          clean.startsWith('tick_') ||
+          STANDARD_FORM_COVERED_TAGS.has(clean)
+        ) {
+          continue;
+        }
+        const caDef = caLabelMap.get(clean);
+        keys.set(clean, {
+          label: caDef?.label || `Biến trong mẫu: {${clean}}`,
+          placeholder: caDef?.placeholder || `Nhập giá trị cho {${clean}}`,
+          fromTemplate: true,
+        });
+      }
+    }
+
+    // 2. Any values added manually by user
+    for (const [k, v] of Object.entries(customMergeVars)) {
+      const clean = k.trim();
+      if (!clean) continue;
+      if (STANDARD_FORM_COVERED_TAGS.has(clean) && !caLabelMap.has(clean) && !v) continue;
+      const existing = keys.get(clean);
+      const caDef = caLabelMap.get(clean);
+      keys.set(clean, {
+        label: existing?.label || caDef?.label || `Biến tùy chỉnh: {${clean}}`,
+        placeholder: existing?.placeholder || caDef?.placeholder || `Giá trị cho {${clean}}`,
+        fromTemplate: existing?.fromTemplate,
+      });
+    }
+
+    // 3. When in HANDOVER tab and no custom non-standard tags detected yet, expose core CA handover fields
+    if (templateKind === 'HANDOVER' && keys.size === 0) {
+      for (const def of CA_HANDOVER_VARIABLE_DEFS.slice(0, 6)) {
+        keys.set(def.key, {
+          label: def.label,
+          placeholder: def.placeholder,
+        });
+      }
+    }
+
+    return Array.from(keys.entries()).map(([key, meta]) => ({
+      key,
+      ...meta,
+    }));
+  }, [selectedCustomTemplate, customMergeVars, templateKind]);
 
   const filteredTagGroups = useMemo(() => {
     const q = tagFilter.trim().toLowerCase();
@@ -596,6 +665,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     handoverContactIdDate: handoverContactIdDate.trim(),
     serviceQty: parsedServiceQty,
     handoverNote: handoverNote.trim(),
+    customMergeVars,
   };
 
   const activeRecord = effectiveRecord || record;
@@ -704,7 +774,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           targetProfile,
           targetUsername,
           formValues,
-          selectedCustomTemplate.name
+          selectedCustomTemplate.name,
+          customMergeVars
         );
         exportedBlob = blob;
         exportedFileName = fileName;
@@ -1965,6 +2036,73 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                       onChange={(e) => setHandoverNote(e.target.value)}
                       className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
                     />
+                  </div>
+                )}
+
+                {dynamicVariableFields.length > 0 && (
+                  <div className="p-2.5 rounded-lg bg-white border border-indigo-200 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-indigo-950 flex items-center gap-1.5">
+                        <FileSignature className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>Biến động Biên bản bàn giao CA &amp; biến tùy chỉnh trong mẫu</span>
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {dynamicVariableFields.map((field) => (
+                        <div key={field.key}>
+                          <label className="flex items-center justify-between gap-1 text-[10.5px] font-semibold text-slate-700 mb-0.5">
+                            <span className="truncate">{field.label}</span>
+                            <code className="text-[10px] font-mono text-[#005aab] shrink-0">
+                              {`{${field.key}}`}
+                            </code>
+                          </label>
+                          <input
+                            type="text"
+                            value={customMergeVars[field.key] ?? ''}
+                            onChange={(e) =>
+                              setCustomMergeVars((prev) => ({
+                                ...prev,
+                                [field.key]: e.target.value,
+                              }))
+                            }
+                            placeholder={field.placeholder}
+                            className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs"
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={newVarKey}
+                        onChange={(e) => setNewVarKey(e.target.value.replace(/[{}]/g, ''))}
+                        placeholder="Tên biến thêm (vd: ma_pin)"
+                        className="w-36 h-7 px-2 rounded-md border border-slate-300 bg-slate-50 text-[11px] font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={newVarValue}
+                        onChange={(e) => setNewVarValue(e.target.value)}
+                        placeholder="Giá trị biến..."
+                        className="flex-1 min-w-[120px] h-7 px-2 rounded-md border border-slate-300 bg-white text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const k = newVarKey.trim();
+                          if (!k) return;
+                          setCustomMergeVars((prev) => ({ ...prev, [k]: newVarValue.trim() }));
+                          setNewVarKey('');
+                          setNewVarValue('');
+                        }}
+                        className="h-7 px-2.5 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Thêm biến</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

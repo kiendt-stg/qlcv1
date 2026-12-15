@@ -127,7 +127,8 @@ export function buildWordMergeData(
   record: ContractRecord,
   profile: UserProfile,
   username: string,
-  form: WordExportFormValues
+  form: WordExportFormValues,
+  extraVars?: Record<string, string>
 ): Record<string, unknown> {
   const m = computeRecordMetrics(record, 'ALL');
   const rInfo = computeRenewalInfo(record);
@@ -437,6 +438,45 @@ export function buildWordMergeData(
     dai_dien_b: sideBRep,
     chuc_vu_ky_b: sideBTitle,
     chuc_vu_b: sideBTitle,
+
+    // Biên bản bàn giao dịch vụ CA (Chữ ký số) mặc định
+    serial_token: '',
+    so_serial: '',
+    ma_yeu_cau: record.subscriberCode || '',
+    ten_chung_thu: customerNameRaw,
+    loai_thiet_bi: isSmartCa ? 'VNPT SmartCA' : 'USB Token PKI',
+    so_luong_token: m.equipQty > 0 ? String(m.equipQty) : '1',
+    ngay_ban_giao: dateVN,
+    ngay_hieu_luc: dateVN,
+    hinh_thuc_ban_giao: registrationType === 'RENEW' ? 'Gia hạn' : 'Cấp mới',
+    nguoi_nhan: handoverName,
+    nguoi_nhan_ban_giao: handoverName,
+    cccd_nguoi_nhan: handoverIdCard,
+    sdt_nguoi_nhan: handoverPhone,
+    email_nguoi_nhan: handoverEmail,
+    noi_ban_giao: form.customerAddress || '',
+    nguoi_ban_giao: creatorName,
+    ...(() => {
+      const mergedExtras: Record<string, string> = {};
+      const sources = [form.customMergeVars, extraVars];
+      for (const src of sources) {
+        if (!src || typeof src !== 'object') continue;
+        for (const [k, rawVal] of Object.entries(src)) {
+          const cleanKey = k.trim();
+          if (!cleanKey) continue;
+          const val = String(rawVal ?? '').trim();
+          if (val) {
+            mergedExtras[cleanKey] = val;
+          }
+        }
+      }
+      if (mergedExtras.serial_token && !mergedExtras.so_serial) {
+        mergedExtras.so_serial = mergedExtras.serial_token;
+      } else if (mergedExtras.so_serial && !mergedExtras.serial_token) {
+        mergedExtras.serial_token = mergedExtras.so_serial;
+      }
+      return mergedExtras;
+    })(),
   };
 }
 
@@ -446,11 +486,12 @@ export async function mergeCustomDocxTemplate(
   profile: UserProfile,
   username: string,
   form: WordExportFormValues,
-  _templateName?: string
+  _templateName?: string,
+  extraVars?: Record<string, string>
 ): Promise<{ blob: Blob; fileName: string }> {
   const { delimiterMode } = inspectDocxTemplate(arrayBuffer);
   const zip = new PizZip(arrayBuffer);
-  const data = buildWordMergeData(record, profile, username, form);
+  const data = buildWordMergeData(record, profile, username, form, extraVars);
 
   let blob: Blob;
   if (delimiterMode === 'none') {
@@ -695,6 +736,20 @@ export function getSampleWordMergePreviewMap(): Record<string, string> {
     tick_3_nam: '☑',
     tick_vnpt_ca: '☑',
     tick_smartca: '☐',
+    serial_token: 'VNPT2600123456',
+    ma_yeu_cau: 'YC-CA-2026-0091',
+    ten_chung_thu: 'CÔNG TY TNHH CÔNG NGHỆ SỐ VIỆT NAM',
+    loai_thiet_bi: 'USB Token PKI',
+    so_luong_token: '1',
+    ngay_ban_giao: '15/12/2026',
+    ngay_hieu_luc: '15/12/2026',
+    hinh_thuc_ban_giao: 'Cấp mới',
+    nguoi_nhan: 'Trần Thị Bình',
+    cccd_nguoi_nhan: '079192005678',
+    sdt_nguoi_nhan: '0987654321',
+    email_nguoi_nhan: 'binh.tt@congngheso.vn',
+    noi_ban_giao: 'Số 125 Đường Nguyễn Trãi, TP.HCM',
+    nguoi_ban_giao: 'Chuyên viên Kinh doanh VNPT',
   };
 }
 

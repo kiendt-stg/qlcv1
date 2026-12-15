@@ -441,9 +441,9 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
       } else {
         showToast(
           res.morningDigest.enabled
-            ? `Đã bật nhắc việc buổi sáng lúc ${String(res.morningDigest.hourVN).padStart(2, '0')}:${String(
+            ? `Đã bật nhắc việc buổi sáng: 1 tin/ngày lúc ${String(res.morningDigest.hourVN).padStart(2, '0')}:${String(
                 res.morningDigest.minuteVN
-              ).padStart(2, '0')} (Thứ 2 – Thứ 7).`
+              ).padStart(2, '0')} (Thứ 2 – Thứ 6).`
             : 'Đã tắt bản tin nhắc việc buổi sáng.',
           'info'
         );

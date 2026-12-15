@@ -30,13 +30,16 @@ import {
   type TelegramContractDraftInput,
   buildCustomerReminderMessage,
   buildMorningDigestReply,
+  claimMorningDigestSlotInFirestore,
   fetchFullUserDocFromFirestore,
+  fetchMorningDigestConfigFromFirestore,
   formatTelegramQuoteReply,
   generateTelegramContractDocx,
   generateTelegramVietQrPhoto,
   matchReceiptToProjectRecords,
   parseCustomerCardWithGemini,
   parsePaymentOrInvoiceReceiptWithGemini,
+  saveMorningDigestConfigToFirestore,
   transcribeTelegramVoiceWithGemini,
   updateRecordBillingOrPaymentInFirestore,
   upsertSavedCustomerInFirestore,
@@ -4304,6 +4307,8 @@ async function startServer() {
   let lastTelegramSyncAt = "";
   let lastTelegramSyncError = "";
   let isSyncingTelegram = false;
+  let isDispatchingMorningDigest = false;
+  const morningDigestSentMemory = new Set<string>();
   const processedTelegramUpdateIds = new Set<number>(
     telegramState.items.map((it) => it.updateId).filter((n) => Number.isFinite(n) && n > 0)
   );
@@ -5579,11 +5584,16 @@ async function startServer() {
 
     if (cleanCmd === "/nhacviec" || cleanCmd === "/digest") {
       const argLower = cmdArg.toLowerCase();
-      const digestCfg = sanitizeMorningDigestConfig(telegramState.morningDigest);
+      const projectForCfg = await resolveProjectDataForTelegramChat(chatId);
+      const ownerForCfg =
+        projectForCfg?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+      const remoteCfg = ownerForCfg
+        ? await fetchMorningDigestConfigFromFirestore(ownerForCfg).catch(() => null)
+        : null;
+      const digestCfg = sanitizeMorningDigestConfig(remoteCfg || telegramState.morningDigest);
 
       if (argLower === "test" || argLower === "ngay" || argLower === "now") {
-        const projectData = await resolveProjectDataForTelegramChat(chatId);
-        if (!projectData) {
+        if (!projectForCfg) {
           await sendTelegramMessage(
             botToken,
             chatId,
@@ -5592,7 +5602,7 @@ async function startServer() {
           );
           return null;
         }
-        const digest = buildMorningDigestReply(projectData, appBaseUrl);
+        const digest = buildMorningDigestReply(projectForCfg, appBaseUrl);
         await sendTelegramMessage(botToken, chatId, digest.html, {
           replyToMessageId: msg.message_id,
           replyMarkup: digest.replyMarkup,
@@ -5604,6 +5614,11 @@ async function startServer() {
         digestCfg.enabled = false;
         telegramState.morningDigest = digestCfg;
         saveTelegramState();
+        if (ownerForCfg) {
+          await saveMorningDigestConfigToFirestore(ownerForCfg, { enabled: false }).catch(
+            () => null
+          );
+        }
         await sendTelegramMessage(
           botToken,
           chatId,
@@ -5617,12 +5632,17 @@ async function startServer() {
         digestCfg.enabled = true;
         telegramState.morningDigest = digestCfg;
         saveTelegramState();
+        if (ownerForCfg) {
+          await saveMorningDigestConfigToFirestore(ownerForCfg, { enabled: true }).catch(
+            () => null
+          );
+        }
         const hh = String(digestCfg.hourVN).padStart(2, "0");
         const mm = String(digestCfg.minuteVN).padStart(2, "0");
         await sendTelegramMessage(
           botToken,
           chatId,
-          `☀️ Đã <b>bật</b> bản tin nhắc việc buổi sáng lúc <b>${hh}:${mm}</b> (Thứ 2 – Thứ 7 hàng tuần).`,
+          `☀️ Đã <b>bật</b> bản tin nhắc việc buổi sáng: <b>1 tin/ngày lúc ${hh}:${mm}</b> (chỉ Thứ 2 – Thứ 6).`,
           { replyToMessageId: msg.message_id }
         );
         return null;
@@ -5638,12 +5658,19 @@ async function startServer() {
           digestCfg.minuteVN = mm;
           telegramState.morningDigest = digestCfg;
           saveTelegramState();
+          if (ownerForCfg) {
+            await saveMorningDigestConfigToFirestore(ownerForCfg, {
+              enabled: true,
+              hourVN: hh,
+              minuteVN: mm,
+            }).catch(() => null);
+          }
           await sendTelegramMessage(
             botToken,
             chatId,
-            `☀️ Đã hẹn giờ gửi bản tin nhắc việc lúc <b>${String(hh).padStart(2, "0")}:${String(
+            `☀️ Đã hẹn giờ gửi bản tin nhắc việc: <b>1 tin/ngày lúc ${String(hh).padStart(2, "0")}:${String(
               mm
-            ).padStart(2, "0")}</b> (Thứ 2 – Thứ 7 giờ Việt Nam).`,
+            ).padStart(2, "0")}</b> (Thứ 2 – Thứ 6 giờ Việt Nam).`,
             { replyToMessageId: msg.message_id }
           );
           return null;
@@ -5657,8 +5684,8 @@ async function startServer() {
         chatId,
         `☀️ <b>CÀI ĐẶT NHẮC VIỆC BUỔI SÁNG</b>\n` +
           `• Trạng thái: ${digestCfg.enabled ? "✅ <b>Đang bật</b>" : "🔕 <b>Đang tắt</b>"}\n` +
-          `• Giờ gửi (Thứ 2 – Thứ 7): <b>${hh}:${mm}</b> (giờ VN)\n\n` +
-          `• Đổi giờ: <code>/nhacviec 08:30</code>\n` +
+          `• Lịch gửi: <b>1 tin/ngày lúc ${hh}:${mm}</b> (chỉ Thứ 2 – Thứ 6, giờ VN)\n\n` +
+          `• Đổi giờ: <code>/nhacviec 08:00</code>\n` +
           `• Bật / Tắt: <code>/nhacviec on</code> hoặc <code>/nhacviec off</code>\n` +
           `• Xem ngay thử nghiệm: <code>/nhacviec test</code>`,
         { replyToMessageId: msg.message_id }
@@ -6407,8 +6434,19 @@ async function startServer() {
             }
           : null;
 
-      const activeOwner = telegramState.activeOwnerUsername || "";
+      const activeOwner =
+        telegramState.activeOwnerUsername ||
+        String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
+        "";
       const cachedProject = activeOwner ? telegramState.workspaceCache?.[activeOwner] : undefined;
+      if (activeOwner) {
+        const remoteDigest = await fetchMorningDigestConfigFromFirestore(activeOwner).catch(
+          () => null
+        );
+        if (remoteDigest) {
+          telegramState.morningDigest = sanitizeMorningDigestConfig(remoteDigest);
+        }
+      }
 
       res.json({
         configured: true,
@@ -6454,49 +6492,122 @@ async function startServer() {
     }
   });
 
+  function shouldRunMorningDigestScheduleWindow(
+    nowInfo: { todayISO: string; dayOfWeek: number; timeVN: string },
+    digestCfg: TelegramMorningDigestConfig
+  ): boolean {
+    if (!digestCfg.enabled) return false;
+    // Chỉ chạy Thứ 2 đến Thứ 6 (dayOfWeek: 1..5; nghỉ Thứ 7 = 6 và Chủ nhật = 0)
+    if (nowInfo.dayOfWeek < 1 || nowInfo.dayOfWeek > 5) return false;
+    const [hStr, mStr] = nowInfo.timeVN.split(":");
+    const nowMinutes = (Number(hStr) || 0) * 60 + (Number(mStr) || 0);
+    const targetMinutes = digestCfg.hourVN * 60 + digestCfg.minuteVN;
+    // Chỉ gửi trong cửa sổ 15 phút kể từ giờ hẹn (tránh khởi động container trễ giờ lại gửi bù)
+    return nowMinutes >= targetMinutes && nowMinutes < targetMinutes + 15;
+  }
+
   async function dispatchMorningDigestToChats(params: {
     botToken: string;
     appBaseUrl?: string;
     forceTestNow?: boolean;
   }): Promise<number> {
     const { botToken, appBaseUrl, forceTestNow = false } = params;
-    const digestCfg = sanitizeMorningDigestConfig(telegramState.morningDigest);
-    if (!forceTestNow && !digestCfg.enabled) return 0;
+    if (!forceTestNow && isDispatchingMorningDigest) {
+      return 0;
+    }
 
-    const nowInfo = getVietnamNowInfo();
     if (!forceTestNow) {
-      if (nowInfo.dayOfWeek === 0) return 0; // Nghỉ Chủ nhật
-      const [hStr, mStr] = nowInfo.timeVN.split(":");
-      const nowMinutes = (Number(hStr) || 0) * 60 + (Number(mStr) || 0);
-      const targetMinutes = digestCfg.hourVN * 60 + digestCfg.minuteVN;
-      if (nowMinutes < targetMinutes) return 0;
+      isDispatchingMorningDigest = true;
     }
 
-    const chatIds = new Set<string>();
-    for (const pc of telegramState.pairedChats) chatIds.add(pc.chatId);
-    for (const envId of getTelegramAllowedEnvChatIds()) chatIds.add(envId);
+    try {
+      let digestCfg = sanitizeMorningDigestConfig(telegramState.morningDigest);
+      const nowInfo = getVietnamNowInfo();
 
-    let sentCount = 0;
-    for (const cid of chatIds) {
-      if (!forceTestNow && digestCfg.lastSentByChat[cid] === nowInfo.todayISO) {
-        continue;
+      const activeOwnerHint =
+        telegramState.activeOwnerUsername ||
+        String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
+        "kiendt.stg";
+      if (!forceTestNow && activeOwnerHint) {
+        const remoteCfg = await fetchMorningDigestConfigFromFirestore(activeOwnerHint).catch(
+          () => null
+        );
+        if (remoteCfg) {
+          digestCfg = sanitizeMorningDigestConfig({
+            ...digestCfg,
+            ...remoteCfg,
+            lastSentByChat: {
+              ...digestCfg.lastSentByChat,
+              ...remoteCfg.lastSentByChat,
+            },
+          });
+          telegramState.morningDigest = digestCfg;
+        }
       }
-      const projectData = await resolveProjectDataForTelegramChat(cid);
-      if (!projectData) continue;
-      const digestReply = buildMorningDigestReply(projectData, appBaseUrl);
-      await sendTelegramMessage(botToken, cid, digestReply.html, {
-        replyMarkup: digestReply.replyMarkup,
-      });
+
+      if (!forceTestNow && !shouldRunMorningDigestScheduleWindow(nowInfo, digestCfg)) {
+        return 0;
+      }
+
+      const chatIds = new Set<string>();
+      for (const pc of telegramState.pairedChats) chatIds.add(pc.chatId);
+      for (const envId of getTelegramAllowedEnvChatIds()) chatIds.add(envId);
+
+      let sentCount = 0;
+      for (const cid of chatIds) {
+        const memKey = `${cid}:${nowInfo.todayISO}`;
+        if (!forceTestNow) {
+          if (morningDigestSentMemory.has(memKey)) continue;
+          if (digestCfg.lastSentByChat[cid] === nowInfo.todayISO) {
+            morningDigestSentMemory.add(memKey);
+            continue;
+          }
+        }
+
+        const projectData = await resolveProjectDataForTelegramChat(cid);
+        if (!projectData) continue;
+
+        if (!forceTestNow) {
+          const claimRes = await claimMorningDigestSlotInFirestore({
+            username: projectData.ownerUsername,
+            chatId: cid,
+            todayISO: nowInfo.todayISO,
+            dayOfWeek: nowInfo.dayOfWeek,
+            timeVN: nowInfo.timeVN,
+            fallbackConfig: digestCfg,
+          });
+          digestCfg = sanitizeMorningDigestConfig({
+            ...digestCfg,
+            ...claimRes.config,
+            lastSentByChat: {
+              ...digestCfg.lastSentByChat,
+              ...claimRes.config.lastSentByChat,
+            },
+          });
+          telegramState.morningDigest = digestCfg;
+          if (!claimRes.claimed) {
+            if (claimRes.reason === "already_sent_today" || claimRes.reason === "conflict_lost") {
+              morningDigestSentMemory.add(memKey);
+            }
+            continue;
+          }
+          morningDigestSentMemory.add(memKey);
+          digestCfg.lastSentByChat[cid] = nowInfo.todayISO;
+          saveTelegramState();
+        }
+
+        const digestReply = buildMorningDigestReply(projectData, appBaseUrl);
+        await sendTelegramMessage(botToken, cid, digestReply.html, {
+          replyMarkup: digestReply.replyMarkup,
+        });
+        sentCount += 1;
+      }
+      return sentCount;
+    } finally {
       if (!forceTestNow) {
-        digestCfg.lastSentByChat[cid] = nowInfo.todayISO;
+        isDispatchingMorningDigest = false;
       }
-      sentCount += 1;
     }
-    if (sentCount > 0 && !forceTestNow) {
-      telegramState.morningDigest = digestCfg;
-      saveTelegramState();
-    }
-    return sentCount;
   }
 
   app.post("/api/telegram/digest-config", async (req, res) => {
@@ -6516,6 +6627,22 @@ async function startServer() {
       });
       telegramState.morningDigest = nextCfg;
       saveTelegramState();
+
+      const ownerForCfg =
+        telegramState.activeOwnerUsername ||
+        String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
+        "kiendt.stg";
+      if (ownerForCfg) {
+        const synced = await saveMorningDigestConfigToFirestore(ownerForCfg, {
+          enabled: nextCfg.enabled,
+          hourVN: nextCfg.hourVN,
+          minuteVN: nextCfg.minuteVN,
+        }).catch(() => null);
+        if (synced) {
+          telegramState.morningDigest = sanitizeMorningDigestConfig(synced);
+          saveTelegramState();
+        }
+      }
 
       let sentCount = 0;
       if (testNow) {
@@ -6539,7 +6666,7 @@ async function startServer() {
         }
       }
 
-      res.json({ ok: true, morningDigest: nextCfg, sentCount });
+      res.json({ ok: true, morningDigest: telegramState.morningDigest, sentCount });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Không thể cập nhật lịch nhắc việc.";
       res.status(500).json({ error: msg });
