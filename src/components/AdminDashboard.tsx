@@ -1504,54 +1504,58 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* MAIN MANAGEMENT PANEL (TABS + SEARCH + TABLES) */}
       <section className="flex-1 flex flex-col bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden min-h-[420px]">
-        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
+              data-active={activeTab === 'members'}
               onClick={() => setActiveTab('members')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'members'
-                  ? 'btn-primary-vnpt'
-                  : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
+                  ? 'bg-white text-[#005aab] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
               }`}
             >
               <UserCheck className="w-3.5 h-3.5" />
-              <span>Danh sách tài khoản thành viên ({activeSubAccounts.length})</span>
+              <span>Thành viên ({activeSubAccounts.length})</span>
             </button>
 
             <button
               type="button"
+              data-active={activeTab === 'teamStats'}
               onClick={() => setActiveTab('teamStats')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
+              className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'teamStats'
-                  ? 'btn-primary-vnpt'
-                  : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
+                  ? 'bg-white text-[#005aab] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
               }`}
             >
               <Trophy className="w-3.5 h-3.5" />
-              <span>Xếp hạng &amp; Hiệu suất đội</span>
+              <span>Xếp hạng &amp; Hiệu suất</span>
             </button>
 
             <button
               type="button"
+              data-active={activeTab === 'teamAlerts'}
               onClick={() => setActiveTab('teamAlerts')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
+              className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'teamAlerts'
-                  ? 'btn-primary-vnpt'
-                  : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
+                  ? 'bg-white text-[#005aab] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
               }`}
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>Cảnh báo Công nợ &amp; Gia hạn ({teamAlertsData.totalAlertsCount})</span>
+              <span>Cảnh báo ({teamAlertsData.totalAlertsCount})</span>
             </button>
 
             <button
               type="button"
+              data-active={activeTab === 'deleted'}
               onClick={() => setActiveTab('deleted')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
+              className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'deleted'
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-white hover:bg-amber-50 text-amber-800 border border-amber-300'
+                  ? 'bg-amber-50 text-amber-800 shadow-2xs'
+                  : 'text-amber-700 hover:bg-amber-50/70'
               }`}
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -1560,18 +1564,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             <button
               type="button"
+              data-active={activeTab === 'auditLogs'}
               onClick={() => {
                 setAuditVisibleLimit(120);
                 setActiveTab('auditLogs');
               }}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 interactive-tile ${
+              className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'auditLogs'
-                  ? 'btn-primary-vnpt'
-                  : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-300'
+                  ? 'bg-white text-[#005aab] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
               }`}
             >
               <History className="w-3.5 h-3.5" />
-              <span>Nhật ký thao tác ({allAuditLogs.length})</span>
+              <span>Nhật ký ({allAuditLogs.length})</span>
             </button>
           </div>
 
@@ -1602,6 +1607,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         </div>
 
+        <div key={activeTab} className="animate-tab-panel flex-1 flex flex-col">
         {/* TAB 1: SUB-ACCOUNTS DIRECTORY */}
         {activeTab === 'members' && (
           <div className="flex-1 flex flex-col">
@@ -2981,6 +2987,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </div>
         )}
+        </div>
       </section>
 
       {/* Sub-modal: Edit Member Info */}

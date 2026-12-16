@@ -496,6 +496,7 @@ export default function App() {
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [contractMenuOpen, setContractMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
   const [driveConnected, setDriveConnected] = useState<boolean>(() => isDriveConnected());
   const [driveUserEmail, setDriveUserEmail] = useState<string>(
     () => getCurrentDriveUser()?.email || getLinkedDriveEmail() || ''
@@ -559,6 +560,8 @@ export default function App() {
   const filterWrapperRef = useRef<HTMLDivElement>(null);
   const contractMenuRef = useRef<HTMLDivElement>(null);
   const toolsMenuRef = useRef<HTMLDivElement>(null);
+  const mobileContractMenuRef = useRef<HTMLDivElement>(null);
+  const mobileToolsMenuRef = useRef<HTMLDivElement>(null);
   const mobileFilterTriggerRef = useRef<HTMLButtonElement>(null);
   const excelImportInputRef = useRef<HTMLInputElement>(null);
   const quickInvoiceInputRef = useRef<HTMLInputElement>(null);
@@ -730,10 +733,16 @@ export default function App() {
       ) {
         setFilterPopoverOpen(false);
       }
-      if (contractMenuRef.current && !contractMenuRef.current.contains(target)) {
+      if (
+        (!contractMenuRef.current || !contractMenuRef.current.contains(target)) &&
+        (!mobileContractMenuRef.current || !mobileContractMenuRef.current.contains(target))
+      ) {
         setContractMenuOpen(false);
       }
-      if (toolsMenuRef.current && !toolsMenuRef.current.contains(target)) {
+      if (
+        (!toolsMenuRef.current || !toolsMenuRef.current.contains(target)) &&
+        (!mobileToolsMenuRef.current || !mobileToolsMenuRef.current.contains(target))
+      ) {
         setToolsMenuOpen(false);
       }
     };
@@ -744,11 +753,16 @@ export default function App() {
         setDashboardTargetEditOpen(false);
       }
     };
+    const handleScroll = () => {
+      setHeaderScrolled(window.scrollY > 8);
+    };
     document.addEventListener('click', handleOutsideClick);
     document.addEventListener('keydown', handleEsc);
+    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
       document.removeEventListener('click', handleOutsideClick);
       document.removeEventListener('keydown', handleEsc);
+      window.removeEventListener('scroll', handleScroll);
     };
   }, []);
 
@@ -4410,16 +4424,17 @@ export default function App() {
         onChange={handleExcelImport}
       />
 
-      {/* MAIN WORKSPACE HEADER */}
-      <header className="workspace-header sticky top-0 z-30">
-        <div className="max-w-[2400px] mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+      {/* MAIN WORKSPACE HEADER (Unified Single-Row Navigation on Desktop) */}
+      <header className={`workspace-header sticky top-0 z-30 ${headerScrolled ? 'is-scrolled' : ''}`}>
+        <div className="max-w-[2400px] mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 h-14 flex items-center justify-between gap-2 sm:gap-3">
+          {/* Brand + Drawer Trigger */}
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               title="Mở menu điều hướng, báo cáo & biểu đồ phân tích"
               aria-label="Mở menu điều hướng"
-              className="relative w-9 h-9 rounded-lg header-action-btn flex items-center justify-center shrink-0 transition cursor-pointer"
+              className="boat-rail-btn relative w-9 h-9 rounded-lg header-action-btn flex items-center justify-center shrink-0 cursor-pointer"
             >
               <Menu className="w-4 h-4" />
               {!isAdminPortalMode && renewalNeedActionCount > 0 && (
@@ -4435,15 +4450,15 @@ export default function App() {
             </div>
 
             <div className="min-w-0">
-              <h1 className="text-[13px] sm:text-[15px] font-bold text-white tracking-tight whitespace-nowrap truncate">
-                Quản Lý Công Việc VNPT
+              <h1 className="text-[13px] sm:text-[14px] font-bold text-white tracking-tight whitespace-nowrap truncate">
+                Quản Lý VNPT
               </h1>
-              <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-sky-100 whitespace-nowrap">
-                <span className="truncate max-w-[130px] sm:max-w-[200px] font-medium text-white">
+              <div className="flex items-center gap-1 text-[10px] sm:text-[10.5px] text-sky-100 whitespace-nowrap">
+                <span className="truncate max-w-[115px] sm:max-w-[160px] font-medium text-white">
                   {activeProfileName || activeUsername || 'Tài khoản'}
                 </span>
-                <span className="text-sky-300" aria-hidden="true">·</span>
-                <span className="text-sky-100/90 truncate max-w-[130px] sm:max-w-[200px]">
+                <span className="text-sky-300 hidden xl:inline" aria-hidden="true">·</span>
+                <span className="text-sky-100/90 truncate max-w-[140px] hidden xl:inline">
                   {isAdminPortalMode
                     ? 'Quản trị hệ thống'
                     : targetProfile.jobTitle || 'Chuyên viên kinh doanh'}
@@ -4452,18 +4467,349 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right Header Utilities (Quick Command, Theme, Install App, Admin Exit) */}
+          {/* Desktop Integrated Workspace Navigation (Single Row — Eliminates Double Bar) */}
+          {Boolean(activeUsername && !isRestoringSession && !isAdminPortalMode) && (
+            <nav
+              aria-label="Điều hướng chính"
+              className="hidden lg:flex items-center gap-1 xl:gap-1.5 min-w-0"
+            >
+              <button
+                type="button"
+                data-active={workspaceMenu === 'records'}
+                onClick={() => {
+                  setContractMenuOpen(false);
+                  setToolsMenuOpen(false);
+                  setWorkspaceMenu('records');
+                }}
+                className={`boat-nav-link-header h-9 px-2.5 xl:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  workspaceMenu === 'records'
+                    ? 'bg-white/15 text-white'
+                    : 'text-sky-100/90 hover:text-white'
+                }`}
+              >
+                <TableIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>Bảng công việc</span>
+                <span className="text-[11px] opacity-75 tabular-nums hidden xl:inline">
+                  · {records.length}
+                </span>
+              </button>
+
+              <div ref={contractMenuRef} className="relative">
+                <button
+                  type="button"
+                  data-active={
+                    workspaceMenu === 'quotes' ||
+                    workspaceMenu === 'templates' ||
+                    workspaceMenu === 'generatedContracts'
+                  }
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setContractMenuOpen((prev) => !prev);
+                  }}
+                  aria-expanded={contractMenuOpen}
+                  aria-haspopup="menu"
+                  className={`boat-nav-link-header h-9 px-2.5 xl:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                    workspaceMenu === 'quotes' ||
+                    workspaceMenu === 'templates' ||
+                    workspaceMenu === 'generatedContracts'
+                      ? 'bg-white/15 text-white'
+                      : 'text-sky-100/90 hover:text-white'
+                  }`}
+                >
+                  <FolderArchive className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {workspaceMenu === 'quotes'
+                      ? 'Báo giá'
+                      : workspaceMenu === 'templates'
+                        ? 'Hợp đồng mẫu'
+                        : workspaceMenu === 'generatedContracts'
+                          ? 'Hợp đồng đã tạo'
+                          : 'Hợp đồng & Báo giá'}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-300 ${
+                      contractMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {contractMenuOpen && (
+                  <div
+                    role="menu"
+                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-2 w-60 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setWorkspaceMenu('quotes');
+                        setContractMenuOpen(false);
+                      }}
+                      className={`boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
+                        workspaceMenu === 'quotes'
+                          ? 'bg-blue-50 text-[#005aab]'
+                          : 'hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <ReceiptText className="w-4 h-4 text-indigo-600 shrink-0" />
+                        <span className="text-xs font-semibold truncate">Báo giá</span>
+                      </span>
+                      <span className="text-xs font-bold tabular-nums text-slate-500">
+                        {quotes.length}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setWorkspaceMenu('templates');
+                        setContractMenuOpen(false);
+                      }}
+                      className={`boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
+                        workspaceMenu === 'templates'
+                          ? 'bg-blue-50 text-[#005aab]'
+                          : 'hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Layers className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span className="text-xs font-semibold truncate">Hợp đồng mẫu</span>
+                      </span>
+                      <span className="text-xs font-bold tabular-nums text-slate-500">
+                        {wordTemplates.length}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setWorkspaceMenu('generatedContracts');
+                        setContractMenuOpen(false);
+                      }}
+                      className={`boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
+                        workspaceMenu === 'generatedContracts'
+                          ? 'bg-blue-50 text-[#005aab]'
+                          : 'hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <FolderArchive className="w-4 h-4 text-[#005aab] shrink-0" />
+                        <span className="text-xs font-semibold truncate">Hợp đồng đã tạo</span>
+                      </span>
+                      <span className="text-xs font-bold tabular-nums text-slate-500">
+                        {generatedContracts.length}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                data-active={workspaceMenu === 'aiAssistant'}
+                onClick={() => {
+                  setContractMenuOpen(false);
+                  setToolsMenuOpen(false);
+                  setWorkspaceMenu('aiAssistant');
+                }}
+                className={`boat-nav-link-header h-9 px-2.5 xl:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  workspaceMenu === 'aiAssistant'
+                    ? 'bg-white/15 text-white'
+                    : 'text-sky-100/90 hover:text-white'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                <span>Trợ lý AI</span>
+              </button>
+
+              <div ref={toolsMenuRef} className="relative">
+                <button
+                  type="button"
+                  data-active={toolsMenuOpen}
+                  onClick={() => {
+                    setContractMenuOpen(false);
+                    setToolsMenuOpen((prev) => !prev);
+                  }}
+                  aria-expanded={toolsMenuOpen}
+                  aria-haspopup="menu"
+                  className={`boat-nav-link-header h-9 px-2.5 xl:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                    toolsMenuOpen
+                      ? 'bg-white/15 text-white'
+                      : 'text-sky-100/90 hover:text-white'
+                  }`}
+                >
+                  {quickInvoiceParsing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>Công cụ</span>
+                  {renewalNeedActionCount > 0 && (
+                    <span className="text-[11px] font-bold text-amber-300 tabular-nums">
+                      ({renewalNeedActionCount})
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-300 ${
+                      toolsMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {toolsMenuOpen && (
+                  <div
+                    role="menu"
+                    className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-2 w-64 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setCustomerDirModalOpen(true);
+                      }}
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      <Contact className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <span className="text-xs font-semibold truncate">Danh bạ khách hàng</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setRenewalModalOpen(true);
+                      }}
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <BellRing className={`w-4 h-4 shrink-0 ${renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-amber-600'}`} />
+                        <span className="text-xs font-semibold truncate">Gia hạn thuê bao</span>
+                      </span>
+                      {renewalNeedActionCount > 0 && (
+                        <span className="text-xs font-bold text-rose-600 tabular-nums">
+                          {renewalNeedActionCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setDebtModalOpen(true);
+                      }}
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      <ReceiptText className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span className="text-xs font-semibold truncate">Theo dõi Công nợ</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setPayslipModalOpen(true);
+                      }}
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-xs font-semibold truncate">Phiếu lương &amp; Chốt sổ</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setContractRegistryModalOpen(true);
+                      }}
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      <Hash className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <span className="text-xs font-semibold truncate">Sổ Mã hợp đồng</span>
+                    </button>
+
+                    <div className="my-1 border-t border-slate-100" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={quickInvoiceParsing}
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        quickInvoiceInputRef.current?.click();
+                      }}
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60"
+                    >
+                      <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <span className="text-xs font-semibold truncate">
+                        {quickInvoiceParsing ? 'Đang đọc hóa đơn...' : 'Đọc Hóa đơn XML / PDF'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setDriveModalOpen(true);
+                      }}
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <HardDrive
+                          className={`w-4 h-4 shrink-0 ${
+                            driveConnected
+                              ? 'text-emerald-600'
+                              : driveLinkedEmail
+                              ? 'text-[#005aab]'
+                              : 'text-slate-500'
+                          }`}
+                        />
+                        <span className="text-xs font-semibold truncate">Google Drive (VNPT)</span>
+                      </span>
+                      <span className={`text-[11px] font-semibold shrink-0 ${driveConnected ? 'text-emerald-600' : 'text-slate-500'}`}>
+                        {driveConnected ? 'Đã bật' : driveLinkedEmail ? 'Tự động' : 'Kết nối'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        handleExportToExcel();
+                      }}
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-xs font-semibold truncate">Xuất bảng kê Excel</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </nav>
+          )}
+
+          {/* Right Header Utilities (Search, Theme, Install, Primary CTA, Admin Exit) */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               title="Tìm nhanh khách hàng & lệnh tắt (Ctrl + K)"
               aria-label="Tìm nhanh và lệnh tắt"
-              className="hidden md:inline-flex h-8 items-center gap-2 px-2.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden md:inline-flex h-8 items-center gap-1.5 px-2 xl:px-2.5 rounded-lg header-action-btn text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
             >
               <Search className="w-3.5 h-3.5 text-sky-200" />
-              <span>Tìm nhanh</span>
-              <kbd className="px-1 py-0.5 rounded bg-white/15 text-[10px] font-mono text-sky-100 leading-none">
+              <span className="hidden xl:inline">Tìm</span>
+              <kbd className="hidden 2xl:inline px-1 py-0.5 rounded bg-white/15 text-[10px] font-mono text-sky-100 leading-none">
                 Ctrl K
               </kbd>
             </button>
@@ -4472,37 +4818,56 @@ export default function App() {
               <PWAInstallButton compact />
             </div>
             <div className="hidden sm:block">
-              <PWAInstallButton />
+              <PWAInstallButton compact />
             </div>
 
             <button
               type="button"
               onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               title="Chuyển đổi giao diện Sáng / Tối"
-              className="h-9 w-9 sm:h-8 sm:w-auto sm:px-2.5 inline-flex items-center justify-center gap-1.5 rounded-md header-action-btn text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+              aria-label="Chuyển đổi giao diện Sáng hoặc Tối"
+              className="h-9 w-9 sm:h-8 sm:w-8 2xl:w-auto 2xl:px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg header-action-btn text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
             >
               {themeMode === 'dark' ? (
                 <>
                   <Sun className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-300" />
-                  <span className="hidden sm:inline">Sáng</span>
+                  <span className="hidden 2xl:inline">Sáng</span>
                 </>
               ) : (
                 <>
                   <Moon className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-sky-200" />
-                  <span className="hidden sm:inline">Tối</span>
+                  <span className="hidden 2xl:inline">Tối</span>
                 </>
               )}
             </button>
+
+            {Boolean(activeUsername && !isRestoringSession && !isAdminPortalMode) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRecord(null);
+                  setPrefillCustomerForModal(null);
+                  setPrefillInvoiceForModal(null);
+                  setPrefillDraftForModal(null);
+                  setPrefillQuoteForModal(null);
+                  setRecordModalOpen(true);
+                }}
+                className="hidden lg:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg header-cta-primary text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Thêm mới</span>
+              </button>
+            )}
 
             {isViewingMember && (
               <button
                 type="button"
                 onClick={handleExitMemberView}
                 title="Quay về Cổng Điều Hành Quản Trị"
-                className="h-9 sm:h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                className="h-9 sm:h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-slate-900" />
-                <span className="hidden sm:inline">Cổng Quản Trị</span>
+                <span className="hidden sm:inline">Cổng QT</span>
               </button>
             )}
           </div>
@@ -4657,7 +5022,7 @@ export default function App() {
           </div>
         ) : (
           <div key="workspace-portal" className="animate-dashboard-enter flex-1 flex flex-col gap-3">
-        {/* 0. UNIFIED PROFESSIONAL WORKSPACE NAVIGATION & QUICK ACTIONS */}
+        {/* 0. COMPACT MOBILE/TABLET SWITCHER (Hidden on Desktop since Navigation Lives in Top Header) */}
         <input
           ref={quickInvoiceInputRef}
           type="file"
@@ -4666,59 +5031,63 @@ export default function App() {
           className="hidden"
         />
         <nav
-          aria-label="Menu điều hướng Dashboard"
-          className="bg-white px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 shrink-0"
+          aria-label="Menu điều hướng nhanh trên màn hình nhỏ"
+          className="lg:hidden bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-1.5 shrink-0"
         >
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1 flex-wrap">
             <button
               type="button"
+              data-active={workspaceMenu === 'records'}
               onClick={() => {
                 setContractMenuOpen(false);
+                setToolsMenuOpen(false);
                 setWorkspaceMenu('records');
               }}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'records'
-                  ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+                  ? 'text-[#005aab] bg-blue-50/70'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50/80'
               }`}
             >
               <TableIcon className="w-3.5 h-3.5" />
-              <span>Bảng công việc</span>
-              <span className="text-[11px] opacity-75 tabular-nums">({records.length})</span>
+              <span>Công việc</span>
+              <span className="text-[11px] opacity-70 tabular-nums">· {records.length}</span>
             </button>
 
-            <div ref={contractMenuRef} className="relative">
+            <div ref={mobileContractMenuRef} className="relative">
               <button
                 type="button"
+                data-active={
+                  workspaceMenu === 'quotes' ||
+                  workspaceMenu === 'templates' ||
+                  workspaceMenu === 'generatedContracts'
+                }
                 onClick={() => {
                   setToolsMenuOpen(false);
                   setContractMenuOpen((prev) => !prev);
                 }}
                 aria-expanded={contractMenuOpen}
                 aria-haspopup="menu"
-                className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
                   workspaceMenu === 'quotes' ||
                   workspaceMenu === 'templates' ||
                   workspaceMenu === 'generatedContracts'
-                    ? 'bg-blue-50 text-[#005aab] border border-blue-200 shadow-2xs'
-                    : 'text-slate-700 hover:text-slate-900 hover:bg-slate-50 border border-slate-200'
+                    ? 'text-[#005aab] bg-blue-50/70'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50/80'
                 }`}
               >
                 <FolderArchive className="w-3.5 h-3.5" />
                 <span>
                   {workspaceMenu === 'quotes'
-                    ? 'HĐ & BG: Báo giá'
+                    ? 'Báo giá'
                     : workspaceMenu === 'templates'
-                      ? 'HĐ & BG: Hợp đồng mẫu'
+                      ? 'HĐ mẫu'
                       : workspaceMenu === 'generatedContracts'
-                        ? 'HĐ & BG: Hợp đồng đã tạo'
-                        : 'Hợp đồng & Báo giá'}
-                </span>
-                <span className="text-[11px] opacity-75 tabular-nums">
-                  ({quotes.length + wordTemplates.length + generatedContracts.length})
+                        ? 'HĐ đã tạo'
+                        : 'Hợp đồng'}
                 </span>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                  className={`w-3.5 h-3.5 transition-transform duration-300 ${
                     contractMenuOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -4727,7 +5096,7 @@ export default function App() {
               {contractMenuOpen && (
                 <div
                   role="menu"
-                  className="animate-tab-panel absolute left-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-1"
+                  className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-1.5 w-56 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
                 >
                   <button
                     type="button"
@@ -4736,7 +5105,7 @@ export default function App() {
                       setWorkspaceMenu('quotes');
                       setContractMenuOpen(false);
                     }}
-                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                    className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
                       workspaceMenu === 'quotes'
                         ? 'bg-blue-50 text-[#005aab]'
                         : 'hover:bg-slate-50 text-slate-700'
@@ -4744,14 +5113,9 @@ export default function App() {
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <ReceiptText className="w-4 h-4 text-indigo-600 shrink-0" />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-semibold truncate">Báo giá</span>
-                        <span className="block text-[10.5px] text-slate-500 truncate">
-                          AI đọc file &amp; gợi ý gói cước
-                        </span>
-                      </span>
+                      <span className="text-xs font-semibold truncate">Báo giá</span>
                     </span>
-                    <span className="text-xs font-bold tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                    <span className="text-xs font-bold tabular-nums text-slate-500">
                       {quotes.length}
                     </span>
                   </button>
@@ -4763,7 +5127,7 @@ export default function App() {
                       setWorkspaceMenu('templates');
                       setContractMenuOpen(false);
                     }}
-                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                    className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
                       workspaceMenu === 'templates'
                         ? 'bg-blue-50 text-[#005aab]'
                         : 'hover:bg-slate-50 text-slate-700'
@@ -4771,14 +5135,9 @@ export default function App() {
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <Layers className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-semibold truncate">Hợp đồng mẫu</span>
-                        <span className="block text-[10.5px] text-slate-500 truncate">
-                          File Word (.docx) theo dịch vụ
-                        </span>
-                      </span>
+                      <span className="text-xs font-semibold truncate">Hợp đồng mẫu</span>
                     </span>
-                    <span className="text-xs font-bold tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                    <span className="text-xs font-bold tabular-nums text-slate-500">
                       {wordTemplates.length}
                     </span>
                   </button>
@@ -4790,7 +5149,7 @@ export default function App() {
                       setWorkspaceMenu('generatedContracts');
                       setContractMenuOpen(false);
                     }}
-                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                    className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
                       workspaceMenu === 'generatedContracts'
                         ? 'bg-blue-50 text-[#005aab]'
                         : 'hover:bg-slate-50 text-slate-700'
@@ -4798,16 +5157,9 @@ export default function App() {
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <FolderArchive className="w-4 h-4 text-[#005aab] shrink-0" />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-semibold truncate">
-                          Hợp đồng đã tạo
-                        </span>
-                        <span className="block text-[10.5px] text-slate-500 truncate">
-                          Nút Đã chốt &amp; đồng bộ Drive
-                        </span>
-                      </span>
+                      <span className="text-xs font-semibold truncate">Hợp đồng đã tạo</span>
                     </span>
-                    <span className="text-xs font-bold tabular-nums px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                    <span className="text-xs font-bold tabular-nums text-slate-500">
                       {generatedContracts.length}
                     </span>
                   </button>
@@ -4817,14 +5169,16 @@ export default function App() {
 
             <button
               type="button"
+              data-active={workspaceMenu === 'aiAssistant'}
               onClick={() => {
                 setContractMenuOpen(false);
+                setToolsMenuOpen(false);
                 setWorkspaceMenu('aiAssistant');
               }}
-              className={`h-9 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 workspaceMenu === 'aiAssistant'
-                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-2xs'
-                  : 'text-indigo-700 hover:bg-indigo-50/70 border border-indigo-200/70'
+                  ? 'text-indigo-700 bg-indigo-50/80'
+                  : 'text-indigo-700 hover:bg-indigo-50/50'
               }`}
             >
               <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
@@ -4833,17 +5187,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setCustomerDirModalOpen(true)}
-              className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
-            >
-              <Contact className="w-3.5 h-3.5 text-[#005aab]" />
-              <span className="hidden sm:inline">Danh bạ KH</span>
-              <span className="sm:hidden">Khách hàng</span>
-            </button>
-
-            <div ref={toolsMenuRef} className="relative hidden sm:block">
+            <div ref={mobileToolsMenuRef} className="relative">
               <button
                 type="button"
                 onClick={() => {
@@ -4852,28 +5196,12 @@ export default function App() {
                 }}
                 aria-expanded={toolsMenuOpen}
                 aria-haspopup="menu"
-                className="relative h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                className="relative h-8 inline-flex items-center gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                {quickInvoiceParsing ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#005aab]" />
-                ) : (
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
-                )}
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
                 <span>Công cụ</span>
-                {(driveConnected || Boolean(driveLinkedEmail)) && (
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      driveConnected ? 'bg-emerald-500' : 'bg-[#005aab]'
-                    }`}
-                    title={
-                      driveConnected
-                        ? 'Google Drive đã kết nối'
-                        : `Đã liên kết tự động (${driveLinkedEmail})`
-                    }
-                  />
-                )}
                 <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                  className={`w-3.5 h-3.5 transition-transform duration-300 ${
                     toolsMenuOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -4882,8 +5210,75 @@ export default function App() {
               {toolsMenuOpen && (
                 <div
                   role="menu"
-                  className="animate-tab-panel absolute right-0 mt-1.5 w-60 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-1"
+                  className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-1.5 w-60 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
                 >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setCustomerDirModalOpen(true);
+                    }}
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                  >
+                    <Contact className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span className="text-xs font-semibold truncate">Danh bạ khách hàng</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setRenewalModalOpen(true);
+                    }}
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <BellRing className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span className="text-xs font-semibold truncate">Gia hạn thuê bao</span>
+                    </span>
+                    {renewalNeedActionCount > 0 && (
+                      <span className="text-xs font-bold text-rose-600 tabular-nums">
+                        {renewalNeedActionCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setDebtModalOpen(true);
+                    }}
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                  >
+                    <ReceiptText className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span className="text-xs font-semibold truncate">Theo dõi Công nợ</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setPayslipModalOpen(true);
+                    }}
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                  >
+                    <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="text-xs font-semibold truncate">Phiếu lương &amp; Chốt sổ</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setContractRegistryModalOpen(true);
+                    }}
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                  >
+                    <Hash className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span className="text-xs font-semibold truncate">Sổ Mã hợp đồng</span>
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -4892,19 +5287,11 @@ export default function App() {
                       setToolsMenuOpen(false);
                       quickInvoiceInputRef.current?.click();
                     }}
-                    className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 transition cursor-pointer disabled:opacity-60"
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60"
                   >
                     <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
-                    <span className="min-w-0">
-                      <span className="block text-xs font-semibold">
-                        {quickInvoiceParsing ? 'Đang đọc hóa đơn...' : 'Đọc XML / PDF'}
-                      </span>
-                      <span className="block text-[10.5px] text-slate-500">
-                        Nhập nhanh từ hóa đơn điện tử
-                      </span>
-                    </span>
+                    <span className="text-xs font-semibold truncate">Đọc Hóa đơn XML / PDF</span>
                   </button>
-
                   <button
                     type="button"
                     role="menuitem"
@@ -4912,44 +5299,11 @@ export default function App() {
                       setToolsMenuOpen(false);
                       setDriveModalOpen(true);
                     }}
-                    className="w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 transition cursor-pointer"
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <HardDrive
-                        className={`w-4 h-4 shrink-0 ${
-                          driveConnected
-                            ? 'text-emerald-600'
-                            : driveLinkedEmail
-                            ? 'text-[#005aab]'
-                            : 'text-slate-500'
-                        }`}
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-semibold truncate">
-                          Google Drive (VNPT)
-                        </span>
-                        <span className="block text-[10.5px] text-slate-500 truncate">
-                          {driveConnected
-                            ? driveUserEmail || driveLinkedEmail || 'Tự lưu vào thư mục VNPT'
-                            : driveLinkedEmail
-                            ? `Đã gắn: ${driveLinkedEmail}`
-                            : 'Chưa kết nối tài khoản'}
-                        </span>
-                      </span>
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
-                        driveConnected
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : driveLinkedEmail
-                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {driveConnected ? 'Bật' : driveLinkedEmail ? 'Tự động' : 'Kết nối'}
-                    </span>
+                    <HardDrive className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span className="text-xs font-semibold truncate">Google Drive (VNPT)</span>
                   </button>
-
                   <button
                     type="button"
                     role="menuitem"
@@ -4957,15 +5311,10 @@ export default function App() {
                       setToolsMenuOpen(false);
                       handleExportToExcel();
                     }}
-                    className="w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 transition cursor-pointer"
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
                     <Download className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span className="min-w-0">
-                      <span className="block text-xs font-semibold">Xuất Excel (.xlsx)</span>
-                      <span className="block text-[10.5px] text-slate-500">
-                        Bảng kê hoặc Sổ Mã HĐ theo dịch vụ
-                      </span>
-                    </span>
+                    <span className="text-xs font-semibold truncate">Xuất bảng kê Excel</span>
                   </button>
                 </div>
               )}
@@ -4981,10 +5330,10 @@ export default function App() {
                 setPrefillQuoteForModal(null);
                 setRecordModalOpen(true);
               }}
-              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg btn-primary-vnpt text-xs font-semibold transition cursor-pointer whitespace-nowrap shadow-xs"
+              className="hidden sm:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg btn-primary-vnpt text-xs font-semibold cursor-pointer whitespace-nowrap shadow-xs"
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              <span>Thêm Công Việc</span>
+              <span>Thêm mới</span>
             </button>
           </div>
         </nav>
@@ -5097,37 +5446,6 @@ export default function App() {
                   ? 'Tất cả các kỳ'
                   : `Kỳ ${formatPeriodLabel(selectedPeriod)}`}
               </span>
-
-              {/* Quick Period Switcher directly on Dashboard Bar */}
-              {(() => {
-                const nowDate = new Date();
-                const thisYm = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`;
-                const prevDate = new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1);
-                const prevYm = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
-                const quickPeriods = [
-                  { ym: 'ALL', label: 'Tất cả' },
-                  { ym: thisYm, label: 'Tháng này' },
-                  { ym: prevYm, label: 'Tháng trước' },
-                ];
-                return (
-                  <div className="hidden md:inline-flex items-center p-0.5 rounded-md bg-slate-200/70 gap-0.5">
-                    {quickPeriods.map((qp) => (
-                      <button
-                        key={qp.ym}
-                        type="button"
-                        onClick={() => setSelectedPeriod(qp.ym)}
-                        className={`px-2 py-0.5 rounded text-[10.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                          selectedPeriod === qp.ym
-                            ? 'bg-white text-[#005aab] shadow-2xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {qp.label}
-                      </button>
-                    ))}
-                  </div>
-                );
-              })()}
 
               {/* Direct Monthly Target Progress + Inline Editor */}
               {(() => {
@@ -5285,7 +5603,6 @@ export default function App() {
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {/* Quick Dashboard Action Buttons */}
               <button
                 type="button"
                 onClick={() => {
@@ -5301,7 +5618,8 @@ export default function App() {
                   }
                 }}
                 title="Bật / tắt bảng biểu đồ phân tích trực quan"
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition cursor-pointer whitespace-nowrap ${
+                data-active={!isKpiCollapsed && dashboardChartsOpen}
+                className={`boat-nav-link inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap ${
                   !isKpiCollapsed && dashboardChartsOpen
                     ? 'bg-blue-50 border-blue-200 text-[#005aab] font-semibold'
                     : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
@@ -5311,69 +5629,14 @@ export default function App() {
                 <span>Biểu đồ</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setRenewalModalOpen(true)}
-                title="Trung tâm gia hạn & thuê bao sắp hết hạn"
-                className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition cursor-pointer whitespace-nowrap tabular-nums ${
-                  renewalNeedActionCount > 0
-                    ? 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800 font-semibold'
-                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                }`}
-              >
-                <BellRing className="w-3 h-3" />
-                <span>
-                  Gia hạn{renewalNeedActionCount > 0 ? ` (${renewalNeedActionCount})` : ''}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setDebtModalOpen(true)}
-                title="Theo dõi công nợ & xuất hóa đơn"
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
-              >
-                <ReceiptText className="w-3 h-3 text-slate-500" />
-                <span>Công nợ</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setPayslipModalOpen(true)}
-                title="Mở phiếu lương chi tiết"
-                className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
-              >
-                <Wallet className="w-3 h-3 text-emerald-600" />
-                <span>Phiếu lương</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setContractRegistryModalOpen(true)}
-                title="Xem & sửa nhanh mã số hợp đồng (tự động đồng bộ Xuất Word, Excel & Gợi ý số HĐ)"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 text-[#005aab] text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
-              >
-                <Hash className="w-3 h-3" />
-                <span>Mã HĐ</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setWorkspaceMenu('aiAssistant')}
-                title="Mở Trung tâm Trợ lý AI (Bóc tách Zalo, Tư vấn báo giá, CSKH, Đối soát CK, KPI)"
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
-              >
-                <Sparkles className="w-3 h-3 text-indigo-600" />
-                <span>Trợ lý AI</span>
-              </button>
-
               <div className="relative" ref={kpiCustomizeWrapperRef}>
                 <button
                   type="button"
+                  data-active={kpiCustomizeOpen}
                   onClick={() => setKpiCustomizeOpen((v) => !v)}
                   aria-expanded={kpiCustomizeOpen}
                   aria-haspopup="true"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
+                  className="boat-nav-link inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer whitespace-nowrap"
                 >
                   <Sliders className="w-3 h-3 text-slate-500" />
                   <span>Tùy chỉnh ({visibleKpiConfigs.length})</span>
@@ -5432,7 +5695,7 @@ export default function App() {
                   setIsKpiCollapsed(next);
                   safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, String(next));
                 }}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium transition cursor-pointer whitespace-nowrap"
+                className="boat-nav-link inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer whitespace-nowrap"
               >
                 {isKpiCollapsed ? (
                   <ChevronDown className="w-3 h-3" />
@@ -5446,7 +5709,7 @@ export default function App() {
 
           {!isKpiCollapsed && (
             <div className="animate-collapse-reveal overflow-hidden rounded-b-lg">
-              <div className={`grid ${kpiColsClass} -mt-px -ml-px`}>
+              <div className={`grid ${kpiColsClass} boat-stagger -mt-px -ml-px`}>
                 {visibleKpiConfigs.map((cfg) => {
                   const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
                   const isPrimary = PRIMARY_KPI_IDS.has(cfg.id);
@@ -5689,8 +5952,9 @@ export default function App() {
               <div className="relative" ref={filterWrapperRef}>
                 <button
                   type="button"
+                  data-active={filterPopoverOpen || activeFilterCount > 0}
                   onClick={() => setFilterPopoverOpen((v) => !v)}
-                  className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-300 transition cursor-pointer whitespace-nowrap shrink-0"
+                  className="boat-nav-link inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-300 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
                   <span>Bộ lọc</span>

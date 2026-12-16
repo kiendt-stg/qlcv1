@@ -331,7 +331,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
         <div key={drawerTab} className="animate-tab-panel flex-1 overflow-y-auto px-2.5 py-2 space-y-2.5">
           {isAdminPortalMode ? (
             <>
-              <div className="space-y-1">
+              <div className="space-y-1 boat-menu-stagger">
                 <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Quản trị hệ thống
                 </div>
@@ -351,10 +351,10 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => runAction(() => onSelectAdminTab(item.id))}
-                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                      className={`boat-menu-item w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
                         active
-                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'text-slate-700 hover:bg-slate-50 border border-transparent'
+                          ? 'bg-blue-50 text-[#005aab]'
+                          : 'text-slate-700 hover:bg-slate-50'
                       }`}
                     >
                       <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#005aab]' : 'text-slate-500'}`} />
@@ -400,17 +400,17 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
             <>
               {/* 0. DASHBOARD MENU SWITCHER */}
               {onSelectWorkspaceMenu && (
-                <div className="space-y-1.5">
-                  <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Menu Dashboard
+                <div className="space-y-0.5 boat-stagger">
+                  <div className="px-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Điều hướng chính
                   </div>
                   <button
                     type="button"
                     onClick={() => runAction(() => onSelectWorkspaceMenu('records'))}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
                       workspaceMenu === 'records'
-                        ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                        : 'text-slate-700 hover:bg-slate-50 border border-slate-200'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -422,10 +422,10 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => runAction(() => onSelectWorkspaceMenu('aiAssistant'))}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
+                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
                       workspaceMenu === 'aiAssistant'
-                        ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                        : 'text-slate-700 hover:bg-indigo-50/60 border border-slate-200'
+                        ? 'bg-indigo-50 text-indigo-700'
+                        : 'text-slate-700 hover:bg-indigo-50/60'
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -434,62 +434,64 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     </span>
                   </button>
 
-                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-1.5 space-y-1">
-                    <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Hợp đồng &amp; Báo giá
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => runAction(() => onSelectWorkspaceMenu('quotes'))}
-                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
-                        workspaceMenu === 'quotes'
-                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/80'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <ReceiptText className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Báo giá</span>
-                      </span>
-                      <span className="text-[11px] font-bold tabular-nums">
-                        {quotesCount}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => runAction(() => onSelectWorkspaceMenu('templates'))}
-                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
-                        workspaceMenu === 'templates'
-                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/80'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Layers className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Hợp đồng mẫu</span>
-                      </span>
-                      <span className="text-[11px] font-bold tabular-nums">
-                        {wordTemplatesCount}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => runAction(() => onSelectWorkspaceMenu('generatedContracts'))}
-                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-xs font-semibold cursor-pointer interactive-tile ${
-                        workspaceMenu === 'generatedContracts'
-                          ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                          : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-200/80'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <FolderArchive className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">Hợp đồng đã tạo</span>
-                      </span>
-                      <span className="text-[11px] font-bold tabular-nums">
-                        {generatedContractsCount}
-                      </span>
-                    </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <div className="px-1 pt-0.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Hợp đồng &amp; Báo giá
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => runAction(() => onSelectWorkspaceMenu('quotes'))}
+                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      workspaceMenu === 'quotes'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <ReceiptText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span className="truncate">Báo giá</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                      {quotesCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => runAction(() => onSelectWorkspaceMenu('templates'))}
+                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      workspaceMenu === 'templates'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Layers className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span className="truncate">Hợp đồng mẫu</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                      {wordTemplatesCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => runAction(() => onSelectWorkspaceMenu('generatedContracts'))}
+                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      workspaceMenu === 'generatedContracts'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <FolderArchive className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                      <span className="truncate">Hợp đồng đã tạo</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                      {generatedContractsCount}
+                    </span>
+                  </button>
                 </div>
               )}
 
@@ -915,7 +917,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => runAction(onOpenServiceCatalog)}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer interactive-tile"
+                  className="boat-menu-item w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   <Layers className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
                   <span className="truncate">Quản lý loại dịch vụ VNPT</span>
@@ -923,7 +925,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => runAction(onOpenDocStatusCatalog)}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer interactive-tile"
+                  className="boat-menu-item w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   <ClipboardList className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span className="truncate">Trạng thái hồ sơ &amp; hợp đồng</span>
@@ -931,7 +933,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => runAction(onOpenApproverSettings)}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer interactive-tile"
+                  className="boat-menu-item w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   <UserCog className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                   <span className="truncate">Người duyệt Phiếu lương</span>
