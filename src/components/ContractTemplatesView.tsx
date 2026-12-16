@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { ToastType } from '../types';
+import { IllustratedEmblem } from './VisualEmblems';
 import {
   ALL_KNOWN_MERGE_TAGS,
   CustomWordDocKind,
@@ -488,9 +489,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
       {/* Top Header */}
       <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-[#005aab] flex items-center justify-center shrink-0">
-            <Layers className="w-4 h-4" />
-          </div>
+          <IllustratedEmblem kind="contract" size={38} rounded="lg" />
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
               Hợp đồng mẫu theo từng dịch vụ

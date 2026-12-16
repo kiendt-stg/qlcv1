@@ -426,15 +426,98 @@
     color 240ms var(--boat-ease-out),
     box-shadow 280ms var(--boat-ease-out);
 }
-.boat-rail-btn svg {
-  transition: transform 280ms var(--boat-ease-out);
+.boat-rail-btn svg,
+.boat-rail-btn .boat-emblem-frame,
+.boat-rail-btn .boat-gloss-badge {
+  transition: transform 280ms var(--boat-ease-out), box-shadow 280ms var(--boat-ease-out);
 }
 .boat-rail-btn:hover:not(:disabled) {
   transform: translate3d(2px, -2px, 0) scale(1.06);
   box-shadow: 0 8px 18px -6px rgba(0, 90, 171, 0.28);
 }
-.boat-rail-btn:hover:not(:disabled) svg {
+.boat-rail-btn:hover:not(:disabled) svg,
+.boat-rail-btn:hover:not(:disabled) .boat-emblem-frame,
+.boat-rail-btn:hover:not(:disabled) .boat-gloss-badge {
   transform: scale(1.14) rotate(-4deg);
+}
+
+/* 3D Illustrated Emblems & Glossy Dimensional Badges */
+@keyframes boatHeroBreath {
+  0%, 100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.035) translate3d(0, -3px, 0);
+  }
+}
+
+.boat-emblem-frame,
+.boat-gloss-badge {
+  position: relative;
+  transition:
+    transform 340ms var(--boat-ease-out),
+    box-shadow 340ms var(--boat-ease-out),
+    filter 300ms var(--boat-ease-out);
+}
+
+.boat-emblem-frame img {
+  transition: transform 420ms var(--boat-ease-out);
+}
+
+.boat-emblem-frame::after,
+.boat-gloss-badge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, transparent 20%, rgba(255, 255, 255, 0.5) 50%, transparent 80%);
+  transform: translate3d(-135%, 0, 0);
+  transition: transform 560ms var(--boat-ease-curtain);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.boat-nav-link:hover:not(:disabled) .boat-emblem-frame,
+.boat-nav-link-header:hover:not(:disabled) .boat-emblem-frame,
+.boat-menu-item:hover:not(:disabled) .boat-emblem-frame,
+.interactive-tile:hover:not(:disabled) .boat-emblem-frame,
+.group:hover .boat-emblem-frame,
+.boat-nav-link:hover:not(:disabled) .boat-gloss-badge,
+.boat-nav-link-header:hover:not(:disabled) .boat-gloss-badge,
+.boat-menu-item:hover:not(:disabled) .boat-gloss-badge,
+.interactive-tile:hover:not(:disabled) .boat-gloss-badge,
+.group:hover .boat-gloss-badge {
+  transform: scale(1.14) rotate(-5deg);
+  box-shadow: 0 8px 16px -4px rgba(0, 90, 171, 0.34);
+}
+
+.boat-nav-link:hover:not(:disabled) .boat-emblem-frame::after,
+.boat-nav-link-header:hover:not(:disabled) .boat-emblem-frame::after,
+.boat-menu-item:hover:not(:disabled) .boat-emblem-frame::after,
+.interactive-tile:hover:not(:disabled) .boat-emblem-frame::after,
+.group:hover .boat-emblem-frame::after,
+.boat-rail-btn:hover:not(:disabled) .boat-emblem-frame::after,
+.boat-nav-link:hover:not(:disabled) .boat-gloss-badge::after,
+.boat-nav-link-header:hover:not(:disabled) .boat-gloss-badge::after,
+.boat-menu-item:hover:not(:disabled) .boat-gloss-badge::after,
+.interactive-tile:hover:not(:disabled) .boat-gloss-badge::after,
+.group:hover .boat-gloss-badge::after,
+.boat-rail-btn:hover:not(:disabled) .boat-gloss-badge::after {
+  transform: translate3d(135%, 0, 0);
+}
+
+.boat-hero-visual {
+  position: relative;
+  overflow: hidden;
+}
+
+.boat-hero-visual img {
+  animation: boatHeroBreath 14s ease-in-out infinite;
+  transition: transform 600ms var(--boat-ease-out);
+  will-change: transform;
+}
+
+.boat-hero-visual:hover img {
+  transform: scale(1.06);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -471,7 +554,13 @@
   .boat-menu-item::after,
   .boat-menu-item svg,
   .boat-rail-btn,
-  .boat-rail-btn svg {
+  .boat-rail-btn svg,
+  .boat-emblem-frame,
+  .boat-emblem-frame::after,
+  .boat-emblem-frame img,
+  .boat-gloss-badge,
+  .boat-gloss-badge::after,
+  .boat-hero-visual img {
     transition: none !important;
     animation: none !important;
   }
@@ -480,7 +569,14 @@
   .boat-nav-link:hover:not(:disabled),
   .boat-nav-link-header:hover:not(:disabled),
   .boat-menu-item:hover:not(:disabled),
-  .boat-rail-btn:hover:not(:disabled) {
+  .boat-rail-btn:hover:not(:disabled),
+  .boat-nav-link:hover:not(:disabled) .boat-emblem-frame,
+  .boat-nav-link-header:hover:not(:disabled) .boat-emblem-frame,
+  .boat-menu-item:hover:not(:disabled) .boat-emblem-frame,
+  .interactive-tile:hover:not(:disabled) .boat-emblem-frame,
+  .group:hover .boat-emblem-frame,
+  .boat-rail-btn:hover:not(:disabled) .boat-emblem-frame,
+  .boat-hero-visual:hover img {
     transform: none !important;
   }
 }
@@ -1673,4 +1769,47 @@ body.dark-theme {
   background-color: #303030;
   opacity: 12%;
 }
+
+/* Protect Crisp Jewel-Like Frame on 3D Emblems in Dark Mode */
+.dark-theme .boat-emblem-frame {
+  border-color: rgba(148, 163, 184, 0.28) !important;
+  box-shadow: 0 2px 10px rgba(2, 6, 23, 0.55) !important;
+}
+
+/* Payslip Browser Print & Screen Watermark Overlay */
+.payslip-dom-watermark {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: space-around;
+  justify-items: center;
+  gap: 72px 24px;
+  padding: 36px 24px;
+}
+
+.payslip-dom-watermark-text {
+  transform: rotate(-24deg);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: rgba(0, 90, 171, 0.085);
+  white-space: nowrap;
+  text-align: center;
+}
+
+@media print {
+  .payslip-dom-watermark {
+    display: grid !important;
+    visibility: visible !important;
+  }
+  .payslip-dom-watermark-text {
+    color: rgba(0, 90, 171, 0.11) !important;
+  }
+}
+
 

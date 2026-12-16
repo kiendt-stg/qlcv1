@@ -79,6 +79,8 @@ import {
   ApplyTaxFixOutcome,
   ApplyTaxFixPayload,
 } from './AiTaxCrossCheckPanel';
+import { IllustratedEmblem, RichMenuBadge, WORKSPACE_HERO_IMAGE } from './VisualEmblems';
+import type { RichBadgeTone } from './VisualEmblems';
 
 export type AiHubTab =
   | 'zalo'
@@ -818,17 +820,16 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
             <ArrowLeft className="w-3.5 h-3.5" />
           </button>
 
-          <div className="hidden xl:flex items-center gap-1.5 pr-2 mr-1 border-r border-slate-200 text-xs font-bold text-slate-800 whitespace-nowrap shrink-0">
-            <Sparkles className="w-4 h-4 text-indigo-600" />
+          <div className="hidden xl:flex items-center gap-2 pr-2.5 mr-1 border-r border-slate-200 text-xs font-bold text-slate-800 whitespace-nowrap shrink-0">
+            <IllustratedEmblem kind="ai" size={24} rounded="md" />
             <span>Trợ lý AI</span>
           </div>
           {[
-            { id: 'zalo' as const, label: 'Bóc tách Zalo → HĐ', icon: Wand2 },
-            { id: 'telegram' as const, label: 'Bot Telegram', icon: Send, badge: telegramPendingCount },
-            { id: 'templateBuilder' as const, label: 'Tạo Hợp đồng mẫu', icon: FileUp },
-            { id: 'quoteAdvisor' as const, label: 'Tư vấn Báo giá', icon: Calculator },
+            { id: 'zalo' as const, label: 'Bóc tách Zalo → HĐ', icon: Wand2, tone: 'indigo' as RichBadgeTone },
+            { id: 'telegram' as const, label: 'Bot Telegram', icon: Send, tone: 'sky' as RichBadgeTone, badge: telegramPendingCount },
+            { id: 'templateBuilder' as const, label: 'Tạo Hợp đồng mẫu', icon: FileUp, tone: 'emerald' as RichBadgeTone },
+            { id: 'quoteAdvisor' as const, label: 'Tư vấn Báo giá', icon: Calculator, tone: 'amber' as RichBadgeTone },
           ].map((tab) => {
-            const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
               <button
@@ -839,13 +840,13 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                   setOpenGroupMenu(null);
                   setActiveTab(tab.id);
                 }}
-                className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-white text-[#005aab] shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <RichMenuBadge icon={tab.icon} tone={tab.tone} size="xs" />
                 <span>{tab.label}</span>
                 {typeof tab.badge === 'number' && tab.badge > 0 && (
                   <span className="ml-0.5 text-[11px] font-bold text-amber-600 tabular-nums">
@@ -859,10 +860,10 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           {/* Grouped Dropdown 1: Check & Reconcile */}
           {(() => {
             const checkItems = [
-              { id: 'taxCheck' as const, label: 'Đối soát MST (Thuế)', icon: ShieldAlert },
-              { id: 'reconcile' as const, label: 'Đối soát Chuyển khoản', icon: Landmark },
-              { id: 'audit' as const, label: 'Kiểm tra chéo hồ sơ', icon: ShieldCheck },
-              { id: 'importDoc' as const, label: 'Đọc HĐ cũ / Biên bản', icon: FileSearch },
+              { id: 'taxCheck' as const, label: 'Đối soát MST (Thuế)', icon: ShieldAlert, tone: 'rose' as RichBadgeTone },
+              { id: 'reconcile' as const, label: 'Đối soát Chuyển khoản', icon: Landmark, tone: 'emerald' as RichBadgeTone },
+              { id: 'audit' as const, label: 'Kiểm tra chéo hồ sơ', icon: ShieldCheck, tone: 'blue' as RichBadgeTone },
+              { id: 'importDoc' as const, label: 'Đọc HĐ cũ / Biên bản', icon: FileSearch, tone: 'indigo' as RichBadgeTone },
             ];
             const activeCheck = checkItems.find((i) => i.id === activeTab);
             return (
@@ -873,13 +874,13 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                   onClick={() => setOpenGroupMenu((cur) => (cur === 'check' ? null : 'check'))}
                   aria-expanded={openGroupMenu === 'check'}
                   aria-haspopup="menu"
-                  className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                     activeCheck
                       ? 'bg-white text-[#005aab] shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                   }`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <RichMenuBadge icon={activeCheck ? activeCheck.icon : ShieldCheck} tone={activeCheck ? activeCheck.tone : 'blue'} size="xs" />
                   <span>{activeCheck ? activeCheck.label : 'Kiểm tra & Đối soát'}</span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform duration-300 ${
@@ -890,10 +891,9 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                 {openGroupMenu === 'check' && (
                   <div
                     role="menu"
-                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-1.5 w-60 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
+                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
                   >
                     {checkItems.map((item) => {
-                      const ItemIcon = item.icon;
                       const isSel = activeTab === item.id;
                       return (
                         <button
@@ -904,13 +904,13 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                             setActiveTab(item.id);
                             setOpenGroupMenu(null);
                           }}
-                          className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                          className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center gap-2.5 cursor-pointer ${
                             isSel
                               ? 'bg-blue-50 text-[#005aab]'
                               : 'text-slate-700 hover:bg-slate-50'
                           }`}
                         >
-                          <ItemIcon className="w-3.5 h-3.5 shrink-0 text-[#005aab]" />
+                          <RichMenuBadge icon={item.icon} tone={item.tone} size="sm" />
                           <span className="truncate">{item.label}</span>
                         </button>
                       );
@@ -924,11 +924,11 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           {/* Grouped Dropdown 2: Sales, Analytics & KPI */}
           {(() => {
             const salesItems = [
-              { id: 'industryProposal' as const, label: 'Giải pháp theo ngành', icon: Briefcase },
-              { id: 'rfqChecklist' as const, label: 'Checklist Công văn / Chào giá', icon: ClipboardList },
-              { id: 'outreach' as const, label: 'Soạn CSKH & Bán chéo', icon: MessageCircle },
-              { id: 'qa' as const, label: 'Hỏi – đáp số liệu & KPI', icon: MessageSquareText },
-              { id: 'kpiPlan' as const, label: 'Báo cáo & Kế hoạch KPI', icon: Target },
+              { id: 'industryProposal' as const, label: 'Giải pháp theo ngành', icon: Briefcase, tone: 'indigo' as RichBadgeTone },
+              { id: 'rfqChecklist' as const, label: 'Checklist Công văn / Chào giá', icon: ClipboardList, tone: 'sky' as RichBadgeTone },
+              { id: 'outreach' as const, label: 'Soạn CSKH & Bán chéo', icon: MessageCircle, tone: 'emerald' as RichBadgeTone },
+              { id: 'qa' as const, label: 'Hỏi – đáp số liệu & KPI', icon: MessageSquareText, tone: 'blue' as RichBadgeTone },
+              { id: 'kpiPlan' as const, label: 'Báo cáo & Kế hoạch KPI', icon: Target, tone: 'amber' as RichBadgeTone },
             ];
             const activeSales = salesItems.find((i) => i.id === activeTab);
             return (
@@ -939,13 +939,13 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                   onClick={() => setOpenGroupMenu((cur) => (cur === 'sales' ? null : 'sales'))}
                   aria-expanded={openGroupMenu === 'sales'}
                   aria-haspopup="menu"
-                  className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                     activeSales
                       ? 'bg-white text-[#005aab] shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                   }`}
                 >
-                  <Briefcase className="w-3.5 h-3.5" />
+                  <RichMenuBadge icon={activeSales ? activeSales.icon : Briefcase} tone={activeSales ? activeSales.tone : 'indigo'} size="xs" />
                   <span>{activeSales ? activeSales.label : 'Bán hàng & KPI'}</span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform duration-300 ${
@@ -959,7 +959,6 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                     className="animate-collapse-reveal boat-menu-stagger absolute left-0 sm:right-0 sm:left-auto mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
                   >
                     {salesItems.map((item) => {
-                      const ItemIcon = item.icon;
                       const isSel = activeTab === item.id;
                       return (
                         <button
@@ -970,13 +969,13 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                             setActiveTab(item.id);
                             setOpenGroupMenu(null);
                           }}
-                          className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center gap-2 cursor-pointer ${
+                          className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center gap-2.5 cursor-pointer ${
                             isSel
                               ? 'bg-blue-50 text-[#005aab]'
                               : 'text-slate-700 hover:bg-slate-50'
                           }`}
                         >
-                          <ItemIcon className="w-3.5 h-3.5 shrink-0 text-indigo-600" />
+                          <RichMenuBadge icon={item.icon} tone={item.tone} size="sm" />
                           <span className="truncate">{item.label}</span>
                         </button>
                       );
@@ -1174,6 +1173,27 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
       <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1">
         {/* LEFT COLUMN: Zalo Message Input */}
         <div className="lg:col-span-5 flex flex-col gap-3">
+          <div className="boat-hero-visual rounded-xl border border-indigo-200/80 shadow-xs aspect-[16/6] bg-gradient-to-r from-[#004280] to-indigo-800">
+            <img
+              src={WORKSPACE_HERO_IMAGE}
+              alt="Minh họa Trợ lý AI bóc tách hồ sơ VNPT"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#00315f]/90 via-[#00315f]/65 to-indigo-950/35" />
+            <div className="absolute inset-0 px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-sky-200 uppercase tracking-wider">
+                  Xử lý hồ sơ tự động
+                </div>
+                <div className="text-xs sm:text-sm font-bold text-white leading-snug mt-0.5 drop-shadow">
+                  Dán tin nhắn Zalo hoặc tải ảnh GPKD / CCCD để AI tự điền
+                </div>
+              </div>
+              <IllustratedEmblem kind="ai" size={38} rounded="lg" className="shrink-0" />
+            </div>
+          </div>
+
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">

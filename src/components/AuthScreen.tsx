@@ -40,6 +40,7 @@ import {
   normalizePhoneVN,
 } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
+import { IllustratedEmblem, WORKSPACE_HERO_IMAGE } from './VisualEmblems';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserAccountData) => Promise<void> | void;
@@ -446,9 +447,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="fixed inset-0 auth-backdrop z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-xl shadow-xl max-w-4xl 2xl:max-w-5xl w-full border border-slate-300/80 my-auto overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+      <div className="animate-modal-dialog bg-white rounded-xl shadow-xl max-w-4xl 2xl:max-w-5xl w-full border border-slate-300/80 my-auto overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         {/* Left Corporate Identity & Feature Showcase Column */}
-        <div className="lg:col-span-5 bg-[#004280] text-white p-6 sm:p-8 flex flex-col justify-between">
+        <div className="lg:col-span-5 bg-[#004280] text-white p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
           <div>
             <div className="flex items-center gap-3">
               <div className="w-11 h-11 rounded-lg bg-white flex items-center justify-center p-1.5 shrink-0 shadow-xs">
@@ -464,18 +465,32 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             </div>
 
-            <p className="text-xs sm:text-[13px] text-sky-100/90 mt-4 leading-relaxed">
+            <div className="boat-hero-visual mt-4 rounded-xl border border-white/15 bg-sky-950/50 shadow-lg aspect-[16/9]">
+              <img
+                src={WORKSPACE_HERO_IMAGE}
+                alt="Minh họa hệ sinh thái số VNPT"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#00315f]/90 via-[#00315f]/25 to-transparent" />
+              <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
+                <span className="text-[11px] font-semibold text-white/95 leading-tight drop-shadow">
+                  Điều hành hợp đồng, AI &amp; Phiếu lương trực quan
+                </span>
+                <IllustratedEmblem kind="ai" size={24} rounded="md" />
+              </div>
+            </div>
+
+            <p className="text-xs sm:text-[13px] text-sky-100/90 mt-3.5 leading-relaxed">
               Nền tảng quản lý hợp đồng dịch vụ số, quét hồ sơ AI, xuất hợp đồng Word tự động và đối soát thu nhập theo kỳ dành cho đội ngũ VNPT.
             </p>
-            <p className="text-[11px] font-medium text-sky-200 mt-2.5">
+            <p className="text-[11px] font-medium text-sky-200 mt-2">
               Tác giả: <span className="font-semibold text-white">Đoàn Trung Kiên (Kiendt.stg)</span> · VNPT Ngã Năm
             </p>
 
-            <div className="hidden lg:block mt-5 border-t border-white/15 divide-y divide-white/15">
-              <div className="py-2.5 flex items-start gap-3">
-                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0 tabular-nums">
-                  01
-                </span>
+            <div className="hidden lg:block mt-4 border-t border-white/15 divide-y divide-white/15 boat-stagger">
+              <div className="group py-2.5 flex items-start gap-3">
+                <IllustratedEmblem kind="ai" size={32} className="mt-0.5 shrink-0" />
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
                     Camera AI nhiều ảnh &amp; hóa đơn XML/PDF
@@ -486,10 +501,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
               </div>
 
-              <div className="py-2.5 flex items-start gap-3">
-                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0 tabular-nums">
-                  02
-                </span>
+              <div className="group py-2.5 flex items-start gap-3">
+                <IllustratedEmblem kind="contract" size={32} className="mt-0.5 shrink-0" />
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
                     Xuất Hợp đồng Word &amp; Kho mẫu theo dịch vụ
@@ -500,10 +513,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
               </div>
 
-              <div className="py-2.5 flex items-start gap-3">
-                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0 tabular-nums">
-                  03
-                </span>
+              <div className="group py-2.5 flex items-start gap-3">
+                <IllustratedEmblem kind="ledger" size={32} className="mt-0.5 shrink-0" />
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
                     Danh mục Khách hàng &amp; VietQR thu tiền nhanh
@@ -514,10 +525,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
               </div>
 
-              <div className="py-2.5 flex items-start gap-3">
-                <span className="font-mono text-[11px] font-semibold text-sky-300 pt-0.5 shrink-0 tabular-nums">
-                  04
-                </span>
+              <div className="group py-2.5 flex items-start gap-3">
+                <IllustratedEmblem kind="finance" size={32} className="mt-0.5 shrink-0" />
                 <div>
                   <div className="text-[12.5px] font-semibold text-white leading-snug">
                     Phiếu lương A4, nhắc gia hạn &amp; lưu tự động

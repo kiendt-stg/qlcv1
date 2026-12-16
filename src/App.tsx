@@ -80,6 +80,7 @@ import { RenewalCenterModal } from './components/RenewalCenterModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
+import { IllustratedEmblem, RichMenuBadge, WORKSPACE_HERO_IMAGE } from './components/VisualEmblems';
 import { WordExportModal } from './components/WordExportModal';
 import { ContractTemplatesView } from './components/ContractTemplatesView';
 import { GeneratedContractsView } from './components/GeneratedContractsView';
@@ -4487,7 +4488,7 @@ export default function App() {
                     : 'text-sky-100/90 hover:text-white'
                 }`}
               >
-                <TableIcon className="w-3.5 h-3.5 shrink-0" />
+                <IllustratedEmblem kind="ledger" size={20} rounded="md" />
                 <span>Bảng công việc</span>
                 <span className="text-[11px] opacity-75 tabular-nums hidden xl:inline">
                   · {records.length}
@@ -4516,7 +4517,7 @@ export default function App() {
                       : 'text-sky-100/90 hover:text-white'
                   }`}
                 >
-                  <FolderArchive className="w-3.5 h-3.5 shrink-0" />
+                  <IllustratedEmblem kind="contract" size={20} rounded="md" />
                   <span>
                     {workspaceMenu === 'quotes'
                       ? 'Báo giá'
@@ -4536,7 +4537,7 @@ export default function App() {
                 {contractMenuOpen && (
                   <div
                     role="menu"
-                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-2 w-60 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
+                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-2 w-64 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
                   >
                     <button
                       type="button"
@@ -4551,8 +4552,8 @@ export default function App() {
                           : 'hover:bg-slate-50 text-slate-700'
                       }`}
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <ReceiptText className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <RichMenuBadge icon={ReceiptText} tone="indigo" size="sm" />
                         <span className="text-xs font-semibold truncate">Báo giá</span>
                       </span>
                       <span className="text-xs font-bold tabular-nums text-slate-500">
@@ -4573,8 +4574,8 @@ export default function App() {
                           : 'hover:bg-slate-50 text-slate-700'
                       }`}
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Layers className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <IllustratedEmblem kind="contract" size={24} rounded="md" />
                         <span className="text-xs font-semibold truncate">Hợp đồng mẫu</span>
                       </span>
                       <span className="text-xs font-bold tabular-nums text-slate-500">
@@ -4595,8 +4596,8 @@ export default function App() {
                           : 'hover:bg-slate-50 text-slate-700'
                       }`}
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <FolderArchive className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <RichMenuBadge icon={FolderArchive} tone="blue" size="sm" />
                         <span className="text-xs font-semibold truncate">Hợp đồng đã tạo</span>
                       </span>
                       <span className="text-xs font-bold tabular-nums text-slate-500">
@@ -4621,7 +4622,7 @@ export default function App() {
                     : 'text-sky-100/90 hover:text-white'
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                <IllustratedEmblem kind="ai" size={20} rounded="md" />
                 <span>Trợ lý AI</span>
               </button>
 
@@ -4644,7 +4645,7 @@ export default function App() {
                   {quickInvoiceParsing ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   ) : (
-                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <RichMenuBadge icon={SlidersHorizontal} tone="sky" size="xs" />
                   )}
                   <span>Công cụ</span>
                   {renewalNeedActionCount > 0 && (
@@ -4662,7 +4663,7 @@ export default function App() {
                 {toolsMenuOpen && (
                   <div
                     role="menu"
-                    className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-2 w-64 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
+                    className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-2 w-72 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
                   >
                     <button
                       type="button"
@@ -4671,9 +4672,9 @@ export default function App() {
                         setToolsMenuOpen(false);
                         setCustomerDirModalOpen(true);
                       }}
-                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <Contact className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <RichMenuBadge icon={Contact} tone="blue" size="sm" />
                       <span className="text-xs font-semibold truncate">Danh bạ khách hàng</span>
                     </button>
 
@@ -4686,8 +4687,12 @@ export default function App() {
                       }}
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <BellRing className={`w-4 h-4 shrink-0 ${renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-amber-600'}`} />
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <RichMenuBadge
+                          icon={BellRing}
+                          tone={renewalNeedActionCount > 0 ? 'rose' : 'amber'}
+                          size="sm"
+                        />
                         <span className="text-xs font-semibold truncate">Gia hạn thuê bao</span>
                       </span>
                       {renewalNeedActionCount > 0 && (
@@ -4704,9 +4709,9 @@ export default function App() {
                         setToolsMenuOpen(false);
                         setDebtModalOpen(true);
                       }}
-                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <ReceiptText className="w-4 h-4 text-amber-600 shrink-0" />
+                      <RichMenuBadge icon={ReceiptText} tone="amber" size="sm" />
                       <span className="text-xs font-semibold truncate">Theo dõi Công nợ</span>
                     </button>
 
@@ -4717,9 +4722,9 @@ export default function App() {
                         setToolsMenuOpen(false);
                         setPayslipModalOpen(true);
                       }}
-                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <IllustratedEmblem kind="finance" size={24} rounded="md" />
                       <span className="text-xs font-semibold truncate">Phiếu lương &amp; Chốt sổ</span>
                     </button>
 
@@ -4730,9 +4735,9 @@ export default function App() {
                         setToolsMenuOpen(false);
                         setContractRegistryModalOpen(true);
                       }}
-                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <Hash className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <RichMenuBadge icon={Hash} tone="indigo" size="sm" />
                       <span className="text-xs font-semibold truncate">Sổ Mã hợp đồng</span>
                     </button>
 
@@ -4746,9 +4751,9 @@ export default function App() {
                         setToolsMenuOpen(false);
                         quickInvoiceInputRef.current?.click();
                       }}
-                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60"
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60"
                     >
-                      <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <RichMenuBadge icon={FileCode2} tone="sky" size="sm" />
                       <span className="text-xs font-semibold truncate">
                         {quickInvoiceParsing ? 'Đang đọc hóa đơn...' : 'Đọc Hóa đơn XML / PDF'}
                       </span>
@@ -4763,15 +4768,11 @@ export default function App() {
                       }}
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <HardDrive
-                          className={`w-4 h-4 shrink-0 ${
-                            driveConnected
-                              ? 'text-emerald-600'
-                              : driveLinkedEmail
-                              ? 'text-[#005aab]'
-                              : 'text-slate-500'
-                          }`}
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <RichMenuBadge
+                          icon={HardDrive}
+                          tone={driveConnected ? 'emerald' : 'slate'}
+                          size="sm"
                         />
                         <span className="text-xs font-semibold truncate">Google Drive (VNPT)</span>
                       </span>
@@ -4787,9 +4788,9 @@ export default function App() {
                         setToolsMenuOpen(false);
                         handleExportToExcel();
                       }}
-                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                      className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <Download className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <RichMenuBadge icon={Download} tone="emerald" size="sm" />
                       <span className="text-xs font-semibold truncate">Xuất bảng kê Excel</span>
                     </button>
                   </div>
@@ -5049,7 +5050,8 @@ export default function App() {
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50/80'
               }`}
             >
-              <TableIcon className="w-3.5 h-3.5" />
+              <TableIcon className="hidden" />
+              <IllustratedEmblem kind="ledger" size={18} rounded="md" />
               <span>Công việc</span>
               <span className="text-[11px] opacity-70 tabular-nums">· {records.length}</span>
             </button>
@@ -5068,7 +5070,7 @@ export default function App() {
                 }}
                 aria-expanded={contractMenuOpen}
                 aria-haspopup="menu"
-                className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                   workspaceMenu === 'quotes' ||
                   workspaceMenu === 'templates' ||
                   workspaceMenu === 'generatedContracts'
@@ -5076,7 +5078,7 @@ export default function App() {
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50/80'
                 }`}
               >
-                <FolderArchive className="w-3.5 h-3.5" />
+                <IllustratedEmblem kind="contract" size={18} rounded="md" />
                 <span>
                   {workspaceMenu === 'quotes'
                     ? 'Báo giá'
@@ -5096,7 +5098,7 @@ export default function App() {
               {contractMenuOpen && (
                 <div
                   role="menu"
-                  className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-1.5 w-56 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
+                  className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-1.5 w-60 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
                 >
                   <button
                     type="button"
@@ -5112,7 +5114,7 @@ export default function App() {
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <ReceiptText className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <RichMenuBadge icon={ReceiptText} tone="indigo" size="xs" />
                       <span className="text-xs font-semibold truncate">Báo giá</span>
                     </span>
                     <span className="text-xs font-bold tabular-nums text-slate-500">
@@ -5134,7 +5136,7 @@ export default function App() {
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <Layers className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <IllustratedEmblem kind="contract" size={20} rounded="md" />
                       <span className="text-xs font-semibold truncate">Hợp đồng mẫu</span>
                     </span>
                     <span className="text-xs font-bold tabular-nums text-slate-500">
@@ -5156,7 +5158,7 @@ export default function App() {
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <FolderArchive className="w-4 h-4 text-[#005aab] shrink-0" />
+                      <RichMenuBadge icon={FolderArchive} tone="blue" size="xs" />
                       <span className="text-xs font-semibold truncate">Hợp đồng đã tạo</span>
                     </span>
                     <span className="text-xs font-bold tabular-nums text-slate-500">
@@ -5181,7 +5183,7 @@ export default function App() {
                   : 'text-indigo-700 hover:bg-indigo-50/50'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+              <IllustratedEmblem kind="ai" size={18} rounded="md" />
               <span>Trợ lý AI</span>
             </button>
           </div>
@@ -5196,9 +5198,9 @@ export default function App() {
                 }}
                 aria-expanded={toolsMenuOpen}
                 aria-haspopup="menu"
-                className="relative h-8 inline-flex items-center gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="relative h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
+                <RichMenuBadge icon={SlidersHorizontal} tone="sky" size="xs" />
                 <span>Công cụ</span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 transition-transform duration-300 ${
@@ -5210,7 +5212,7 @@ export default function App() {
               {toolsMenuOpen && (
                 <div
                   role="menu"
-                  className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-1.5 w-60 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
+                  className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
                 >
                   <button
                     type="button"
@@ -5221,7 +5223,7 @@ export default function App() {
                     }}
                     className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
-                    <Contact className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <RichMenuBadge icon={Contact} tone="blue" size="xs" />
                     <span className="text-xs font-semibold truncate">Danh bạ khách hàng</span>
                   </button>
                   <button
@@ -5234,7 +5236,11 @@ export default function App() {
                     className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <BellRing className="w-4 h-4 text-amber-600 shrink-0" />
+                      <RichMenuBadge
+                        icon={BellRing}
+                        tone={renewalNeedActionCount > 0 ? 'rose' : 'amber'}
+                        size="xs"
+                      />
                       <span className="text-xs font-semibold truncate">Gia hạn thuê bao</span>
                     </span>
                     {renewalNeedActionCount > 0 && (
@@ -5252,7 +5258,7 @@ export default function App() {
                     }}
                     className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
-                    <ReceiptText className="w-4 h-4 text-amber-600 shrink-0" />
+                    <RichMenuBadge icon={ReceiptText} tone="amber" size="xs" />
                     <span className="text-xs font-semibold truncate">Theo dõi Công nợ</span>
                   </button>
                   <button
@@ -5264,7 +5270,7 @@ export default function App() {
                     }}
                     className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
-                    <Wallet className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <IllustratedEmblem kind="finance" size={20} rounded="md" />
                     <span className="text-xs font-semibold truncate">Phiếu lương &amp; Chốt sổ</span>
                   </button>
                   <button
@@ -5276,7 +5282,7 @@ export default function App() {
                     }}
                     className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
-                    <Hash className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <RichMenuBadge icon={Hash} tone="indigo" size="xs" />
                     <span className="text-xs font-semibold truncate">Sổ Mã hợp đồng</span>
                   </button>
                   <button
@@ -5289,7 +5295,7 @@ export default function App() {
                     }}
                     className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60"
                   >
-                    <FileCode2 className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <RichMenuBadge icon={FileCode2} tone="sky" size="xs" />
                     <span className="text-xs font-semibold truncate">Đọc Hóa đơn XML / PDF</span>
                   </button>
                   <button
@@ -5301,7 +5307,7 @@ export default function App() {
                     }}
                     className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
-                    <HardDrive className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <RichMenuBadge icon={HardDrive} tone={driveConnected ? 'emerald' : 'slate'} size="xs" />
                     <span className="text-xs font-semibold truncate">Google Drive (VNPT)</span>
                   </button>
                   <button
@@ -5313,7 +5319,7 @@ export default function App() {
                     }}
                     className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                   >
-                    <Download className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <RichMenuBadge icon={Download} tone="emerald" size="xs" />
                     <span className="text-xs font-semibold truncate">Xuất bảng kê Excel</span>
                   </button>
                 </div>
@@ -5436,8 +5442,8 @@ export default function App() {
             }`}
           >
             <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-              <span className="font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
-                <LayoutDashboard className="w-3.5 h-3.5 text-[#005aab]" />
+              <span className="group font-semibold text-slate-800 flex items-center gap-2 whitespace-nowrap">
+                <IllustratedEmblem kind="finance" size={22} rounded="md" />
                 <span>Tổng quan chỉ số</span>
               </span>
               <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
@@ -6339,11 +6345,27 @@ export default function App() {
                 <tbody className="divide-y divide-slate-200">
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={22} className="py-14 text-center text-slate-400">
-                        <div className="flex flex-col items-center justify-center gap-2.5 max-w-md mx-auto px-4">
-                          <div className="w-11 h-11 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
-                            <Inbox className="w-5 h-5" />
-                          </div>
+                      <td colSpan={22} className="py-10 text-center text-slate-400">
+                        <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto px-4">
+                          {records.length === 0 ? (
+                            <div className="boat-hero-visual w-full max-w-[300px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
+                              <img
+                                src={WORKSPACE_HERO_IMAGE}
+                                alt="Bắt đầu quản lý hợp đồng VNPT"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#003a73]/80 via-transparent to-transparent" />
+                              <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-white drop-shadow">
+                                  Sổ theo dõi dịch vụ số VNPT
+                                </span>
+                                <IllustratedEmblem kind="ledger" size={24} rounded="md" />
+                              </div>
+                            </div>
+                          ) : (
+                            <IllustratedEmblem kind="ledger" size={44} rounded="xl" />
+                          )}
                           <p className="text-sm font-semibold text-slate-700">
                             {records.length === 0
                               ? 'Chưa có hợp đồng nào được ghi nhận'
@@ -6816,10 +6838,26 @@ export default function App() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-3">
               {filteredRecords.length === 0 ? (
-                <div className="col-span-full bg-white rounded-lg border border-slate-200 p-8 text-center flex flex-col items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
-                    <Inbox className="w-5 h-5" />
-                  </div>
+                <div className="col-span-full bg-white rounded-lg border border-slate-200 p-8 text-center flex flex-col items-center gap-3">
+                  {records.length === 0 ? (
+                    <div className="boat-hero-visual w-full max-w-[280px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
+                      <img
+                        src={WORKSPACE_HERO_IMAGE}
+                        alt="Bắt đầu quản lý hợp đồng VNPT"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#003a73]/80 via-transparent to-transparent" />
+                      <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-white drop-shadow">
+                          Sổ theo dõi dịch vụ số VNPT
+                        </span>
+                        <IllustratedEmblem kind="ledger" size={24} rounded="md" />
+                      </div>
+                    </div>
+                  ) : (
+                    <IllustratedEmblem kind="ledger" size={42} rounded="xl" />
+                  )}
                   <p className="text-sm font-semibold text-slate-700">
                     {records.length === 0
                       ? 'Chưa có hợp đồng nào'

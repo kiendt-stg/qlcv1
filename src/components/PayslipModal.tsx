@@ -30,6 +30,99 @@ import {
   parseRecordServices,
 } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
+import { IllustratedEmblem } from './VisualEmblems';
+
+const COPYRIGHT_WATERMARK_CANONICAL = 'Đoàn Trung Kiên - kiendt.stg - VNPT Ngã Năm';
+
+function extractUnitShortLabel(profile: UserProfile): string {
+  const workplace = (profile.workplace || '').trim();
+  const unitHeader = (profile.unitHeader || '').trim();
+  const combined = workplace || unitHeader;
+  if (!combined) return 'VNPT Ngã Năm';
+  const ngaNamMatch = combined.match(/VNPT\s*Ngã\s*Năm/i);
+  if (ngaNamMatch) return 'VNPT Ngã Năm';
+  const parts = combined
+    .split(/[-–|·]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const vnptPart = parts.find((p) => /vnpt/i.test(p));
+  return vnptPart || parts[0] || 'VNPT Ngã Năm';
+}
+
+function buildPayslipWatermarkInfo(profile: UserProfile, username: string) {
+  const cleanUser = (username || 'kiendt.stg').trim() || 'kiendt.stg';
+  const cleanName =
+    (profile.displayName || '').trim() ||
+    (cleanUser.toLowerCase() === 'kiendt.stg' ? 'Đoàn Trung Kiên' : cleanUser);
+  const unitShort = extractUnitShortLabel(profile);
+  const userWatermark = `${cleanName} - ${cleanUser} - ${unitShort}`;
+  const isCanonicalAuthor =
+    cleanUser.toLowerCase() === 'kiendt.stg' ||
+    cleanName.toLowerCase() === 'đoàn trung kiên';
+  return {
+    primaryText: isCanonicalAuthor ? COPYRIGHT_WATERMARK_CANONICAL : userWatermark,
+    copyrightText: COPYRIGHT_WATERMARK_CANONICAL,
+    isCanonicalAuthor,
+  };
+}
+
+function paintPayslipCanvasWatermark(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  info: { primaryText: string; copyrightText: string; isCanonicalAuthor: boolean },
+  pageIndex: number,
+  totalPages: number,
+  periodLabel: string
+) {
+  ctx.save();
+  const angleRad = (-24 * Math.PI) / 180;
+  const fontSize = Math.max(22, Math.round(width * 0.0155));
+  const subFontSize = Math.max(15, Math.round(fontSize * 0.7));
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const cols = 3;
+  const stepX = Math.max(460, Math.round(width / 2.2));
+  const stepY = Math.max(250, Math.round(height / 2.8));
+
+  for (let row = -1; row * stepY <= height + stepY; row += 1) {
+    for (let col = -1; col <= cols; col += 1) {
+      const cx = col * stepX + (row % 2 === 0 ? 120 : stepX * 0.52);
+      const cy = row * stepY + 120;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angleRad);
+
+      ctx.font = `800 ${fontSize}px "Be Vietnam Pro", Arial, sans-serif`;
+      ctx.fillStyle = 'rgba(0, 90, 171, 0.085)';
+      ctx.fillText(`© ${info.copyrightText}`, 0, 0);
+
+      if (!info.isCanonicalAuthor) {
+        ctx.font = `700 ${subFontSize}px "Be Vietnam Pro", Arial, sans-serif`;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.065)';
+        ctx.fillText(info.primaryText, 0, Math.round(fontSize * 1.18));
+      }
+      ctx.restore();
+    }
+  }
+
+  // Crisp subtle copyright footer on every PDF page
+  const footerFontSize = Math.max(15, Math.round(width * 0.0088));
+  const padX = Math.round(width * 0.015);
+  const footerY = height - Math.max(16, Math.round(footerFontSize * 1.15));
+  ctx.font = `600 ${footerFontSize}px "Be Vietnam Pro", Arial, sans-serif`;
+  ctx.fillStyle = 'rgba(51, 65, 85, 0.72)';
+  ctx.textAlign = 'left';
+  const footerLeft = info.isCanonicalAuthor
+    ? `© Bản quyền: ${info.copyrightText} · Phiếu lương kỳ ${periodLabel}`
+    : `© Bản quyền: ${info.copyrightText} | Nhân sự: ${info.primaryText} · Kỳ ${periodLabel}`;
+  ctx.fillText(footerLeft, padX, footerY);
+
+  ctx.textAlign = 'right';
+  ctx.fillText(`Trang ${pageIndex + 1}/${Math.max(1, totalPages)}`, width - padX, footerY);
+  ctx.restore();
+}
 
 interface PayslipModalProps {
   open: boolean;
@@ -215,6 +308,9 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
 
     setIsExportingPdf(true);
     try {
+      const watermarkInfo = buildPayslipWatermarkInfo(targetProfile, targetUsername);
+      const periodText = formatPeriodLabel(selectedYm);
+
       const canvas = await html2canvas(printEl, {
         scale: 2,
         backgroundColor: '#ffffff',
@@ -232,6 +328,9 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             clonedPrintArea.style.borderRadius = '0';
             clonedPrintArea.style.padding = '12px 16px';
             clonedPrintArea.style.boxShadow = 'none';
+            clonedPrintArea.querySelectorAll<HTMLElement>('.payslip-dom-watermark').forEach((wm) => {
+              wm.style.display = 'none';
+            });
             clonedPrintArea.querySelectorAll<HTMLElement>('.overflow-x-auto').forEach((wrap) => {
               wrap.style.overflow = 'visible';
             });
@@ -257,6 +356,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
       const contentHeight = pageHeight - marginY * 2;
       const pxPerMm = canvas.width / contentWidth;
       const maxSliceHeightPx = Math.floor(contentHeight * pxPerMm);
+      const totalPages = Math.max(1, Math.ceil(canvas.height / Math.max(1, maxSliceHeightPx)));
 
       let offsetY = 0;
       let pageIndex = 0;
@@ -280,6 +380,15 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             0,
             canvas.width,
             sliceHeightPx
+          );
+          paintPayslipCanvasWatermark(
+            ctx,
+            sliceCanvas.width,
+            sliceCanvas.height,
+            watermarkInfo,
+            pageIndex,
+            totalPages,
+            periodText
           );
         }
 
@@ -337,9 +446,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
       >
         <div className="no-print flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-              <FileCheck2 className="w-5 h-5" />
-            </div>
+            <IllustratedEmblem kind="finance" size={40} rounded="xl" />
             <div>
               <h3 className="text-base font-extrabold text-slate-900">
                 Phiếu Lương & Đối Soát Cuối Tháng
@@ -433,10 +540,29 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
         {/* A4 LANDSCAPE PAYSLIP PRINTABLE PREVIEW AREA */}
         <div
           id="payslipPrintArea"
-          className="mt-4 bg-white border border-slate-300 rounded-xl p-4 sm:p-6 text-slate-900 space-y-4 font-sans tabular-nums"
+          className="relative overflow-hidden mt-4 bg-white border border-slate-300 rounded-xl p-4 sm:p-6 text-slate-900 space-y-4 font-sans tabular-nums"
         >
+          {/* Repeating Diagonal Copyright Watermark (Screen + Window.Print) */}
+          {(() => {
+            const wm = buildPayslipWatermarkInfo(targetProfile, targetUsername);
+            return (
+              <div className="payslip-dom-watermark" aria-hidden="true">
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div key={idx} className="payslip-dom-watermark-text">
+                    <div>© {wm.copyrightText}</div>
+                    {!wm.isCanonicalAuthor && (
+                      <div className="text-[11px] font-semibold opacity-80 mt-0.5">
+                        {wm.primaryText}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+
           {/* Document Header, Title & Compact Landscape Staff Strip */}
-          <div className="space-y-3 pb-3.5 border-b-2 border-slate-800">
+          <div className="relative z-[5] space-y-3 pb-3.5 border-b-2 border-slate-800">
             <div className="flex flex-col sm:flex-row print:flex-row sm:items-start print:items-start justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-white border border-blue-200 flex items-center justify-center shrink-0 p-1">
@@ -875,7 +1001,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           {/* Signature Block */}
           <div
             id="payslipSignatureBlock"
-            className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-8 pt-3 text-center text-xs"
+            className="relative z-[5] grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-8 pt-3 text-center text-xs"
           >
             <div className="space-y-1 relative">
               <div className="no-print mb-1">
@@ -929,6 +1055,13 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 {targetProfile.approverName || '....................................................'}
               </div>
             </div>
+          </div>
+
+          <div className="relative z-[5] pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+            <span>© Bản quyền hệ thống: {COPYRIGHT_WATERMARK_CANONICAL}</span>
+            <span>
+              Kỳ đối soát: {formatPeriodLabel(selectedYm)} · @{targetUsername || 'kiendt.stg'}
+            </span>
           </div>
         </div>
 

@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { WorkspaceMenu } from '../types';
 import { AdminPortalTab } from './LeftSidebarDrawer';
+import { IllustratedEmblem, RichMenuBadge } from './VisualEmblems';
 
 interface DesktopMiniRailProps {
   visible: boolean;
@@ -170,9 +171,9 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
               onClick={onTriggerQuickInvoiceImport}
               title="Đọc nhanh Hóa đơn điện tử (.XML / .PDF)"
               aria-label="Đọc nhanh hóa đơn XML hoặc PDF"
-              className="w-9 h-9 rounded-lg flex items-center justify-center text-[#005aab] hover:bg-blue-50 transition cursor-pointer boat-rail-btn"
+              className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-blue-50 transition cursor-pointer boat-rail-btn"
             >
-              <FileCode2 className="w-[18px] h-[18px]" />
+              <RichMenuBadge icon={FileCode2} tone="sky" size="sm" />
             </button>
 
             <button
@@ -183,11 +184,11 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
               aria-pressed={isChartsVisible}
               className={`w-9 h-9 rounded-lg flex items-center justify-center transition cursor-pointer boat-rail-btn ${
                 isChartsVisible
-                  ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                  : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                  ? 'bg-blue-50 border border-blue-200'
+                  : 'hover:bg-slate-100'
               }`}
             >
-              <BarChart3 className="w-[18px] h-[18px]" />
+              <RichMenuBadge icon={BarChart3} tone="blue" size="sm" />
             </button>
 
             <button
@@ -195,9 +196,9 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
               onClick={onOpenDebtModal}
               title="Theo dõi Công nợ chưa thu"
               aria-label="Mở sổ công nợ"
-              className="w-9 h-9 rounded-lg flex items-center justify-center text-amber-600 hover:bg-amber-50 transition cursor-pointer boat-rail-btn"
+              className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-amber-50 transition cursor-pointer boat-rail-btn"
             >
-              <PieChart className="w-[18px] h-[18px]" />
+              <RichMenuBadge icon={PieChart} tone="amber" size="sm" />
             </button>
 
             <button
@@ -209,15 +210,15 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                   : 'Trung tâm Gia hạn thuê bao'
               }
               aria-label="Trung tâm Gia hạn"
-              className="relative w-9 h-9 rounded-lg flex items-center justify-center text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer boat-rail-btn"
+              className="relative w-9 h-9 rounded-lg flex items-center justify-center hover:bg-rose-50 transition cursor-pointer boat-rail-btn"
             >
-              <BellRing
-                className={`w-[18px] h-[18px] ${
-                  renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-slate-600'
-                }`}
+              <RichMenuBadge
+                icon={BellRing}
+                tone={renewalNeedActionCount > 0 ? 'rose' : 'amber'}
+                size="sm"
               />
               {renewalNeedActionCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums z-10 shadow-xs">
                   {renewalNeedActionCount > 99 ? '99+' : renewalNeedActionCount}
                 </span>
               )}
@@ -228,9 +229,9 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
               onClick={onOpenPayslipModal}
               title="Phiếu lương & Chốt sổ kỳ"
               aria-label="Phiếu lương và Chốt sổ"
-              className="w-9 h-9 rounded-lg flex items-center justify-center text-emerald-600 hover:bg-emerald-50 transition cursor-pointer boat-rail-btn"
+              className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-emerald-50 transition cursor-pointer boat-rail-btn"
             >
-              <FileCheck2 className="w-[18px] h-[18px]" />
+              <IllustratedEmblem kind="finance" size={26} rounded="md" />
             </button>
 
             <button
@@ -238,9 +239,9 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
               onClick={onOpenCustomerDirectory}
               title="Danh bạ khách hàng"
               aria-label="Danh bạ khách hàng"
-              className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-600 hover:text-[#005aab] hover:bg-slate-100 transition cursor-pointer boat-rail-btn"
+              className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-slate-100 transition cursor-pointer boat-rail-btn"
             >
-              <Contact className="w-[18px] h-[18px]" />
+              <RichMenuBadge icon={Contact} tone="blue" size="sm" />
             </button>
 
             {onSelectWorkspaceMenu && (
@@ -257,11 +258,11 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                   aria-pressed={workspaceMenu === 'aiAssistant'}
                   className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer boat-rail-btn ${
                     workspaceMenu === 'aiAssistant'
-                      ? 'bg-indigo-100 text-indigo-700 border border-indigo-200'
-                      : 'text-indigo-600 hover:bg-indigo-50'
+                      ? 'bg-indigo-100 border border-indigo-200'
+                      : 'hover:bg-indigo-50'
                   }`}
                 >
-                  <Sparkles className="w-[17px] h-[17px]" />
+                  <IllustratedEmblem kind="ai" size={26} rounded="md" />
                 </button>
                 <button
                   type="button"
@@ -273,11 +274,11 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                   aria-pressed={workspaceMenu === 'quotes'}
                   className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer boat-rail-btn ${
                     workspaceMenu === 'quotes'
-                      ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                      ? 'bg-blue-50 border border-blue-200'
+                      : 'hover:bg-slate-100'
                   }`}
                 >
-                  <ReceiptText className="w-[17px] h-[17px]" />
+                  <RichMenuBadge icon={ReceiptText} tone="indigo" size="sm" />
                 </button>
                 <button
                   type="button"
@@ -289,11 +290,11 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                   aria-pressed={workspaceMenu === 'templates'}
                   className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer boat-rail-btn ${
                     workspaceMenu === 'templates'
-                      ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                      ? 'bg-blue-50 border border-blue-200'
+                      : 'hover:bg-slate-100'
                   }`}
                 >
-                  <Layers className="w-[17px] h-[17px]" />
+                  <IllustratedEmblem kind="contract" size={26} rounded="md" />
                 </button>
                 <button
                   type="button"
@@ -307,11 +308,11 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                   aria-pressed={workspaceMenu === 'generatedContracts'}
                   className={`w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer boat-rail-btn ${
                     workspaceMenu === 'generatedContracts'
-                      ? 'bg-blue-50 text-[#005aab] border border-blue-200'
-                      : 'text-slate-600 hover:text-[#005aab] hover:bg-slate-100'
+                      ? 'bg-blue-50 border border-blue-200'
+                      : 'hover:bg-slate-100'
                   }`}
                 >
-                  <FolderArchive className="w-[17px] h-[17px]" />
+                  <IllustratedEmblem kind="ledger" size={26} rounded="md" />
                 </button>
               </>
             )}
