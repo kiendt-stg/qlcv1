@@ -16,6 +16,8 @@ import {
   FolderOpen,
   Globe,
   Loader2,
+  Maximize2,
+  Minimize2,
   Plus,
   Save,
   Search,
@@ -278,12 +280,15 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [wordPreviewLoading, setWordPreviewLoading] = useState(false);
   const [wordPreviewError, setWordPreviewError] = useState('');
   const [wordPreviewPageCount, setWordPreviewPageCount] = useState(0);
+  const [wordPreviewAutoZoom, setWordPreviewAutoZoom] = useState(0.56);
+  const [isModalFullscreen, setIsModalFullscreen] = useState(false);
   const [openingCurrentWordEditor, setOpeningCurrentWordEditor] = useState(false);
   const [customMergeVars, setCustomMergeVars] = useState<Record<string, string>>({});
   const [newVarKey, setNewVarKey] = useState('');
   const [newVarValue, setNewVarValue] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingUploadModeRef = useRef<'DIRECT' | 'AI_EDIT'>('DIRECT');
+  const wordPreviewScrollRef = useRef<HTMLDivElement | null>(null);
   const wordPreviewHostRef = useRef<HTMLDivElement | null>(null);
   const manualDocNumberRef = useRef(false);
 
@@ -869,6 +874,27 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewRenderSignature]);
 
+  useEffect(() => {
+    const scrollEl = wordPreviewScrollRef.current;
+    const hostEl = wordPreviewHostRef.current;
+    if (!scrollEl || !hostEl || rightPreviewMode !== 'word') return;
+
+    const recalc = () => {
+      const firstPage = hostEl.querySelector('section.docx') as HTMLElement | null;
+      const pageWidth = firstPage?.offsetWidth || 794;
+      const availWidth = scrollEl.clientWidth - 20;
+      if (availWidth > 120 && pageWidth > 0) {
+        const nextScale = Math.min(1, Math.max(0.35, Number((availWidth / pageWidth).toFixed(3))));
+        setWordPreviewAutoZoom(nextScale);
+      }
+    };
+
+    recalc();
+    const ro = new ResizeObserver(() => recalc());
+    ro.observe(scrollEl);
+    return () => ro.disconnect();
+  }, [rightPreviewMode, wordPreviewPageCount, isModalFullscreen, wordPreviewLoading]);
+
   if (!open || !record || !metrics) return null;
 
   const parsedServiceQty = Math.max(1, Math.round(Number(serviceQty) || 1));
@@ -1400,12 +1426,18 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
   return (
     <div
-      className="animate-modal-backdrop fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[96] flex items-start sm:items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
+      className={`animate-modal-backdrop fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[96] flex items-start sm:items-center justify-center overflow-y-auto ${
+        isModalFullscreen ? 'p-0' : 'p-2.5 sm:p-4'
+      }`}
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-modal-dialog bg-white rounded-2xl shadow-2xl max-w-6xl w-full p-3.5 sm:p-5 border border-slate-200 my-auto space-y-3"
+        className={`animate-modal-dialog bg-white shadow-2xl w-full border border-slate-200 space-y-3 ${
+          isModalFullscreen
+            ? 'min-h-screen rounded-none p-3 sm:p-5 m-0'
+            : 'rounded-2xl max-w-6xl p-3.5 sm:p-5 my-auto'
+        }`}
       >
         {/* Compact Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
@@ -1454,6 +1486,21 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                 <span>Xuất &amp; Lưu .DOCX</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setIsModalFullscreen((v) => !v)}
+              className="h-8 px-2.5 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#005aab] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              title={isModalFullscreen ? 'Thu nhỏ hộp thoại' : 'Phóng toàn màn hình'}
+            >
+              {isModalFullscreen ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {isModalFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -2544,7 +2591,11 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                 </div>
 
                 {rightPreviewMode === 'word' ? (
-                  <div className="flex-1 flex flex-col bg-slate-200/70 min-h-[420px] max-h-[580px] relative">
+                  <div
+                    className={`flex-1 flex flex-col bg-slate-200/70 min-h-[420px] ${
+                      isModalFullscreen ? 'max-h-[calc(100vh-180px)]' : 'max-h-[580px]'
+                    } relative`}
+                  >
                     <style>{`
                       .vnpt-modal-word-preview .docx-wrapper {
                         background: transparent !important;
@@ -2553,7 +2604,6 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                         flex-direction: column !important;
                         align-items: center !important;
                         gap: 10px !important;
-                        zoom: 0.56;
                       }
                       .vnpt-modal-word-preview .docx-wrapper > section.docx {
                         box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14) !important;
@@ -2574,8 +2624,14 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                         {wordPreviewError}
                       </div>
                     )}
-                    <div className="flex-1 overflow-auto p-1.5 vnpt-modal-word-preview">
-                      <div ref={wordPreviewHostRef} />
+                    <div
+                      ref={wordPreviewScrollRef}
+                      className="flex-1 overflow-y-auto overflow-x-hidden p-1.5 vnpt-modal-word-preview"
+                    >
+                      <div
+                        ref={wordPreviewHostRef}
+                        style={{ zoom: wordPreviewAutoZoom }}
+                      />
                     </div>
                     <div className="px-3 py-1.5 bg-white border-t border-slate-200 text-[10.5px] text-slate-500 flex items-center justify-between gap-2">
                       <span className="truncate">

@@ -3,6 +3,8 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   Edit3,
   Eye,
@@ -11,6 +13,8 @@ import {
   FileUp,
   Layers,
   Loader2,
+  Maximize2,
+  Minimize2,
   MousePointerClick,
   Plus,
   RefreshCw,
@@ -19,6 +23,7 @@ import {
   Sparkles,
   Tag,
   Trash2,
+  Type,
   Upload,
   X,
 } from 'lucide-react';
@@ -35,6 +40,7 @@ import {
   DocxApprovedAutoTag,
   DocxExtractedSlot,
   applyDocxAutoTags,
+  applyDocxFontOverride,
   extractDocxTaggableSlots,
   generateStarterPlaceholderDocx,
   getSampleWordMergePreviewMap,
@@ -96,6 +102,8 @@ interface AiTemplateBuilderPanelProps {
   existingTemplates?: CustomWordTemplateMeta[];
   initialSource?: AutoTagTemplateSource | null;
   isModal?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onSavedTemplate: (savedMeta: CustomWordTemplateMeta, appliedCount: number) => Promise<void> | void;
   onOpenTemplatesLibrary?: () => void;
   onCancel?: () => void;
@@ -287,6 +295,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   existingTemplates = [],
   initialSource = null,
   isModal = false,
+  isFullscreen: controlledFullscreen,
+  onToggleFullscreen,
   onSavedTemplate,
   onOpenTemplatesLibrary,
   onCancel,
@@ -314,6 +324,16 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [wordPreviewRendering, setWordPreviewRendering] = useState(false);
   const [wordPreviewError, setWordPreviewError] = useState('');
   const [renderedPageCount, setRenderedPageCount] = useState(0);
+  const [inlineFullscreen, setInlineFullscreen] = useState(false);
+  const isEffectiveFullscreen = controlledFullscreen ?? inlineFullscreen;
+  const [showMetaDetails, setShowMetaDetails] = useState(!isModal);
+  const [wordZoomMode, setWordZoomMode] = useState<'FIT' | '0.9' | '1' | '1.15'>('FIT');
+  const [autoFitZoom, setAutoFitZoom] = useState(1);
+  const [docFontFamily, setDocFontFamily] = useState<
+    'ORIGINAL' | 'Times New Roman' | 'Arial' | 'Calibri' | 'Tahoma'
+  >('ORIGINAL');
+  const [docFontSizePt, setDocFontSizePt] = useState<number>(0);
+
   const [floatingPicker, setFloatingPicker] = useState<WordFloatingPickerState | null>(null);
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerCustomTag, setPickerCustomTag] = useState('');
@@ -1033,14 +1053,24 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const livePatchedBuffer = useMemo(() => {
     if (!source) return null;
     const approved = buildApprovedList();
-    if (approved.length === 0) return source.binary;
-    try {
-      return applyDocxAutoTags(source.binary, approved).patchedBuffer;
-    } catch {
-      return source.binary;
+    let workingBuffer = source.binary;
+    if (approved.length > 0) {
+      try {
+        workingBuffer = applyDocxAutoTags(workingBuffer, approved).patchedBuffer;
+      } catch {
+        workingBuffer = source.binary;
+      }
     }
+    if (docFontFamily !== 'ORIGINAL' || docFontSizePt > 0) {
+      try {
+        workingBuffer = applyDocxFontOverride(workingBuffer, docFontFamily, docFontSizePt);
+      } catch {
+        // Ignore font override error if malformed styles
+      }
+    }
+    return workingBuffer;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, rows, manualLineEdits, slotMap]);
+  }, [source, rows, manualLineEdits, slotMap, docFontFamily, docFontSizePt]);
 
   const pickerSuggestions = useMemo(() => {
     if (!floatingPicker) {
@@ -1263,6 +1293,31 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorMode, scanning, livePatchedBuffer, showSamplePreview, searchQuery, source]);
+
+  // Auto-fit Word page width inside scroll viewport so user never has to scroll sideways
+  useEffect(() => {
+    const scrollEl = wordScrollRef.current;
+    const hostEl = wordHostRef.current;
+    if (!scrollEl || !hostEl || editorMode !== 'WORD_PAGE') return;
+
+    const recalcFit = () => {
+      const firstPage = hostEl.querySelector('section.docx') as HTMLElement | null;
+      const pageWidth = firstPage?.offsetWidth || 794;
+      const availWidth = scrollEl.clientWidth - 28;
+      if (availWidth > 120 && pageWidth > 0) {
+        const nextScale = Math.min(1.08, Math.max(0.45, Number((availWidth / pageWidth).toFixed(3))));
+        setAutoFitZoom(nextScale);
+      }
+    };
+
+    recalcFit();
+    const ro = new ResizeObserver(() => recalcFit());
+    ro.observe(scrollEl);
+    return () => ro.disconnect();
+  }, [editorMode, renderedPageCount, isEffectiveFullscreen, wordPreviewRendering]);
+
+  const effectiveWordZoom =
+    wordZoomMode === 'FIT' ? autoFitZoom : Number(wordZoomMode) || 1;
 
   const openPickerAtRect = (nextState: WordFloatingPickerState) => {
     setActiveWordSlotId(nextState.slot.slotId);
@@ -1623,7 +1678,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               skippedReasons: [],
               ...inspectDocxTemplate(source.binary),
             };
-      const blob = new Blob([result.patchedBuffer], {
+      let finalBuffer = result.patchedBuffer;
+      if (docFontFamily !== 'ORIGINAL' || docFontSizePt > 0) {
+        finalBuffer = applyDocxFontOverride(finalBuffer, docFontFamily, docFontSizePt);
+      }
+
+      const blob = new Blob([finalBuffer], {
         type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       });
       const baseName = (metaName || source.fileName || 'Mau_VNPT')
@@ -1669,10 +1729,15 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
       if (approved.length > 0 && result.appliedCount === 0 && existingCheck.detectedTags.length === 0) {
         showToast(
-          'Không có vị trí nào khớp để chèn biến vào file Word. Bạn có thể chuyển sang tab "Khung sửa trực tiếp" để gõ/chèn biến ngay trên dòng đó.',
+          'Không có vị trí nào khớp để chèn biến vào file Word. Bạn có thể chuyển sang tab "Theo từng dòng" để gõ/chèn biến ngay trên dòng đó.',
           'warning'
         );
         return;
+      }
+
+      let finalBuffer = result.patchedBuffer;
+      if (docFontFamily !== 'ORIGINAL' || docFontSizePt > 0) {
+        finalBuffer = applyDocxFontOverride(finalBuffer, docFontFamily, docFontSizePt);
       }
 
       const saved = await saveWordTemplate({
@@ -1682,11 +1747,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         serviceName: metaService || 'ALL',
         docKind: metaDocKind || 'CONTRACT',
         fileName: source.fileName,
-        sizeBytes: result.patchedBuffer.byteLength,
+        sizeBytes: finalBuffer.byteLength,
         detectedTags: result.detectedTags,
         delimiterMode: result.delimiterMode,
         isDefault: metaIsDefault,
-        binary: result.patchedBuffer,
+        binary: finalBuffer,
       });
 
       setSavedSuccessMeta(saved);
@@ -1915,7 +1980,15 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   }
 
   return (
-    <div className={`bg-white rounded-lg border border-slate-200 overflow-hidden flex flex-col ${isModal ? 'flex-1 min-h-0' : ''}`}>
+    <div
+      className={`bg-white border border-slate-200 overflow-hidden flex flex-col ${
+        isModal
+          ? 'flex-1 min-h-0 rounded-none border-0'
+          : inlineFullscreen
+          ? 'fixed inset-0 z-[120] rounded-none border-0'
+          : 'rounded-lg'
+      }`}
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -1926,29 +1999,36 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       />
 
       {/* Top Action Header */}
-      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-[#005aab]/10 text-[#005aab] flex items-center justify-center shrink-0 mt-0.5">
+      <div className="px-3 sm:px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#005aab]/10 text-[#005aab] flex items-center justify-center shrink-0">
             <Sparkles className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+            <h3 className="text-xs sm:text-sm font-bold text-slate-900 truncate">
               Khung sửa &amp; Chuẩn hóa Hợp đồng mẫu
             </h3>
-            <p className="text-xs text-slate-600 truncate mt-0.5 tabular-nums">
-              Nguồn gốc:{' '}
+            <p className="text-[11px] text-slate-600 truncate tabular-nums">
+              Nguồn:{' '}
               <strong className="text-slate-800">
                 {source.originalFileName || source.fileName}
               </strong>
-              {source.originalFileName && source.originalFileName !== source.fileName
-                ? ` → ${source.fileName}`
-                : ''}
-              {slots.length > 0 ? ` · ${slots.length} dòng/ô đã bốc tách` : ''}
+              {slots.length > 0 ? ` · ${slots.length} dòng/ô` : ''}
+              {renderedPageCount > 0 ? ` · ${renderedPageCount} trang` : ''}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowMetaDetails((v) => !v)}
+            className="h-8 px-2.5 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            title="Ẩn/hiện phần Tên mẫu & Dịch vụ để tăng diện tích soạn thảo"
+          >
+            {showMetaDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <span>{showMetaDetails ? 'Thu gọn TT' : `Tên: ${metaName.slice(0, 18) || 'Mẫu mới'}`}</span>
+          </button>
           {!isModal && (
             <button
               type="button"
@@ -1976,7 +2056,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
             <span>Quét lại AI</span>
           </button>
-          {onOpenTemplatesLibrary && (
+          {onOpenTemplatesLibrary && !isEffectiveFullscreen && (
             <button
               type="button"
               onClick={onOpenTemplatesLibrary}
@@ -1986,12 +2066,41 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               <span>Kho mẫu</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              if (onToggleFullscreen) {
+                onToggleFullscreen();
+              } else {
+                setInlineFullscreen((v) => !v);
+              }
+            }}
+            className="h-8 px-2.5 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#005aab] text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            title={isEffectiveFullscreen ? 'Thu nhỏ khung sửa' : 'Phóng toàn màn hình để chỉnh sửa dễ hơn'}
+          >
+            {isEffectiveFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+            <span>{isEffectiveFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}</span>
+          </button>
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              aria-label="Đóng khung sửa"
+              className="w-8 h-8 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-500 hover:text-slate-800 inline-flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 
       {/* Saved Banner */}
       {savedSuccessMeta && (
-        <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
           <div className="flex items-center gap-2 text-emerald-900 font-medium">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
@@ -2012,77 +2121,81 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
       {/* Editable Template Metadata Strip */}
       {!scanning && (
-        <div className="px-4 py-3 bg-white border-b border-slate-200 space-y-2.5">
-          {templateSummary && (
-            <div className="text-xs text-slate-700 flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <span>{templateSummary}</span>
-            </div>
+        <div className="px-3 sm:px-4 py-2 bg-white border-b border-slate-200 space-y-2 shrink-0">
+          {showMetaDetails && (
+            <>
+              {templateSummary && (
+                <div className="text-xs text-slate-700 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span>{templateSummary}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end text-xs">
+                <div className="sm:col-span-5">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Tên mẫu hợp đồng lưu lại *
+                  </label>
+                  <input
+                    type="text"
+                    value={metaName}
+                    onChange={(e) => setMetaName(e.target.value)}
+                    placeholder="VD: Mẫu Hợp đồng VNPT-CA 2026"
+                    className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#005aab]"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Dịch vụ áp dụng
+                  </label>
+                  <select
+                    value={metaService}
+                    onChange={(e) => setMetaService(e.target.value)}
+                    className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-medium"
+                  >
+                    <option value="ALL">Mọi dịch vụ (Dùng chung)</option>
+                    {serviceOptions.map((svc) => (
+                      <option key={svc} value={svc}>
+                        {svc}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Loại văn bản
+                  </label>
+                  <select
+                    value={metaDocKind}
+                    onChange={(e) => setMetaDocKind(e.target.value as CustomWordDocKind)}
+                    className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-medium"
+                  >
+                    <option value="CONTRACT">Hợp đồng dịch vụ</option>
+                    <option value="HANDOVER">Biên bản bàn giao</option>
+                    <option value="LIQUIDATION">Biên bản thanh lý</option>
+                    <option value="APPENDIX">Phụ lục gia hạn</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2 flex items-center h-8">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={metaIsDefault}
+                      onChange={(e) => setMetaIsDefault(e.target.checked)}
+                      className="w-4 h-4 rounded text-[#005aab]"
+                    />
+                    <span className="font-medium whitespace-nowrap">Đặt mặc định</span>
+                  </label>
+                </div>
+              </div>
+            </>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end text-xs">
-            <div className="sm:col-span-5">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Tên mẫu hợp đồng lưu lại *
-              </label>
-              <input
-                type="text"
-                value={metaName}
-                onChange={(e) => setMetaName(e.target.value)}
-                placeholder="VD: Mẫu Hợp đồng VNPT-CA 2026"
-                className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#005aab]"
-              />
-            </div>
-
-            <div className="sm:col-span-3">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Dịch vụ áp dụng
-              </label>
-              <select
-                value={metaService}
-                onChange={(e) => setMetaService(e.target.value)}
-                className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-medium"
-              >
-                <option value="ALL">Mọi dịch vụ (Dùng chung)</option>
-                {serviceOptions.map((svc) => (
-                  <option key={svc} value={svc}>
-                    {svc}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Loại văn bản
-              </label>
-              <select
-                value={metaDocKind}
-                onChange={(e) => setMetaDocKind(e.target.value as CustomWordDocKind)}
-                className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-medium"
-              >
-                <option value="CONTRACT">Hợp đồng dịch vụ</option>
-                <option value="HANDOVER">Biên bản bàn giao</option>
-                <option value="LIQUIDATION">Biên bản thanh lý</option>
-                <option value="APPENDIX">Phụ lục gia hạn</option>
-              </select>
-            </div>
-
-            <div className="sm:col-span-2 flex items-center h-8">
-              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={metaIsDefault}
-                  onChange={(e) => setMetaIsDefault(e.target.checked)}
-                  className="w-4 h-4 rounded text-[#005aab]"
-                />
-                <span className="font-medium whitespace-nowrap">Đặt mặc định</span>
-              </label>
-            </div>
-          </div>
-
           {/* Editor Toolbar */}
-          <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 text-xs">
                 <button
@@ -2167,9 +2280,63 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                   >
                     <Eye className="w-3.5 h-3.5" />
                     <span>
-                      {showSamplePreview ? 'Đang xem thử dữ liệu mẫu' : 'Xem thử dữ liệu mẫu'}
+                      {showSamplePreview ? 'Đang xem dữ liệu mẫu' : 'Xem dữ liệu mẫu'}
                     </span>
                   </button>
+
+                  {editorMode === 'WORD_PAGE' && (
+                    <div className="inline-flex items-center gap-1 flex-wrap">
+                      <div className="inline-flex items-center h-8 rounded-md border border-slate-300 bg-white px-1.5 gap-1 text-xs">
+                        <Type className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <select
+                          aria-label="Chọn phông chữ"
+                          value={docFontFamily}
+                          onChange={(e) =>
+                            setDocFontFamily(
+                              e.target.value as
+                                | 'ORIGINAL'
+                                | 'Times New Roman'
+                                | 'Arial'
+                                | 'Calibri'
+                                | 'Tahoma'
+                            )
+                          }
+                          className="h-7 bg-transparent text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
+                        >
+                          <option value="ORIGINAL">Font: Theo gốc</option>
+                          <option value="Times New Roman">Times New Roman</option>
+                          <option value="Arial">Arial</option>
+                          <option value="Calibri">Calibri</option>
+                          <option value="Tahoma">Tahoma</option>
+                        </select>
+                        <select
+                          aria-label="Chọn cỡ chữ"
+                          value={docFontSizePt}
+                          onChange={(e) => setDocFontSizePt(Number(e.target.value) || 0)}
+                          className="h-7 bg-transparent text-xs font-medium text-slate-700 border-l border-slate-200 pl-1 focus:outline-none cursor-pointer"
+                        >
+                          <option value={0}>Cỡ gốc</option>
+                          <option value={12}>12 pt</option>
+                          <option value={13}>13 pt</option>
+                          <option value={14}>14 pt</option>
+                        </select>
+                      </div>
+
+                      <select
+                        aria-label="Tỉ lệ hiển thị trang Word"
+                        value={wordZoomMode}
+                        onChange={(e) =>
+                          setWordZoomMode(e.target.value as 'FIT' | '0.9' | '1' | '1.15')
+                        }
+                        className="h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold text-[#005aab] cursor-pointer"
+                      >
+                        <option value="FIT">Vừa khung ({Math.round(autoFitZoom * 100)}%)</option>
+                        <option value="0.9">Thu gọn 90%</option>
+                        <option value="1">Chuẩn 100%</option>
+                        <option value="1.15">Phóng to 115%</option>
+                      </select>
+                    </div>
+                  )}
                 </>
               ) : (
                 <>
@@ -2313,7 +2480,13 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       )}
 
       {/* Editor Body */}
-      <div className={`${isModal ? 'flex-1 min-h-0 overflow-y-auto' : 'max-h-[640px] overflow-y-auto'} bg-white`}>
+      <div
+        className={`${
+          isModal || inlineFullscreen
+            ? 'flex-1 min-h-0 overflow-y-auto overflow-x-hidden'
+            : 'max-h-[680px] overflow-y-auto overflow-x-hidden'
+        } bg-white`}
+      >
         {scanning ? (
           <div className="py-16 px-6 text-center space-y-3">
             <Loader2 className="w-8 h-8 text-[#005aab] animate-spin mx-auto" />
@@ -2343,15 +2516,15 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             </button>
           </div>
         ) : editorMode === 'WORD_PAGE' && !wordPreviewError ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[460px] items-start">
+          <div className="flex flex-col lg:flex-row min-h-[460px] items-start">
             <style>{`
               .vnpt-docx-preview-host .docx-wrapper {
                 background: transparent !important;
-                padding: 16px 10px 28px !important;
+                padding: 14px 8px 28px !important;
                 display: flex;
                 flex-direction: column;
                 align-items: center;
-                gap: 18px;
+                gap: 16px;
               }
               .vnpt-docx-preview-host section.docx {
                 box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12) !important;
@@ -2395,10 +2568,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               }
             `}</style>
 
-            {/* Left 8 cols: 100% Authentic Microsoft Word Page via docx-preview */}
+            {/* Left fluid pane: 100% Authentic Microsoft Word Pages via docx-preview, auto-fitted to avoid horizontal scroll */}
             <div
               ref={wordScrollRef}
-              className="lg:col-span-8 bg-slate-200/80 overflow-auto relative min-h-[460px]"
+              className={`w-full lg:flex-1 min-w-0 bg-slate-200/80 overflow-y-auto relative min-h-[460px] ${
+                wordZoomMode === 'FIT' ? 'overflow-x-hidden' : 'overflow-x-auto'
+              }`}
             >
               {scanError && (
                 <div className="m-3 mb-0 px-3.5 py-2 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
@@ -2409,7 +2584,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 </div>
               )}
 
-              <div className="mx-3 mt-3 px-3 py-1.5 rounded-md bg-white/95 border border-slate-300 text-[11.5px] text-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+              <div className="mx-3 mt-2.5 px-3 py-1.5 rounded-md bg-white/95 border border-slate-300 text-[11.5px] text-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <MousePointerClick className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
                   <span>
@@ -2433,12 +2608,13 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 ref={wordHostRef}
                 onMouseUp={handleWordSurfaceMouseUp}
                 onDoubleClick={handleWordSurfaceDoubleClick}
+                style={{ zoom: effectiveWordZoom }}
                 className="vnpt-docx-preview-host w-full min-h-[420px]"
               />
             </div>
 
-            {/* Right 4 cols: Sticky Variable Insertion Sidebar */}
-            <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5 lg:sticky lg:top-0 lg:max-h-[calc(90vh-180px)]">
+            {/* Right Sidebar: Fixed compact width so Word page keeps maximum horizontal space */}
+            <div className="w-full lg:w-[340px] xl:w-[360px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5 lg:sticky lg:top-0 lg:max-h-[calc(100vh-140px)]">
               <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5">
                 <div className="text-[11px] font-bold text-slate-800 flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
@@ -2978,13 +3154,13 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             </p>
           </div>
         ) : (
-          <table className="w-full text-left border-collapse">
+          <table className="w-full table-fixed text-left border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wide">
               <tr>
-                <th className="py-2.5 pl-4 pr-2 w-10 text-center">Áp dụng</th>
+                <th className="py-2.5 pl-4 pr-2 w-14 text-center">Áp dụng</th>
                 <th className="py-2.5 px-3">Nội dung gốc &amp; Xem trước sau khi gắn</th>
-                <th className="py-2.5 px-3 w-48">Đoạn cần thay</th>
-                <th className="py-2.5 px-3 w-72">Biến trộn gắn vào</th>
+                <th className="py-2.5 px-3 w-44 sm:w-52">Đoạn cần thay</th>
+                <th className="py-2.5 px-3 w-52 sm:w-68">Biến trộn gắn vào</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-xs">

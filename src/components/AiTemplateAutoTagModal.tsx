@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { ToastType } from '../types';
 import { CustomWordTemplateMeta } from '../utils/wordTemplateStore';
@@ -31,21 +31,37 @@ export const AiTemplateAutoTagModal: React.FC<AiTemplateAutoTagModalProps> = ({
   onSavedTemplate,
   showToast,
 }) => {
+  const [isFullscreen, setIsFullscreen] = useState(true);
+
+  useEffect(() => {
+    if (isOpen) {
+      setIsFullscreen(true);
+    }
+  }, [isOpen, templateSource]);
+
   if (!isOpen || !templateSource) return null;
 
   return (
     <div
-      className="fixed inset-0 z-[110] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
+      className={`fixed inset-0 z-[110] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center ${
+        isFullscreen ? 'p-0' : 'p-2 sm:p-4'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-label="Khung sửa và AI gắn biến hợp đồng mẫu"
     >
-      <div className="relative bg-white rounded-lg border border-slate-200 shadow-xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div
+        className={`relative bg-white flex flex-col overflow-hidden transition-all ${
+          isFullscreen
+            ? 'w-screen h-screen rounded-none border-0 shadow-none'
+            : 'rounded-lg border border-slate-200 shadow-2xl w-full max-w-7xl h-[92vh]'
+        }`}
+      >
         <button
           type="button"
           onClick={onClose}
           aria-label="Đóng"
-          className="absolute top-3 right-3 z-20 w-8 h-8 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-500 hover:text-slate-800 inline-flex items-center justify-center cursor-pointer"
+          className="hidden"
         >
           <X className="w-4 h-4" />
         </button>
@@ -55,6 +71,8 @@ export const AiTemplateAutoTagModal: React.FC<AiTemplateAutoTagModalProps> = ({
           services={services}
           initialSource={templateSource}
           isModal
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={() => setIsFullscreen((v) => !v)}
           onCancel={onClose}
           onSavedTemplate={async (savedMeta, appliedCount) => {
             await onSavedTemplate(savedMeta, appliedCount);

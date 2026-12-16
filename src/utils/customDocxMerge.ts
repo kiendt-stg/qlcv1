@@ -2235,5 +2235,90 @@ export async function generateRfqChecklistDocx(params: {
   };
 }
 
+export function applyDocxFontOverride(
+  arrayBuffer: ArrayBuffer,
+  fontFamily: 'ORIGINAL' | 'Times New Roman' | 'Arial' | 'Calibri' | 'Tahoma',
+  fontSizePt: number
+): ArrayBuffer {
+  if (fontFamily === 'ORIGINAL' && (!fontSizePt || fontSizePt <= 0)) {
+    return arrayBuffer;
+  }
+
+  const zip = new PizZip(arrayBuffer);
+  const parser = new DOMParser();
+  const serializer = new XMLSerializer();
+  const halfPts = fontSizePt > 0 ? String(Math.round(fontSizePt * 2)) : '';
+
+  const targetParts = Object.keys(zip.files).filter(
+    (name) =>
+      !zip.files[name].dir &&
+      /^word\/(document|styles|header\d+|footer\d+)\.xml$/i.test(name)
+  );
+
+  const ensureChild = (parent: Element, doc: globalThis.Document, localName: string): Element => {
+    const existing = Array.from(parent.childNodes).find(
+      (n) => n.nodeType === 1 && getLocalTagName(n) === localName
+    ) as Element | undefined;
+    if (existing) return existing;
+    const el = doc.createElementNS(W_NS, `w:${localName}`);
+    parent.insertBefore(el, parent.firstChild);
+    return el;
+  };
+
+  for (const partName of targetParts) {
+    const xmlStr = zip.file(partName)?.asText();
+    if (!xmlStr) continue;
+    const doc = parser.parseFromString(xmlStr, 'application/xml');
+
+    const rPrList = Array.from(doc.getElementsByTagNameNS('*', 'rPr'));
+    for (const rPr of rPrList) {
+      if (fontFamily !== 'ORIGINAL') {
+        const rFonts = ensureChild(rPr, doc, 'rFonts');
+        rFonts.setAttributeNS(W_NS, 'w:ascii', fontFamily);
+        rFonts.setAttributeNS(W_NS, 'w:hAnsi', fontFamily);
+        rFonts.setAttributeNS(W_NS, 'w:cs', fontFamily);
+        rFonts.setAttributeNS(W_NS, 'w:eastAsia', fontFamily);
+      }
+      if (halfPts) {
+        const sz = ensureChild(rPr, doc, 'sz');
+        sz.setAttributeNS(W_NS, 'w:val', halfPts);
+        const szCs = ensureChild(rPr, doc, 'szCs');
+        szCs.setAttributeNS(W_NS, 'w:val', halfPts);
+      }
+    }
+
+    if (partName === 'word/document.xml') {
+      const runs = Array.from(doc.getElementsByTagNameNS('*', 'r'));
+      for (const runEl of runs) {
+        const rPr = ensureChild(runEl, doc, 'rPr');
+        if (fontFamily !== 'ORIGINAL') {
+          const rFonts = ensureChild(rPr, doc, 'rFonts');
+          rFonts.setAttributeNS(W_NS, 'w:ascii', fontFamily);
+          rFonts.setAttributeNS(W_NS, 'w:hAnsi', fontFamily);
+          rFonts.setAttributeNS(W_NS, 'w:cs', fontFamily);
+        }
+        if (halfPts) {
+          const hasExplicitSz = Array.from(rPr.childNodes).some(
+            (n) => n.nodeType === 1 && getLocalTagName(n) === 'sz'
+          );
+          if (!hasExplicitSz) {
+            const sz = doc.createElementNS(W_NS, 'w:sz');
+            sz.setAttributeNS(W_NS, 'w:val', halfPts);
+            const szCs = doc.createElementNS(W_NS, 'w:szCs');
+            szCs.setAttributeNS(W_NS, 'w:val', halfPts);
+            rPr.appendChild(sz);
+            rPr.appendChild(szCs);
+          }
+        }
+      }
+    }
+
+    zip.file(partName, serializer.serializeToString(doc));
+  }
+
+  const out = zip.generate({ type: 'uint8array' });
+  return new Uint8Array(out).buffer;
+}
+
 
 
