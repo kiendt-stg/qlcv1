@@ -662,7 +662,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleOpenAutoTagForSaved(tpl)}
-                            title="AI quét nội dung Word và tự động gắn biến trộn"
+                            title="Mở file mẫu dạng Word để chỉnh sửa trực tiếp & AI tự gắn biến"
                             className={`h-7 px-2 rounded border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
                               recognizedCount === 0
                                 ? 'bg-[#005aab] hover:bg-[#00488a] text-white border-[#005aab]'
@@ -670,7 +670,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                             }`}
                           >
                             <Sparkles className="w-3 h-3" />
-                            <span>AI gắn biến</span>
+                            <span>Sửa Word &amp; biến</span>
                           </button>
                           {!tpl.isDefault && (
                             <button

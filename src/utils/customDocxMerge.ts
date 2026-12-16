@@ -1363,6 +1363,117 @@ export function applyDocxAutoTags(
   };
 }
 
+export function prepareDocxForInteractivePreview(
+  arrayBuffer: ArrayBuffer,
+  existingSlots: DocxExtractedSlot[] = [],
+  sampleMap?: Record<string, string>,
+  showSamplePreview = false
+): {
+  previewBuffer: ArrayBuffer;
+  syntheticSlots: DocxExtractedSlot[];
+} {
+  const zip = new PizZip(arrayBuffer);
+  if (!zip.file('word/document.xml')) {
+    throw new Error('File tải lên không đúng chuẩn Microsoft Word (.docx).');
+  }
+
+  const existingSlotMap = new Map<string, DocxExtractedSlot>();
+  existingSlots.forEach((s) => {
+    existingSlotMap.set(`${s.partName}::${s.paragraphIndex}`, s);
+  });
+
+  const syntheticSlots: DocxExtractedSlot[] = [];
+  let syntheticSeq = 0;
+  let bookmarkId = 910000;
+
+  const xmlFiles = Object.keys(zip.files)
+    .filter(
+      (name) =>
+        !zip.files[name].dir &&
+        /^word\/(document|header\d+|footer\d+)\.xml$/i.test(name)
+    )
+    .sort((a, b) => {
+      if (a === 'word/document.xml') return -1;
+      if (b === 'word/document.xml') return 1;
+      return a.localeCompare(b);
+    });
+
+  const parser = new DOMParser();
+  const serializer = new XMLSerializer();
+
+  for (const partName of xmlFiles) {
+    const xmlStr = zip.file(partName)?.asText();
+    if (!xmlStr) continue;
+    const doc = parser.parseFromString(xmlStr, 'application/xml');
+    const paragraphs = Array.from(doc.getElementsByTagNameNS('*', 'p'));
+
+    for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
+      const pEl = paragraphs[pIdx];
+      const slotKey = `${partName}::${pIdx}`;
+      let slot = existingSlotMap.get(slotKey);
+
+      if (!slot) {
+        syntheticSeq += 1;
+        const { flatText } = collectParagraphTokens(pEl);
+        const rawText = flatText.replace(/\s+$/g, '');
+        const { isTableCell, contextHint } = getParagraphTableContext(pEl);
+        slot = {
+          slotId: `P${String(syntheticSeq).padStart(3, '0')}`,
+          partName,
+          paragraphIndex: pIdx,
+          text: rawText,
+          contextHint: contextHint || (isTableCell ? 'Ô bảng' : ''),
+          isEmptyCell: !rawText.trim() && isTableCell,
+          alreadyHasTags: /\{[#/]?[a-zA-Z0-9_.-]+\}/.test(rawText),
+        };
+        syntheticSlots.push(slot);
+        existingSlotMap.set(slotKey, slot);
+      }
+
+      if (showSamplePreview && sampleMap) {
+        const tNodes = Array.from(pEl.getElementsByTagNameNS('*', 't'));
+        for (const tEl of tNodes) {
+          const txt = tEl.textContent || '';
+          if (txt.includes('{')) {
+            tEl.textContent = txt.replace(/\{([a-zA-Z0-9_.-]+)\}/g, (full, key: string) =>
+              Object.prototype.hasOwnProperty.call(sampleMap, key) ? sampleMap[key] : full
+            );
+          }
+        }
+      }
+
+      bookmarkId += 1;
+      const bmName = `vnpt_slot_${slot.slotId}`;
+      const bmStart = doc.createElementNS(W_NS, 'w:bookmarkStart');
+      bmStart.setAttributeNS(W_NS, 'w:id', String(bookmarkId));
+      bmStart.setAttributeNS(W_NS, 'w:name', bmName);
+
+      const bmEnd = doc.createElementNS(W_NS, 'w:bookmarkEnd');
+      bmEnd.setAttributeNS(W_NS, 'w:id', String(bookmarkId));
+
+      let insertBeforeNode: Node | null = pEl.firstChild;
+      while (
+        insertBeforeNode &&
+        insertBeforeNode.nodeType === 1 &&
+        getLocalTagName(insertBeforeNode) === 'pPr'
+      ) {
+        insertBeforeNode = insertBeforeNode.nextSibling;
+      }
+
+      pEl.insertBefore(bmStart, insertBeforeNode);
+      pEl.insertBefore(bmEnd, insertBeforeNode);
+    }
+
+    zip.file(partName, serializer.serializeToString(doc));
+  }
+
+  const outUint8 = zip.generate({ type: 'uint8array' });
+  return {
+    previewBuffer: new Uint8Array(outUint8).buffer,
+    syntheticSlots,
+  };
+}
+
 export interface ConvertedTemplateReplacement {
   targetSnippet: string;
   suggestedTag: string;

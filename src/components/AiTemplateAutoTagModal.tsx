@@ -35,7 +35,7 @@ export const AiTemplateAutoTagModal: React.FC<AiTemplateAutoTagModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-[110] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Khung sửa và AI gắn biến hợp đồng mẫu"

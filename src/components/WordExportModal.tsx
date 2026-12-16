@@ -79,6 +79,10 @@ import {
   CCCD_ISSUE_PLACE_SUGGESTIONS,
   DateTextWithPicker,
 } from './DateTextWithPicker';
+import {
+  AiTemplateAutoTagModal,
+  AutoTagTemplateSource,
+} from './AiTemplateAutoTagModal';
 
 const TEMPLATE_LABELS: Record<
   WordTemplateKind,
@@ -254,6 +258,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingWordTplSource, setEditingWordTplSource] = useState<AutoTagTemplateSource | null>(null);
   const [customMergeVars, setCustomMergeVars] = useState<Record<string, string>>({});
   const [newVarKey, setNewVarKey] = useState('');
   const [newVarValue, setNewVarValue] = useState('');
@@ -475,11 +480,17 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (editingWordTplSource) {
+          setEditingWordTplSource(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [open, onClose]);
+  }, [open, onClose, editingWordTplSource]);
 
   const metrics = useMemo(
     () => (effectiveRecord ? computeRecordMetrics(effectiveRecord, 'ALL') : null),
@@ -953,9 +964,19 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         );
       } else {
         showToast(
-          `Đã lưu mẫu "${savedMeta.name}". Lưu ý: chưa phát hiện biến {ten_bien} trong file.`,
-          'warning'
+          `Đã tải "${savedMeta.name}" — mở khung Word để gắn biến tự động ngay.`,
+          'info'
         );
+        setEditingWordTplSource({
+          existingTemplateId: savedMeta.id,
+          name: savedMeta.name,
+          fileName: savedMeta.fileName,
+          serviceName: savedMeta.serviceName,
+          docKind: savedMeta.docKind,
+          isDefault: Boolean(savedMeta.isDefault),
+          binary: arrayBuffer,
+          autoDetectMetadata: false,
+        });
       }
     } catch (err: unknown) {
       const msg =
@@ -991,6 +1012,28 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       showToast(`Đã xóa mẫu "${tpl.name}".`, 'info');
     } catch {
       showToast('Không thể xóa mẫu Word khỏi trình duyệt.', 'error');
+    }
+  };
+
+  const handleOpenWordEditorForSaved = async (tpl: CustomWordTemplateMeta) => {
+    try {
+      const stored = await getWordTemplateBinary(tpl.id, targetUsername);
+      if (!stored) {
+        showToast('Không tìm thấy dữ liệu file Word gốc của mẫu này.', 'error');
+        return;
+      }
+      setEditingWordTplSource({
+        existingTemplateId: tpl.id,
+        name: tpl.name,
+        fileName: tpl.fileName,
+        serviceName: tpl.serviceName,
+        docKind: tpl.docKind,
+        isDefault: Boolean(tpl.isDefault),
+        binary: stored.binary,
+        autoDetectMetadata: false,
+      });
+    } catch {
+      showToast('Không thể mở trình chỉnh sửa Word cho mẫu này.', 'error');
     }
   };
 
@@ -2364,7 +2407,16 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenWordEditorForSaved(tpl)}
+                                className="h-7 px-2 rounded bg-white hover:bg-blue-50 text-[#005aab] border border-blue-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                title="Hiện file mẫu dạng Word để sửa & gắn biến trực tiếp"
+                              >
+                                <Sparkles className="w-3 h-3" />
+                                <span>Sửa Word &amp; biến</span>
+                              </button>
                               {!tpl.isDefault && (
                                 <button
                                   type="button"
@@ -2510,6 +2562,23 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           </div>
         )}
       </div>
+
+      <AiTemplateAutoTagModal
+        isOpen={Boolean(editingWordTplSource)}
+        onClose={() => setEditingWordTplSource(null)}
+        templateSource={editingWordTplSource}
+        ownerUsername={targetUsername}
+        services={availableServices}
+        onSavedTemplate={async (savedMeta, appliedCount) => {
+          await reloadTemplates(services, templateKind, savedMeta.id);
+          onTemplateLibraryChanged?.();
+          showToast(
+            `Đã cập nhật ${appliedCount} vị trí biến cho mẫu "${savedMeta.name}" (${savedMeta.detectedTags.length} biến).`,
+            'success'
+          );
+        }}
+        showToast={showToast}
+      />
     </div>
   );
 };

@@ -11,14 +11,18 @@ import {
   FileUp,
   Layers,
   Loader2,
+  MousePointerClick,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
   Tag,
+  Trash2,
   Upload,
+  X,
 } from 'lucide-react';
+import { renderAsync } from 'docx-preview';
 import { ToastType } from '../types';
 import {
   AiTemplateAutoTagSuggestion,
@@ -30,9 +34,10 @@ import {
   DocxApprovedAutoTag,
   DocxExtractedSlot,
   applyDocxAutoTags,
-  getSampleWordMergePreviewMap,
   extractDocxTaggableSlots,
+  getSampleWordMergePreviewMap,
   inspectDocxTemplate,
+  prepareDocxForInteractivePreview,
 } from '../utils/customDocxMerge';
 import {
   CustomWordDocKind,
@@ -71,6 +76,16 @@ interface EditableAutoTagRow {
   reason: string;
   selected: boolean;
   isManual?: boolean;
+}
+
+interface WordFloatingPickerState {
+  slot: DocxExtractedSlot;
+  mode: 'REPLACE_SELECTION' | 'EDIT_TAG' | 'EMPTY_CELL';
+  selectedText: string;
+  anchorText: string;
+  beforeText: string;
+  matchedRowId?: string;
+  rect: { top: number; left: number; bottom: number };
 }
 
 interface AiTemplateBuilderPanelProps {
@@ -174,6 +189,77 @@ function renderSamplePreviewLine(
   });
 }
 
+function normalizeWordDomText(input: string): string {
+  return input.replace(/[\u2003\u2002\u00A0\t]+/g, ' ');
+}
+
+function getParagraphElementTextAndOffset(
+  pEl: Element,
+  targetContainer: Node,
+  targetOffset: number
+): { fullText: string; offset: number } {
+  const fullText = normalizeWordDomText(pEl.textContent || '');
+  try {
+    const pre = document.createRange();
+    pre.selectNodeContents(pEl);
+    pre.setEnd(targetContainer, targetOffset);
+    const offset = normalizeWordDomText(pre.toString()).length;
+    return { fullText, offset: Math.max(0, Math.min(fullText.length, offset)) };
+  } catch {
+    return { fullText, offset: 0 };
+  }
+}
+
+function scoreTagSuggestionRelevance(
+  contextRaw: string,
+  tagItem: { tag: string; label: string; example: string }
+): number {
+  const ctx = contextRaw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  if (!ctx) return 0;
+
+  const keywordsMap: Array<[RegExp, string[]]> = [
+    [/(ten khach|ben a|don vi|cong ty|to chuc|co quan|kinh gui)/, ['{ten_khach_hang}', '{ten_khach_hang_hoa}']],
+    [/(dai dien|ong\/ba|ong \/ ba|ho va ten|nguoi ky)/, ['{nguoi_dai_dien}', '{ten_nguoi_dai_dien}', '{ho_ten_khach_hang}']],
+    [/(chuc vu)/, ['{chuc_vu_dai_dien}', '{chuc_vu}']],
+    [/(ma so thue|mst)/, ['{ma_so_thue}']],
+    [/(dia chi|tru so)/, ['{dia_chi}', '{dia_chi_khach_hang}']],
+    [/(dien thoai|sdt|hotline|di dong|tel)/, ['{so_dien_thoai}', '{dien_thoai}']],
+    [/(email|thu dien tu|mail)/, ['{email}', '{email_nhan_hoa_don}']],
+    [/(so tai khoan|stk|ngan hang)/, ['{so_tai_khoan}', '{ngan_hang}']],
+    [/(serial|token|usb)/, ['{serial_token}', '{ma_thiet_bi}']],
+    [/(goi cuoc|ten goi|dich vu)/, ['{ten_goi_cuoc}', '{ten_dich_vu}']],
+    [/(so hop dong|so hd|ma hop dong)/, ['{so_hop_dong}']],
+    [/(so bien ban|bien ban)/, ['{so_bien_ban}']],
+    [/(ngay ky|ngay ban giao|hieu luc|tu ngay|ngay\s*\.\.\.)/, ['{ngay_ban_giao}', '{ngay_ky}', '{ngay_hieu_luc}', '{ngay_hom_nay}']],
+    [/(tong tien|thanh tien|gia tri|so tien|phi|cuoc)/, ['{tong_tien_sau_vat}', '{thanh_tien}', '{tong_tien_truoc_vat}', '{tong_tien_chu}']],
+    [/(cccd|cmnd|so dinh danh)/, ['{so_cccd}', '{ngay_cap_cccd}']],
+  ];
+
+  let score = 0;
+  for (const [regex, tags] of keywordsMap) {
+    if (regex.test(ctx) && tags.includes(tagItem.tag)) {
+      score += 10;
+    }
+  }
+
+  const labelNorm = `${tagItem.label} ${tagItem.tag}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[{}_.-]/g, ' ');
+  for (const token of labelNorm.split(/\s+/)) {
+    if (token.length >= 3 && ctx.includes(token)) {
+      score += 2;
+    }
+  }
+  return score;
+}
+
 function highlightTagsNodes(text: string): React.ReactNode {
   if (!text) return null;
   const parts = text.split(/(\{[a-zA-Z0-9_.-]+\})/g);
@@ -213,10 +299,21 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [metaIsDefault, setMetaIsDefault] = useState(true);
 
   const [slots, setSlots] = useState<DocxExtractedSlot[]>([]);
+  const [syntheticSlots, setSyntheticSlots] = useState<DocxExtractedSlot[]>([]);
   const [rows, setRows] = useState<EditableAutoTagRow[]>([]);
   const [manualLineEdits, setManualLineEdits] = useState<Record<string, string>>({});
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
+  const [activeWordSlotId, setActiveWordSlotId] = useState<string | null>(null);
   const [activeTagPickerSlotId, setActiveTagPickerSlotId] = useState<string | null>(null);
+
+  // Word authentic preview & floating selection picker
+  const [wordPreviewRendering, setWordPreviewRendering] = useState(false);
+  const [wordPreviewError, setWordPreviewError] = useState('');
+  const [floatingPicker, setFloatingPicker] = useState<WordFloatingPickerState | null>(null);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerCustomTag, setPickerCustomTag] = useState('');
+  const [pickerInlineEditOpen, setPickerInlineEditOpen] = useState(false);
+  const [pickerInlineText, setPickerInlineText] = useState('');
 
   const [templateSummary, setTemplateSummary] = useState('');
   const [scanning, setScanning] = useState(false);
@@ -227,10 +324,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [savedSuccessMeta, setSavedSuccessMeta] = useState<CustomWordTemplateMeta | null>(null);
 
   // Edit frame view controls
-  const [editorMode, setEditorMode] = useState<'DOC_FRAME' | 'TAG_TABLE'>('DOC_FRAME');
+  const [editorMode, setEditorMode] = useState<'WORD_PAGE' | 'DOC_FRAME' | 'TAG_TABLE'>('WORD_PAGE');
   const [lineFilterMode, setLineFilterMode] = useState<'ALL' | 'TAGGED_OR_EDITED'>('ALL');
   const [showSamplePreview, setShowSamplePreview] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [tagSidebarFilter, setTagSidebarFilter] = useState('');
+  const [customTagInput, setCustomTagInput] = useState('');
   const [confidenceFilter, setConfidenceFilter] = useState<'ALL' | 'HIGH'>('ALL');
 
   // Manual row builder in tag table
@@ -241,6 +340,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lineInputRefs = useRef<Record<string, HTMLInputElement | HTMLTextAreaElement | null>>({});
+  const wordScrollRef = useRef<HTMLDivElement | null>(null);
+  const wordHostRef = useRef<HTMLDivElement | null>(null);
+  const floatingPopoverRef = useRef<HTMLDivElement | null>(null);
+  const pickerSearchInputRef = useRef<HTMLInputElement | null>(null);
   const samplePreviewMap = useMemo(() => getSampleWordMergePreviewMap(), []);
 
   const serviceOptions = useMemo(() => {
@@ -278,11 +381,32 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     [selectableGroups]
   );
 
+  const allInteractiveSlots = useMemo(
+    () => [...slots, ...syntheticSlots],
+    [slots, syntheticSlots]
+  );
+
   const slotMap = useMemo(() => {
     const map = new Map<string, DocxExtractedSlot>();
-    slots.forEach((s) => map.set(s.slotId, s));
+    allInteractiveSlots.forEach((s) => map.set(s.slotId, s));
     return map;
-  }, [slots]);
+  }, [allInteractiveSlots]);
+
+  const filteredSidebarTagGroups = useMemo(() => {
+    const q = tagSidebarFilter.trim().toLowerCase();
+    if (!q) return selectableGroups;
+    return selectableGroups
+      .map((g) => ({
+        ...g,
+        items: g.items.filter(
+          (item) =>
+            item.tag.toLowerCase().includes(q) ||
+            item.label.toLowerCase().includes(q) ||
+            item.example.toLowerCase().includes(q)
+        ),
+      }))
+      .filter((g) => g.items.length > 0);
+  }, [selectableGroups, tagSidebarFilter]);
 
   const rowsBySlotMap = useMemo(() => {
     const map = new Map<string, EditableAutoTagRow[]>();
@@ -302,12 +426,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setRows([]);
     setManualLineEdits({});
     setEditingSlotId(null);
+    setActiveWordSlotId(null);
     setActiveTagPickerSlotId(null);
+    setFloatingPicker(null);
+    setSyntheticSlots([]);
+    setWordPreviewError('');
 
     try {
       inspectDocxTemplate(targetSource.binary);
       const extracted = extractDocxTaggableSlots(targetSource.binary);
       setSlots(extracted);
+      try {
+        const prep = prepareDocxForInteractivePreview(targetSource.binary, extracted);
+        setSyntheticSlots(prep.syntheticSlots);
+      } catch {
+        setSyntheticSlots([]);
+      }
 
       if (extracted.length === 0) {
         setScanError(
@@ -628,6 +762,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     const currentText = getSlotDisplayText(slot);
     const inputEl = lineInputRefs.current[slot.slotId];
     let nextText = '';
+    let nextCaretPos: number | null = null;
     if (
       inputEl &&
       typeof inputEl.selectionStart === 'number' &&
@@ -636,16 +771,58 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       const start = inputEl.selectionStart;
       const end = inputEl.selectionEnd;
       nextText = currentText.slice(0, start) + tag + currentText.slice(end);
+      nextCaretPos = start + tag.length;
+    } else if (/(\.{3,}|_{3,}|…{2,}|☐|□)/.test(currentText)) {
+      const m = /(\.{3,}|_{3,}|…{2,}|☐|□)/.exec(currentText);
+      if (m && typeof m.index === 'number') {
+        nextText =
+          currentText.slice(0, m.index) +
+          tag +
+          currentText.slice(m.index + m[0].length);
+        nextCaretPos = m.index + tag.length;
+      } else {
+        const trimmedEnd = currentText.replace(/\s+$/g, '');
+        nextText = trimmedEnd ? `${trimmedEnd} ${tag}` : tag;
+        nextCaretPos = nextText.length;
+      }
     } else {
       const trimmedEnd = currentText.replace(/\s+$/g, '');
       nextText = trimmedEnd ? `${trimmedEnd} ${tag}` : tag;
+      nextCaretPos = nextText.length;
     }
     setManualLineEdits((prev) => ({
       ...prev,
       [slot.slotId]: nextText,
     }));
     setEditingSlotId(slot.slotId);
+    setActiveWordSlotId(slot.slotId);
     setActiveTagPickerSlotId(null);
+    if (nextCaretPos !== null) {
+      const pos = nextCaretPos;
+      window.requestAnimationFrame(() => {
+        const el = lineInputRefs.current[slot.slotId];
+        if (el) {
+          el.focus();
+          try {
+            el.setSelectionRange(pos, pos);
+          } catch {
+            // ignore
+          }
+        }
+      });
+    }
+  };
+
+  const handleStripDotsFromSlot = (slot: DocxExtractedSlot) => {
+    const currentText = getSlotDisplayText(slot);
+    const cleaned = currentText
+      .replace(/(\.{3,}|_{3,}|…{2,})/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trimEnd();
+    setManualLineEdits((prev) => ({
+      ...prev,
+      [slot.slotId]: cleaned,
+    }));
   };
 
   const handleAddManualRow = () => {
@@ -714,6 +891,584 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     }
 
     return list;
+  };
+
+  const livePatchedBuffer = useMemo(() => {
+    if (!source) return null;
+    const approved = buildApprovedList();
+    if (approved.length === 0) return source.binary;
+    try {
+      return applyDocxAutoTags(source.binary, approved).patchedBuffer;
+    } catch {
+      return source.binary;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, rows, manualLineEdits, slotMap]);
+
+  const pickerSuggestions = useMemo(() => {
+    if (!floatingPicker) {
+      return { recommended: [] as typeof tagCatalogFlat, filteredGroups: selectableGroups };
+    }
+    const ctx = `${floatingPicker.beforeText} ${floatingPicker.slot.contextHint} ${floatingPicker.slot.text}`;
+    const ranked = tagCatalogFlat
+      .map((item) => ({
+        item,
+        score: scoreTagSuggestionRelevance(ctx, item),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 5)
+      .map((x) => x.item);
+
+    const q = pickerSearch.trim().toLowerCase();
+    const filteredGroups = !q
+      ? selectableGroups
+      : selectableGroups
+          .map((g) => ({
+            ...g,
+            items: g.items.filter(
+              (item) =>
+                item.tag.toLowerCase().includes(q) ||
+                item.label.toLowerCase().includes(q) ||
+                item.example.toLowerCase().includes(q)
+            ),
+          }))
+          .filter((g) => g.items.length > 0);
+
+    return { recommended: ranked, filteredGroups };
+  }, [floatingPicker, pickerSearch, tagCatalogFlat, selectableGroups]);
+
+  useEffect(() => {
+    if (!floatingPicker) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFloatingPicker(null);
+      }
+    };
+    const handleDocMouseDown = (e: MouseEvent) => {
+      if (
+        floatingPopoverRef.current &&
+        !floatingPopoverRef.current.contains(e.target as Node)
+      ) {
+        setFloatingPicker(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    document.addEventListener('mousedown', handleDocMouseDown);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      document.removeEventListener('mousedown', handleDocMouseDown);
+    };
+  }, [floatingPicker]);
+
+  useEffect(() => {
+    if (floatingPicker) {
+      const t = window.setTimeout(() => {
+        pickerSearchInputRef.current?.focus();
+      }, 20);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+  }, [floatingPicker]);
+
+  useEffect(() => {
+    if (editorMode !== 'WORD_PAGE' || scanning || !livePatchedBuffer || !source) {
+      return;
+    }
+    const hostEl = wordHostRef.current;
+    if (!hostEl) return;
+
+    let cancelled = false;
+    const scrollEl = wordScrollRef.current;
+    const prevTop = scrollEl?.scrollTop || 0;
+    const prevLeft = scrollEl?.scrollLeft || 0;
+    const prevHeight = hostEl.offsetHeight;
+    if (prevHeight > 120) {
+      hostEl.style.minHeight = `${prevHeight}px`;
+    }
+
+    setWordPreviewRendering(true);
+    setWordPreviewError('');
+
+    const runRender = async () => {
+      try {
+        const { previewBuffer } = prepareDocxForInteractivePreview(
+          livePatchedBuffer,
+          allInteractiveSlots,
+          samplePreviewMap,
+          showSamplePreview
+        );
+        if (cancelled) return;
+
+        await renderAsync(previewBuffer, hostEl, undefined, {
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          breakPages: true,
+          experimental: true,
+          useBase64URL: true,
+          renderHeaders: true,
+          renderFooters: true,
+          ignoreLastRenderedPageBreak: false,
+        });
+        if (cancelled) return;
+
+        const editedSlotIds = new Set<string>(Object.keys(manualLineEdits));
+        rows.forEach((r) => {
+          if (r.selected) editedSlotIds.add(r.slotId);
+        });
+
+        const bmSpans = hostEl.querySelectorAll('span[id^="vnpt_slot_"]');
+        bmSpans.forEach((span) => {
+          const slotId = span.id.replace(/^vnpt_slot_/, '');
+          const pEl = span.closest('p');
+          if (pEl) {
+            pEl.setAttribute('data-slot-id', slotId);
+            pEl.classList.add('vnpt-word-p');
+            if (editedSlotIds.has(slotId)) {
+              pEl.classList.add('vnpt-word-p-edited');
+            }
+            const tdEl = pEl.closest('td, th');
+            if (tdEl) {
+              const tdText = normalizeWordDomText(tdEl.textContent || '').trim();
+              if (!tdEl.getAttribute('data-slot-id') && (!tdText || tdEl.querySelectorAll('p').length <= 1)) {
+                tdEl.setAttribute('data-slot-id', slotId);
+                tdEl.classList.add('vnpt-word-cell');
+              }
+            }
+          }
+        });
+
+        // Decorate {variable} tags and search hits inside text nodes without changing textContent
+        const qNeedle = searchQuery.trim();
+        const qNeedleLower = qNeedle.toLowerCase();
+        const walker = document.createTreeWalker(hostEl, NodeFilter.SHOW_TEXT);
+        const textNodes: Text[] = [];
+        let node = walker.nextNode();
+        while (node) {
+          const parentEl = node.parentElement;
+          const val = node.nodeValue || '';
+          if (
+            parentEl &&
+            !parentEl.closest('style, script, svg, mark') &&
+            (val.includes('{') || (qNeedleLower && val.toLowerCase().includes(qNeedleLower)))
+          ) {
+            textNodes.push(node as Text);
+          }
+          node = walker.nextNode();
+        }
+
+        for (const tNode of textNodes) {
+          const val = tNode.nodeValue || '';
+          if (!val) continue;
+
+          if (!showSamplePreview && /\{[a-zA-Z0-9_.-]+\}/.test(val)) {
+            const parts = val.split(/(\{[a-zA-Z0-9_.-]+\})/g);
+            const frag = document.createDocumentFragment();
+            let changed = false;
+            for (const part of parts) {
+              if (/^\{[a-zA-Z0-9_.-]+\}$/.test(part)) {
+                const mark = document.createElement('mark');
+                mark.className = 'vnpt-docx-tag-pill';
+                mark.setAttribute('data-vnpt-tag', part);
+                mark.title = 'Bấm đúp để đổi biến hoặc gỡ biến';
+                mark.textContent = part;
+                frag.appendChild(mark);
+                changed = true;
+              } else if (part) {
+                frag.appendChild(document.createTextNode(part));
+              }
+            }
+            if (changed && tNode.parentNode) {
+              tNode.parentNode.replaceChild(frag, tNode);
+              continue;
+            }
+          }
+
+          if (qNeedleLower) {
+            const idx = val.toLowerCase().indexOf(qNeedleLower);
+            if (idx !== -1 && tNode.parentNode) {
+              const frag = document.createDocumentFragment();
+              if (idx > 0) frag.appendChild(document.createTextNode(val.slice(0, idx)));
+              const hit = document.createElement('mark');
+              hit.className = 'vnpt-docx-search-hit';
+              hit.textContent = val.slice(idx, idx + qNeedle.length);
+              frag.appendChild(hit);
+              if (idx + qNeedle.length < val.length) {
+                frag.appendChild(document.createTextNode(val.slice(idx + qNeedle.length)));
+              }
+              tNode.parentNode.replaceChild(frag, tNode);
+            }
+          }
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setWordPreviewError(
+            err instanceof Error ? err.message : 'Không thể hiển thị trực tiếp định dạng Word này.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          hostEl.style.minHeight = '';
+          if (scrollEl) {
+            scrollEl.scrollTop = prevTop;
+            scrollEl.scrollLeft = prevLeft;
+          }
+          setWordPreviewRendering(false);
+        }
+      }
+    };
+
+    void runRender();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editorMode, scanning, livePatchedBuffer, showSamplePreview, searchQuery, source]);
+
+  const openPickerAtRect = (nextState: WordFloatingPickerState) => {
+    setActiveWordSlotId(nextState.slot.slotId);
+    setPickerSearch('');
+    setPickerCustomTag('');
+    setPickerInlineEditOpen(false);
+    setPickerInlineText(getSlotDisplayText(nextState.slot));
+    setFloatingPicker(nextState);
+  };
+
+  const applyTagFromPicker = (chosenTagRaw: string, pickerOverride?: WordFloatingPickerState) => {
+    const targetPicker = pickerOverride || floatingPicker;
+    if (!targetPicker) return;
+
+    const cleanTag = chosenTagRaw.startsWith('{') && chosenTagRaw.endsWith('}')
+      ? chosenTagRaw
+      : `{${chosenTagRaw.replace(/[{}\s]/g, '')}}`;
+    if (cleanTag === '{}') return;
+
+    const { slot, mode, selectedText, anchorText, matchedRowId } = targetPicker;
+
+    if (Object.prototype.hasOwnProperty.call(manualLineEdits, slot.slotId)) {
+      const current = manualLineEdits[slot.slotId];
+      const next =
+        mode === 'EMPTY_CELL'
+          ? current.trim()
+            ? current.replace(selectedText, cleanTag)
+            : cleanTag
+          : replaceSingleSnippet(current, anchorText, selectedText, cleanTag);
+      setManualLineEdits((prev) => ({
+        ...prev,
+        [slot.slotId]: next,
+      }));
+    } else if (matchedRowId) {
+      updateRow(matchedRowId, {
+        tag: cleanTag,
+        selected: true,
+        isManual: true,
+      });
+    } else if (mode === 'EMPTY_CELL') {
+      const existingEmptyRow = rows.find(
+        (r) => r.slotId === slot.slotId && r.actionType === 'FILL_EMPTY'
+      );
+      if (existingEmptyRow) {
+        updateRow(existingEmptyRow.id, { tag: cleanTag, selected: true, isManual: true });
+      } else {
+        setRows((prev) => [
+          ...prev,
+          {
+            id: `word_fill_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            slotId: slot.slotId,
+            actionType: 'FILL_EMPTY',
+            anchorText: '',
+            targetSnippet: '',
+            tag: cleanTag,
+            confidence: 'HIGH',
+            reason: 'Điền trực tiếp trên trang Word',
+            selected: true,
+            isManual: true,
+          },
+        ]);
+      }
+    } else {
+      setRows((prev) => [
+        ...prev,
+        {
+          id: `word_sel_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          slotId: slot.slotId,
+          actionType: 'REPLACE_TEXT',
+          anchorText: anchorText || selectedText,
+          targetSnippet: selectedText,
+          tag: cleanTag,
+          confidence: 'HIGH',
+          reason: 'Quét chọn / bấm đúp trên trang Word',
+          selected: true,
+          isManual: true,
+        },
+      ]);
+    }
+
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // ignore
+    }
+    setFloatingPicker(null);
+    showToast(`Đã gắn biến ${cleanTag}`, 'success');
+  };
+
+  const handleRemoveTagFromPicker = () => {
+    if (!floatingPicker) return;
+    const { slot, selectedText, anchorText, matchedRowId } = floatingPicker;
+
+    if (Object.prototype.hasOwnProperty.call(manualLineEdits, slot.slotId)) {
+      const updated = replaceSingleSnippet(
+        manualLineEdits[slot.slotId],
+        anchorText,
+        selectedText,
+        '........'
+      );
+      setManualLineEdits((prev) => ({
+        ...prev,
+        [slot.slotId]: updated,
+      }));
+    } else if (matchedRowId) {
+      const targetRow = rows.find((r) => r.id === matchedRowId);
+      if (targetRow?.isManual) {
+        setRows((prev) => prev.filter((r) => r.id !== matchedRowId));
+      } else {
+        updateRow(matchedRowId, { selected: false });
+      }
+    } else if (selectedText) {
+      setRows((prev) => [
+        ...prev,
+        {
+          id: `word_untag_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          slotId: slot.slotId,
+          actionType: 'REPLACE_TEXT',
+          anchorText: anchorText || selectedText,
+          targetSnippet: selectedText,
+          tag: '........',
+          confidence: 'HIGH',
+          reason: 'Gỡ biến trên trang Word',
+          selected: true,
+          isManual: true,
+        },
+      ]);
+    }
+
+    setFloatingPicker(null);
+    showToast(`Đã gỡ biến ${selectedText}`, 'info');
+  };
+
+  const findMatchedRowForTag = (slotId: string, tagText: string): EditableAutoTagRow | undefined => {
+    return rows.find((r) => r.slotId === slotId && r.selected && r.tag === tagText);
+  };
+
+  const handleWordSurfaceDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (editorMode !== 'WORD_PAGE' || !wordHostRef.current) return;
+    if (showSamplePreview) {
+      showToast('Hãy tắt "Xem thử dữ liệu mẫu" trước khi bấm đúp đặt biến.', 'warning');
+      return;
+    }
+
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    // 1. Direct double-click on an existing highlighted {tag} pill
+    const pillEl = target.closest('[data-vnpt-tag]') as HTMLElement | null;
+    if (pillEl) {
+      const tagText = pillEl.getAttribute('data-vnpt-tag') || pillEl.textContent?.trim() || '';
+      const slotEl = pillEl.closest('[data-slot-id]') as HTMLElement | null;
+      const slotId = slotEl?.getAttribute('data-slot-id') || '';
+      const slot = slotMap.get(slotId);
+      if (slot && tagText) {
+        const { fullText, offset } = getParagraphElementTextAndOffset(slotEl!, pillEl, 0);
+        const anchorText = fullText.slice(
+          Math.max(0, offset - 24),
+          Math.min(fullText.length, offset + tagText.length + 12)
+        );
+        const rect = pillEl.getBoundingClientRect();
+        openPickerAtRect({
+          slot,
+          mode: 'EDIT_TAG',
+          selectedText: tagText,
+          anchorText,
+          beforeText: fullText.slice(0, offset + tagText.length),
+          matchedRowId: findMatchedRowForTag(slot.slotId, tagText)?.id,
+          rect: { top: rect.top, left: rect.left, bottom: rect.bottom },
+        });
+        return;
+      }
+    }
+
+    // 2. Find enclosing paragraph/cell slot
+    const slotEl = target.closest('[data-slot-id]') as HTMLElement | null;
+    if (!slotEl) return;
+    const slotId = slotEl.getAttribute('data-slot-id') || '';
+    const slot = slotMap.get(slotId);
+    if (!slot) return;
+
+    const pEl = (target.closest('p[data-slot-id]') ||
+      slotEl.querySelector('p[data-slot-id]') ||
+      slotEl) as Element;
+    const rawPText = normalizeWordDomText(pEl.textContent || '');
+
+    // Empty cell or empty paragraph
+    if (!rawPText.trim()) {
+      const rect = slotEl.getBoundingClientRect();
+      openPickerAtRect({
+        slot,
+        mode: 'EMPTY_CELL',
+        selectedText: '',
+        anchorText: '',
+        beforeText: slot.contextHint || '',
+        rect: {
+          top: e.clientY || rect.top,
+          left: e.clientX || rect.left,
+          bottom: (e.clientY || rect.top) + 18,
+        },
+      });
+      return;
+    }
+
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (!pEl.contains(range.startContainer)) return;
+
+    const { fullText, offset } = getParagraphElementTextAndOffset(
+      pEl,
+      range.startContainer,
+      range.startOffset
+    );
+    const rawSelected = normalizeWordDomText(range.toString()).trim();
+
+    // Expand contiguous {tag} or contiguous dotted/underscore run [._…☐□]{2,} around double-click offset
+    let tokenStart = offset;
+    let tokenEnd = Math.min(fullText.length, offset + rawSelected.length);
+    let pickedText = rawSelected;
+    let mode: WordFloatingPickerState['mode'] = 'REPLACE_SELECTION';
+
+    // Check if inside a {variable}
+    const openBrace = fullText.lastIndexOf('{', offset);
+    const closeBrace = openBrace !== -1 ? fullText.indexOf('}', openBrace) : -1;
+    if (
+      openBrace !== -1 &&
+      closeBrace !== -1 &&
+      offset >= openBrace &&
+      offset <= closeBrace + 1 &&
+      /^\{[a-zA-Z0-9_.-]+\}$/.test(fullText.slice(openBrace, closeBrace + 1))
+    ) {
+      tokenStart = openBrace;
+      tokenEnd = closeBrace + 1;
+      pickedText = fullText.slice(tokenStart, tokenEnd);
+      mode = 'EDIT_TAG';
+    } else {
+      const isBlankChar = (ch: string) => /[._…☐□]/.test(ch);
+      const probeIdx =
+        offset < fullText.length && isBlankChar(fullText[offset])
+          ? offset
+          : offset > 0 && isBlankChar(fullText[offset - 1])
+          ? offset - 1
+          : -1;
+      if (probeIdx !== -1) {
+        let s = probeIdx;
+        let en = probeIdx + 1;
+        while (s > 0 && isBlankChar(fullText[s - 1])) s -= 1;
+        while (en < fullText.length && isBlankChar(fullText[en])) en += 1;
+        if (en - s >= 2 || /[☐□]/.test(fullText[probeIdx])) {
+          tokenStart = s;
+          tokenEnd = en;
+          pickedText = fullText.slice(tokenStart, tokenEnd).trim();
+        }
+      } else if (!pickedText) {
+        // Fallback word boundary around caret
+        let s = offset;
+        let en = offset;
+        while (s > 0 && !/[\s,;:]/.test(fullText[s - 1])) s -= 1;
+        while (en < fullText.length && !/[\s,;:]/.test(fullText[en])) en += 1;
+        tokenStart = s;
+        tokenEnd = en;
+        pickedText = fullText.slice(tokenStart, tokenEnd).trim();
+      }
+    }
+
+    if (!pickedText) return;
+
+    const anchorText = fullText.slice(
+      Math.max(0, tokenStart - 24),
+      Math.min(fullText.length, tokenEnd + 12)
+    );
+    const rect = range.getBoundingClientRect();
+    openPickerAtRect({
+      slot,
+      mode,
+      selectedText: pickedText,
+      anchorText,
+      beforeText: fullText.slice(0, tokenEnd),
+      matchedRowId:
+        mode === 'EDIT_TAG' ? findMatchedRowForTag(slot.slotId, pickedText)?.id : undefined,
+      rect: {
+        top: rect.width > 0 ? rect.top : e.clientY,
+        left: rect.width > 0 ? rect.left : e.clientX,
+        bottom: rect.width > 0 ? rect.bottom : e.clientY + 18,
+      },
+    });
+  };
+
+  const handleWordSurfaceMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (editorMode !== 'WORD_PAGE' || !wordHostRef.current) return;
+    // Let onDoubleClick handle double/triple clicks
+    if (e.detail >= 2) return;
+
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+
+    const range = sel.getRangeAt(0);
+    if (!wordHostRef.current.contains(range.commonAncestorContainer)) return;
+
+    const selectedClean = normalizeWordDomText(range.toString()).trim();
+    if (selectedClean.length < 1) return;
+
+    if (showSamplePreview) {
+      showToast('Hãy tắt "Xem thử dữ liệu mẫu" trước khi quét chọn đặt biến.', 'warning');
+      return;
+    }
+
+    const startNodeEl =
+      range.startContainer.nodeType === 1
+        ? (range.startContainer as Element)
+        : range.startContainer.parentElement;
+    const pEl = startNodeEl?.closest('p[data-slot-id]') as Element | null;
+    if (!pEl) return;
+
+    const slotId = pEl.getAttribute('data-slot-id') || '';
+    const slot = slotMap.get(slotId);
+    if (!slot) return;
+
+    const { fullText, offset } = getParagraphElementTextAndOffset(
+      pEl,
+      range.startContainer,
+      range.startOffset
+    );
+    const isSingleTag = /^\{[a-zA-Z0-9_.-]+\}$/.test(selectedClean);
+    const anchorText = fullText.slice(
+      Math.max(0, offset - 24),
+      Math.min(fullText.length, offset + selectedClean.length + 12)
+    );
+    const rect = range.getBoundingClientRect();
+
+    openPickerAtRect({
+      slot,
+      mode: isSingleTag ? 'EDIT_TAG' : 'REPLACE_SELECTION',
+      selectedText: selectedClean,
+      anchorText,
+      beforeText: fullText.slice(0, offset + selectedClean.length),
+      matchedRowId: isSingleTag ? findMatchedRowForTag(slot.slotId, selectedClean)?.id : undefined,
+      rect: {
+        top: rect.width > 0 ? rect.top : e.clientY,
+        left: rect.width > 0 ? rect.left : e.clientX,
+        bottom: rect.width > 0 ? rect.bottom : e.clientY + 18,
+      },
+    });
   };
 
   const handleDownloadPatchedDocx = () => {
@@ -1152,6 +1907,18 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               <div className="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 text-xs">
                 <button
                   type="button"
+                  onClick={() => setEditorMode('WORD_PAGE')}
+                  className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    editorMode === 'WORD_PAGE'
+                      ? 'bg-white text-[#005aab] shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Trang Word mẫu</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setEditorMode('DOC_FRAME')}
                   className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                     editorMode === 'DOC_FRAME'
@@ -1159,8 +1926,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>Khung sửa nội dung ({slots.length} dòng)</span>
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Theo từng dòng ({slots.length})</span>
                 </button>
                 <button
                   type="button"
@@ -1176,36 +1943,38 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 </button>
               </div>
 
-              <div className="relative w-52">
+              <div className="relative w-48 sm:w-52">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tìm dòng, tên biến..."
+                  placeholder="Tìm chữ, tên biến..."
                   className="w-full h-8 pl-8 pr-2.5 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:border-[#005aab]"
                 />
               </div>
 
-              {editorMode === 'DOC_FRAME' ? (
+              {editorMode !== 'TAG_TABLE' ? (
                 <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLineFilterMode((m) =>
-                        m === 'ALL' ? 'TAGGED_OR_EDITED' : 'ALL'
-                      )
-                    }
-                    className={`h-8 px-2.5 rounded-md border text-xs font-medium whitespace-nowrap cursor-pointer ${
-                      lineFilterMode === 'TAGGED_OR_EDITED'
-                        ? 'bg-blue-50 border-blue-300 text-[#005aab]'
-                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {lineFilterMode === 'TAGGED_OR_EDITED'
-                      ? 'Đang lọc: Dòng có biến'
-                      : 'Hiện: Toàn bộ văn bản'}
-                  </button>
+                  {editorMode === 'DOC_FRAME' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLineFilterMode((m) =>
+                          m === 'ALL' ? 'TAGGED_OR_EDITED' : 'ALL'
+                        )
+                      }
+                      className={`h-8 px-2.5 rounded-md border text-xs font-medium whitespace-nowrap cursor-pointer ${
+                        lineFilterMode === 'TAGGED_OR_EDITED'
+                          ? 'bg-blue-50 border-blue-300 text-[#005aab]'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {lineFilterMode === 'TAGGED_OR_EDITED'
+                        ? 'Đang lọc: Dòng có biến'
+                        : 'Hiện: Toàn bộ văn bản'}
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1393,7 +2162,424 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               <span>Thử quét lại</span>
             </button>
           </div>
-        ) : editorMode === 'DOC_FRAME' ? (
+        ) : editorMode === 'WORD_PAGE' && !wordPreviewError ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[460px]">
+            <style>{`
+              .vnpt-docx-preview-host .docx-wrapper {
+                background: transparent !important;
+                padding: 16px 10px 28px !important;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 18px;
+              }
+              .vnpt-docx-preview-host section.docx {
+                box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12) !important;
+                border: 1px solid #cbd5e1;
+                margin-bottom: 0 !important;
+                user-select: text;
+                -webkit-user-select: text;
+              }
+              .vnpt-docx-preview-host .vnpt-word-p {
+                cursor: text;
+                transition: background-color 0.12s ease;
+              }
+              .vnpt-docx-preview-host .vnpt-word-p:hover {
+                background-color: rgba(219, 234, 254, 0.35);
+              }
+              .vnpt-docx-preview-host .vnpt-word-p-edited {
+                box-shadow: -3px 0 0 #005aab;
+              }
+              .vnpt-docx-preview-host .vnpt-word-cell:hover {
+                background-color: rgba(219, 234, 254, 0.25);
+              }
+              .vnpt-docx-preview-host mark.vnpt-docx-tag-pill {
+                background-color: #dbeafe;
+                color: #005aab;
+                border: 1px solid #93c5fd;
+                border-radius: 3px;
+                padding: 0 3px;
+                font-weight: 600;
+                cursor: pointer;
+              }
+              .vnpt-docx-preview-host mark.vnpt-docx-tag-pill:hover {
+                background-color: #bfdbfe;
+                border-color: #005aab;
+              }
+              .vnpt-docx-preview-host mark.vnpt-docx-search-hit {
+                background-color: #fde68a;
+                color: #0f172a;
+                border-radius: 2px;
+              }
+            `}</style>
+
+            {/* Left 8 cols: 100% Authentic Microsoft Word Page via docx-preview */}
+            <div
+              ref={wordScrollRef}
+              className="lg:col-span-8 bg-slate-200/80 overflow-auto relative min-h-[460px]"
+            >
+              {scanError && (
+                <div className="m-3 mb-0 px-3.5 py-2 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    AI chưa quét hết tự động ({scanError}). Bạn quét chọn hoặc bấm đúp trực tiếp trên trang Word dưới đây để đặt biến.
+                  </span>
+                </div>
+              )}
+
+              <div className="mx-3 mt-3 px-3 py-1.5 rounded-md bg-white/95 border border-slate-300 text-[11.5px] text-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <MousePointerClick className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                  <span>
+                    <strong>Quét chọn</strong> chữ / dấu chấm <code className="font-mono">....</code> hoặc <strong>bấm đúp chuột</strong> vào bất kỳ chỗ nào (hoặc ô bảng) trên trang Word để đặt biến.
+                  </span>
+                </span>
+                {wordPreviewRendering && (
+                  <span className="inline-flex items-center gap-1 text-[#005aab] font-semibold">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Đang cập nhật trang Word...</span>
+                  </span>
+                )}
+              </div>
+
+              <div
+                ref={wordHostRef}
+                onMouseUp={handleWordSurfaceMouseUp}
+                onDoubleClick={handleWordSurfaceDoubleClick}
+                className="vnpt-docx-preview-host w-full min-h-[420px]"
+              />
+            </div>
+
+            {/* Right 4 cols: Sticky Variable Insertion Sidebar */}
+            <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5">
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-800 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5">
+                    <FileCode className="w-3.5 h-3.5 text-[#005aab]" />
+                    <span>Kho biến trộn nhanh</span>
+                  </span>
+                </div>
+                {floatingPicker ? (
+                  <div className="text-[11px] text-[#005aab] bg-blue-50 border border-blue-200 rounded px-2 py-1.5">
+                    <div className="font-semibold truncate">
+                      Đang chọn đoạn: &ldquo;{floatingPicker.selectedText || '(Ô trống)'}&rdquo;
+                    </div>
+                    <div className="text-[10.5px] text-slate-600 truncate">
+                      Bấm biến trong popup hoặc bên dưới để gắn ngay
+                    </div>
+                  </div>
+                ) : activeWordSlotId && slotMap.get(activeWordSlotId) ? (
+                  <div className="text-[11px] text-[#005aab] bg-blue-50 border border-blue-200 rounded px-2 py-1.5">
+                    <div className="font-semibold truncate">
+                      Vị trí vừa chạm: <span className="font-mono">{activeWordSlotId}</span>
+                    </div>
+                    <div className="text-[10.5px] text-slate-600 truncate">
+                      {getSlotDisplayText(slotMap.get(activeWordSlotId)!) || '(Ô bảng trống)'}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
+                    <strong>Quét chọn</strong> đoạn chữ/dấu chấm hoặc <strong>bấm đúp</strong> vào trang Word bên trái để mở bảng chọn biến ngay tại con trỏ.
+                  </div>
+                )}
+              </div>
+
+              {/* Search & Custom Variable Add */}
+              <div className="space-y-1.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={tagSidebarFilter}
+                    onChange={(e) => setTagSidebarFilter(e.target.value)}
+                    placeholder="Tìm biến (vd: ten_khach, ngay_ky, serial...)"
+                    className="w-full h-8 pl-8 pr-2.5 rounded-md border border-slate-300 bg-white text-xs focus:outline-none focus:border-[#005aab]"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={customTagInput}
+                    onChange={(e) => setCustomTagInput(e.target.value.replace(/[{}\s]/g, ''))}
+                    placeholder="Tạo biến mới (vd: ma_hop_dong_cu)"
+                    className="flex-1 min-w-0 h-7 px-2 rounded border border-slate-300 bg-white text-[11px] font-mono focus:outline-none focus:border-[#005aab]"
+                  />
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const clean = customTagInput.trim();
+                      if (!clean) return;
+                      if (floatingPicker) {
+                        applyTagFromPicker(`{${clean}}`);
+                        setCustomTagInput('');
+                        return;
+                      }
+                      const targetSlot = activeWordSlotId ? slotMap.get(activeWordSlotId) : null;
+                      if (!targetSlot) {
+                        showToast('Hãy quét chọn hoặc bấm đúp 1 vị trí trên trang Word trước.', 'warning');
+                        return;
+                      }
+                      handleInsertTagIntoSlot(targetSlot, `{${clean}}`);
+                      setCustomTagInput('');
+                    }}
+                    className="h-7 px-2.5 rounded bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Gắn</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Grouped Variable Buttons */}
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5 max-h-[420px]">
+                {filteredSidebarTagGroups.map((grp) => (
+                  <div key={grp.groupTitle} className="space-y-1">
+                    <div className="text-[10px] font-bold text-[#005aab] uppercase tracking-wide sticky top-0 bg-slate-50 py-0.5">
+                      {grp.groupTitle}
+                    </div>
+                    <div className="space-y-1">
+                      {grp.items.map((item) => (
+                        <button
+                          key={item.tag}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            if (floatingPicker) {
+                              applyTagFromPicker(item.tag);
+                              return;
+                            }
+                            const targetSlot = activeWordSlotId
+                              ? slotMap.get(activeWordSlotId)
+                              : null;
+                            if (!targetSlot) {
+                              showToast(
+                                'Hãy quét chọn hoặc bấm đúp vào chữ/dấu chấm trên trang Word bên trái trước.',
+                                'warning'
+                              );
+                              return;
+                            }
+                            handleInsertTagIntoSlot(targetSlot, item.tag);
+                          }}
+                          className="w-full px-2 py-1.5 rounded border border-slate-200 bg-white hover:bg-blue-50 hover:border-[#005aab] text-left transition cursor-pointer flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-mono font-bold text-[#005aab] truncate">
+                              {item.tag}
+                            </div>
+                            <div className="text-[10.5px] text-slate-600 truncate">
+                              {item.label}
+                            </div>
+                          </div>
+                          <Plus className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Floating Selection / Double-Click Variable Picker Popover */}
+            {floatingPicker && (
+              <div
+                ref={floatingPopoverRef}
+                style={{
+                  top:
+                    floatingPicker.rect.bottom + 390 < window.innerHeight
+                      ? `${Math.max(12, floatingPicker.rect.bottom + 8)}px`
+                      : `${Math.max(12, floatingPicker.rect.top - 385)}px`,
+                  left: `${Math.min(
+                    Math.max(12, floatingPicker.rect.left),
+                    Math.max(12, window.innerWidth - 372)
+                  )}px`,
+                }}
+                className="fixed z-[130] w-[356px] max-w-[calc(100vw-24px)] bg-white rounded-lg border border-slate-300 shadow-2xl overflow-hidden flex flex-col"
+              >
+                <div className="px-3 py-2 bg-[#005aab] text-white flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold uppercase tracking-wide opacity-90">
+                      {floatingPicker.mode === 'EDIT_TAG'
+                        ? 'Đổi hoặc gỡ biến trộn'
+                        : floatingPicker.mode === 'EMPTY_CELL'
+                        ? `Điền biến vào ô trống [${floatingPicker.slot.slotId}]`
+                        : 'Đặt biến thay cho đoạn đã chọn'}
+                    </div>
+                    <div className="text-xs font-mono truncate mt-0.5 bg-white/15 px-1.5 py-0.5 rounded">
+                      {floatingPicker.mode === 'EMPTY_CELL'
+                        ? floatingPicker.slot.contextHint || '(Ô bảng trống)'
+                        : floatingPicker.selectedText}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFloatingPicker(null)}
+                    className="p-1 rounded hover:bg-white/20 text-white shrink-0 cursor-pointer"
+                    title="Đóng (Esc)"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="p-2.5 space-y-2 border-b border-slate-200 bg-slate-50">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={pickerSearchInputRef}
+                      type="text"
+                      value={pickerSearch}
+                      onChange={(e) => setPickerSearch(e.target.value)}
+                      placeholder="Tìm tên biến (vd: ten_khach, ngay_ky, serial...)"
+                      className="w-full h-8 pl-8 pr-2.5 rounded border border-slate-300 bg-white text-xs focus:outline-none focus:border-[#005aab]"
+                    />
+                  </div>
+
+                  {/* Custom tag creator */}
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={pickerCustomTag}
+                      onChange={(e) => setPickerCustomTag(e.target.value.replace(/[{}\s]/g, ''))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && pickerCustomTag.trim()) {
+                          e.preventDefault();
+                          applyTagFromPicker(pickerCustomTag.trim());
+                        }
+                      }}
+                      placeholder="Hoặc gõ biến tự tạo mới (vd: so_cccd)..."
+                      className="flex-1 min-w-0 h-7 px-2 rounded border border-slate-300 bg-white text-[11px] font-mono focus:outline-none focus:border-[#005aab]"
+                    />
+                    <button
+                      type="button"
+                      disabled={!pickerCustomTag.trim()}
+                      onClick={() => applyTagFromPicker(pickerCustomTag.trim())}
+                      className="h-7 px-2.5 rounded btn-primary-vnpt text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-45"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Tạo &amp; Gắn</span>
+                    </button>
+                  </div>
+
+                  {/* Quick Smart Recommendations */}
+                  {pickerSuggestions.recommended.length > 0 && !pickerSearch.trim() && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold text-emerald-700 uppercase tracking-wide">
+                        Gợi ý phù hợp ngữ cảnh
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {pickerSuggestions.recommended.map((item) => (
+                          <button
+                            key={item.tag}
+                            type="button"
+                            onClick={() => applyTagFromPicker(item.tag)}
+                            title={item.label}
+                            className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-[11px] font-mono font-semibold cursor-pointer"
+                          >
+                            {item.tag}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Scrollable Variable Catalog */}
+                <div className="max-h-52 overflow-y-auto p-2 space-y-2 bg-white">
+                  {pickerSuggestions.filteredGroups.length === 0 ? (
+                    <div className="py-4 text-center text-xs text-slate-500">
+                      Không thấy biến sẵn có. Nhập tên ở ô &ldquo;Hoặc gõ biến tự tạo mới&rdquo; bên trên rồi bấm <strong>Tạo &amp; Gắn</strong>.
+                    </div>
+                  ) : (
+                    pickerSuggestions.filteredGroups.map((grp) => (
+                      <div key={grp.groupTitle} className="space-y-1">
+                        <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wide px-1">
+                          {grp.groupTitle}
+                        </div>
+                        <div className="space-y-0.5">
+                          {grp.items.map((item) => (
+                            <button
+                              key={item.tag}
+                              type="button"
+                              onClick={() => applyTagFromPicker(item.tag)}
+                              className="w-full px-2 py-1.5 rounded hover:bg-blue-50 text-left flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="text-[11px] font-mono font-bold text-[#005aab] truncate">
+                                {item.tag}
+                              </span>
+                              <span className="text-[11px] text-slate-600 truncate">
+                                {item.label}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Inline Line Edit / Remove Tag Footer */}
+                <div className="px-2.5 py-2 bg-slate-50 border-t border-slate-200 space-y-2">
+                  {pickerInlineEditOpen && (
+                    <div className="space-y-1.5">
+                      <textarea
+                        rows={2}
+                        value={pickerInlineText}
+                        onChange={(e) => setPickerInlineText(e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-[#005aab] bg-white text-xs text-slate-900 focus:outline-none"
+                      />
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setPickerInlineEditOpen(false)}
+                          className="h-6 px-2 rounded border border-slate-300 bg-white text-[11px] text-slate-600 cursor-pointer"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setManualLineEdits((prev) => ({
+                              ...prev,
+                              [floatingPicker.slot.slotId]: pickerInlineText,
+                            }));
+                            setFloatingPicker(null);
+                            showToast('Đã cập nhật nội dung dòng trên trang Word.', 'success');
+                          }}
+                          className="h-6 px-2.5 rounded btn-primary-vnpt text-[11px] font-semibold cursor-pointer"
+                        >
+                          Lưu dòng này
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPickerInlineEditOpen((v) => !v)}
+                      className="text-[11px] font-semibold text-slate-700 hover:text-[#005aab] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      <span>{pickerInlineEditOpen ? 'Ẩn sửa cả dòng' : 'Sửa chữ cả dòng này'}</span>
+                    </button>
+
+                    {floatingPicker.mode === 'EDIT_TAG' && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveTagFromPicker}
+                        className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Gỡ biến</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : editorMode === 'DOC_FRAME' || (editorMode === 'WORD_PAGE' && wordPreviewError) ? (
           <div className="divide-y divide-slate-200">
             {scanError && (
               <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800 flex items-center gap-2">
@@ -1712,6 +2898,9 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                         onChange={(e) => updateRow(row.id, { tag: e.target.value })}
                         className="w-full h-8 px-2 rounded border border-slate-300 bg-white text-xs font-mono font-semibold text-[#005aab] focus:outline-none focus:border-[#005aab]"
                       >
+                        {!tagCatalogFlat.some((item) => item.tag === row.tag) && (
+                          <option value={row.tag}>{row.tag} — Biến tự tạo</option>
+                        )}
                         {selectableGroups.map((g) => (
                           <optgroup key={g.groupTitle} label={g.groupTitle}>
                             {g.items.map((item) => (
@@ -1734,7 +2923,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       {/* Footer Save / Export Bar */}
       <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="text-xs text-slate-600 tabular-nums">
-          Bấm trực tiếp vào dòng bất kỳ trong &ldquo;Khung sửa nội dung&rdquo; để chỉnh sửa chữ &amp; chèn biến trước khi lưu.
+          Quét chọn hoặc bấm đúp vào chữ, dấu chấm hay ô bảng trên &ldquo;Trang Word mẫu&rdquo; để đặt biến trực tiếp trước khi lưu.
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
