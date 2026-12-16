@@ -1163,7 +1163,7 @@ function sniffDocBinaryFormat(buf: ArrayBuffer): 'docx' | 'html' | 'rtf' | 'lega
   return 'legacy_doc';
 }
 
-function buildFallbackBlocksFromPlainText(text: string): Array<{
+type VerbatimConvertedBlock = {
   blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
   text?: string;
   replacements?: Array<{
@@ -1184,39 +1184,33 @@ function buildFallbackBlocksFromPlainText(text: string): Array<{
       }>;
     }>;
   }>;
-}> {
+};
+
+function classifyVerbatimTextLine(line: string): 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' {
+  if (/^(CỘNG HÒA XÃ HỘI|ĐỘC LẬP\s*-\s*TỰ DO)/i.test(line)) {
+    return 'CENTER_BOLD';
+  }
+  if (/^(HỢP ĐỒNG|BIÊN BẢN|PHỤ LỤC)/i.test(line) && line.length <= 140) {
+    return 'TITLE';
+  }
+  if (/^(ĐIỀU\s+\d+|I+\.|[IVX]+\.\s|BÊN\s+[AB]\b|MỤC\s+[IVX0-9]+)/i.test(line)) {
+    return 'HEADING';
+  }
+  return 'PARAGRAPH';
+}
+
+function buildFallbackBlocksFromPlainText(text: string): VerbatimConvertedBlock[] {
   const lines = String(text || '')
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, 240);
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0)
+    .slice(0, 5000);
 
-  const blocks: Array<{
-    blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
-    text?: string;
-    replacements?: Array<{
-      targetSnippet: string;
-      suggestedTag: string;
-      confidence: 'HIGH' | 'MEDIUM';
-      reason: string;
-    }>;
-    rows?: Array<{
-      cells: Array<{
-        text: string;
-        isHeader?: boolean;
-        replacements?: Array<{
-          targetSnippet: string;
-          suggestedTag: string;
-          confidence: 'HIGH' | 'MEDIUM';
-          reason: string;
-        }>;
-      }>;
-    }>;
-  }> = [];
+  const blocks: VerbatimConvertedBlock[] = [];
 
   let i = 0;
   while (i < lines.length) {
-    const line = lines[i];
+    const line = lines[i].trim();
     if (line.includes(' | ')) {
       const tableRows: Array<{
         cells: Array<{ text: string; isHeader?: boolean; replacements?: [] }>;
@@ -1238,19 +1232,79 @@ function buildFallbackBlocksFromPlainText(text: string): Array<{
       continue;
     }
 
-    if (/^(CỘNG HÒA XÃ HỘI|ĐỘC LẬP\s*-\s*TỰ DO)/i.test(line)) {
-      blocks.push({ blockType: 'CENTER_BOLD', text: line, replacements: [] });
-    } else if (/^(HỢP ĐỒNG|BIÊN BẢN|PHỤ LỤC)/i.test(line) && line.length <= 120) {
-      blocks.push({ blockType: 'TITLE', text: line, replacements: [] });
-    } else if (/^(ĐIỀU\s+\d+|I+\.|BÊN\s+[AB]\b|MỤC\s+[IVX0-9]+)/i.test(line)) {
-      blocks.push({ blockType: 'HEADING', text: line, replacements: [] });
-    } else {
-      blocks.push({ blockType: 'PARAGRAPH', text: line, replacements: [] });
-    }
+    blocks.push({
+      blockType: classifyVerbatimTextLine(line),
+      text: line,
+      replacements: [],
+    });
     i += 1;
   }
 
   return blocks;
+}
+
+function buildVerbatimBlocksFromHtml(htmlRaw: string): VerbatimConvertedBlock[] {
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(htmlRaw, 'text/html');
+    doc.querySelectorAll('script,style,noscript,svg').forEach((el) => el.remove());
+
+    const blocks: VerbatimConvertedBlock[] = [];
+    const elements = doc.body.querySelectorAll('table,h1,h2,h3,h4,h5,h6,p,li,div');
+
+    elements.forEach((el) => {
+      const tag = el.tagName.toLowerCase();
+      // Skip elements nested inside a table (handled directly when encountering the table)
+      if (tag !== 'table' && el.closest('table')) return;
+
+      if (tag === 'table') {
+        // Ignore nested wrapper tables that themselves contain inner tables unless leaf rows exist
+        const directRows = Array.from(el.querySelectorAll('tr')).filter(
+          (tr) => tr.closest('table') === el
+        );
+        const tableRows: Array<{
+          cells: Array<{ text: string; isHeader?: boolean; replacements?: [] }>;
+        }> = [];
+        directRows.forEach((tr, rowIdx) => {
+          const cellEls = Array.from(tr.querySelectorAll('th,td')).filter(
+            (td) => td.closest('tr') === tr
+          );
+          if (cellEls.length === 0) return;
+          tableRows.push({
+            cells: cellEls.map((td) => ({
+              text: (td.textContent || '').replace(/\s+/g, ' ').trim(),
+              isHeader: td.tagName.toLowerCase() === 'th' || rowIdx === 0,
+              replacements: [],
+            })),
+          });
+        });
+        if (tableRows.length > 0) {
+          blocks.push({ blockType: 'TABLE', rows: tableRows });
+        }
+        return;
+      }
+
+      if (el.closest('p,h1,h2,h3,h4,h5,h6,li')) return;
+      if (tag === 'div' && el.querySelector('table,p,h1,h2,h3,h4,h5,h6,li,div')) return;
+
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt) return;
+
+      const blockType =
+        tag === 'h1'
+          ? 'TITLE'
+          : /^h[2-6]$/.test(tag)
+          ? 'HEADING'
+          : classifyVerbatimTextLine(txt);
+      blocks.push({ blockType, text: txt, replacements: [] });
+    });
+
+    if (blocks.length > 0) return blocks;
+  } catch {
+    // Fallback to plain-text splitter
+  }
+
+  return buildFallbackBlocksFromPlainText(extractTextFromHtmlString(htmlRaw));
 }
 
 export async function convertFilesToTemplateSource(params: {
@@ -1259,8 +1313,16 @@ export async function convertFilesToTemplateSource(params: {
   serviceHint: string;
   availableServices: string[];
   tagCatalog: Array<{ tag: string; label: string; example: string }>;
+  uploadMode?: 'DIRECT' | 'AI_EDIT';
 }): Promise<ConvertedTemplateSourcePayload> {
-  const { files, docKindHint, serviceHint, availableServices, tagCatalog } = params;
+  const {
+    files,
+    docKindHint,
+    serviceHint,
+    availableServices,
+    tagCatalog,
+    uploadMode = 'AI_EDIT',
+  } = params;
   if (!files || files.length === 0) {
     throw new Error('Chưa chọn tệp hợp đồng để nhập.');
   }
@@ -1270,10 +1332,11 @@ export async function convertFilesToTemplateSource(params: {
   const allImages = files.every(isImageTemplateFile);
 
   let extractedText = '';
+  let rawHtmlContent = '';
   const payloadFiles: Array<{ dataUrl: string; mimeType: string }> = [];
 
   if (allImages) {
-    const selectedImages = files.slice(0, 6);
+    const selectedImages = files.slice(0, 12);
     for (const imgFile of selectedImages) {
       const dataUrl = await prepareFileForOcr(imgFile);
       const mimeMatch = /^data:([^;]+);/i.exec(dataUrl);
@@ -1301,7 +1364,7 @@ export async function convertFilesToTemplateSource(params: {
           serviceName: serviceHint && serviceHint !== 'AUTO' ? serviceHint : 'ALL',
           docKind: resolvedKind,
           binary: buf,
-          templateSummary: `Đã nhận diện trực tiếp định dạng Word (.docx) từ "${primary.name}" (${info.detectedTags.length} biến sẵn).`,
+          templateSummary: `Đã giữ nguyên 100% file Word gốc "${primary.name}" (${info.detectedTags.length} biến trộn sẵn).`,
           precomputedMappings: [],
         };
       } catch {
@@ -1309,8 +1372,8 @@ export async function convertFilesToTemplateSource(params: {
       }
     }
     if (sniffed === 'html') {
-      const rawHtml = new TextDecoder('utf-8', { fatal: false }).decode(buf);
-      extractedText = extractTextFromHtmlString(rawHtml);
+      rawHtmlContent = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      extractedText = extractTextFromHtmlString(rawHtmlContent);
     } else if (sniffed === 'rtf') {
       const rawRtf = new TextDecoder('utf-8', { fatal: false }).decode(buf);
       extractedText = extractTextFromRtfString(rawRtf);
@@ -1340,8 +1403,8 @@ export async function convertFilesToTemplateSource(params: {
       throw new Error('File Excel không có dữ liệu bảng để chuyển thành mẫu hợp đồng.');
     }
   } else if (lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
-    const raw = await primary.text();
-    extractedText = extractTextFromHtmlString(raw);
+    rawHtmlContent = await primary.text();
+    extractedText = extractTextFromHtmlString(rawHtmlContent);
   } else if (lowerName.endsWith('.rtf')) {
     const raw = await primary.text();
     extractedText = extractTextFromRtfString(raw);
@@ -1358,7 +1421,7 @@ export async function convertFilesToTemplateSource(params: {
     );
   }
 
-  if (!extractedText && payloadFiles.length === 0) {
+  if (!extractedText && !rawHtmlContent && payloadFiles.length === 0) {
     throw new Error('Không đọc được nội dung từ tệp đã chọn.');
   }
 
@@ -1367,68 +1430,105 @@ export async function convertFilesToTemplateSource(params: {
       ? `${primary.name} (+${files.length - 1} ảnh)`
       : primary.name;
 
-  let responseData: {
+  const { buildDocxFromConvertedBlocks } = await import('./customDocxMerge');
+
+  // For ALL text-extractable formats (.doc, .html, .rtf, .txt, .xlsx), ALWAYS construct the .docx
+  // 100% verbatim locally first so AI never omits or summarizes any clauses/pages (e.g., 10-page contracts).
+  if (rawHtmlContent || extractedText) {
+    const verbatimBlocks = rawHtmlContent
+      ? buildVerbatimBlocksFromHtml(rawHtmlContent)
+      : buildFallbackBlocksFromPlainText(extractedText);
+
+    const built = await buildDocxFromConvertedBlocks(verbatimBlocks);
+    const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' =
+      docKindHint !== 'AUTO' ? docKindHint : 'CONTRACT';
+    const resolvedService =
+      serviceHint && serviceHint !== 'AUTO' ? serviceHint : 'ALL';
+    const baseName =
+      primary.name.replace(/\.[^.]+$/, '').trim() || 'Mẫu hợp đồng VNPT mới';
+
+    if (uploadMode === 'DIRECT') {
+      return {
+        name: baseName,
+        fileName: buildConvertedDocxFileName(primary.name),
+        originalFileName: displayOriginalName,
+        serviceName: resolvedService,
+        docKind: resolvedDocKind,
+        binary: built.binary,
+        templateSummary: `Đã giữ nguyên 100% toàn bộ nội dung từ "${displayOriginalName}" (${built.slots.length} dòng/ô bảng).`,
+        precomputedMappings: [],
+      };
+    }
+
+    // uploadMode === 'AI_EDIT': preserve 100% of built.binary and run AI ONLY to suggest variable mappings
+    try {
+      const aiTagResult = await requestAiTemplateAutoTag({
+        templateName: baseName,
+        docKind: docKindHint,
+        serviceName: serviceHint === 'ALL' ? 'Tự nhận diện' : serviceHint,
+        availableServices,
+        slots: built.slots.map((s) => ({
+          slotId: s.slotId,
+          text: s.text,
+          contextHint: s.contextHint,
+          isEmptyCell: s.isEmptyCell,
+          alreadyHasTags: s.alreadyHasTags,
+        })),
+        tagCatalog,
+      });
+
+      return {
+        name: aiTagResult.suggestedTemplateName?.trim() || baseName,
+        fileName: buildConvertedDocxFileName(primary.name),
+        originalFileName: displayOriginalName,
+        serviceName:
+          serviceHint && serviceHint !== 'AUTO'
+            ? serviceHint
+            : aiTagResult.detectedServiceName || 'ALL',
+        docKind:
+          docKindHint !== 'AUTO'
+            ? docKindHint
+            : aiTagResult.detectedDocKind || resolvedDocKind,
+        binary: built.binary,
+        templateSummary:
+          aiTagResult.templateSummary ||
+          `Đã giữ nguyên 100% nội dung gốc "${displayOriginalName}" (${built.slots.length} dòng/ô) và gợi ý ${aiTagResult.mappings.length} vị trí đặt biến.`,
+        precomputedMappings: aiTagResult.mappings,
+      };
+    } catch {
+      return {
+        name: baseName,
+        fileName: buildConvertedDocxFileName(primary.name),
+        originalFileName: displayOriginalName,
+        serviceName: resolvedService,
+        docKind: resolvedDocKind,
+        binary: built.binary,
+        templateSummary: `Đã chuyển toàn bộ nội dung gốc "${displayOriginalName}" (${built.slots.length} dòng/ô) sang Word (.docx). Quét chọn hoặc bấm đúp trên trang Word để đặt biến {…}.`,
+        precomputedMappings: [],
+      };
+    }
+  }
+
+  // Binary PDF / Images -> AI OCR across all pages (strict full-content prompt)
+  const responseData = await postAiJsonWithRetry<{
     templateSummary: string;
     detectedServiceName?: string;
     detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
     suggestedTemplateName?: string;
-    blocks: Array<{
-      blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
-      text?: string;
-      replacements?: Array<{
-        targetSnippet: string;
-        suggestedTag: string;
-        confidence: 'HIGH' | 'MEDIUM';
-        reason: string;
-      }>;
-      rows?: Array<{
-        cells: Array<{
-          text: string;
-          isHeader?: boolean;
-          replacements?: Array<{
-            targetSnippet: string;
-            suggestedTag: string;
-            confidence: 'HIGH' | 'MEDIUM';
-            reason: string;
-          }>;
-        }>;
-      }>;
-    }>;
-  };
+    blocks: VerbatimConvertedBlock[];
+  }>(
+    '/api/ai/template-convert-to-blocks',
+    {
+      fileName: displayOriginalName,
+      docKind: docKindHint,
+      serviceName: serviceHint === 'ALL' ? 'Tự nhận diện' : serviceHint,
+      availableServices,
+      tagCatalog,
+      files: payloadFiles,
+    },
+    'Không thể chuyển đổi file PDF/ảnh sang mẫu Word (.docx) bằng AI.'
+  );
 
-  try {
-    responseData = await postAiJsonWithRetry<typeof responseData>(
-      '/api/ai/template-convert-to-blocks',
-      {
-        fileName: displayOriginalName,
-        docKind: docKindHint,
-        serviceName: serviceHint === 'ALL' ? 'Tự nhận diện' : serviceHint,
-        availableServices,
-        tagCatalog,
-        ...(extractedText ? { extractedText: extractedText.slice(0, 45000) } : { files: payloadFiles }),
-      },
-      'Không thể chuyển đổi file hợp đồng sang mẫu Word (.docx) bằng AI.'
-    );
-  } catch (aiErr) {
-    if (extractedText && extractedText.trim().length >= 20) {
-      const fallbackBlocks = buildFallbackBlocksFromPlainText(extractedText);
-      if (fallbackBlocks.length > 0) {
-        responseData = {
-          templateSummary: `Đã chuyển đổi trực tiếp nội dung "${displayOriginalName}" sang Word (.docx) theo bố cục gốc. Bạn có thể quét chọn hoặc bấm đúp trên văn bản để đặt biến {…}.`,
-          detectedServiceName: serviceHint !== 'AUTO' ? serviceHint : 'ALL',
-          detectedDocKind: docKindHint !== 'AUTO' ? docKindHint : 'CONTRACT',
-          suggestedTemplateName: primary.name.replace(/\.[^.]+$/, '').trim() || 'Mẫu hợp đồng VNPT',
-          blocks: fallbackBlocks,
-        };
-      } else {
-        throw aiErr;
-      }
-    } else {
-      throw aiErr;
-    }
-  }
-
-  const { buildDocxFromConvertedBlocks } = await import('./customDocxMerge');
   const built = await buildDocxFromConvertedBlocks(responseData.blocks || []);
 
   const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' =
@@ -1454,7 +1554,7 @@ export async function convertFilesToTemplateSource(params: {
     docKind: resolvedDocKind,
     binary: built.binary,
     templateSummary: responseData.templateSummary || '',
-    precomputedMappings: built.precomputedMappings,
+    precomputedMappings: uploadMode === 'DIRECT' ? [] : built.precomputedMappings,
   };
 }
 

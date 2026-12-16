@@ -3260,8 +3260,9 @@ async function startServer() {
           systemInstruction:
             "Bạn là chuyên gia số hóa & chuẩn hóa Hợp đồng / Biên bản VNPT (Docxtemplater) tại Việt Nam.\n" +
             "Nhiệm vụ: Nhận 1 tài liệu hợp đồng từ PDF, ảnh chụp nhiều trang, file .doc, Excel hoặc văn bản thô — sau đó:\n" +
-            "1) Tái dựng đầy đủ nội dung văn bản thành danh sách `blocks` theo đúng thứ tự từ đầu đến cuối để hệ thống dựng thành file Word (.docx) chuẩn đẹp.\n" +
-            "2) Đồng thời bốc tách các chỗ trống (`.....`, `_____`, `☐`) HOẶC thông tin cụ thể của khách hàng cũ (tên công ty, MST, địa chỉ, SĐT, email, đại diện, số hợp đồng, ngày ký, gói cước, chu kỳ, số tiền trước thuế/VAT/tổng tiền/bằng chữ, ô tích ☑) thành `replacements` dùng đúng mã biến `{...}` trong DANH MỤC MÃ BIẾN HỢP LỆ.\n\n" +
+            "1) Tái dựng ĐẦY ĐỦ 100% NGUYÊN VĂN toàn bộ nội dung văn bản thành danh sách `blocks` theo đúng thứ tự từ trang đầu đến hết trang cuối để hệ thống dựng thành file Word (.docx) đầy đủ.\n" +
+            "2) TUYỆT ĐỐI KHÔNG TÓM TẮT, KHÔNG LƯỢC BỎ, KHÔNG TÁCH LƯỢT hay thay bằng \"...\" bất kỳ điều khoản, đoạn văn bản, quy định, ghi chú hoặc trang nào không có biến. Nếu tài liệu có 10 trang thì phải xuất đủ toàn bộ nội dung của cả 10 trang đó!\n" +
+            "3) Đồng thời bốc tách các chỗ trống (`.....`, `_____`, `☐`) HOẶC thông tin cụ thể của khách hàng cũ (tên công ty, MST, địa chỉ, SĐT, email, đại diện, số hợp đồng, ngày ký, gói cước, chu kỳ, số tiền trước thuế/VAT/tổng tiền/bằng chữ, ô tích ☑) thành `replacements` dùng đúng mã biến `{...}` trong DANH MỤC MÃ BIẾN HỢP LỆ.\n\n" +
             "QUY TẮC TÁI DỰNG BLOCKS:\n" +
             "- `blockType` chỉ nhận 1 trong 5 giá trị: `'TITLE'` (tiêu đề hợp đồng/biên bản IN HOA căn giữa), `'CENTER_BOLD'` (quốc hiệu, tiêu ngữ, tên đơn vị căn giữa đậm), `'HEADING'` (tiêu đề mục/điều khoản đậm như `ĐIỀU 1:`, `BÊN A:`, `I. THÔNG TIN KHÁCH HÀNG`), `'PARAGRAPH'` (đoạn văn bản thường hoặc từng dòng trường thông tin), `'TABLE'` (bảng biểu cước phí / danh mục / chữ ký).\n" +
             "- Với `'TITLE'`, `'CENTER_BOLD'`, `'HEADING'`, `'PARAGRAPH'`: điền `text` là nội dung nguyên văn của dòng/đoạn đó (KHÔNG thay biến thẳng vào `text`; hãy giữ nguyên văn chữ gốc trong `text` và khai báo đoạn cần thay trong `replacements`), đặt `rows: []`.\n" +
@@ -3326,7 +3327,7 @@ async function startServer() {
             ],
           },
         },
-        { firstTimeoutMs: 25000, retryTimeoutMs: 25000, preferFastFirst: true, maxOutputTokens: 16384 }
+        { firstTimeoutMs: 32000, retryTimeoutMs: 32000, preferFastFirst: true, maxOutputTokens: 65536 }
       );
 
       const rawText = (response.text || "{}").trim();

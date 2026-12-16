@@ -100,6 +100,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   const [busyTemplateId, setBusyTemplateId] = useState<string | null>(null);
   const [autoTagSource, setAutoTagSource] = useState<AutoTagTemplateSource | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingUploadModeRef = useRef<'DIRECT' | 'AI_EDIT'>('DIRECT');
 
   const serviceOptions = useMemo(() => {
     const merged = new Set<string>();
@@ -169,6 +170,8 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
     e.target.value = '';
     if (files.length === 0) return;
 
+    const uploadMode = pendingUploadModeRef.current;
+
     setUploadError('');
     if (files.some((f) => f.size > MAX_WORD_TEMPLATE_BYTES)) {
       setUploadError('Dung lượng mỗi tệp tải lên vượt quá giới hạn 15 MB.');
@@ -184,63 +187,53 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
           const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
           const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
 
-        const cleanName =
-          uploadTemplateName.trim() ||
-          `${DOC_KIND_LABELS[uploadDocKind]}${
-            uploadServiceName !== 'ALL' ? ` - ${uploadServiceName}` : ' chuẩn VNPT'
-          } (${primary.name.replace(/\.docx$/i, '')})`;
+          const cleanName =
+            uploadTemplateName.trim() ||
+            `${DOC_KIND_LABELS[uploadDocKind]}${
+              uploadServiceName !== 'ALL' ? ` - ${uploadServiceName}` : ' chuẩn VNPT'
+            } (${primary.name.replace(/\.docx$/i, '')})`;
 
-        const saved = await saveWordTemplate({
-          ownerUsername: targetUsername,
-          name: cleanName,
-          serviceName: uploadServiceName,
-          docKind: uploadDocKind,
-          fileName: primary.name,
-          sizeBytes: primary.size,
-          detectedTags,
-          delimiterMode,
-          isDefault: setAsDefaultOnUpload,
-          binary: arrayBuffer,
-        });
+          if (uploadMode === 'DIRECT') {
+            const saved = await saveWordTemplate({
+              ownerUsername: targetUsername,
+              name: cleanName,
+              serviceName: uploadServiceName,
+              docKind: uploadDocKind,
+              fileName: primary.name,
+              sizeBytes: primary.size,
+              detectedTags,
+              delimiterMode,
+              isDefault: setAsDefaultOnUpload,
+              binary: arrayBuffer,
+            });
+            setUploadTemplateName('');
+            await onRefresh();
+            showToast(
+              `Đã upload trực tiếp nguyên bản "${saved.name}" (${detectedTags.length} biến sẵn). Sẵn sàng xuất hợp đồng ngay!`,
+              'success'
+            );
+            return;
+          }
 
-        setUploadTemplateName('');
-        await onRefresh();
-
-        if (detectedTags.length > 0) {
+          setUploadTemplateName('');
           showToast(
-            `Đã lưu mẫu "${saved.name}" (${detectedTags.length} biến trộn). Đang mở bản Word gốc để bạn xem & chỉnh sửa trực tiếp.`,
-            'success'
-          );
-          setAutoTagSource({
-            existingTemplateId: saved.id,
-            name: saved.name,
-            fileName: saved.fileName,
-            serviceName: saved.serviceName,
-            docKind: saved.docKind,
-            isDefault: Boolean(saved.isDefault),
-            binary: arrayBuffer,
-            precomputedMappings: [],
-          });
-        } else {
-          showToast(
-            `Đã lưu "${saved.name}". Đang mở bản Word gốc & AI tự động quét gắn biến trộn...`,
+            `Đang mở bản Word gốc "${primary.name}" & AI quét gợi ý gắn biến...`,
             'info'
           );
           setAutoTagSource({
-            existingTemplateId: saved.id,
-            name: saved.name,
-            fileName: saved.fileName,
-            serviceName: saved.serviceName,
-            docKind: saved.docKind,
-            isDefault: Boolean(saved.isDefault),
+            name: cleanName,
+            fileName: primary.name,
+            originalFileName: primary.name,
+            serviceName: uploadServiceName,
+            docKind: uploadDocKind,
+            isDefault: setAsDefaultOnUpload,
             binary: arrayBuffer,
           });
-        }
           return;
         }
       }
 
-      // Non-DOCX file(s): PDF, images, .doc, .txt, .html, .rtf, .md, .xlsx/.xls
+      // Non-DOCX or disguised .docx (.doc, PDF, ảnh, TXT, HTML, RTF, Excel)
       const tagCatalog = WORD_MERGE_TAG_GROUPS.flatMap((g) =>
         g.items
           .filter((item) => !item.tag.startsWith('{#') && !item.tag.startsWith('{/'))
@@ -257,21 +250,49 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
         serviceHint: uploadServiceName === 'ALL' ? 'AUTO' : uploadServiceName,
         availableServices: serviceOptions,
         tagCatalog,
+        uploadMode,
       });
 
       const resolvedName = uploadTemplateName.trim() || converted.name;
+      const resolvedService =
+        uploadServiceName !== 'ALL' ? uploadServiceName : converted.serviceName;
+      const resolvedDocKind = uploadDocKind || converted.docKind;
+
+      if (uploadMode === 'DIRECT') {
+        const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
+        const { detectedTags, delimiterMode } = inspectDocxTemplate(converted.binary);
+        const saved = await saveWordTemplate({
+          ownerUsername: targetUsername,
+          name: resolvedName,
+          serviceName: resolvedService,
+          docKind: resolvedDocKind,
+          fileName: converted.fileName,
+          sizeBytes: converted.binary.byteLength,
+          detectedTags,
+          delimiterMode,
+          isDefault: setAsDefaultOnUpload,
+          binary: converted.binary,
+        });
+        setUploadTemplateName('');
+        await onRefresh();
+        showToast(
+          `Đã upload nguyên vẹn "${saved.name}" (${detectedTags.length} biến trộn) vào Kho mẫu mà không qua chỉnh sửa AI.`,
+          'success'
+        );
+        return;
+      }
+
       setUploadTemplateName('');
       showToast(
-        `Đã chuyển đổi "${converted.originalFileName}" sang mẫu Word. Vui lòng kiểm tra biến trong Khung sửa trước khi lưu.`,
+        `Đã chuyển đủ nội dung gốc "${converted.originalFileName}" sang Word. Kiểm tra biến trong Khung sửa trước khi lưu.`,
         'info'
       );
       setAutoTagSource({
         name: resolvedName,
         fileName: converted.fileName,
         originalFileName: converted.originalFileName,
-        serviceName:
-          uploadServiceName !== 'ALL' ? uploadServiceName : converted.serviceName,
-        docKind: uploadDocKind || converted.docKind,
+        serviceName: resolvedService,
+        docKind: resolvedDocKind,
         isDefault: setAsDefaultOnUpload,
         binary: converted.binary,
         autoDetectMetadata: false,
@@ -304,9 +325,11 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
         docKind: tpl.docKind,
         isDefault: Boolean(tpl.isDefault),
         binary: stored.binary,
+        autoDetectMetadata: false,
+        precomputedMappings: [],
       });
     } catch {
-      showToast('Không thể mở dữ liệu mẫu Word để phân tích AI.', 'error');
+      showToast('Không thể mở dữ liệu mẫu Word.', 'error');
     } finally {
       setBusyTemplateId(null);
     }
@@ -663,19 +686,46 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
               className="hidden"
             />
 
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full h-9 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-            >
-              {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
-              <span>
-                {uploading
-                  ? 'AI đang đọc & dựng mẫu Word...'
-                  : 'Chọn file (.docx, .doc, PDF, Ảnh, TXT...)'}
-              </span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => {
+                  pendingUploadModeRef.current = 'DIRECT';
+                  fileInputRef.current?.click();
+                }}
+                className="h-9 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                title="Lưu nguyên bản file có sẵn biến vào Kho mẫu ngay mà không qua AI"
+              >
+                {uploading && pendingUploadModeRef.current === 'DIRECT' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileUp className="w-4 h-4" />
+                )}
+                <span>Upload trực tiếp (Giữ nguyên)</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => {
+                  pendingUploadModeRef.current = 'AI_EDIT';
+                  fileInputRef.current?.click();
+                }}
+                className="h-9 px-3 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                title="Mở bản Word đầy đủ nguyên gốc & nhờ AI quét gợi ý gắn biến"
+              >
+                {uploading && pendingUploadModeRef.current === 'AI_EDIT' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                <span>Tải lên &amp; AI chỉnh sửa biến</span>
+              </button>
+            </div>
+            <p className="text-[10.5px] text-slate-500">
+              Chọn <strong>Upload trực tiếp</strong> nếu file đã đặt sẵn biến {'{...}'}; chọn <strong>AI chỉnh sửa biến</strong> nếu muốn AI đọc đủ mọi trang và gợi ý gắn biến.
+            </p>
 
             {uploadError && (
               <div className="p-2 rounded-md bg-rose-50 border border-rose-200 text-[11px] text-rose-700 flex items-start gap-1.5">

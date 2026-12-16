@@ -313,6 +313,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   // Word authentic preview & floating selection picker
   const [wordPreviewRendering, setWordPreviewRendering] = useState(false);
   const [wordPreviewError, setWordPreviewError] = useState('');
+  const [renderedPageCount, setRenderedPageCount] = useState(0);
   const [floatingPicker, setFloatingPicker] = useState<WordFloatingPickerState | null>(null);
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerCustomTag, setPickerCustomTag] = useState('');
@@ -343,6 +344,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [manualTag, setManualTag] = useState('{ten_khach_hang}');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingUploadModeRef = useRef<'DIRECT' | 'AI_EDIT'>('AI_EDIT');
   const lineInputRefs = useRef<Record<string, HTMLInputElement | HTMLTextAreaElement | null>>({});
   const wordScrollRef = useRef<HTMLDivElement | null>(null);
   const wordHostRef = useRef<HTMLDivElement | null>(null);
@@ -557,8 +559,13 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSource]);
 
-  const processSelectedFiles = async (files: File[]) => {
+  const processSelectedFiles = async (
+    files: File[],
+    uploadModeOverride?: 'DIRECT' | 'AI_EDIT'
+  ) => {
     if (files.length === 0) return;
+
+    const uploadMode = uploadModeOverride || pendingUploadModeRef.current || 'AI_EDIT';
 
     const totalSize = files.reduce((acc, f) => acc + f.size, 0);
     if (totalSize > MAX_WORD_TEMPLATE_BYTES * 2 || files.some((f) => f.size > MAX_WORD_TEMPLATE_BYTES)) {
@@ -572,15 +579,55 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       const arrayBuffer = await primary.arrayBuffer();
       if (isZipDocxBinary(arrayBuffer)) {
         try {
-          inspectDocxTemplate(arrayBuffer);
+          const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
 
           const resolvedDocKind: CustomWordDocKind =
             uploadDocKindHint === 'AUTO' ? 'CONTRACT' : uploadDocKindHint;
           const resolvedService = uploadServiceHint === 'AUTO' ? 'ALL' : uploadServiceHint;
-          const baseTitle = primary.name.replace(/\.docx$/i, '').trim();
+          const baseTitle = primary.name.replace(/\.docx$/i, '').trim() || 'Mẫu hợp đồng VNPT mới';
+
+          if (uploadMode === 'DIRECT') {
+            const saved = await saveWordTemplate({
+              ownerUsername,
+              name: baseTitle,
+              serviceName: resolvedService,
+              docKind: resolvedDocKind,
+              fileName: primary.name,
+              sizeBytes: arrayBuffer.byteLength,
+              detectedTags,
+              delimiterMode,
+              isDefault: true,
+              binary: arrayBuffer,
+            });
+            showToast(
+              `Đã upload nguyên bản "${saved.name}" (${detectedTags.length} biến sẵn). Giữ nguyên 100% file gốc!`,
+              'success'
+            );
+            const nextSource: AutoTagTemplateSource = {
+              existingTemplateId: saved.id,
+              name: saved.name,
+              fileName: saved.fileName,
+              originalFileName: primary.name,
+              serviceName: saved.serviceName,
+              docKind: saved.docKind,
+              isDefault: Boolean(saved.isDefault),
+              binary: arrayBuffer,
+              autoDetectMetadata: false,
+              precomputedMappings: [],
+            };
+            setSource(nextSource);
+            setMetaName(saved.name);
+            setMetaService(saved.serviceName);
+            setMetaDocKind(saved.docKind);
+            setMetaIsDefault(Boolean(saved.isDefault));
+            setSavedSuccessMeta(saved);
+            await onSavedTemplate(saved, detectedTags.length);
+            void runScan(nextSource, false);
+            return;
+          }
 
           const nextSource: AutoTagTemplateSource = {
-            name: baseTitle || 'Mẫu hợp đồng VNPT mới',
+            name: baseTitle,
             fileName: primary.name,
             originalFileName: primary.name,
             serviceName: resolvedService,
@@ -620,7 +667,50 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         serviceHint: uploadServiceHint,
         availableServices: services,
         tagCatalog: tagCatalogFlat,
+        uploadMode,
       });
+
+      if (uploadMode === 'DIRECT') {
+        const { detectedTags, delimiterMode } = inspectDocxTemplate(converted.binary);
+        const saved = await saveWordTemplate({
+          ownerUsername,
+          name: converted.name,
+          serviceName: converted.serviceName,
+          docKind: converted.docKind,
+          fileName: converted.fileName,
+          sizeBytes: converted.binary.byteLength,
+          detectedTags,
+          delimiterMode,
+          isDefault: true,
+          binary: converted.binary,
+        });
+        showToast(
+          `Đã upload nguyên vẹn "${saved.name}" (${detectedTags.length} biến). Toàn bộ nội dung gốc được giữ nguyên!`,
+          'success'
+        );
+        const nextSource: AutoTagTemplateSource = {
+          existingTemplateId: saved.id,
+          name: saved.name,
+          fileName: saved.fileName,
+          originalFileName: converted.originalFileName,
+          serviceName: saved.serviceName,
+          docKind: saved.docKind,
+          isDefault: Boolean(saved.isDefault),
+          binary: converted.binary,
+          autoDetectMetadata: false,
+          precomputedSummary: converted.templateSummary,
+          precomputedMappings: [],
+        };
+        setSource(nextSource);
+        setMetaName(saved.name);
+        setMetaService(saved.serviceName);
+        setMetaDocKind(saved.docKind);
+        setMetaIsDefault(Boolean(saved.isDefault));
+        setSavedSuccessMeta(saved);
+        await onSavedTemplate(saved, detectedTags.length);
+        void runScan(nextSource, false);
+        return;
+      }
 
       const nextSource: AutoTagTemplateSource = {
         name: converted.name,
@@ -658,7 +748,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const handlePickUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
-    await processSelectedFiles(files);
+    await processSelectedFiles(files, pendingUploadModeRef.current);
   };
 
   const handleLoadExistingTemplate = async (tpl: CustomWordTemplateMeta) => {
@@ -679,13 +769,14 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         isDefault: Boolean(tpl.isDefault),
         binary: stored.binary,
         autoDetectMetadata: false,
+        precomputedMappings: [],
       };
       setSource(nextSource);
       setMetaName(tpl.name);
       setMetaService(tpl.serviceName || 'ALL');
       setMetaDocKind(tpl.docKind || 'CONTRACT');
       setMetaIsDefault(Boolean(tpl.isDefault));
-      void runScan(nextSource);
+      void runScan(nextSource, false);
     } catch {
       showToast('Không thể mở dữ liệu mẫu Word.', 'error');
       setScanning(false);
@@ -1058,6 +1149,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           ignoreLastRenderedPageBreak: false,
         });
         if (cancelled) return;
+        setRenderedPageCount(hostEl.querySelectorAll('section.docx').length || 1);
 
         const editedSlotIds = new Set<string>(Object.keys(manualLineEdits));
         rows.forEach((r) => {
@@ -1563,13 +1655,6 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setApplying(true);
     try {
       const existingCheck = inspectDocxTemplate(source.binary);
-      if (approved.length === 0 && existingCheck.detectedTags.length === 0) {
-        showToast(
-          'Chưa có biến trộn nào được chọn hoặc chỉnh sửa để lưu thành hợp đồng mẫu.',
-          'warning'
-        );
-        return;
-      }
 
       const result =
         approved.length > 0
@@ -1735,13 +1820,33 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                   Kéo thả hoặc chọn file Hợp đồng / Biên bản bất kỳ
                 </div>
                 <p className="text-xs text-slate-600 max-w-xl mx-auto">
-                  Nhận <strong>.docx, .doc, .pdf, ảnh chụp (chọn nhiều trang), .txt, .html, .rtf, .md, .xlsx</strong>. AI tự chuyển đổi thành Word chuẩn, tách tên công ty, MST, địa chỉ, giá trị thành biến {'{...}'} rồi mở Khung sửa trước khi lưu.
+                  Giữ nguyên 100% toàn bộ các trang (kể cả hợp đồng 10+ trang). Chọn <strong>Upload trực tiếp</strong> nếu file đã đặt sẵn biến, hoặc chọn <strong>AI chỉnh sửa biến</strong> để AI gợi ý gắn biến.
                 </p>
-                <div className="pt-1">
-                  <span className="inline-flex h-9 px-4 rounded-md btn-primary-vnpt text-xs font-semibold items-center gap-1.5">
+                <div className="pt-1 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pendingUploadModeRef.current = 'DIRECT';
+                      fileInputRef.current?.click();
+                    }}
+                    className="h-9 px-4 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Chọn file (Word, PDF, Ảnh, TXT...)</span>
-                  </span>
+                    <span>Upload trực tiếp (Lưu nguyên file)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pendingUploadModeRef.current = 'AI_EDIT';
+                      fileInputRef.current?.click();
+                    }}
+                    className="h-9 px-4 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Tải lên &amp; AI chỉnh sửa biến</span>
+                  </button>
                 </div>
               </>
             )}
@@ -1810,7 +1915,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   }
 
   return (
-    <div className="bg-white rounded-lg border border-slate-200 overflow-hidden flex flex-col">
+    <div className={`bg-white rounded-lg border border-slate-200 overflow-hidden flex flex-col ${isModal ? 'flex-1 min-h-0' : ''}`}>
       <input
         ref={fileInputRef}
         type="file"
@@ -1848,7 +1953,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             <button
               type="button"
               disabled={scanning || applying || Boolean(convertingLabel)}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                pendingUploadModeRef.current = 'AI_EDIT';
+                fileInputRef.current?.click();
+              }}
               className="h-8 px-2.5 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               {convertingLabel ? (
@@ -2205,7 +2313,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       )}
 
       {/* Editor Body */}
-      <div className={`${isModal ? 'flex-1 overflow-y-auto' : 'max-h-[540px] overflow-y-auto'} bg-white`}>
+      <div className={`${isModal ? 'flex-1 min-h-0 overflow-y-auto' : 'max-h-[640px] overflow-y-auto'} bg-white`}>
         {scanning ? (
           <div className="py-16 px-6 text-center space-y-3">
             <Loader2 className="w-8 h-8 text-[#005aab] animate-spin mx-auto" />
@@ -2235,7 +2343,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             </button>
           </div>
         ) : editorMode === 'WORD_PAGE' && !wordPreviewError ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[460px]">
+          <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[460px] items-start">
             <style>{`
               .vnpt-docx-preview-host .docx-wrapper {
                 background: transparent !important;
@@ -2249,6 +2357,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12) !important;
                 border: 1px solid #cbd5e1;
                 margin-bottom: 0 !important;
+                overflow-y: visible !important;
+                height: auto !important;
                 user-select: text;
                 -webkit-user-select: text;
               }
@@ -2306,6 +2416,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                     <strong>Quét chọn</strong> chữ / dấu chấm <code className="font-mono">....</code> hoặc <strong>bấm đúp chuột</strong> vào bất kỳ chỗ nào (hoặc ô bảng) trên trang Word để đặt biến.
                   </span>
                 </span>
+                {renderedPageCount > 0 && !wordPreviewRendering && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#005aab] font-bold tabular-nums shrink-0">
+                    Đủ {renderedPageCount} trang gốc
+                  </span>
+                )}
                 {wordPreviewRendering && (
                   <span className="inline-flex items-center gap-1 text-[#005aab] font-semibold">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2323,7 +2438,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             </div>
 
             {/* Right 4 cols: Sticky Variable Insertion Sidebar */}
-            <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5">
+            <div className="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5 lg:sticky lg:top-0 lg:max-h-[calc(90vh-180px)]">
               <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5">
                 <div className="text-[11px] font-bold text-slate-800 flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">

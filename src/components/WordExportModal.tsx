@@ -277,11 +277,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [rightPreviewMode, setRightPreviewMode] = useState<'word' | 'summary'>('word');
   const [wordPreviewLoading, setWordPreviewLoading] = useState(false);
   const [wordPreviewError, setWordPreviewError] = useState('');
+  const [wordPreviewPageCount, setWordPreviewPageCount] = useState(0);
   const [openingCurrentWordEditor, setOpeningCurrentWordEditor] = useState(false);
   const [customMergeVars, setCustomMergeVars] = useState<Record<string, string>>({});
   const [newVarKey, setNewVarKey] = useState('');
   const [newVarValue, setNewVarValue] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingUploadModeRef = useRef<'DIRECT' | 'AI_EDIT'>('DIRECT');
   const wordPreviewHostRef = useRef<HTMLDivElement | null>(null);
   const manualDocNumberRef = useRef(false);
 
@@ -844,6 +846,11 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           renderFooters: true,
           ignoreLastRenderedPageBreak: false,
         });
+        if (!cancelled && wordPreviewHostRef.current) {
+          setWordPreviewPageCount(
+            wordPreviewHostRef.current.querySelectorAll('section.docx').length || 1
+          );
+        }
       } catch (err: unknown) {
         if (!cancelled) {
           setWordPreviewError(
@@ -1139,6 +1146,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     e.target.value = '';
     if (files.length === 0) return;
 
+    const uploadMode = pendingUploadModeRef.current;
+
     setUploadError('');
     if (files.some((f) => f.size > MAX_WORD_TEMPLATE_BYTES)) {
       setUploadError('Dung lượng mỗi file mẫu vượt quá giới hạn 15 MB.');
@@ -1160,59 +1169,48 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
               uploadServiceName !== 'ALL' ? ` ${uploadServiceName}` : ' chuẩn'
             } (${primary.name.replace(/\.docx$/i, '')})`;
 
-          const savedMeta = await saveWordTemplate({
-            ownerUsername: targetUsername,
-            name: cleanName,
-            serviceName: uploadServiceName,
-            docKind: uploadDocKind,
-            fileName: primary.name,
-            sizeBytes: primary.size,
-            detectedTags,
-            delimiterMode,
-            binary: arrayBuffer,
-          });
-
-          setUploadTemplateName('');
-          await reloadTemplates(services, templateKind, savedMeta.id);
-          onTemplateLibraryChanged?.();
-
-          if (detectedTags.length > 0) {
+          if (uploadMode === 'DIRECT') {
+            const savedMeta = await saveWordTemplate({
+              ownerUsername: targetUsername,
+              name: cleanName,
+              serviceName: uploadServiceName,
+              docKind: uploadDocKind,
+              fileName: primary.name,
+              sizeBytes: primary.size,
+              detectedTags,
+              delimiterMode,
+              binary: arrayBuffer,
+            });
+            setUploadTemplateName('');
+            await reloadTemplates(services, templateKind, savedMeta.id);
+            onTemplateLibraryChanged?.();
             showToast(
-              `Đã lưu mẫu "${savedMeta.name}" (${detectedTags.length} biến trộn). Đang mở bản Word gốc để bạn xem & chỉnh sửa.`,
+              `Đã upload trực tiếp nguyên bản "${savedMeta.name}" (${detectedTags.length} biến sẵn). Giữ nguyên 100% file gốc!`,
               'success'
             );
-            setEditingWordTplSource({
-              existingTemplateId: savedMeta.id,
-              name: savedMeta.name,
-              fileName: savedMeta.fileName,
-              serviceName: savedMeta.serviceName,
-              docKind: savedMeta.docKind,
-              isDefault: Boolean(savedMeta.isDefault),
-              binary: arrayBuffer,
-              autoDetectMetadata: false,
-              precomputedMappings: [],
-            });
-          } else {
-            showToast(
-              `Đã tải "${savedMeta.name}" — mở khung Word để gắn biến tự động ngay.`,
-              'info'
-            );
-            setEditingWordTplSource({
-              existingTemplateId: savedMeta.id,
-              name: savedMeta.name,
-              fileName: savedMeta.fileName,
-              serviceName: savedMeta.serviceName,
-              docKind: savedMeta.docKind,
-              isDefault: Boolean(savedMeta.isDefault),
-              binary: arrayBuffer,
-              autoDetectMetadata: false,
-            });
+            return;
           }
+
+          setUploadTemplateName('');
+          showToast(
+            `Đang mở bản Word gốc "${primary.name}" & AI quét gợi ý gắn biến...`,
+            'info'
+          );
+          setEditingWordTplSource({
+            name: cleanName,
+            fileName: primary.name,
+            originalFileName: primary.name,
+            serviceName: uploadServiceName,
+            docKind: uploadDocKind,
+            isDefault: false,
+            binary: arrayBuffer,
+            autoDetectMetadata: false,
+          });
           return;
         }
       }
 
-      // Non-DOCX or disguised .docx (.doc, PDF, ảnh, HTML, RTF, TXT, Excel) -> convert to .docx
+      // Non-DOCX or disguised .docx (.doc, PDF, ảnh, HTML, RTF, TXT, Excel) -> convert verbatim to .docx
       const tagCatalog = WORD_MERGE_TAG_GROUPS.flatMap((g) =>
         g.items
           .filter((item) => !item.tag.startsWith('{#') && !item.tag.startsWith('{/'))
@@ -1229,21 +1227,49 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         serviceHint: uploadServiceName === 'ALL' ? 'AUTO' : uploadServiceName,
         availableServices: services,
         tagCatalog,
+        uploadMode,
       });
 
       const resolvedName = uploadTemplateName.trim() || converted.name;
+      const resolvedService =
+        uploadServiceName !== 'ALL' ? uploadServiceName : converted.serviceName;
+      const resolvedDocKind = uploadDocKind || converted.docKind;
+
+      if (uploadMode === 'DIRECT') {
+        const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
+        const { detectedTags, delimiterMode } = inspectDocxTemplate(converted.binary);
+        const savedMeta = await saveWordTemplate({
+          ownerUsername: targetUsername,
+          name: resolvedName,
+          serviceName: resolvedService,
+          docKind: resolvedDocKind,
+          fileName: converted.fileName,
+          sizeBytes: converted.binary.byteLength,
+          detectedTags,
+          delimiterMode,
+          binary: converted.binary,
+        });
+        setUploadTemplateName('');
+        await reloadTemplates(services, templateKind, savedMeta.id);
+        onTemplateLibraryChanged?.();
+        showToast(
+          `Đã upload nguyên vẹn "${savedMeta.name}" (${detectedTags.length} biến) mà không qua chỉnh sửa AI.`,
+          'success'
+        );
+        return;
+      }
+
       setUploadTemplateName('');
       showToast(
-        `Đã chuyển đổi "${converted.originalFileName}" sang mẫu Word (.docx). Vui lòng kiểm tra biến trong Khung sửa trước khi lưu.`,
+        `Đã chuyển đổi đủ nội dung gốc "${converted.originalFileName}" sang Word (.docx). Kiểm tra biến trước khi lưu.`,
         'info'
       );
       setEditingWordTplSource({
         name: resolvedName,
         fileName: converted.fileName,
         originalFileName: converted.originalFileName,
-        serviceName:
-          uploadServiceName !== 'ALL' ? uploadServiceName : converted.serviceName,
-        docKind: uploadDocKind || converted.docKind,
+        serviceName: resolvedService,
+        docKind: resolvedDocKind,
         isDefault: false,
         binary: converted.binary,
         autoDetectMetadata: false,
@@ -2533,6 +2559,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                         box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14) !important;
                         margin-bottom: 0 !important;
                         background: #ffffff !important;
+                        overflow-y: visible !important;
+                        height: auto !important;
                       }
                     `}</style>
                     {wordPreviewLoading && (
@@ -2559,8 +2587,9 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                           )}
                         </strong>
                       </span>
-                      <span className="shrink-0 text-[#005aab] font-semibold">
+                      <span className="shrink-0 text-[#005aab] font-semibold tabular-nums">
                         {TEMPLATE_LABELS[templateKind].shortTitle}
+                        {wordPreviewPageCount > 0 ? ` · ${wordPreviewPageCount} trang` : ''}
                       </span>
                     </div>
                   </div>
@@ -2752,15 +2781,37 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                   <button
                     type="button"
                     disabled={uploadingTemplate}
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      pendingUploadModeRef.current = 'DIRECT';
+                      fileInputRef.current?.click();
+                    }}
                     className="h-9 px-3.5 rounded-lg btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    title="Lưu nguyên bản file mẫu có sẵn biến vào kho mà không qua AI"
                   >
-                    {uploadingTemplate ? (
+                    {uploadingTemplate && pendingUploadModeRef.current === 'DIRECT' ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <FileUp className="w-4 h-4" />
                     )}
-                    <span>{uploadingTemplate ? 'Đang chuyển đổi...' : 'Chọn file (.docx, .doc, PDF, Ảnh...) để tải lên'}</span>
+                    <span>Upload trực tiếp (Giữ nguyên)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={uploadingTemplate}
+                    onClick={() => {
+                      pendingUploadModeRef.current = 'AI_EDIT';
+                      fileInputRef.current?.click();
+                    }}
+                    className="h-9 px-3.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    title="Mở bản Word đầy đủ nguyên gốc & nhờ AI quét gợi ý gắn biến"
+                  >
+                    {uploadingTemplate && pendingUploadModeRef.current === 'AI_EDIT' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    <span>Tải lên &amp; AI chỉnh sửa biến</span>
                   </button>
 
                   <button
