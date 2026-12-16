@@ -36,6 +36,7 @@ import {
 import {
   convertFilesToTemplateSource,
   isDocxTemplateFile,
+  isZipDocxBinary,
 } from '../utils/aiWorkspaceTools';
 
 interface ContractTemplatesViewProps {
@@ -52,6 +53,7 @@ interface ContractTemplatesViewProps {
 const DOC_KIND_LABELS: Record<CustomWordDocKind, string> = {
   CONTRACT: 'Hợp đồng dịch vụ',
   HANDOVER: 'Biên bản bàn giao',
+  LIQUIDATION: 'Biên bản thanh lý',
   APPENDIX: 'Phụ lục gia hạn',
 };
 
@@ -83,6 +85,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   showToast,
 }) => {
   const [selectedServiceFilter, setSelectedServiceFilter] = useState<string>('ALL_FILTER');
+  const [selectedDocKindFilter, setSelectedDocKindFilter] = useState<'ALL' | CustomWordDocKind>('ALL');
   const [uploadServiceName, setUploadServiceName] = useState<string>('ALL');
   const [uploadDocKind, setUploadDocKind] = useState<CustomWordDocKind>('CONTRACT');
   const [uploadTemplateName, setUploadTemplateName] = useState('');
@@ -90,6 +93,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [downloadingStarter, setDownloadingStarter] = useState(false);
+  const [openingQuickKind, setOpeningQuickKind] = useState<CustomWordDocKind | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [tagFilter, setTagFilter] = useState('');
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
@@ -123,11 +127,19 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   }, [templates]);
 
   const visibleTemplates = useMemo(() => {
-    if (selectedServiceFilter === 'ALL_FILTER') return templates;
-    return templates.filter(
-      (t) => t.serviceName.trim().toLowerCase() === selectedServiceFilter.trim().toLowerCase()
-    );
-  }, [templates, selectedServiceFilter]);
+    return templates.filter((t) => {
+      if (
+        selectedServiceFilter !== 'ALL_FILTER' &&
+        t.serviceName.trim().toLowerCase() !== selectedServiceFilter.trim().toLowerCase()
+      ) {
+        return false;
+      }
+      if (selectedDocKindFilter !== 'ALL' && t.docKind !== selectedDocKindFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [templates, selectedServiceFilter, selectedDocKindFilter]);
 
   const filteredTagGroups = useMemo(() => {
     const q = tagFilter.trim().toLowerCase();
@@ -168,8 +180,9 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
     try {
       if (files.length === 1 && isDocxTemplateFile(primary)) {
         const arrayBuffer = await primary.arrayBuffer();
-        const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
-        const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
+        if (isZipDocxBinary(arrayBuffer)) {
+          const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
+          const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
 
         const cleanName =
           uploadTemplateName.trim() ||
@@ -195,12 +208,22 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
 
         if (detectedTags.length > 0) {
           showToast(
-            `Đã lưu mẫu "${saved.name}" (${detectedTags.length} biến trộn).`,
+            `Đã lưu mẫu "${saved.name}" (${detectedTags.length} biến trộn). Đang mở bản Word gốc để bạn xem & chỉnh sửa trực tiếp.`,
             'success'
           );
+          setAutoTagSource({
+            existingTemplateId: saved.id,
+            name: saved.name,
+            fileName: saved.fileName,
+            serviceName: saved.serviceName,
+            docKind: saved.docKind,
+            isDefault: Boolean(saved.isDefault),
+            binary: arrayBuffer,
+            precomputedMappings: [],
+          });
         } else {
           showToast(
-            `Đã lưu "${saved.name}". Đang mở AI tự động quét và gắn biến trộn...`,
+            `Đã lưu "${saved.name}". Đang mở bản Word gốc & AI tự động quét gắn biến trộn...`,
             'info'
           );
           setAutoTagSource({
@@ -213,7 +236,8 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
             binary: arrayBuffer,
           });
         }
-        return;
+          return;
+        }
       }
 
       // Non-DOCX file(s): PDF, images, .doc, .txt, .html, .rtf, .md, .xlsx/.xls
@@ -340,15 +364,79 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
     }
   };
 
+  const handleOpenQuickWordDoc = async (kind: CustomWordDocKind) => {
+    if (openingQuickKind) return;
+    setOpeningQuickKind(kind);
+    try {
+      const targetSvc =
+        selectedServiceFilter !== 'ALL_FILTER'
+          ? selectedServiceFilter
+          : uploadServiceName || 'ALL';
+      const matching =
+        templates.find(
+          (t) =>
+            t.docKind === kind &&
+            t.isDefault &&
+            (targetSvc === 'ALL' ||
+              t.serviceName.trim().toLowerCase() === targetSvc.trim().toLowerCase())
+        ) ||
+        templates.find(
+          (t) =>
+            t.docKind === kind &&
+            (targetSvc === 'ALL' ||
+              t.serviceName.trim().toLowerCase() === targetSvc.trim().toLowerCase())
+        ) ||
+        templates.find((t) => t.docKind === kind);
+
+      if (matching) {
+        const stored = await getWordTemplateBinary(matching.id, targetUsername);
+        if (stored) {
+          setAutoTagSource({
+            existingTemplateId: matching.id,
+            name: matching.name,
+            fileName: matching.fileName,
+            serviceName: matching.serviceName,
+            docKind: matching.docKind,
+            isDefault: Boolean(matching.isDefault),
+            binary: stored.binary,
+            precomputedMappings: [],
+          });
+          return;
+        }
+      }
+
+      const { generateStarterPlaceholderDocx } = await import('../utils/customDocxMerge');
+      const svcLabel =
+        targetSvc !== 'ALL' ? targetSvc : services[0] || 'VNPT';
+      const { blob, fileName } = await generateStarterPlaceholderDocx(svcLabel, kind);
+      const binary = await blob.arrayBuffer();
+      setAutoTagSource({
+        name: `${DOC_KIND_LABELS[kind]} (${svcLabel})`,
+        fileName,
+        originalFileName: fileName,
+        serviceName: targetSvc,
+        docKind: kind,
+        isDefault: true,
+        binary,
+        autoDetectMetadata: false,
+        precomputedMappings: [],
+      });
+    } catch {
+      showToast('Không thể mở phôi Word chuẩn.', 'error');
+    } finally {
+      setOpeningQuickKind(null);
+    }
+  };
+
   const handleDownloadStarter = async () => {
     if (downloadingStarter) return;
     setDownloadingStarter(true);
     try {
       const { generateStarterPlaceholderDocx } = await import('../utils/customDocxMerge');
       const svcLabel = uploadServiceName !== 'ALL' ? uploadServiceName : 'VNPT-CA';
-      const { blob, fileName } = await generateStarterPlaceholderDocx(svcLabel);
+      const { blob, fileName } = await generateStarterPlaceholderDocx(svcLabel, uploadDocKind);
       triggerBlobDownload(blob, fileName);
-      showToast(`Đã tải mẫu có sẵn biến trộn: ${fileName}`, 'success');
+      showToast(`Đã tải mẫu có sẵn biến trộn (${DOC_KIND_LABELS[uploadDocKind]}): ${fileName}`, 'success');
     } catch {
       showToast('Không thể tạo file mẫu khởi tạo.', 'error');
     } finally {
@@ -537,6 +625,7 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                 >
                   <option value="CONTRACT">Hợp đồng dịch vụ</option>
                   <option value="HANDOVER">Biên bản bàn giao</option>
+                  <option value="LIQUIDATION">Biên bản thanh lý</option>
                   <option value="APPENDIX">Phụ lục gia hạn</option>
                 </select>
               </div>
@@ -596,9 +685,39 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
             )}
           </div>
 
+          {/* Quick Open Built-in Word Starters (Contract, Handover, Liquidation, Appendix) */}
+          <div className="p-3 rounded-lg bg-blue-50/60 border border-blue-200 space-y-2">
+            <div className="text-[11.5px] font-bold text-[#005aab] flex items-center justify-between gap-2">
+              <span>Phôi Word gốc chuẩn — bấm để xem &amp; quét chọn / bấm đúp đặt biến</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {(['CONTRACT', 'HANDOVER', 'LIQUIDATION', 'APPENDIX'] as CustomWordDocKind[]).map((kind) => {
+                const countForKind = templates.filter((t) => t.docKind === kind).length;
+                const isBusy = openingQuickKind === kind;
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    disabled={Boolean(openingQuickKind)}
+                    onClick={() => void handleOpenQuickWordDoc(kind)}
+                    className="p-2 rounded-md bg-white hover:bg-blue-50 border border-blue-200 text-left transition cursor-pointer disabled:opacity-50"
+                  >
+                    <div className="text-[11.5px] font-bold text-slate-900 truncate flex items-center gap-1">
+                      {isBusy && <Loader2 className="w-3 h-3 animate-spin text-[#005aab] shrink-0" />}
+                      <span className="truncate">{DOC_KIND_LABELS[kind]}</span>
+                    </div>
+                    <div className="text-[10px] text-[#005aab] font-medium truncate">
+                      {countForKind > 0 ? `Mở bản Word (${countForKind} mẫu)` : 'Mở phôi Word chuẩn'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Saved Templates List */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between px-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
               <span className="text-xs font-bold text-slate-800">
                 {selectedServiceFilter === 'ALL_FILTER'
                   ? `Tất cả mẫu đã lưu (${visibleTemplates.length})`
@@ -606,6 +725,30 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                   ? `Mẫu dùng chung (${visibleTemplates.length})`
                   : `Mẫu cho dịch vụ ${selectedServiceFilter} (${visibleTemplates.length})`}
               </span>
+              <div className="inline-flex items-center gap-1 flex-wrap">
+                {(
+                  [
+                    { id: 'ALL', label: 'Tất cả' },
+                    { id: 'CONTRACT', label: 'Hợp đồng' },
+                    { id: 'HANDOVER', label: 'Bàn giao' },
+                    { id: 'LIQUIDATION', label: 'Thanh lý' },
+                    { id: 'APPENDIX', label: 'Phụ lục' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSelectedDocKindFilter(tab.id)}
+                    className={`px-2 py-0.5 rounded text-[10.5px] font-semibold cursor-pointer border ${
+                      selectedDocKindFilter === tab.id
+                        ? 'bg-[#005aab] text-white border-[#005aab]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {loading ? (

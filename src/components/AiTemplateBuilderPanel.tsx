@@ -28,6 +28,7 @@ import {
   AiTemplateAutoTagSuggestion,
   convertFilesToTemplateSource,
   isDocxTemplateFile,
+  isZipDocxBinary,
   requestAiTemplateAutoTag,
 } from '../utils/aiWorkspaceTools';
 import {
@@ -35,6 +36,7 @@ import {
   DocxExtractedSlot,
   applyDocxAutoTags,
   extractDocxTaggableSlots,
+  generateStarterPlaceholderDocx,
   getSampleWordMergePreviewMap,
   inspectDocxTemplate,
   prepareDocxForInteractivePreview,
@@ -103,6 +105,7 @@ interface AiTemplateBuilderPanelProps {
 const DOC_KIND_LABELS: Record<CustomWordDocKind, string> = {
   CONTRACT: 'Hợp đồng dịch vụ',
   HANDOVER: 'Biên bản bàn giao',
+  LIQUIDATION: 'Biên bản thanh lý',
   APPENDIX: 'Phụ lục gia hạn',
 };
 
@@ -235,8 +238,9 @@ function scoreTagSuggestionRelevance(
     [/(so hop dong|so hd|ma hop dong)/, ['{so_hop_dong}']],
     [/(so bien ban|bien ban)/, ['{so_bien_ban}']],
     [/(ngay ky|ngay ban giao|hieu luc|tu ngay|ngay\s*\.\.\.)/, ['{ngay_ban_giao}', '{ngay_ky}', '{ngay_hieu_luc}', '{ngay_hom_nay}']],
-    [/(tong tien|thanh tien|gia tri|so tien|phi|cuoc)/, ['{tong_tien_sau_vat}', '{thanh_tien}', '{tong_tien_truoc_vat}', '{tong_tien_chu}']],
-    [/(cccd|cmnd|so dinh danh)/, ['{so_cccd}', '{ngay_cap_cccd}']],
+    [/(tong tien|thanh tien|gia tri|so tien|phi|cuoc)/, ['{tong_sau_thue}', '{thanh_tien}', '{tong_truoc_thue}', '{tien_bang_chu}']],
+    [/(thanh ly|hop dong goc|da thanh toan|con lai|ly do thanh ly|quyet toan)/, ['{so_hop_dong_goc}', '{ngay_ky_hd_goc}', '{ngay_thanh_ly}', '{ly_do_thanh_ly}', '{gia_tri_da_thanh_toan}', '{gia_tri_con_lai}']],
+    [/(cccd|cmnd|so dinh danh)/, ['{cccd_dai_dien}', '{ngay_cap_cccd}']],
   ];
 
   let score = 0;
@@ -459,9 +463,13 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       if (!forceRescan && Array.isArray(targetSource.precomputedMappings)) {
         setTemplateSummary(
           targetSource.precomputedSummary ||
-            `Đã chuyển đổi "${
-              targetSource.originalFileName || targetSource.fileName
-            }" sang mẫu Word (.docx) và bốc tách ${targetSource.precomputedMappings.length} vị trí biến.`
+            (targetSource.precomputedMappings.length > 0
+              ? `Đã chuyển đổi "${
+                  targetSource.originalFileName || targetSource.fileName
+                }" sang mẫu Word (.docx) và bốc tách ${targetSource.precomputedMappings.length} vị trí biến.`
+              : `Đã mở bản Word gốc "${
+                  targetSource.originalFileName || targetSource.fileName
+                }" (${extracted.length} dòng/ô bảng). Quét chọn hoặc bấm đúp trực tiếp trên văn bản để gắn/đổi biến {…}, hoặc bấm "Quét lại AI" nếu muốn AI gợi ý tự động.`)
         );
         setRows(
           targetSource.precomputedMappings.map((m) => ({
@@ -561,42 +569,44 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     const primary = files[0];
 
     if (files.length === 1 && isDocxTemplateFile(primary)) {
-      try {
-        const arrayBuffer = await primary.arrayBuffer();
-        inspectDocxTemplate(arrayBuffer);
+      const arrayBuffer = await primary.arrayBuffer();
+      if (isZipDocxBinary(arrayBuffer)) {
+        try {
+          inspectDocxTemplate(arrayBuffer);
 
-        const resolvedDocKind: CustomWordDocKind =
-          uploadDocKindHint === 'AUTO' ? 'CONTRACT' : uploadDocKindHint;
-        const resolvedService = uploadServiceHint === 'AUTO' ? 'ALL' : uploadServiceHint;
-        const baseTitle = primary.name.replace(/\.docx$/i, '').trim();
+          const resolvedDocKind: CustomWordDocKind =
+            uploadDocKindHint === 'AUTO' ? 'CONTRACT' : uploadDocKindHint;
+          const resolvedService = uploadServiceHint === 'AUTO' ? 'ALL' : uploadServiceHint;
+          const baseTitle = primary.name.replace(/\.docx$/i, '').trim();
 
-        const nextSource: AutoTagTemplateSource = {
-          name: baseTitle || 'Mẫu hợp đồng VNPT mới',
-          fileName: primary.name,
-          originalFileName: primary.name,
-          serviceName: resolvedService,
-          docKind: resolvedDocKind,
-          isDefault: true,
-          binary: arrayBuffer,
-          autoDetectMetadata:
-            uploadServiceHint === 'AUTO' || uploadDocKindHint === 'AUTO',
-        };
+          const nextSource: AutoTagTemplateSource = {
+            name: baseTitle || 'Mẫu hợp đồng VNPT mới',
+            fileName: primary.name,
+            originalFileName: primary.name,
+            serviceName: resolvedService,
+            docKind: resolvedDocKind,
+            isDefault: true,
+            binary: arrayBuffer,
+            autoDetectMetadata:
+              uploadServiceHint === 'AUTO' || uploadDocKindHint === 'AUTO',
+          };
 
-        setSource(nextSource);
-        setMetaName(nextSource.name);
-        setMetaService(resolvedService);
-        setMetaDocKind(resolvedDocKind);
-        setMetaIsDefault(true);
-        setSearchQuery('');
-        setShowManualAdd(false);
-        void runScan(nextSource, true);
-      } catch (err: unknown) {
-        showToast(
-          err instanceof Error ? err.message : 'Không thể đọc file Word (.docx).',
-          'error'
-        );
+          setSource(nextSource);
+          setMetaName(nextSource.name);
+          setMetaService(resolvedService);
+          setMetaDocKind(resolvedDocKind);
+          setMetaIsDefault(true);
+          setSearchQuery('');
+          setShowManualAdd(false);
+          void runScan(nextSource, true);
+        } catch (err: unknown) {
+          showToast(
+            err instanceof Error ? err.message : 'Không thể đọc file Word (.docx).',
+            'error'
+          );
+        }
+        return;
       }
-      return;
     }
 
     const label =
@@ -679,6 +689,42 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     } catch {
       showToast('Không thể mở dữ liệu mẫu Word.', 'error');
       setScanning(false);
+    }
+  };
+
+  const handleOpenStarterKind = async (kind: CustomWordDocKind) => {
+    setConvertingLabel(DOC_KIND_LABELS[kind]);
+    try {
+      const svcLabel =
+        uploadServiceHint && uploadServiceHint !== 'AUTO' && uploadServiceHint !== 'ALL'
+          ? uploadServiceHint
+          : services[0] || 'VNPT';
+      const { blob, fileName } = await generateStarterPlaceholderDocx(svcLabel, kind);
+      const binary = await blob.arrayBuffer();
+      const nextSource: AutoTagTemplateSource = {
+        name: `${DOC_KIND_LABELS[kind]} (${svcLabel})`,
+        fileName,
+        originalFileName: fileName,
+        serviceName:
+          uploadServiceHint && uploadServiceHint !== 'AUTO' ? uploadServiceHint : 'ALL',
+        docKind: kind,
+        isDefault: true,
+        binary,
+        autoDetectMetadata: false,
+        precomputedMappings: [],
+      };
+      setSource(nextSource);
+      setMetaName(nextSource.name);
+      setMetaService(nextSource.serviceName);
+      setMetaDocKind(kind);
+      setMetaIsDefault(true);
+      setSearchQuery('');
+      setShowManualAdd(false);
+      void runScan(nextSource, false);
+    } catch {
+      showToast('Không thể mở phôi Word chuẩn.', 'error');
+    } finally {
+      setConvertingLabel('');
     }
   };
 
@@ -1637,9 +1683,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 }
                 className="w-full h-9 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-medium"
               >
-                <option value="AUTO">Tự nhận diện (Hợp đồng / Biên bản / Phụ lục)</option>
+                <option value="AUTO">Tự nhận diện (Hợp đồng / Bàn giao / Thanh lý / Phụ lục)</option>
                 <option value="CONTRACT">Hợp đồng cung cấp dịch vụ</option>
                 <option value="HANDOVER">Biên bản bàn giao / nghiệm thu</option>
+                <option value="LIQUIDATION">Biên bản thanh lý hợp đồng</option>
                 <option value="APPENDIX">Phụ lục gia hạn / bổ sung</option>
               </select>
             </div>
@@ -1698,6 +1745,30 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 </div>
               </>
             )}
+          </div>
+
+          <div className="pt-2 border-t border-slate-200 space-y-2">
+            <div className="text-[11px] font-bold text-slate-700">
+              Hoặc mở ngay Phôi Word chuẩn (Hợp đồng, Bàn giao, Thanh lý, Phụ lục) để xem &amp; đặt biến trực tiếp:
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(['CONTRACT', 'HANDOVER', 'LIQUIDATION', 'APPENDIX'] as CustomWordDocKind[]).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  disabled={Boolean(convertingLabel)}
+                  onClick={() => void handleOpenStarterKind(kind)}
+                  className="px-2.5 py-2 rounded-lg bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-left transition cursor-pointer disabled:opacity-50"
+                >
+                  <div className="text-xs font-bold text-[#005aab] truncate">
+                    {DOC_KIND_LABELS[kind]}
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 truncate">
+                    Mở trang Word &amp; đặt biến
+                  </div>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -1884,6 +1955,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               >
                 <option value="CONTRACT">Hợp đồng dịch vụ</option>
                 <option value="HANDOVER">Biên bản bàn giao</option>
+                <option value="LIQUIDATION">Biên bản thanh lý</option>
                 <option value="APPENDIX">Phụ lục gia hạn</option>
               </select>
             </div>

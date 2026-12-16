@@ -1,4 +1,4 @@
-export type CustomWordDocKind = 'CONTRACT' | 'HANDOVER' | 'APPENDIX';
+export type CustomWordDocKind = 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
 
 export interface WordMergeTagItem {
   tag: string;
@@ -140,6 +140,17 @@ export const WORD_MERGE_TAG_GROUPS: WordMergeTagGroup[] = [
       { tag: '{nguoi_ban_giao}', label: 'Chuyên viên / Kỹ thuật VNPT bàn giao', example: 'Lê Minh C' },
     ],
   },
+  {
+    groupTitle: 'Biên bản thanh lý hợp đồng',
+    items: [
+      { tag: '{so_hop_dong_goc}', label: 'Số hợp đồng gốc cần thanh lý', example: '01/2025/VNPT-HĐ' },
+      { tag: '{ngay_ky_hd_goc}', label: 'Ngày ký hợp đồng gốc', example: '15/12/2025' },
+      { tag: '{ngay_thanh_ly}', label: 'Ngày lập biên bản thanh lý', example: '15/12/2026' },
+      { tag: '{ly_do_thanh_ly}', label: 'Lý do thanh lý hợp đồng', example: 'Hai bên đã hoàn thành đầy đủ nghĩa vụ hợp đồng' },
+      { tag: '{gia_tri_da_thanh_toan}', label: 'Số tiền Bên A đã thanh toán', example: '2.484.000 đ' },
+      { tag: '{gia_tri_con_lai}', label: 'Số tiền còn phải thanh toán / hoàn trả', example: '0 đ' },
+    ],
+  },
 ];
 
 export const ALL_KNOWN_MERGE_TAGS = new Set(
@@ -165,6 +176,19 @@ export const CA_HANDOVER_VARIABLE_DEFS: Array<{
   { key: 'email_nguoi_nhan', label: 'Email người nhận', placeholder: 'ketoan@abc.vn' },
   { key: 'noi_ban_giao', label: 'Địa điểm bàn giao', placeholder: 'Tại trụ sở khách hàng' },
   { key: 'nguoi_ban_giao', label: 'Người bàn giao (VNPT)', placeholder: 'Chuyên viên VNPT' },
+];
+
+export const LIQUIDATION_VARIABLE_DEFS: Array<{
+  key: string;
+  label: string;
+  placeholder: string;
+}> = [
+  { key: 'so_hop_dong_goc', label: 'Số hợp đồng gốc thanh lý', placeholder: '01/2025/VNPT-HĐ' },
+  { key: 'ngay_ky_hd_goc', label: 'Ngày ký hợp đồng gốc', placeholder: '15/12/2025' },
+  { key: 'ngay_thanh_ly', label: 'Ngày thanh lý hợp đồng', placeholder: '15/12/2026' },
+  { key: 'ly_do_thanh_ly', label: 'Lý do thanh lý', placeholder: 'Hai bên đã hoàn thành đầy đủ nghĩa vụ hợp đồng' },
+  { key: 'gia_tri_da_thanh_toan', label: 'Giá trị đã thanh toán', placeholder: '2.484.000 đ' },
+  { key: 'gia_tri_con_lai', label: 'Giá trị còn lại phải quyết toán', placeholder: '0 đ' },
 ];
 
 // Tags already covered by the main top form inputs in WordExportModal

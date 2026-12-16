@@ -136,6 +136,7 @@ export function buildGeneratedDocxFileName(
 ): string {
   const baseName = formatGeneratedContractName(dateISO, customerName);
   if (docKind === 'HANDOVER') return `${baseName} (BB bàn giao).docx`;
+  if (docKind === 'LIQUIDATION') return `${baseName} (BB thanh lý).docx`;
   if (docKind === 'APPENDIX') return `${baseName} (Phụ lục).docx`;
   return `${baseName}.docx`;
 }

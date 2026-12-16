@@ -445,7 +445,11 @@ async function postAiJsonWithRetry<T>(
       }
 
       if (!response.ok || !data) {
-        throw new Error(data?.error || fallbackError);
+        const statusHint =
+          !data && response.status
+            ? ` (Mã HTTP ${response.status}${response.status === 504 ? ' — quá thời gian xử lý' : ''})`
+            : '';
+        throw new Error(data?.error || `${fallbackError}${statusHint}`);
       }
 
       return data;
@@ -946,14 +950,14 @@ export interface AiTemplateAutoTagSuggestion {
 export interface AiTemplateAutoTagResult {
   templateSummary: string;
   detectedServiceName?: string;
-  detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'APPENDIX';
+  detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
   suggestedTemplateName?: string;
   mappings: AiTemplateAutoTagSuggestion[];
 }
 
 export async function requestAiTemplateAutoTag(params: {
   templateName: string;
-  docKind: 'CONTRACT' | 'HANDOVER' | 'APPENDIX' | 'AUTO';
+  docKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'AUTO';
   serviceName: string;
   availableServices?: string[];
   slots: Array<{
@@ -1022,7 +1026,7 @@ export interface ConvertedTemplateSourcePayload {
   fileName: string;
   originalFileName: string;
   serviceName: string;
-  docKind: 'CONTRACT' | 'HANDOVER' | 'APPENDIX';
+  docKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
   binary: ArrayBuffer;
   templateSummary: string;
   precomputedMappings: AiTemplateAutoTagSuggestion[];
@@ -1126,9 +1130,132 @@ function extractTextFromRtfString(rtfRaw: string): string {
     .trim();
 }
 
+export function isZipDocxBinary(buf: ArrayBuffer): boolean {
+  const bytes = new Uint8Array(buf.slice(0, 4));
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04
+  );
+}
+
+function sniffDocBinaryFormat(buf: ArrayBuffer): 'docx' | 'html' | 'rtf' | 'legacy_doc' {
+  if (isZipDocxBinary(buf)) {
+    return 'docx';
+  }
+  const bytes = new Uint8Array(buf.slice(0, 1024));
+  const headText = new TextDecoder('utf-8', { fatal: false }).decode(bytes).trimStart().toLowerCase();
+  if (
+    headText.startsWith('<!doctype') ||
+    headText.startsWith('<html') ||
+    headText.startsWith('<w:worddocument') ||
+    headText.startsWith('mime-version:') ||
+    headText.includes('<html') ||
+    headText.includes('<table')
+  ) {
+    return 'html';
+  }
+  if (headText.startsWith('{\\rtf')) {
+    return 'rtf';
+  }
+  return 'legacy_doc';
+}
+
+function buildFallbackBlocksFromPlainText(text: string): Array<{
+  blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
+  text?: string;
+  replacements?: Array<{
+    targetSnippet: string;
+    suggestedTag: string;
+    confidence: 'HIGH' | 'MEDIUM';
+    reason: string;
+  }>;
+  rows?: Array<{
+    cells: Array<{
+      text: string;
+      isHeader?: boolean;
+      replacements?: Array<{
+        targetSnippet: string;
+        suggestedTag: string;
+        confidence: 'HIGH' | 'MEDIUM';
+        reason: string;
+      }>;
+    }>;
+  }>;
+}> {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 240);
+
+  const blocks: Array<{
+    blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
+    text?: string;
+    replacements?: Array<{
+      targetSnippet: string;
+      suggestedTag: string;
+      confidence: 'HIGH' | 'MEDIUM';
+      reason: string;
+    }>;
+    rows?: Array<{
+      cells: Array<{
+        text: string;
+        isHeader?: boolean;
+        replacements?: Array<{
+          targetSnippet: string;
+          suggestedTag: string;
+          confidence: 'HIGH' | 'MEDIUM';
+          reason: string;
+        }>;
+      }>;
+    }>;
+  }> = [];
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.includes(' | ')) {
+      const tableRows: Array<{
+        cells: Array<{ text: string; isHeader?: boolean; replacements?: [] }>;
+      }> = [];
+      let rowIdx = 0;
+      while (i < lines.length && lines[i].includes(' | ')) {
+        const parts = lines[i].split(' | ').map((c) => c.trim());
+        tableRows.push({
+          cells: parts.map((p) => ({
+            text: p,
+            isHeader: rowIdx === 0,
+            replacements: [],
+          })),
+        });
+        rowIdx += 1;
+        i += 1;
+      }
+      blocks.push({ blockType: 'TABLE', rows: tableRows });
+      continue;
+    }
+
+    if (/^(CỘNG HÒA XÃ HỘI|ĐỘC LẬP\s*-\s*TỰ DO)/i.test(line)) {
+      blocks.push({ blockType: 'CENTER_BOLD', text: line, replacements: [] });
+    } else if (/^(HỢP ĐỒNG|BIÊN BẢN|PHỤ LỤC)/i.test(line) && line.length <= 120) {
+      blocks.push({ blockType: 'TITLE', text: line, replacements: [] });
+    } else if (/^(ĐIỀU\s+\d+|I+\.|BÊN\s+[AB]\b|MỤC\s+[IVX0-9]+)/i.test(line)) {
+      blocks.push({ blockType: 'HEADING', text: line, replacements: [] });
+    } else {
+      blocks.push({ blockType: 'PARAGRAPH', text: line, replacements: [] });
+    }
+    i += 1;
+  }
+
+  return blocks;
+}
+
 export async function convertFilesToTemplateSource(params: {
   files: File[];
-  docKindHint: 'CONTRACT' | 'HANDOVER' | 'APPENDIX' | 'AUTO';
+  docKindHint: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'AUTO';
   serviceHint: string;
   availableServices: string[];
   tagCatalog: Array<{ tag: string; label: string; example: string }>;
@@ -1158,13 +1285,52 @@ export async function convertFilesToTemplateSource(params: {
   } else if (lowerName.endsWith('.pdf') || primary.type === 'application/pdf') {
     const dataUrl = await fileToDataUrl(primary);
     payloadFiles.push({ dataUrl, mimeType: 'application/pdf' });
-  } else if (lowerName.endsWith('.doc')) {
+  } else if (lowerName.endsWith('.doc') || lowerName.endsWith('.docx')) {
     const buf = await primary.arrayBuffer();
-    extractedText = extractReadableTextFromLegacyDoc(buf);
-    if (extractedText.length < 25) {
-      throw new Error(
-        'File .doc định dạng cũ không đọc được chữ rõ. Vui lòng lưu sang .docx hoặc PDF để AI trích xuất.'
-      );
+    const sniffed = sniffDocBinaryFormat(buf);
+    if (sniffed === 'docx') {
+      try {
+        const { inspectDocxTemplate } = await import('./customDocxMerge');
+        const info = inspectDocxTemplate(buf);
+        const resolvedKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' =
+          docKindHint !== 'AUTO' ? docKindHint : 'CONTRACT';
+        return {
+          name: primary.name.replace(/\.[^.]+$/, '').trim() || 'Mẫu hợp đồng VNPT',
+          fileName: buildConvertedDocxFileName(primary.name),
+          originalFileName: primary.name,
+          serviceName: serviceHint && serviceHint !== 'AUTO' ? serviceHint : 'ALL',
+          docKind: resolvedKind,
+          binary: buf,
+          templateSummary: `Đã nhận diện trực tiếp định dạng Word (.docx) từ "${primary.name}" (${info.detectedTags.length} biến sẵn).`,
+          precomputedMappings: [],
+        };
+      } catch {
+        // Fallback to plain text extraction below
+      }
+    }
+    if (sniffed === 'html') {
+      const rawHtml = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      extractedText = extractTextFromHtmlString(rawHtml);
+    } else if (sniffed === 'rtf') {
+      const rawRtf = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+      extractedText = extractTextFromRtfString(rawRtf);
+    } else {
+      extractedText = extractReadableTextFromLegacyDoc(buf);
+      if (extractedText.length < 25) {
+        const utf8Text = new TextDecoder('utf-8', { fatal: false })
+          .decode(buf)
+          .replace(/[^\x20-\x7E\u00A0-\u1EFF\r\n\t]+/g, ' ')
+          .replace(/[ \t]{2,}/g, ' ')
+          .trim();
+        if (utf8Text.length >= 25) {
+          extractedText = utf8Text;
+        }
+      }
+      if (extractedText.length < 25) {
+        throw new Error(
+          'File .doc định dạng cũ bị mã hóa/nén nên không trích xuất được chữ. Vui lòng mở bằng Word và Lưu thành (Save As) dạng .docx hoặc .pdf.'
+        );
+      }
     }
   } else if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
     const { extractTextFromExcelBuffer } = await import('./quoteParser');
@@ -1201,10 +1367,10 @@ export async function convertFilesToTemplateSource(params: {
       ? `${primary.name} (+${files.length - 1} ảnh)`
       : primary.name;
 
-  const responseData = await postAiJsonWithRetry<{
+  let responseData: {
     templateSummary: string;
     detectedServiceName?: string;
-    detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'APPENDIX';
+    detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
     suggestedTemplateName?: string;
     blocks: Array<{
       blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
@@ -1228,23 +1394,44 @@ export async function convertFilesToTemplateSource(params: {
         }>;
       }>;
     }>;
-  }>(
-    '/api/ai/template-convert-to-blocks',
-    {
-      fileName: displayOriginalName,
-      docKind: docKindHint,
-      serviceName: serviceHint === 'ALL' ? 'Tự nhận diện' : serviceHint,
-      availableServices,
-      tagCatalog,
-      ...(extractedText ? { extractedText } : { files: payloadFiles }),
-    },
-    'Không thể chuyển đổi file hợp đồng sang mẫu Word (.docx) bằng AI.'
-  );
+  };
+
+  try {
+    responseData = await postAiJsonWithRetry<typeof responseData>(
+      '/api/ai/template-convert-to-blocks',
+      {
+        fileName: displayOriginalName,
+        docKind: docKindHint,
+        serviceName: serviceHint === 'ALL' ? 'Tự nhận diện' : serviceHint,
+        availableServices,
+        tagCatalog,
+        ...(extractedText ? { extractedText: extractedText.slice(0, 45000) } : { files: payloadFiles }),
+      },
+      'Không thể chuyển đổi file hợp đồng sang mẫu Word (.docx) bằng AI.'
+    );
+  } catch (aiErr) {
+    if (extractedText && extractedText.trim().length >= 20) {
+      const fallbackBlocks = buildFallbackBlocksFromPlainText(extractedText);
+      if (fallbackBlocks.length > 0) {
+        responseData = {
+          templateSummary: `Đã chuyển đổi trực tiếp nội dung "${displayOriginalName}" sang Word (.docx) theo bố cục gốc. Bạn có thể quét chọn hoặc bấm đúp trên văn bản để đặt biến {…}.`,
+          detectedServiceName: serviceHint !== 'AUTO' ? serviceHint : 'ALL',
+          detectedDocKind: docKindHint !== 'AUTO' ? docKindHint : 'CONTRACT',
+          suggestedTemplateName: primary.name.replace(/\.[^.]+$/, '').trim() || 'Mẫu hợp đồng VNPT',
+          blocks: fallbackBlocks,
+        };
+      } else {
+        throw aiErr;
+      }
+    } else {
+      throw aiErr;
+    }
+  }
 
   const { buildDocxFromConvertedBlocks } = await import('./customDocxMerge');
   const built = await buildDocxFromConvertedBlocks(responseData.blocks || []);
 
-  const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'APPENDIX' =
+  const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' =
     docKindHint !== 'AUTO'
       ? docKindHint
       : responseData.detectedDocKind || 'CONTRACT';

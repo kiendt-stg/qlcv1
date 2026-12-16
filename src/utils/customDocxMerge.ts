@@ -456,6 +456,14 @@ export function buildWordMergeData(
     email_nguoi_nhan: handoverEmail,
     noi_ban_giao: form.customerAddress || '',
     nguoi_ban_giao: creatorName,
+
+    // Biên bản thanh lý hợp đồng mặc định
+    so_hop_dong_goc: record.contractNumber || form.documentNumber || '',
+    ngay_ky_hd_goc: record.contractDate ? formatDateVN(record.contractDate) : dateVN,
+    ngay_thanh_ly: dateVN,
+    ly_do_thanh_ly: 'Hai bên đã hoàn thành đầy đủ nghĩa vụ cung cấp dịch vụ, bàn giao và thanh toán theo hợp đồng.',
+    gia_tri_da_thanh_toan: formatVND(m.feeAfterTax),
+    gia_tri_con_lai: '0 đồng',
     ...(() => {
       const mergedExtras: Record<string, string> = {};
       const sources = [form.customMergeVars, extraVars];
@@ -533,22 +541,301 @@ export async function mergeCustomDocxTemplate(
 }
 
 export async function generateStarterPlaceholderDocx(
-  serviceLabel = 'Dịch vụ VNPT'
+  serviceLabel = 'Dịch vụ VNPT',
+  docKind: WordTemplateKind = 'CONTRACT'
 ): Promise<{ blob: Blob; fileName: string }> {
-  const mk = (text: string, bold = false, center = false, size = 25) =>
+  const mk = (
+    text: string,
+    opts?: { bold?: boolean; italic?: boolean; center?: boolean; right?: boolean; size?: number; after?: number; color?: string }
+  ) =>
     new Paragraph({
-      alignment: center ? AlignmentType.CENTER : AlignmentType.LEFT,
-      spacing: { after: 100, line: 276 },
+      alignment: opts?.center
+        ? AlignmentType.CENTER
+        : opts?.right
+        ? AlignmentType.RIGHT
+        : AlignmentType.LEFT,
+      spacing: { after: opts?.after ?? 90, line: 276 },
       children: [
         new TextRun({
           text,
           font: 'Times New Roman',
-          size,
-          bold,
-          color: '0F172A',
+          size: opts?.size ?? 24,
+          bold: Boolean(opts?.bold),
+          italics: Boolean(opts?.italic),
+          color: opts?.color || '0F172A',
         }),
       ],
     });
+
+  const noBorders = {
+    top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+  };
+  const gridBorders = {
+    top: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+    bottom: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+    left: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+    right: { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' },
+  };
+
+  const makeHeaderTable = () =>
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.FIXED,
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              width: { size: 46, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              children: [
+                mk('{don_vi}', { bold: true, center: true, size: 22, after: 40 }),
+                mk('{noi_lam_viec}', { center: true, size: 20, after: 40 }),
+                mk('Số: {so_van_ban}', { center: true, italic: true, size: 22, after: 40 }),
+              ],
+            }),
+            new TableCell({
+              width: { size: 54, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              children: [
+                mk('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', { bold: true, center: true, size: 22, after: 40 }),
+                mk('Độc lập - Tự do - Hạnh phúc', { bold: true, center: true, size: 22, after: 40 }),
+                mk('————— oOo —————', { center: true, size: 20, after: 40 }),
+                mk('{ngay_thang_nam}', { center: true, italic: true, size: 22, after: 40 }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    });
+
+  const makeSignatureTable = (leftRole: string, rightRole: string, leftVar = '{nguoi_dai_dien}', rightVar = '{nguoi_ky_b}') =>
+    new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      layout: TableLayoutType.FIXED,
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              width: { size: 50, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              children: [
+                mk(leftRole, { bold: true, center: true, size: 24, after: 40 }),
+                mk('(Ký, ghi rõ họ tên và đóng dấu)', { italic: true, center: true, size: 20, after: 650 }),
+                mk(leftVar, { bold: true, center: true, size: 24, after: 40 }),
+              ],
+            }),
+            new TableCell({
+              width: { size: 50, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              children: [
+                mk(rightRole, { bold: true, center: true, size: 24, after: 40 }),
+                mk('(Ký, ghi rõ họ tên và đóng dấu)', { italic: true, center: true, size: 20, after: 650 }),
+                mk(rightVar, { bold: true, center: true, size: 24, after: 40 }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    });
+
+  const makeCell = (text: string, opts?: { header?: boolean; center?: boolean; right?: boolean; width?: number }) =>
+    new TableCell({
+      width: opts?.width ? { size: opts.width, type: WidthType.PERCENTAGE } : undefined,
+      borders: gridBorders,
+      shading: opts?.header ? { fill: 'EFF6FF', type: ShadingType.CLEAR, color: 'auto' } : undefined,
+      margins: { top: 80, bottom: 80, left: 100, right: 100 },
+      children: [mk(text, { bold: Boolean(opts?.header), center: opts?.center, right: opts?.right, size: 22, after: 0 })],
+    });
+
+  const svcUpper = (serviceLabel || 'DỊCH VỤ VNPT').toUpperCase();
+  const bodyChildren: Array<Paragraph | Table> = [makeHeaderTable(), mk('', { after: 120 })];
+
+  if (docKind === 'HANDOVER') {
+    bodyChildren.push(
+      mk(`BIÊN BẢN BÀN GIAO & NGHIỆM THU DỊCH VỤ ${svcUpper}`, { bold: true, center: true, size: 28, after: 60 }),
+      mk('Số: {so_van_ban} — Ngày bàn giao: {ngay_ban_giao}', { center: true, italic: true, size: 22, after: 140 }),
+      mk('- Căn cứ Hợp đồng cung cấp dịch vụ số: {so_hop_dong} ký ngày {ngay_lap};', { italic: true }),
+      mk('- Hôm nay, {ngay_thang_nam}, tại {noi_ban_giao}, hai bên gồm:', { italic: true, after: 100 }),
+      mk('BÊN GIAO (BÊN B - VNPT): {don_vi}', { bold: true }),
+      mk('Địa chỉ giao dịch: {noi_lam_viec}'),
+      mk('Đại diện giao hàng/kỹ thuật: {nguoi_ban_giao} — Chức vụ: {chuc_danh_nv} — SĐT: {sdt_nv}'),
+      mk('Người đại diện ký: {nguoi_ky_b} — Chức vụ: {chuc_vu_ky_b}', { after: 100 }),
+      mk('BÊN NHẬN (BÊN A - KHÁCH HÀNG): {ten_khach_hang_hoa}', { bold: true }),
+      mk('Mã số thuế / CCCD: {mst} — Địa chỉ: {dia_chi}'),
+      mk('Người đại diện theo pháp luật: {nguoi_dai_dien} — Chức vụ: {chuc_vu}'),
+      mk('Người trực tiếp nhận bàn giao: {nguoi_nhan} — CCCD: {cccd_nguoi_nhan} — SĐT: {sdt_nguoi_nhan} — Email: {email_nguoi_nhan}', { after: 120 }),
+      mk('NỘI DUNG BÀN GIAO CHI TIẾT:', { bold: true, after: 80 }),
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        layout: TableLayoutType.FIXED,
+        rows: [
+          new TableRow({
+            children: [
+              makeCell('STT', { header: true, center: true, width: 8 }),
+              makeCell('Dịch vụ / Hạng mục bàn giao', { header: true, width: 34 }),
+              makeCell('Gói cước / Thiết bị', { header: true, width: 26 }),
+              makeCell('Serial / Mã thuê bao', { header: true, width: 20 }),
+              makeCell('SL', { header: true, center: true, width: 12 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('1', { center: true }),
+              makeCell('{dich_vu} ({hinh_thuc_ban_giao})'),
+              makeCell('{goi_cuoc} — {loai_thiet_bi}'),
+              makeCell('{serial_token} / {ma_thue_bao}'),
+              makeCell('{so_luong_token}', { center: true }),
+            ],
+          }),
+        ],
+      }),
+      mk('', { after: 80 }),
+      mk('- Tên chứng thư / Tài khoản kích hoạt: {ten_chung_thu} — Mã yêu cầu: {ma_yeu_cau}'),
+      mk('- Thời hạn sử dụng: {chu_ky} (Từ ngày {ngay_hieu_luc} đến ngày {ngay_het_han})'),
+      mk('- Ghi chú bàn giao: {ghi_chu_ban_giao}'),
+      mk('- Giá trị nghiệm thu sau thuế: {tong_sau_thue} (Bằng chữ: {tien_bang_chu})', { after: 140 }),
+      mk('Hai bên đã kiểm tra đầy đủ số lượng, cấu hình, kích hoạt dịch vụ hoạt động ổn định và thống nhất ký biên bản bàn giao.', { italic: true, after: 160 }),
+      makeSignatureTable('ĐẠI DIỆN BÊN NHẬN (BÊN A)', 'ĐẠI DIỆN BÊN GIAO (BÊN B)', '{nguoi_nhan}', '{nguoi_ban_giao}')
+    );
+  } else if (docKind === 'LIQUIDATION') {
+    bodyChildren.push(
+      mk(`BIÊN BẢN THANH LÝ HỢP ĐỒNG DỊCH VỤ ${svcUpper}`, { bold: true, center: true, size: 28, after: 60 }),
+      mk('Số: {so_van_ban} — Ngày thanh lý: {ngay_thanh_ly}', { center: true, italic: true, size: 22, after: 140 }),
+      mk('- Căn cứ Bộ luật Dân sự nước Cộng hòa Xã hội Chủ nghĩa Việt Nam;', { italic: true }),
+      mk('- Căn cứ Hợp đồng cung cấp dịch vụ số: {so_hop_dong_goc} ký ngày {ngay_ky_hd_goc};', { italic: true }),
+      mk('Hôm nay, {ngay_thang_nam}, tại {dia_danh}, chúng tôi gồm:', { after: 100 }),
+      mk('BÊN A (KHÁCH HÀNG): {ten_khach_hang_hoa}', { bold: true }),
+      mk('Mã số thuế / CCCD: {mst}'),
+      mk('Địa chỉ: {dia_chi}'),
+      mk('Người đại diện: {nguoi_dai_dien} — Chức vụ: {chuc_vu}'),
+      mk('Điện thoại: {sdt_kh} — Email: {email_kh}', { after: 100 }),
+      mk('BÊN B (ĐƠN VỊ CUNG CẤP - VNPT): {don_vi}', { bold: true }),
+      mk('Địa chỉ giao dịch: {noi_lam_viec}'),
+      mk('Người đại diện: {nguoi_ky_b} — Chức vụ: {chuc_vu_ky_b}'),
+      mk('Chuyên viên phụ trách: {nguoi_lap} — SĐT: {sdt_nv}', { after: 120 }),
+      mk('NỘI DUNG THANH LÝ & QUYẾT TOÁN HỢP ĐỒNG:', { bold: true, after: 80 }),
+      mk('1. Dịch vụ & Gói cước thực hiện: {dich_vu} — Gói {goi_cuoc} (Mã thuê bao: {ma_thue_bao}, Chu kỳ: {chu_ky}).'),
+      mk('2. Lý do thanh lý: {ly_do_thanh_ly}', { after: 80 }),
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        layout: TableLayoutType.FIXED,
+        rows: [
+          new TableRow({
+            children: [
+              makeCell('STT', { header: true, center: true, width: 8 }),
+              makeCell('Nội dung đối soát quyết toán', { header: true, width: 58 }),
+              makeCell('Giá trị / Chứng từ', { header: true, right: true, width: 34 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('1', { center: true }),
+              makeCell('Tổng giá trị hợp đồng đã thực hiện (đã gồm VAT)'),
+              makeCell('{tong_sau_thue}', { right: true }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('2', { center: true }),
+              makeCell('Số tiền Bên A đã thanh toán (Số HĐ: {so_hoa_don}, ngày {ngay_thanh_toan})'),
+              makeCell('{gia_tri_da_thanh_toan}', { right: true }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('3', { center: true }),
+              makeCell('Giá trị còn lại phải thanh toán / hoàn trả'),
+              makeCell('{gia_tri_con_lai}', { right: true }),
+            ],
+          }),
+        ],
+      }),
+      mk('', { after: 80 }),
+      mk('3. Hai bên xác nhận không còn bất kỳ khiếu nại hoặc tranh chấp nào phát sinh từ Hợp đồng số {so_hop_dong_goc}. Biên bản thanh lý được lập thành 02 (hai) bản có giá trị pháp lý như nhau, mỗi bên giữ 01 bản.', { after: 160 }),
+      makeSignatureTable('ĐẠI DIỆN BÊN A', 'ĐẠI DIỆN BÊN B')
+    );
+  } else if (docKind === 'APPENDIX') {
+    bodyChildren.push(
+      mk(`PHỤ LỤC HỢP ĐỒNG GIA HẠN / BỔ SUNG DỊCH VỤ ${svcUpper}`, { bold: true, center: true, size: 28, after: 60 }),
+      mk('Số phụ lục: {so_van_ban} — Kèm theo Hợp đồng số: {so_hop_dong_goc}', { center: true, italic: true, size: 22, after: 140 }),
+      mk('Hôm nay, {ngay_thang_nam}, tại {dia_danh}, hai bên thống nhất ký Phụ lục bổ sung / gia hạn dịch vụ gồm:', { after: 100 }),
+      mk('BÊN A (KHÁCH HÀNG): {ten_khach_hang_hoa}', { bold: true }),
+      mk('Mã số thuế / CCCD: {mst} — Địa chỉ: {dia_chi}'),
+      mk('Người đại diện: {nguoi_dai_dien} — Chức vụ: {chuc_vu} — SĐT: {sdt_kh} — Email: {email_kh}', { after: 100 }),
+      mk('BÊN B (VNPT): {don_vi}', { bold: true }),
+      mk('Địa chỉ giao dịch: {noi_lam_viec}'),
+      mk('Người đại diện: {nguoi_ky_b} — Chức vụ: {chuc_vu_ky_b}', { after: 120 }),
+      mk('ĐIỀU 1. NỘI DUNG GIA HẠN / ĐIỀU CHỈNH DỊCH VỤ:', { bold: true }),
+      mk('- Dịch vụ: {dich_vu} | Gói cước: {goi_cuoc} | Mã thuê bao: {ma_thue_bao}'),
+      mk('- Thời gian gia hạn / bổ sung: {chu_ky} (Hiệu lực đến hết ngày {ngay_het_han})'),
+      mk('- Tiền dịch vụ trước thuế: {tien_truoc_thue} | Thuế VAT: {tien_vat} | Tổng thanh toán: {tong_sau_thue}'),
+      mk('- Bằng chữ: {tien_bang_chu}'),
+      mk('- Thông tin chuyển khoản: STK {stk_vnpt} tại {ngan_hang_vnpt} — Nội dung: {noi_dung_ck}', { after: 140 }),
+      mk('ĐIỀU 2. Các điều khoản khác của Hợp đồng gốc giữ nguyên hiệu lực.', { after: 160 }),
+      makeSignatureTable('ĐẠI DIỆN BÊN A', 'ĐẠI DIỆN BÊN B')
+    );
+  } else {
+    bodyChildren.push(
+      mk(`HỢP ĐỒNG CUNG CẤP DỊCH VỤ ${svcUpper}`, { bold: true, center: true, size: 28, after: 60 }),
+      mk('Số: {so_hop_dong} — {ngay_thang_nam}', { center: true, italic: true, size: 22, after: 140 }),
+      mk('BÊN A (KHÁCH HÀNG): {ten_khach_hang_hoa}', { bold: true }),
+      mk('Mã số thuế / CCCD: {mst} — Số ĐKDN/GPKD: {so_dkdn}'),
+      mk('Địa chỉ: {dia_chi}'),
+      mk('Người đại diện: {nguoi_dai_dien} — Chức vụ: {chuc_vu}'),
+      mk('CCCD người đại diện: {cccd_dai_dien} — Ngày cấp: {ngay_cap_cccd} — Nơi cấp: {noi_cap_cccd}'),
+      mk('Điện thoại: {sdt_kh} — Email: {email_kh}', { after: 100 }),
+      mk('BÊN B (VNPT): {don_vi}', { bold: true }),
+      mk('Địa chỉ giao dịch: {noi_lam_viec}'),
+      mk('Người đại diện: {nguoi_ky_b} — Chức vụ: {chuc_vu_ky_b}'),
+      mk('Chuyên viên phụ trách: {nguoi_lap} (Mã NV: {ma_nv}, ĐT: {sdt_nv})', { after: 120 }),
+      mk('ĐIỀU 1. NỘI DUNG DỊCH VỤ VÀ GIÁ CƯỚC:', { bold: true, after: 80 }),
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        layout: TableLayoutType.FIXED,
+        rows: [
+          new TableRow({
+            children: [
+              makeCell('STT', { header: true, center: true, width: 8 }),
+              makeCell('Dịch vụ / Gói cước', { header: true, width: 34 }),
+              makeCell('Chu kỳ / Hạn', { header: true, center: true, width: 18 }),
+              makeCell('Trước thuế', { header: true, right: true, width: 20 }),
+              makeCell('Sau thuế VAT', { header: true, right: true, width: 20 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('1', { center: true }),
+              makeCell('{dich_vu} — {goi_cuoc} (Mã TB: {ma_thue_bao})'),
+              makeCell('{chu_ky} ({ngay_het_han})', { center: true }),
+              makeCell('{tien_truoc_thue}', { right: true }),
+              makeCell('{tong_dv_sau_thue}', { right: true }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('2', { center: true }),
+              makeCell('Thiết bị đi kèm (SL: {so_luong_thiet_bi})'),
+              makeCell('Một lần', { center: true }),
+              makeCell('{phi_thiet_bi}', { right: true }),
+              makeCell('{tong_tb_sau_thue}', { right: true }),
+            ],
+          }),
+        ],
+      }),
+      mk('', { after: 80 }),
+      mk('- Tổng tiền trước thuế: {tong_truoc_thue} | Thuế VAT: {tien_vat} | Tổng thanh toán: {tong_sau_thue}', { bold: true }),
+      mk('- Số tiền bằng chữ: {tien_bang_chu}'),
+      mk('- Phương thức thanh toán: Chuyển khoản STK {stk_vnpt} tại {ngan_hang_vnpt} — Chủ TK: {chu_tk_vnpt}'),
+      mk('- Mã thanh toán: {ma_thanh_toan} — Nội dung chuyển khoản: {noi_dung_ck}', { after: 100 }),
+      mk('ĐIỀU 2. ĐẦU MỐI PHỐI HỢP BÀN GIAO & SỬ DỤNG DỊCH VỤ:', { bold: true }),
+      mk('- Họ tên đầu mối: {ten_dau_moi} — Chức vụ: {chuc_vu_dau_moi} — SĐT: {sdt_dau_moi} — Email: {email_dau_moi}'),
+      mk('- Ghi chú bổ sung: {ghi_chu}', { after: 160 }),
+      makeSignatureTable('ĐẠI DIỆN BÊN A', 'ĐẠI DIỆN BÊN B')
+    );
+  }
 
   const doc = new Document({
     sections: [
@@ -559,36 +846,7 @@ export async function generateStarterPlaceholderDocx(
             margin: { top: 1134, bottom: 1134, left: 1417, right: 1134 },
           },
         },
-        children: [
-          mk('{don_vi} — CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', true, true, 24),
-          mk('Độc lập - Tự do - Hạnh phúc', true, true, 24),
-          mk('', false, true, 20),
-          mk(`HỢP ĐỒNG CUNG CẤP DỊCH VỤ (${serviceLabel.toUpperCase()})`, true, true, 28),
-          mk('Số: {so_hop_dong}    |    {ngay_thang_nam}', false, true, 23),
-          mk('', false, false, 20),
-          mk('BÊN A (KHÁCH HÀNG): {ten_khach_hang_hoa}', true),
-          mk('Mã số thuế / CCCD: {mst}'),
-          mk('Địa chỉ: {dia_chi}'),
-          mk('Người đại diện: {nguoi_dai_dien} — Chức vụ: {chuc_vu}'),
-          mk('CCCD người đại diện: {cccd_dai_dien} — Ngày cấp: {ngay_cap_cccd} — Nơi cấp: {noi_cap_cccd}'),
-          mk('Điện thoại: {sdt_kh} — Email: {email_kh}'),
-          mk('', false, false, 18),
-          mk('BÊN B (VNPT): {don_vi}', true),
-          mk('Địa chỉ giao dịch: {noi_lam_viec}'),
-          mk('Người đại diện: {nguoi_ky_b} — Chức vụ: {chuc_vu_ky_b}'),
-          mk('Chuyên viên phụ trách: {nguoi_lap} (Mã NV: {ma_nv}, ĐT: {sdt_nv})'),
-          mk('', false, false, 18),
-          mk('THÔNG TIN DỊCH VỤ VÀ THANH TOÁN:', true),
-          mk('- Dịch vụ: {dich_vu} | Gói cước: {goi_cuoc}'),
-          mk('- Mã thuê bao: {ma_thue_bao} | Mã thanh toán: {ma_thanh_toan}'),
-          mk('- Chu kỳ: {chu_ky} (Hiệu lực dự kiến đến: {ngay_het_han})'),
-          mk('- Tiền dịch vụ trước thuế: {tien_truoc_thue} | Thiết bị ({so_luong_thiet_bi} cái): {phi_thiet_bi}'),
-          mk('- Thuế VAT (8%): {tien_vat} | Tổng thanh toán: {tong_sau_thue}'),
-          mk('- Bằng chữ: {tien_bang_chu}'),
-          mk('- Thanh toán chuyển khoản: STK {stk_vnpt} tại {ngan_hang_vnpt} — Nội dung: {noi_dung_ck}'),
-          mk('', false, false, 24),
-          mk('ĐẠI DIỆN BÊN A: {nguoi_dai_dien}                    ĐẠI DIỆN BÊN B: {nguoi_ky_b}', true, true),
-        ],
+        children: bodyChildren,
       },
     ],
   });
@@ -598,9 +856,17 @@ export async function generateStarterPlaceholderDocx(
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const kindPrefix =
+    docKind === 'HANDOVER'
+      ? 'Bien_Ban_Ban_Giao'
+      : docKind === 'LIQUIDATION'
+      ? 'Bien_Ban_Thanh_Ly'
+      : docKind === 'APPENDIX'
+      ? 'Phu_Luc_Hop_Dong'
+      : 'Hop_Dong_Dich_Vu';
   return {
     blob,
-    fileName: `Mau_Bien_Tron_Chuan_VNPT_${safeSvc || 'Chung'}.docx`,
+    fileName: `Mau_Chuan_${kindPrefix}_${safeSvc || 'VNPT'}.docx`,
   };
 }
 
@@ -750,6 +1016,12 @@ export function getSampleWordMergePreviewMap(): Record<string, string> {
     email_nguoi_nhan: 'binh.tt@congngheso.vn',
     noi_ban_giao: 'Số 125 Đường Nguyễn Trãi, TP.HCM',
     nguoi_ban_giao: 'Chuyên viên Kinh doanh VNPT',
+    so_hop_dong_goc: 'HĐ-2026/VNPT-001',
+    ngay_ky_hd_goc: '12/12/2026',
+    ngay_thanh_ly: '20/12/2026',
+    ly_do_thanh_ly: 'Hai bên đã hoàn thành đầy đủ nghĩa vụ cung cấp dịch vụ, bàn giao và thanh toán theo hợp đồng.',
+    gia_tri_da_thanh_toan: '2.484.000đ',
+    gia_tri_con_lai: '0 đồng',
   };
 }
 

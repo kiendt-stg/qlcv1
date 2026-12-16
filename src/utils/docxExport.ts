@@ -25,7 +25,7 @@ import {
 import { sanitizeVietQrText, SHB_BANK_QR_CONFIG } from './vietqr';
 import { buildGeneratedDocxFileName } from './generatedContractStore';
 
-export type WordTemplateKind = 'CONTRACT' | 'HANDOVER' | 'APPENDIX';
+export type WordTemplateKind = 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
 
 export interface WordExportFormValues {
   templateKind: WordTemplateKind;
@@ -619,6 +619,82 @@ export async function generateVnptWordBlob(
         'ĐẠI DIỆN BÊN GIAO (VNPT)',
         '(Ký, ghi rõ họ tên)',
         creatorName
+      )
+    );
+  } else if (form.templateKind === 'LIQUIDATION') {
+    const services = parseRecordServices(record);
+    const vars = form.customMergeVars || {};
+    const origContractNo = vars.so_hop_dong_goc?.trim() || form.documentNumber;
+    const origContractDate =
+      vars.ngay_ky_hd_goc?.trim() ||
+      (record.contractDate ? formatDateVN(record.contractDate) : formatDateVN(form.documentDateISO));
+    const liqReason =
+      vars.ly_do_thanh_ly?.trim() ||
+      'Hai bên đã hoàn thành đầy đủ quyền và nghĩa vụ theo hợp đồng cung cấp dịch vụ đã ký kết.';
+    const paidAmountText = vars.gia_tri_da_thanh_toan?.trim() || formatVND(m.feeAfterTax);
+    const remainAmountText = vars.gia_tri_con_lai?.trim() || '0 đ';
+
+    children.push(
+      p(r('BIÊN BẢN THANH LÝ HỢP ĐỒNG', { bold: true, size: 30 }), {
+        alignment: AlignmentType.CENTER,
+        spacingAfter: 50,
+      }),
+      p(r(`(V/v: Thanh lý Hợp đồng cung cấp dịch vụ ${services.join(', ') || 'VNPT'})`, { italics: true, size: 24 }), {
+        alignment: AlignmentType.CENTER,
+        spacingAfter: 60,
+      }),
+      p(r(`Số: ${form.documentNumber}`, { bold: true, size: 24 }), {
+        alignment: AlignmentType.CENTER,
+        spacingAfter: 130,
+      }),
+      p(r(`- Căn cứ Hợp đồng cung cấp dịch vụ số ${origContractNo} ký ngày ${origContractDate};`, { italics: true, size: 23 }), { spacingAfter: 40 }),
+      p(r('- Căn cứ kết quả thực tế thực hiện hợp đồng và tình hình thanh toán giữa hai bên.', { italics: true, size: 23 }), { spacingAfter: 100 }),
+      p(r(`Hôm nay, ${datePhrase}, chúng tôi gồm có:`, { size: 25 }), { spacingAfter: 90 }),
+
+      p(r('BÊN A (BÊN SỬ DỤNG DỊCH VỤ):', { bold: true, size: 25, color: VNPT_BLUE }), { spacingAfter: 50 }),
+      labelValueLine('Tên đơn vị / Khách hàng: ', (form.customerName || 'Quý khách hàng').toUpperCase(), true),
+      labelValueLine('Địa chỉ: ', form.customerAddress),
+      labelValueLine('Mã số thuế / CCCD: ', form.taxId, true),
+      labelValueLine('Người đại diện: ', `${form.representativeName || '........................................'}${form.representativeTitle ? ` — Chức vụ: ${form.representativeTitle}` : ''}`),
+      labelValueLine('Điện thoại / Email: ', [form.customerPhone, form.customerEmail].filter(Boolean).join(' · ')),
+
+      p(r('BÊN B (BÊN CUNG CẤP DỊCH VỤ):', { bold: true, size: 25, color: VNPT_BLUE }), { spacingBefore: 70, spacingAfter: 50 }),
+      labelValueLine('Đơn vị cung cấp: ', unitHeader, true),
+      labelValueLine('Địa chỉ giao dịch: ', profile.workplace || 'Trung tâm Kinh doanh VNPT'),
+      labelValueLine('Người đại diện: ', `${sideBRep}${sideBTitle ? ` — Chức vụ: ${sideBTitle}` : ''}`),
+
+      p(r('Hai bên cùng thống nhất lập Biên bản thanh lý hợp đồng với các nội dung sau:', { italics: true }), {
+        spacingBefore: 80,
+        spacingAfter: 80,
+      }),
+      p(r('Điều 1. Nội dung và lý do thanh lý hợp đồng', { bold: true, size: 25 }), { spacingAfter: 50 }),
+      labelValueLine('Dịch vụ / Gói cước thực hiện: ', `${services.join(', ') || 'Dịch vụ VNPT'}${record.packageName ? ` (${record.packageName})` : ''}`, true),
+      labelValueLine('Mã thuê bao / Mã thanh toán: ', [record.subscriberCode, record.paymentCode].filter(Boolean).join(' · ') || '—'),
+      labelValueLine('Lý do thanh lý: ', liqReason),
+
+      p(r('Điều 2. Quyết toán giá trị hợp đồng', { bold: true, size: 25 }), { spacingBefore: 80, spacingAfter: 70 }),
+      buildLineItemsTable(record, form.serviceQty),
+      p(
+        [
+          r('Tổng giá trị quyết toán bằng chữ: ', { bold: true, size: 24 }),
+          r(numberToVietnameseCurrencyWords(m.feeAfterTax), { bold: true, italics: true, size: 24 }),
+        ],
+        { spacingBefore: 90, spacingAfter: 60 }
+      ),
+      labelValueLine('Tổng số tiền Bên A đã thanh toán: ', paidAmountText, true),
+      labelValueLine('Số tiền còn lại phải thanh toán / hoàn trả: ', remainAmountText, true),
+
+      p(r('Điều 3. Cam kết chấm dứt hiệu lực', { bold: true, size: 25 }), { spacingBefore: 80, spacingAfter: 50 }),
+      p(r('1. Hai bên xác nhận đã hoàn tất toàn bộ quyền, nghĩa vụ tài chính và kỹ thuật theo hợp đồng nêu trên; không còn khiếu nại hay tranh chấp phát sinh.'), { spacingAfter: 50 }),
+      p(r('2. Biên bản thanh lý có hiệu lực kể từ ngày ký và được lập thành 02 (hai) bản có giá trị pháp lý như nhau, mỗi bên giữ 01 (một) bản.'), { spacingAfter: 180 }),
+
+      buildSignatureTable(
+        'ĐẠI DIỆN BÊN A',
+        '(Ký, ghi rõ họ tên và đóng dấu nếu có)',
+        form.representativeName || '',
+        'ĐẠI DIỆN BÊN B',
+        '(Ký, ghi rõ họ tên)',
+        sideBRep
       )
     );
   } else {

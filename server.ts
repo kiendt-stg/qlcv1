@@ -144,16 +144,28 @@ async function generateOcrWithFallback(
     responseMimeType: string;
     responseSchema: Record<string, unknown>;
   },
-  options?: { firstTimeoutMs?: number; retryTimeoutMs?: number }
+  options?: {
+    firstTimeoutMs?: number;
+    retryTimeoutMs?: number;
+    preferFastFirst?: boolean;
+    maxOutputTokens?: number;
+  }
 ) {
   const firstMs = options?.firstTimeoutMs ?? 11000;
   const retryMs = options?.retryTimeoutMs ?? 14000;
-  const attempts: Array<{ model: string; useThinking: boolean; delayBeforeMs: number; timeoutMs: number }> = [
-    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 0, timeoutMs: firstMs },
-    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 250, timeoutMs: retryMs },
-    { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 700, timeoutMs: Math.max(firstMs, 12000) },
-    { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 1200, timeoutMs: Math.max(retryMs, 15000) },
-  ];
+  const attempts: Array<{ model: string; useThinking: boolean; delayBeforeMs: number; timeoutMs: number }> =
+    options?.preferFastFirst
+      ? [
+          { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 0, timeoutMs: firstMs },
+          { model: "gemini-4-hydrogen", useThinking: false, delayBeforeMs: 250, timeoutMs: retryMs },
+          { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 600, timeoutMs: Math.max(firstMs, 24000) },
+        ]
+      : [
+          { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 0, timeoutMs: firstMs },
+          { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 250, timeoutMs: retryMs },
+          { model: "gemini-4-hydrogen", useThinking: true, delayBeforeMs: 700, timeoutMs: Math.max(firstMs, 12000) },
+          { model: "gemini-3.5-flash-lite", useThinking: false, delayBeforeMs: 1200, timeoutMs: Math.max(retryMs, 15000) },
+        ];
 
   let lastErr: unknown = null;
   for (const attempt of attempts) {
@@ -161,16 +173,19 @@ async function generateOcrWithFallback(
       await waitMs(attempt.delayBeforeMs);
     }
     try {
+      const configWithTokens = options?.maxOutputTokens
+        ? { ...baseConfig, maxOutputTokens: options.maxOutputTokens }
+        : baseConfig;
       return await runWithTimeout(
         ai.models.generateContent({
           model: attempt.model,
           contents,
           config: attempt.useThinking
             ? {
-                ...baseConfig,
+                ...configWithTokens,
                 thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
               }
-            : baseConfig,
+            : configWithTokens,
         }),
         attempt.timeoutMs,
         attempt.model
@@ -183,6 +198,80 @@ async function generateOcrWithFallback(
     }
   }
   throw lastErr;
+}
+
+function parseJsonWithTruncatedBlocksRecovery(rawText: string): Record<string, unknown> {
+  const cleaned = String(rawText || "")
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  if (!cleaned) return {};
+  try {
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  } catch {
+    const recovered: Record<string, unknown> = {};
+    const extractStrField = (key: string) => {
+      const m = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(cleaned);
+      if (!m) return undefined;
+      try {
+        return JSON.parse(`"${m[1]}"`) as string;
+      } catch {
+        return m[1];
+      }
+    };
+    recovered.templateSummary = extractStrField("templateSummary");
+    recovered.detectedServiceName = extractStrField("detectedServiceName");
+    recovered.detectedDocKind = extractStrField("detectedDocKind");
+    recovered.suggestedTemplateName = extractStrField("suggestedTemplateName");
+
+    const blocksKeyIdx = cleaned.search(/"blocks"\s*:\s*\[/);
+    if (blocksKeyIdx !== -1) {
+      const arrStart = cleaned.indexOf("[", blocksKeyIdx);
+      const blocks: unknown[] = [];
+      let depth = 0;
+      let inStr = false;
+      let escapeNext = false;
+      let itemStart = -1;
+      for (let i = arrStart + 1; i < cleaned.length; i++) {
+        const ch = cleaned[i];
+        if (escapeNext) {
+          escapeNext = false;
+          continue;
+        }
+        if (ch === "\\" && inStr) {
+          escapeNext = true;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = !inStr;
+          continue;
+        }
+        if (inStr) continue;
+        if (ch === "{") {
+          if (depth === 0) itemStart = i;
+          depth += 1;
+        } else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0 && itemStart !== -1) {
+            const slice = cleaned.slice(itemStart, i + 1);
+            try {
+              blocks.push(JSON.parse(slice));
+            } catch {
+              // ignore malformed partial block
+            }
+            itemStart = -1;
+          }
+        } else if (ch === "]" && depth === 0) {
+          break;
+        }
+      }
+      if (blocks.length > 0) {
+        recovered.blocks = blocks;
+      }
+    }
+    return recovered;
+  }
 }
 
 function sendGeminiErrorResponse(
@@ -2818,6 +2907,8 @@ async function startServer() {
       const docKindLabel =
         docKind === "HANDOVER"
           ? "Biên bản bàn giao / nghiệm thu"
+          : docKind === "LIQUIDATION"
+          ? "Biên bản thanh lý hợp đồng"
           : docKind === "APPENDIX"
           ? "Phụ lục gia hạn / bổ sung"
           : docKind === "CONTRACT"
@@ -2868,7 +2959,7 @@ async function startServer() {
             "6. Bỏ qua các vị trí `[ĐÃ_CÓ_BIẾN]` đã có sẵn `{...}` cho trường đó.\n" +
             "7. Tự nhận diện metadata mẫu hợp đồng:\n" +
             "   - `detectedServiceName`: Khớp đúng 1 tên trong Danh sách dịch vụ VNPT nếu tài liệu nói rõ về dịch vụ đó (VD: `VNPT-CA (Chữ ký số)`, `VNPT-Invoice (Hóa đơn điện tử)`, `VNPT-BHXH (Bảo hiểm xã hội)`...), nếu dùng chung nhiều dịch vụ trả `'ALL'`.\n" +
-            "   - `detectedDocKind`: Trả đúng 1 trong 3 mã `'CONTRACT'`, `'HANDOVER'`, `'APPENDIX'`.\n" +
+            "   - `detectedDocKind`: Trả đúng 1 trong 4 mã `'CONTRACT'`, `'HANDOVER'`, `'LIQUIDATION'`, `'APPENDIX'`.\n" +
             "   - `suggestedTemplateName`: Đặt tên mẫu hợp đồng gọn đẹp bằng tiếng Việt (VD: `Mẫu Hợp đồng VNPT-CA (Chuẩn biến trộn)` hoặc `Biên bản bàn giao Hóa đơn điện tử`).\n" +
             "   - `templateSummary`: 1-2 câu tiếng Việt tóm tắt dạng tài liệu (mẫu trống hay hợp đồng đã điền), dịch vụ nhận diện và số biến đã tách.",
           responseMimeType: "application/json",
@@ -2912,11 +3003,12 @@ async function startServer() {
               "mappings",
             ],
           },
-        }
+        },
+        { firstTimeoutMs: 24000, retryTimeoutMs: 24000, preferFastFirst: true, maxOutputTokens: 16384 }
       );
 
       const rawText = (response.text || "{}").trim();
-      let parsed: {
+      const parsed = parseJsonWithTruncatedBlocksRecovery(rawText) as {
         templateSummary?: string;
         detectedServiceName?: string;
         detectedDocKind?: string;
@@ -2930,19 +3022,16 @@ async function startServer() {
           confidence?: string;
           reason?: string;
         }>;
-      } = {};
-      try {
-        parsed = JSON.parse(rawText) as typeof parsed;
-      } catch {
-        parsed = {};
-      }
+      };
 
       const rawKind = String(parsed.detectedDocKind || docKind || "CONTRACT")
         .trim()
         .toUpperCase();
-      const detectedDocKind: "CONTRACT" | "HANDOVER" | "APPENDIX" =
+      const detectedDocKind: "CONTRACT" | "HANDOVER" | "LIQUIDATION" | "APPENDIX" =
         rawKind === "HANDOVER"
           ? "HANDOVER"
+          : rawKind === "LIQUIDATION"
+          ? "LIQUIDATION"
           : rawKind === "APPENDIX"
           ? "APPENDIX"
           : "CONTRACT";
@@ -3129,6 +3218,8 @@ async function startServer() {
       const docKindLabel =
         docKind === "HANDOVER"
           ? "Biên bản bàn giao / nghiệm thu"
+          : docKind === "LIQUIDATION"
+          ? "Biên bản thanh lý hợp đồng"
           : docKind === "APPENDIX"
           ? "Phụ lục gia hạn / bổ sung"
           : docKind === "CONTRACT"
@@ -3177,7 +3268,7 @@ async function startServer() {
             "- Với `'TABLE'`: đặt `text: ''`, điền `rows` (mỗi row có `cells`: `{ text, isHeader, replacements }`). Giữ đúng số cột của từng hàng.\n" +
             "- QUAN TRỌNG: Trong `replacements`, `targetSnippet` BẮT BUỘC phải là chuỗi con xuất hiện nguyên văn bên trong `text` của block/cell đó (VD: `CÔNG TY TNHH ABC`, `0312345678`, `............`, `☐`). Nếu ô bảng đang trống cần điền biến, hãy để `text` của ô là `'........'` và `targetSnippet` là `'........'`.\n" +
             "- Chỉ chọn `suggestedTag` trong DANH MỤC MÃ BIẾN HỢP LỆ. Phân biệt rõ Bên A (khách hàng), Đầu mối bàn giao, Bên B (VNPT).\n" +
-            "- Điền `detectedServiceName`, `detectedDocKind` (`'CONTRACT' | 'HANDOVER' | 'APPENDIX'`), `suggestedTemplateName`, `templateSummary`.",
+            "- Điền `detectedServiceName`, `detectedDocKind` (`'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX'`), `suggestedTemplateName`, `templateSummary`.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
@@ -3235,11 +3326,11 @@ async function startServer() {
             ],
           },
         },
-        { firstTimeoutMs: 28000, retryTimeoutMs: 32000 }
+        { firstTimeoutMs: 25000, retryTimeoutMs: 25000, preferFastFirst: true, maxOutputTokens: 16384 }
       );
 
       const rawText = (response.text || "{}").trim();
-      let parsed: {
+      const parsed = parseJsonWithTruncatedBlocksRecovery(rawText) as {
         templateSummary?: string;
         detectedServiceName?: string;
         detectedDocKind?: string;
@@ -3266,12 +3357,7 @@ async function startServer() {
             }>;
           }>;
         }>;
-      } = {};
-      try {
-        parsed = JSON.parse(rawText) as typeof parsed;
-      } catch {
-        parsed = {};
-      }
+      };
 
       const sanitizeReplacements = (
         list?: Array<{
@@ -3366,9 +3452,11 @@ async function startServer() {
       const rawKind = String(parsed.detectedDocKind || docKind || "CONTRACT")
         .trim()
         .toUpperCase();
-      const detectedDocKind: "CONTRACT" | "HANDOVER" | "APPENDIX" =
+      const detectedDocKind: "CONTRACT" | "HANDOVER" | "LIQUIDATION" | "APPENDIX" =
         rawKind === "HANDOVER"
           ? "HANDOVER"
+          : rawKind === "LIQUIDATION"
+          ? "LIQUIDATION"
           : rawKind === "APPENDIX"
           ? "APPENDIX"
           : "CONTRACT";

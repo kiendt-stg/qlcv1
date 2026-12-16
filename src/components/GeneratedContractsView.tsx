@@ -51,6 +51,7 @@ interface GeneratedContractsViewProps {
 const DOC_KIND_LABELS: Record<CustomWordDocKind, string> = {
   CONTRACT: 'Hợp đồng dịch vụ',
   HANDOVER: 'Biên bản bàn giao',
+  LIQUIDATION: 'Biên bản thanh lý',
   APPENDIX: 'Phụ lục gia hạn',
 };
 
@@ -362,6 +363,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
               { id: 'ALL', label: 'Tất cả' },
               { id: 'CONTRACT', label: 'Hợp đồng' },
               { id: 'HANDOVER', label: 'BB Bàn giao' },
+              { id: 'LIQUIDATION', label: 'BB Thanh lý' },
               { id: 'APPENDIX', label: 'Phụ lục' },
               { id: 'PENDING_DRAFT', label: 'Chờ chốt' },
             ] as const

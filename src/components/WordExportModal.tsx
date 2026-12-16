@@ -7,8 +7,11 @@ import {
   ChevronUp,
   Copy,
   Download,
+  Edit3,
+  Eye,
   FileCheck2,
   FileSignature,
+  FileText,
   FileUp,
   FolderOpen,
   Globe,
@@ -21,6 +24,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { renderAsync } from 'docx-preview';
 import { isEnterpriseTaxIdFormat, lookupEnterpriseByTaxId } from '../utils/taxLookup';
 import {
   ContractRecord,
@@ -48,6 +52,7 @@ import {
   ALL_KNOWN_MERGE_TAGS,
   CA_HANDOVER_VARIABLE_DEFS,
   CustomWordTemplateMeta,
+  LIQUIDATION_VARIABLE_DEFS,
   MAX_WORD_TEMPLATE_BYTES,
   STANDARD_FORM_COVERED_TAGS,
   WORD_MERGE_TAG_GROUPS,
@@ -83,6 +88,11 @@ import {
   AiTemplateAutoTagModal,
   AutoTagTemplateSource,
 } from './AiTemplateAutoTagModal';
+import {
+  convertFilesToTemplateSource,
+  isDocxTemplateFile,
+  isZipDocxBinary,
+} from '../utils/aiWorkspaceTools';
 
 const TEMPLATE_LABELS: Record<
   WordTemplateKind,
@@ -95,8 +105,13 @@ const TEMPLATE_LABELS: Record<
   },
   HANDOVER: {
     title: 'Biên bản bàn giao & nghiệm thu',
-    shortTitle: 'Biên bản bàn giao',
+    shortTitle: 'BB Bàn giao',
     subtitle: 'Xác nhận cài đặt gói dịch vụ, thiết bị USB Token & giá trị nghiệm thu',
+  },
+  LIQUIDATION: {
+    title: 'Biên bản thanh lý hợp đồng',
+    shortTitle: 'BB Thanh lý',
+    subtitle: 'Đối soát giá trị đã thực hiện, số tiền đã thanh toán & chấm dứt nghĩa vụ HĐ',
   },
   APPENDIX: {
     title: 'Phụ lục gia hạn / bổ sung',
@@ -259,10 +274,15 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [tagFilter, setTagFilter] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editingWordTplSource, setEditingWordTplSource] = useState<AutoTagTemplateSource | null>(null);
+  const [rightPreviewMode, setRightPreviewMode] = useState<'word' | 'summary'>('word');
+  const [wordPreviewLoading, setWordPreviewLoading] = useState(false);
+  const [wordPreviewError, setWordPreviewError] = useState('');
+  const [openingCurrentWordEditor, setOpeningCurrentWordEditor] = useState(false);
   const [customMergeVars, setCustomMergeVars] = useState<Record<string, string>>({});
   const [newVarKey, setNewVarKey] = useState('');
   const [newVarValue, setNewVarValue] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const wordPreviewHostRef = useRef<HTMLDivElement | null>(null);
   const manualDocNumberRef = useRef(false);
 
   const fallbackDir = useMemo(
@@ -528,9 +548,11 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
   const dynamicVariableFields = useMemo(() => {
     const keys = new Map<string, { label: string; placeholder: string; fromTemplate?: boolean; fromExternal?: boolean }>();
-    const caLabelMap = new Map(CA_HANDOVER_VARIABLE_DEFS.map((d) => [d.key, d]));
+    const knownExtraLabelMap = new Map(
+      [...CA_HANDOVER_VARIABLE_DEFS, ...LIQUIDATION_VARIABLE_DEFS].map((d) => [d.key, d])
+    );
 
-    // 1. All extra / CA tags detected inside the selected .docx template
+    // 1. All extra / CA / Liquidation tags detected inside the selected .docx template
     if (selectedCustomTemplate) {
       for (const rawTag of selectedCustomTemplate.detectedTags) {
         const clean = rawTag.trim();
@@ -543,10 +565,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         ) {
           continue;
         }
-        const caDef = caLabelMap.get(clean);
+        const def = knownExtraLabelMap.get(clean);
         keys.set(clean, {
-          label: caDef?.label || `Biến trong mẫu: {${clean}}`,
-          placeholder: caDef?.placeholder || `Nhập giá trị cho {${clean}}`,
+          label: def?.label || `Biến trong mẫu: {${clean}}`,
+          placeholder: def?.placeholder || `Nhập giá trị cho {${clean}}`,
           fromTemplate: true,
         });
       }
@@ -556,19 +578,26 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     for (const [k, v] of Object.entries(customMergeVars)) {
       const clean = k.trim();
       if (!clean) continue;
-      if (STANDARD_FORM_COVERED_TAGS.has(clean) && !caLabelMap.has(clean) && !v) continue;
+      if (STANDARD_FORM_COVERED_TAGS.has(clean) && !knownExtraLabelMap.has(clean) && !v) continue;
       const existing = keys.get(clean);
-      const caDef = caLabelMap.get(clean);
+      const def = knownExtraLabelMap.get(clean);
       keys.set(clean, {
-        label: existing?.label || caDef?.label || `Biến tùy chỉnh: {${clean}}`,
-        placeholder: existing?.placeholder || caDef?.placeholder || `Giá trị cho {${clean}}`,
+        label: existing?.label || def?.label || `Biến tùy chỉnh: {${clean}}`,
+        placeholder: existing?.placeholder || def?.placeholder || `Giá trị cho {${clean}}`,
         fromTemplate: existing?.fromTemplate,
       });
     }
 
-    // 3. When in HANDOVER tab and no custom non-standard tags detected yet, expose core CA handover fields
+    // 3. Expose core HANDOVER or LIQUIDATION fields when active
     if (templateKind === 'HANDOVER' && keys.size === 0) {
       for (const def of CA_HANDOVER_VARIABLE_DEFS.slice(0, 6)) {
+        keys.set(def.key, {
+          label: def.label,
+          placeholder: def.placeholder,
+        });
+      }
+    } else if (templateKind === 'LIQUIDATION' && keys.size === 0) {
+      for (const def of LIQUIDATION_VARIABLE_DEFS) {
         keys.set(def.key, {
           label: def.label,
           placeholder: def.placeholder,
@@ -641,6 +670,197 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         return a.baseOrder - b.baseOrder;
       });
   }, [quotes, services, draftPkgFilter, draftPackageFrequencyMap]);
+
+  const previewRenderSignature = useMemo(
+    () =>
+      JSON.stringify({
+        open,
+        activeTab,
+        rightPreviewMode,
+        templateKind,
+        selectedCustomTemplateId,
+        documentNumber,
+        documentDateISO,
+        locationName,
+        customerName,
+        taxId,
+        customerAddress,
+        representativeName,
+        representativeTitle,
+        representativeIdCard,
+        representativeIdDate,
+        representativeIdPlace,
+        customerPhone,
+        customerEmail,
+        customerWebsite,
+        customerBankAccount,
+        customerBankName,
+        businessLicenseNo,
+        authorizationDoc,
+        customerCategory,
+        registrationType,
+        handoverContactName,
+        handoverContactTitle,
+        handoverContactPhone,
+        handoverContactEmail,
+        handoverContactIdCard,
+        handoverContactIdDate,
+        serviceQty,
+        handoverNote,
+        customMergeVars,
+        recordId: effectiveRecord?.id,
+        services,
+        packageName: effectiveRecord?.packageName,
+        cycleMonths: effectiveRecord?.cycleMonths,
+        feePreTax: effectiveRecord?.feePreTax,
+        equipmentFee: effectiveRecord?.equipmentFee,
+        equipmentQty: effectiveRecord?.equipmentQty,
+      }),
+    [
+      open,
+      activeTab,
+      rightPreviewMode,
+      templateKind,
+      selectedCustomTemplateId,
+      documentNumber,
+      documentDateISO,
+      locationName,
+      customerName,
+      taxId,
+      customerAddress,
+      representativeName,
+      representativeTitle,
+      representativeIdCard,
+      representativeIdDate,
+      representativeIdPlace,
+      customerPhone,
+      customerEmail,
+      customerWebsite,
+      customerBankAccount,
+      customerBankName,
+      businessLicenseNo,
+      authorizationDoc,
+      customerCategory,
+      registrationType,
+      handoverContactName,
+      handoverContactTitle,
+      handoverContactPhone,
+      handoverContactEmail,
+      handoverContactIdCard,
+      handoverContactIdDate,
+      serviceQty,
+      handoverNote,
+      customMergeVars,
+      effectiveRecord,
+      services,
+    ]
+  );
+
+  useEffect(() => {
+    if (!open || activeTab !== 'export' || rightPreviewMode !== 'word' || !effectiveRecord) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const hostEl = wordPreviewHostRef.current;
+      if (!hostEl) return;
+      setWordPreviewLoading(true);
+      setWordPreviewError('');
+      try {
+        const parsedQty = Math.max(1, Math.round(Number(serviceQty) || 1));
+        const liveFormValues: WordExportFormValues = {
+          templateKind,
+          documentNumber: documentNumber.trim() || '01/2026/VNPT',
+          documentDateISO,
+          locationName: locationName.trim(),
+          customerName: customerName.trim(),
+          taxId: taxId.trim(),
+          customerAddress: customerAddress.trim(),
+          representativeName: representativeName.trim(),
+          representativeTitle: representativeTitle.trim(),
+          representativeIdCard: representativeIdCard.trim(),
+          representativeIdDate: representativeIdDate.trim(),
+          representativeIdPlace: representativeIdPlace.trim(),
+          customerPhone: customerPhone.trim(),
+          customerEmail: customerEmail.trim(),
+          customerWebsite: customerWebsite.trim(),
+          customerBankAccount: customerBankAccount.trim(),
+          customerBankName: customerBankName.trim(),
+          businessLicenseNo: businessLicenseNo.trim(),
+          authorizationDoc: authorizationDoc.trim(),
+          customerCategory,
+          registrationType,
+          handoverContactName: handoverContactName.trim(),
+          handoverContactTitle: handoverContactTitle.trim(),
+          handoverContactPhone: handoverContactPhone.trim(),
+          handoverContactEmail: handoverContactEmail.trim(),
+          handoverContactIdCard: handoverContactIdCard.trim(),
+          handoverContactIdDate: handoverContactIdDate.trim(),
+          serviceQty: parsedQty,
+          handoverNote: handoverNote.trim(),
+          customMergeVars,
+        };
+
+        let previewBlob: Blob;
+        if (selectedCustomTemplate) {
+          const stored = await getWordTemplateBinary(selectedCustomTemplate.id, targetUsername);
+          if (stored) {
+            const { mergeCustomDocxTemplate } = await import('../utils/customDocxMerge');
+            const res = await mergeCustomDocxTemplate(
+              stored.binary,
+              effectiveRecord,
+              targetProfile,
+              targetUsername,
+              liveFormValues,
+              selectedCustomTemplate.name,
+              customMergeVars
+            );
+            previewBlob = res.blob;
+          } else {
+            const { generateVnptWordBlob } = await import('../utils/docxExport');
+            previewBlob = (
+              await generateVnptWordBlob(effectiveRecord, targetProfile, targetUsername, liveFormValues)
+            ).blob;
+          }
+        } else {
+          const { generateVnptWordBlob } = await import('../utils/docxExport');
+          previewBlob = (
+            await generateVnptWordBlob(effectiveRecord, targetProfile, targetUsername, liveFormValues)
+          ).blob;
+        }
+
+        if (cancelled) return;
+        const buf = await previewBlob.arrayBuffer();
+        if (cancelled || !wordPreviewHostRef.current) return;
+        wordPreviewHostRef.current.innerHTML = '';
+        await renderAsync(buf, wordPreviewHostRef.current, undefined, {
+          inWrapper: true,
+          ignoreWidth: false,
+          ignoreHeight: false,
+          breakPages: true,
+          experimental: true,
+          useBase64URL: true,
+          renderHeaders: true,
+          renderFooters: true,
+          ignoreLastRenderedPageBreak: false,
+        });
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setWordPreviewError(
+            err instanceof Error ? err.message : 'Không thể dựng bản xem trước Word.'
+          );
+        }
+      } finally {
+        if (!cancelled) setWordPreviewLoading(false);
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewRenderSignature]);
 
   if (!open || !record || !metrics) return null;
 
@@ -915,72 +1135,124 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   };
 
   const handleUploadTemplateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
 
     setUploadError('');
-    if (!/\.docx$/i.test(file.name)) {
-      setUploadError('Chỉ hỗ trợ file Microsoft Word chuẩn .docx (không hỗ trợ .doc cũ).');
-      return;
-    }
-    if (file.size > MAX_WORD_TEMPLATE_BYTES) {
-      setUploadError('Dung lượng file mẫu vượt quá giới hạn 15 MB.');
+    if (files.some((f) => f.size > MAX_WORD_TEMPLATE_BYTES)) {
+      setUploadError('Dung lượng mỗi file mẫu vượt quá giới hạn 15 MB.');
       return;
     }
 
+    const primary = files[0];
     setUploadingTemplate(true);
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
-      const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
+      if (files.length === 1 && isDocxTemplateFile(primary)) {
+        const arrayBuffer = await primary.arrayBuffer();
+        if (isZipDocxBinary(arrayBuffer)) {
+          const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
+          const { detectedTags, delimiterMode } = inspectDocxTemplate(arrayBuffer);
 
-      const cleanName =
-        uploadTemplateName.trim() ||
-        `${TEMPLATE_LABELS[uploadDocKind].shortTitle}${
-          uploadServiceName !== 'ALL' ? ` ${uploadServiceName}` : ' chuẩn'
-        } (${file.name.replace(/\.docx$/i, '')})`;
+          const cleanName =
+            uploadTemplateName.trim() ||
+            `${TEMPLATE_LABELS[uploadDocKind].shortTitle}${
+              uploadServiceName !== 'ALL' ? ` ${uploadServiceName}` : ' chuẩn'
+            } (${primary.name.replace(/\.docx$/i, '')})`;
 
-      const savedMeta = await saveWordTemplate({
-        ownerUsername: targetUsername,
-        name: cleanName,
-        serviceName: uploadServiceName,
-        docKind: uploadDocKind,
-        fileName: file.name,
-        sizeBytes: file.size,
-        detectedTags,
-        delimiterMode,
-        binary: arrayBuffer,
+          const savedMeta = await saveWordTemplate({
+            ownerUsername: targetUsername,
+            name: cleanName,
+            serviceName: uploadServiceName,
+            docKind: uploadDocKind,
+            fileName: primary.name,
+            sizeBytes: primary.size,
+            detectedTags,
+            delimiterMode,
+            binary: arrayBuffer,
+          });
+
+          setUploadTemplateName('');
+          await reloadTemplates(services, templateKind, savedMeta.id);
+          onTemplateLibraryChanged?.();
+
+          if (detectedTags.length > 0) {
+            showToast(
+              `Đã lưu mẫu "${savedMeta.name}" (${detectedTags.length} biến trộn). Đang mở bản Word gốc để bạn xem & chỉnh sửa.`,
+              'success'
+            );
+            setEditingWordTplSource({
+              existingTemplateId: savedMeta.id,
+              name: savedMeta.name,
+              fileName: savedMeta.fileName,
+              serviceName: savedMeta.serviceName,
+              docKind: savedMeta.docKind,
+              isDefault: Boolean(savedMeta.isDefault),
+              binary: arrayBuffer,
+              autoDetectMetadata: false,
+              precomputedMappings: [],
+            });
+          } else {
+            showToast(
+              `Đã tải "${savedMeta.name}" — mở khung Word để gắn biến tự động ngay.`,
+              'info'
+            );
+            setEditingWordTplSource({
+              existingTemplateId: savedMeta.id,
+              name: savedMeta.name,
+              fileName: savedMeta.fileName,
+              serviceName: savedMeta.serviceName,
+              docKind: savedMeta.docKind,
+              isDefault: Boolean(savedMeta.isDefault),
+              binary: arrayBuffer,
+              autoDetectMetadata: false,
+            });
+          }
+          return;
+        }
+      }
+
+      // Non-DOCX or disguised .docx (.doc, PDF, ảnh, HTML, RTF, TXT, Excel) -> convert to .docx
+      const tagCatalog = WORD_MERGE_TAG_GROUPS.flatMap((g) =>
+        g.items
+          .filter((item) => !item.tag.startsWith('{#') && !item.tag.startsWith('{/'))
+          .map((item) => ({
+            tag: item.tag,
+            label: item.label,
+            example: item.example,
+          }))
+      );
+
+      const converted = await convertFilesToTemplateSource({
+        files,
+        docKindHint: uploadDocKind,
+        serviceHint: uploadServiceName === 'ALL' ? 'AUTO' : uploadServiceName,
+        availableServices: services,
+        tagCatalog,
       });
 
+      const resolvedName = uploadTemplateName.trim() || converted.name;
       setUploadTemplateName('');
-      await reloadTemplates(services, templateKind, savedMeta.id);
-      onTemplateLibraryChanged?.();
-
-      if (detectedTags.length > 0) {
-        showToast(
-          `Đã lưu mẫu "${savedMeta.name}" (${detectedTags.length} biến trộn dữ liệu).`,
-          'success'
-        );
-      } else {
-        showToast(
-          `Đã tải "${savedMeta.name}" — mở khung Word để gắn biến tự động ngay.`,
-          'info'
-        );
-        setEditingWordTplSource({
-          existingTemplateId: savedMeta.id,
-          name: savedMeta.name,
-          fileName: savedMeta.fileName,
-          serviceName: savedMeta.serviceName,
-          docKind: savedMeta.docKind,
-          isDefault: Boolean(savedMeta.isDefault),
-          binary: arrayBuffer,
-          autoDetectMetadata: false,
-        });
-      }
+      showToast(
+        `Đã chuyển đổi "${converted.originalFileName}" sang mẫu Word (.docx). Vui lòng kiểm tra biến trong Khung sửa trước khi lưu.`,
+        'info'
+      );
+      setEditingWordTplSource({
+        name: resolvedName,
+        fileName: converted.fileName,
+        originalFileName: converted.originalFileName,
+        serviceName:
+          uploadServiceName !== 'ALL' ? uploadServiceName : converted.serviceName,
+        docKind: uploadDocKind || converted.docKind,
+        isDefault: false,
+        binary: converted.binary,
+        autoDetectMetadata: false,
+        precomputedSummary: converted.templateSummary,
+        precomputedMappings: converted.precomputedMappings,
+      });
     } catch (err: unknown) {
       const msg =
-        err instanceof Error ? err.message : 'Không thể đọc hoặc lưu file mẫu .docx.';
+        err instanceof Error ? err.message : 'Không thể đọc hoặc chuyển đổi tệp mẫu hợp đồng.';
       setUploadError(msg);
       showToast(msg, 'error');
     } finally {
@@ -1031,9 +1303,40 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         isDefault: Boolean(tpl.isDefault),
         binary: stored.binary,
         autoDetectMetadata: false,
+        precomputedMappings: [],
       });
     } catch {
       showToast('Không thể mở trình chỉnh sửa Word cho mẫu này.', 'error');
+    }
+  };
+
+  const handleOpenCurrentTemplateInWordEditor = async () => {
+    if (openingCurrentWordEditor) return;
+    setOpeningCurrentWordEditor(true);
+    try {
+      if (selectedCustomTemplate) {
+        await handleOpenWordEditorForSaved(selectedCustomTemplate);
+        return;
+      }
+      const { generateStarterPlaceholderDocx } = await import('../utils/customDocxMerge');
+      const svcLabel = services[0] || 'VNPT';
+      const { blob, fileName } = await generateStarterPlaceholderDocx(svcLabel, templateKind);
+      const binary = await blob.arrayBuffer();
+      setEditingWordTplSource({
+        name: `${TEMPLATE_LABELS[templateKind].title} (${svcLabel})`,
+        fileName,
+        originalFileName: fileName,
+        serviceName: services[0] || 'ALL',
+        docKind: templateKind,
+        isDefault: true,
+        binary,
+        autoDetectMetadata: false,
+        precomputedMappings: [],
+      });
+    } catch {
+      showToast('Không thể mở bản Word gốc để chỉnh sửa.', 'error');
+    } finally {
+      setOpeningCurrentWordEditor(false);
     }
   };
 
@@ -1057,9 +1360,9 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       const { generateStarterPlaceholderDocx } = await import('../utils/customDocxMerge');
       const label =
         uploadServiceName !== 'ALL' ? uploadServiceName : services[0] || 'VNPT';
-      const { blob, fileName } = await generateStarterPlaceholderDocx(label);
+      const { blob, fileName } = await generateStarterPlaceholderDocx(label, uploadDocKind);
       triggerBlobDownload(blob, fileName);
-      showToast(`Đã tải mẫu có sẵn biến trộn: ${fileName}`, 'success');
+      showToast(`Đã tải mẫu có sẵn biến trộn (${TEMPLATE_LABELS[uploadDocKind].shortTitle}): ${fileName}`, 'success');
     } catch {
       showToast('Không thể tạo file mẫu khởi tạo.', 'error');
     } finally {
@@ -1076,7 +1379,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-modal-dialog bg-white rounded-2xl shadow-2xl max-w-5xl w-full p-3.5 sm:p-5 border border-slate-200 my-auto space-y-3"
+        className="animate-modal-dialog bg-white rounded-2xl shadow-2xl max-w-6xl w-full p-3.5 sm:p-5 border border-slate-200 my-auto space-y-3"
       >
         {/* Compact Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
@@ -1170,8 +1473,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           </div>
 
           {activeTab === 'export' && (
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 gap-0.5">
-              {(['CONTRACT', 'HANDOVER', 'APPENDIX'] as WordTemplateKind[]).map((kind) => {
+            <div className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-slate-100 border border-slate-200 gap-0.5">
+              {(['CONTRACT', 'HANDOVER', 'LIQUIDATION', 'APPENDIX'] as WordTemplateKind[]).map((kind) => {
                 const active = templateKind === kind;
                 const kindCount = customTemplates.filter((t) => t.docKind === kind).length;
                 return (
@@ -1248,18 +1551,34 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                   </select>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUploadDocKind(templateKind);
-                    setUploadServiceName(services[0] || 'ALL');
-                    setActiveTab('templates');
-                  }}
-                  className="h-8 px-2.5 rounded-lg bg-white hover:bg-blue-50 text-[#005aab] border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  <span>+ Tải mẫu</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={openingCurrentWordEditor}
+                    onClick={() => void handleOpenCurrentTemplateInWordEditor()}
+                    title="Mở bản Word gốc để xem & quét chọn / bấm đúp đặt biến trực tiếp"
+                    className="h-8 px-2.5 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-60"
+                  >
+                    {openingCurrentWordEditor ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Edit3 className="w-3.5 h-3.5" />
+                    )}
+                    <span>Sửa Word &amp; biến</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUploadDocKind(templateKind);
+                      setUploadServiceName(services[0] || 'ALL');
+                      setActiveTab('templates');
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-blue-50 text-[#005aab] border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <FileUp className="w-3.5 h-3.5" />
+                    <span>+ Tải mẫu</span>
+                  </button>
+                </div>
               </div>
 
               {selectedCustomTemplate && selectedCustomTemplate.detectedTags.length === 0 && (
@@ -2087,7 +2406,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-bold text-indigo-950 flex items-center gap-1.5">
                         <FileSignature className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>Biến động Biên bản bàn giao CA &amp; biến tùy chỉnh trong mẫu</span>
+                        <span>
+                          {templateKind === 'LIQUIDATION'
+                            ? 'Thông tin Biên bản thanh lý & biến tùy chỉnh'
+                            : templateKind === 'HANDOVER'
+                              ? 'Biến động Biên bản bàn giao CA & biến tùy chỉnh'
+                              : 'Biến động trong mẫu Word & biến tùy chỉnh'}
+                        </span>
                       </span>
                     </div>
 
@@ -2150,113 +2475,204 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                 )}
               </div>
 
-              {/* Right: Structured Preview Summary */}
-              <div className="lg:col-span-5 p-4 rounded-xl bg-white border border-slate-300 text-slate-900 space-y-3 text-xs leading-relaxed">
-                <div className="border-b border-slate-200 pb-2 text-center">
-                  <div className="text-[10px] font-bold text-[#005aab] uppercase">{unitHeader}</div>
-                  <div className="text-xs font-extrabold uppercase mt-1">
-                    {TEMPLATE_LABELS[templateKind].title}
+              {/* Right: Authentic Live Word Document Preview OR Structured Summary */}
+              <div className="lg:col-span-5 rounded-xl bg-white border border-slate-300 text-slate-900 flex flex-col overflow-hidden text-xs leading-relaxed">
+                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setRightPreviewMode('word')}
+                      className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                        rightPreviewMode === 'word'
+                          ? 'bg-white text-[#005aab] shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span>Xem bản Word gốc</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRightPreviewMode('summary')}
+                      className={`h-6 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                        rightPreviewMode === 'summary'
+                          ? 'bg-white text-[#005aab] shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>Tóm tắt</span>
+                    </button>
                   </div>
-                  <div className="text-[10.5px] text-slate-500 tabular-nums">
-                    Số: {formValues.documentNumber} · {formatDateVN(documentDateISO)}
-                  </div>
+
+                  <button
+                    type="button"
+                    disabled={openingCurrentWordEditor}
+                    onClick={() => void handleOpenCurrentTemplateInWordEditor()}
+                    className="h-6 px-2 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#005aab] text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title="Mở toàn màn hình để quét chọn / bấm đúp đặt biến trực tiếp trên bản Word"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>Sửa trực tiếp</span>
+                  </button>
                 </div>
 
-                {selectedCustomTemplate && (
-                  <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 space-y-0.5">
-                    <div className="font-bold">
-                      Đang dùng mẫu riêng: {selectedCustomTemplate.name}
+                {rightPreviewMode === 'word' ? (
+                  <div className="flex-1 flex flex-col bg-slate-200/70 min-h-[420px] max-h-[580px] relative">
+                    <style>{`
+                      .vnpt-modal-word-preview .docx-wrapper {
+                        background: transparent !important;
+                        padding: 8px !important;
+                        display: flex !important;
+                        flex-direction: column !important;
+                        align-items: center !important;
+                        gap: 10px !important;
+                        zoom: 0.56;
+                      }
+                      .vnpt-modal-word-preview .docx-wrapper > section.docx {
+                        box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14) !important;
+                        margin-bottom: 0 !important;
+                        background: #ffffff !important;
+                      }
+                    `}</style>
+                    {wordPreviewLoading && (
+                      <div className="absolute top-2 right-2 z-10 px-2 py-1 rounded bg-white/95 border border-slate-200 shadow-xs text-[10.5px] font-semibold text-[#005aab] inline-flex items-center gap-1">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Đang cập nhật bản Word...</span>
+                      </div>
+                    )}
+                    {wordPreviewError && (
+                      <div className="m-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700">
+                        {wordPreviewError}
+                      </div>
+                    )}
+                    <div className="flex-1 overflow-auto p-1.5 vnpt-modal-word-preview">
+                      <div ref={wordPreviewHostRef} />
                     </div>
-                    <div className="text-[10.5px] text-emerald-700">
-                      Giữ nguyên 100% logo, bảng biểu, điều khoản &amp; chữ ký gốc từ file{' '}
-                      <span className="font-mono">{selectedCustomTemplate.fileName}</span>.
+                    <div className="px-3 py-1.5 bg-white border-t border-slate-200 text-[10.5px] text-slate-500 flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        Tên lưu:{' '}
+                        <strong className="font-mono text-slate-700">
+                          {formatGeneratedContractName(
+                            documentDateISO || activeRecord.contractDate,
+                            customerName || activeRecord.customerName
+                          )}
+                        </strong>
+                      </span>
+                      <span className="shrink-0 text-[#005aab] font-semibold">
+                        {TEMPLATE_LABELS[templateKind].shortTitle}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-4 space-y-3">
+                    <div className="border-b border-slate-200 pb-2 text-center">
+                      <div className="text-[10px] font-bold text-[#005aab] uppercase">{unitHeader}</div>
+                      <div className="text-xs font-extrabold uppercase mt-1">
+                        {TEMPLATE_LABELS[templateKind].title}
+                      </div>
+                      <div className="text-[10.5px] text-slate-500 tabular-nums">
+                        Số: {formValues.documentNumber} · {formatDateVN(documentDateISO)}
+                      </div>
+                    </div>
+
+                    {selectedCustomTemplate && (
+                      <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 space-y-0.5">
+                        <div className="font-bold">
+                          Đang dùng mẫu riêng: {selectedCustomTemplate.name}
+                        </div>
+                        <div className="text-[10.5px] text-emerald-700">
+                          Giữ nguyên 100% logo, bảng biểu, điều khoản &amp; chữ ký gốc từ file{' '}
+                          <span className="font-mono">{selectedCustomTemplate.fileName}</span>.
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1 text-[11px]">
+                      <div>
+                        <span className="text-slate-500">Bên A: </span>
+                        <strong className="uppercase">{customerName || '—'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">MST/CCCD: </span>
+                        <strong className="font-mono">{taxId || '—'}</strong>
+                      </div>
+                      {customerAddress && (
+                        <div>
+                          <span className="text-slate-500">Địa chỉ: </span>
+                          <span>{customerAddress}</span>
+                        </div>
+                      )}
+                      {representativeName && (
+                        <div>
+                          <span className="text-slate-500">Đại diện: </span>
+                          <span>
+                            {representativeName}
+                            {representativeTitle ? ` (${representativeTitle})` : ''}
+                          </span>
+                        </div>
+                      )}
+                      {representativeIdCard && (
+                        <div>
+                          <span className="text-slate-500">CCCD ĐD: </span>
+                          <span className="font-mono">{representativeIdCard}</span>
+                          {representativeIdDate && (
+                            <span>
+                              {' '}
+                              (Cấp:{' '}
+                              {/^\d{4}-\d{2}-\d{2}$/.test(representativeIdDate)
+                                ? formatDateVN(representativeIdDate)
+                                : representativeIdDate}
+                              {representativeIdPlace ? ` · ${representativeIdPlace}` : ''})
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1 text-[11px] tabular-nums">
+                      <div className="font-bold text-slate-800">
+                        {services.length > 0 ? services.join(', ') : 'Dịch vụ VNPT'}
+                        {parsedServiceQty > 1 ? ` × ${parsedServiceQty}` : ''}
+                      </div>
+                      {activeRecord.packageName && (
+                        <div className="text-slate-600">Gói: {activeRecord.packageName}</div>
+                      )}
+                      {parsedServiceQty > 1 && (
+                        <div className="text-slate-600">
+                          Đơn giá trước thuế: {formatVND(Math.round(metrics.feePreTax / parsedServiceQty))} × {parsedServiceQty}
+                        </div>
+                      )}
+                      <div className="text-slate-600">
+                        Mã TB: <span className="font-mono">{activeRecord.subscriberCode || '—'}</span> · Mã TT:{' '}
+                        <span className="font-mono">{activeRecord.paymentCode || '—'}</span>
+                      </div>
+                      {renewalInfo?.hasCycle && (
+                        <div className="text-slate-600">
+                          Chu kỳ: {activeRecord.cycleMonths} tháng (đến {renewalInfo.expiryVN})
+                        </div>
+                      )}
+                      <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between font-bold text-[#005aab]">
+                        <span>Tổng giá trị (đã VAT 8%):</span>
+                        <span>{formatVND(metrics.feeAfterTax)}</span>
+                      </div>
+                      <div className="text-[10px] italic text-slate-600">
+                        {numberToVietnameseCurrencyWords(metrics.feeAfterTax)}
+                      </div>
+                    </div>
+
+                    <div className="text-[10.5px] text-slate-500">
+                      File <strong>.docx</strong> sẽ tải xuống và tự động lưu vào menu{' '}
+                      <strong className="text-[#005aab]">Hợp đồng đã tạo</strong> với tên:{' '}
+                      <span className="font-mono text-slate-700">
+                        {formatGeneratedContractName(
+                          documentDateISO || activeRecord.contractDate,
+                          customerName || activeRecord.customerName
+                        )}
+                      </span>
                     </div>
                   </div>
                 )}
-
-                <div className="space-y-1 text-[11px]">
-                  <div>
-                    <span className="text-slate-500">Bên A: </span>
-                    <strong className="uppercase">{customerName || '—'}</strong>
-                  </div>
-                  <div>
-                    <span className="text-slate-500">MST/CCCD: </span>
-                    <strong className="font-mono">{taxId || '—'}</strong>
-                  </div>
-                  {customerAddress && (
-                    <div>
-                      <span className="text-slate-500">Địa chỉ: </span>
-                      <span>{customerAddress}</span>
-                    </div>
-                  )}
-                  {representativeName && (
-                    <div>
-                      <span className="text-slate-500">Đại diện: </span>
-                      <span>
-                        {representativeName}
-                        {representativeTitle ? ` (${representativeTitle})` : ''}
-                      </span>
-                    </div>
-                  )}
-                  {representativeIdCard && (
-                    <div>
-                      <span className="text-slate-500">CCCD ĐD: </span>
-                      <span className="font-mono">{representativeIdCard}</span>
-                      {representativeIdDate && (
-                        <span>
-                          {' '}
-                          (Cấp:{' '}
-                          {/^\d{4}-\d{2}-\d{2}$/.test(representativeIdDate)
-                            ? formatDateVN(representativeIdDate)
-                            : representativeIdDate}
-                          {representativeIdPlace ? ` · ${representativeIdPlace}` : ''})
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1 text-[11px] tabular-nums">
-                  <div className="font-bold text-slate-800">
-                    {services.length > 0 ? services.join(', ') : 'Dịch vụ VNPT'}
-                    {parsedServiceQty > 1 ? ` × ${parsedServiceQty}` : ''}
-                  </div>
-                  {activeRecord.packageName && (
-                    <div className="text-slate-600">Gói: {activeRecord.packageName}</div>
-                  )}
-                  {parsedServiceQty > 1 && (
-                    <div className="text-slate-600">
-                      Đơn giá trước thuế: {formatVND(Math.round(metrics.feePreTax / parsedServiceQty))} × {parsedServiceQty}
-                    </div>
-                  )}
-                  <div className="text-slate-600">
-                    Mã TB: <span className="font-mono">{activeRecord.subscriberCode || '—'}</span> · Mã TT:{' '}
-                    <span className="font-mono">{activeRecord.paymentCode || '—'}</span>
-                  </div>
-                  {renewalInfo?.hasCycle && (
-                    <div className="text-slate-600">
-                      Chu kỳ: {activeRecord.cycleMonths} tháng (đến {renewalInfo.expiryVN})
-                    </div>
-                  )}
-                  <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between font-bold text-[#005aab]">
-                    <span>Tổng giá trị (đã VAT 8%):</span>
-                    <span>{formatVND(metrics.feeAfterTax)}</span>
-                  </div>
-                  <div className="text-[10px] italic text-slate-600">
-                    {numberToVietnameseCurrencyWords(metrics.feeAfterTax)}
-                  </div>
-                </div>
-
-                <div className="text-[10.5px] text-slate-500">
-                  File <strong>.docx</strong> sẽ tải xuống và tự động lưu vào menu{' '}
-                  <strong className="text-[#005aab]">Hợp đồng đã tạo</strong> với tên:{' '}
-                  <span className="font-mono text-slate-700">
-                    {formatGeneratedContractName(
-                      documentDateISO || activeRecord.contractDate,
-                      customerName || activeRecord.customerName
-                    )}
-                  </span>
-                </div>
               </div>
             </div>
           </>
@@ -2302,6 +2718,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                     >
                       <option value="CONTRACT">Hợp đồng cung cấp dịch vụ</option>
                       <option value="HANDOVER">Biên bản bàn giao &amp; nghiệm thu</option>
+                      <option value="LIQUIDATION">Biên bản thanh lý hợp đồng</option>
                       <option value="APPENDIX">Phụ lục gia hạn / điều chỉnh</option>
                     </select>
                   </div>
@@ -2325,7 +2742,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  multiple
+                  accept=".docx,.doc,.pdf,.txt,.md,.html,.htm,.rtf,.xlsx,.xls,.csv,image/*,.jpg,.jpeg,.png,.webp,.heic,.heif"
                   onChange={(e) => void handleUploadTemplateFile(e)}
                   className="hidden"
                 />
@@ -2342,7 +2760,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                     ) : (
                       <FileUp className="w-4 h-4" />
                     )}
-                    <span>Chọn file Word (.docx) để tải lên</span>
+                    <span>{uploadingTemplate ? 'Đang chuyển đổi...' : 'Chọn file (.docx, .doc, PDF, Ảnh...) để tải lên'}</span>
                   </button>
 
                   <button
