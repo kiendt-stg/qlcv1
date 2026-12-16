@@ -93,6 +93,11 @@ import {
 import { normalizeEnterpriseTaxInput } from './utils/taxLookup';
 import { OldContractImportDraft } from './components/AiOldContractImportPanel';
 import { AiQuotePlanOption } from './utils/aiWorkspaceTools';
+import {
+  dashBarEventProps,
+  handleDashBarPointerMove,
+  isBarBackgroundTarget,
+} from './utils/dashboardEffects';
 import { ContractCodeRegistryModal } from './components/ContractCodeRegistryModal';
 import {
   GeneratedContractMeta,
@@ -4426,12 +4431,19 @@ export default function App() {
       />
 
       {/* MAIN WORKSPACE HEADER (Unified Single-Row Navigation on Desktop) */}
-      <header className={`workspace-header sticky top-0 z-30 ${headerScrolled ? 'is-scrolled' : ''}`}>
+      <header
+        {...dashBarEventProps}
+        className={`workspace-header boat-dashboard-bar boat-dashboard-bar--header sticky top-0 z-30 ${headerScrolled ? 'is-scrolled' : ''}`}
+      >
+        <span aria-hidden="true" className="dash-bar-fx">
+          <span className="dash-bar-sheen" />
+        </span>
         <div className="max-w-[2400px] mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 h-14 flex items-center justify-between gap-2 sm:gap-3">
           {/* Brand + Drawer Trigger */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
+              {...dashBarEventProps}
               onClick={() => setSidebarOpen(true)}
               title="Mở menu điều hướng, báo cáo & biểu đồ phân tích"
               aria-label="Mở menu điều hướng"
@@ -4477,6 +4489,7 @@ export default function App() {
               <button
                 type="button"
                 data-active={workspaceMenu === 'records'}
+                {...dashBarEventProps}
                 onClick={() => {
                   setContractMenuOpen(false);
                   setToolsMenuOpen(false);
@@ -4503,6 +4516,7 @@ export default function App() {
                     workspaceMenu === 'templates' ||
                     workspaceMenu === 'generatedContracts'
                   }
+                  {...dashBarEventProps}
                   onClick={() => {
                     setToolsMenuOpen(false);
                     setContractMenuOpen((prev) => !prev);
@@ -4611,6 +4625,7 @@ export default function App() {
               <button
                 type="button"
                 data-active={workspaceMenu === 'aiAssistant'}
+                {...dashBarEventProps}
                 onClick={() => {
                   setContractMenuOpen(false);
                   setToolsMenuOpen(false);
@@ -4630,6 +4645,7 @@ export default function App() {
                 <button
                   type="button"
                   data-active={toolsMenuOpen}
+                  {...dashBarEventProps}
                   onClick={() => {
                     setContractMenuOpen(false);
                     setToolsMenuOpen((prev) => !prev);
@@ -4803,10 +4819,11 @@ export default function App() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              {...dashBarEventProps}
               onClick={() => setCommandPaletteOpen(true)}
               title="Tìm nhanh khách hàng & lệnh tắt (Ctrl + K)"
               aria-label="Tìm nhanh và lệnh tắt"
-              className="hidden md:inline-flex h-8 items-center gap-1.5 px-2 xl:px-2.5 rounded-lg header-action-btn text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+              className="boat-nav-link-header hidden md:inline-flex h-8 items-center gap-1.5 px-2 xl:px-2.5 rounded-lg header-action-btn text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
             >
               <Search className="w-3.5 h-3.5 text-sky-200" />
               <span className="hidden xl:inline">Tìm</span>
@@ -4824,10 +4841,11 @@ export default function App() {
 
             <button
               type="button"
+              {...dashBarEventProps}
               onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               title="Chuyển đổi giao diện Sáng / Tối"
               aria-label="Chuyển đổi giao diện Sáng hoặc Tối"
-              className="h-9 w-9 sm:h-8 sm:w-8 2xl:w-auto 2xl:px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg header-action-btn text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+              className="boat-nav-link-header h-9 w-9 sm:h-8 sm:w-8 2xl:w-auto 2xl:px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg header-action-btn text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
             >
               {themeMode === 'dark' ? (
                 <>
@@ -4845,6 +4863,7 @@ export default function App() {
             {Boolean(activeUsername && !isRestoringSession && !isAdminPortalMode) && (
               <button
                 type="button"
+                {...dashBarEventProps}
                 onClick={() => {
                   setEditingRecord(null);
                   setPrefillCustomerForModal(null);
@@ -4853,7 +4872,7 @@ export default function App() {
                   setPrefillQuoteForModal(null);
                   setRecordModalOpen(true);
                 }}
-                className="hidden lg:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg header-cta-primary text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                className="boat-rail-btn hidden lg:inline-flex h-8 items-center gap-1.5 px-3 rounded-lg header-cta-primary text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
               >
                 <PlusCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>Thêm mới</span>
@@ -5033,12 +5052,17 @@ export default function App() {
         />
         <nav
           aria-label="Menu điều hướng nhanh trên màn hình nhỏ"
-          className="lg:hidden bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-1.5 shrink-0"
+          {...dashBarEventProps}
+          className="lg:hidden boat-dashboard-bar bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-1.5 shrink-0"
         >
+          <span aria-hidden="true" className="dash-bar-fx">
+            <span className="dash-bar-sheen" />
+          </span>
           <div className="flex items-center gap-1 flex-wrap">
             <button
               type="button"
               data-active={workspaceMenu === 'records'}
+              {...dashBarEventProps}
               onClick={() => {
                 setContractMenuOpen(false);
                 setToolsMenuOpen(false);
@@ -5064,6 +5088,7 @@ export default function App() {
                   workspaceMenu === 'templates' ||
                   workspaceMenu === 'generatedContracts'
                 }
+                {...dashBarEventProps}
                 onClick={() => {
                   setToolsMenuOpen(false);
                   setContractMenuOpen((prev) => !prev);
@@ -5172,6 +5197,7 @@ export default function App() {
             <button
               type="button"
               data-active={workspaceMenu === 'aiAssistant'}
+              {...dashBarEventProps}
               onClick={() => {
                 setContractMenuOpen(false);
                 setToolsMenuOpen(false);
@@ -5192,13 +5218,15 @@ export default function App() {
             <div ref={mobileToolsMenuRef} className="relative">
               <button
                 type="button"
+                data-active={toolsMenuOpen}
+                {...dashBarEventProps}
                 onClick={() => {
                   setContractMenuOpen(false);
                   setToolsMenuOpen((prev) => !prev);
                 }}
                 aria-expanded={toolsMenuOpen}
                 aria-haspopup="menu"
-                className="relative h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="boat-nav-link relative h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 <RichMenuBadge icon={SlidersHorizontal} tone="sky" size="xs" />
                 <span>Công cụ</span>
@@ -5437,10 +5465,26 @@ export default function App() {
         {/* 1. KPI SUMMARY LEDGER STRIP */}
         <section className="relative bg-white rounded-lg border border-slate-200 shrink-0 shadow-xs">
           <div
-            className={`px-3 py-1.5 bg-slate-50 flex flex-wrap items-center justify-between gap-2 ${
+            {...dashBarEventProps}
+            onClick={(e) => {
+              if (isBarBackgroundTarget(e.target, e.currentTarget)) {
+                const next = !isKpiCollapsed;
+                setIsKpiCollapsed(next);
+                safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, String(next));
+              }
+            }}
+            title={
+              isKpiCollapsed
+                ? 'Nhấn vào thanh dashboard để mở rộng chỉ số'
+                : 'Nhấn vào thanh dashboard để thu gọn / mở rộng chỉ số'
+            }
+            className={`boat-dashboard-bar px-3 py-1.5 bg-slate-50 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
               isKpiCollapsed ? 'rounded-lg' : 'rounded-t-lg border-b border-slate-200'
             }`}
           >
+            <span aria-hidden="true" className="dash-bar-fx">
+              <span className="dash-bar-sheen" />
+            </span>
             <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
               <span className="group font-semibold text-slate-800 flex items-center gap-2 whitespace-nowrap">
                 <IllustratedEmblem kind="finance" size={22} rounded="md" />
@@ -5463,15 +5507,17 @@ export default function App() {
                 const avgTicket =
                   totals.count > 0 ? Math.round(totals.totalFeePreTax / totals.count) : 0;
                 return (
-                  <div className="relative" ref={dashboardTargetPopoverRef}>
+                  <div className="relative" ref={dashboardTargetPopoverRef} data-no-bar-toggle="true">
                     <button
                       type="button"
+                      data-active={dashboardTargetEditOpen}
+                      {...dashBarEventProps}
                       onClick={() => {
                         setDashboardTargetDraft(String(monthlyTarget));
                         setDashboardTargetEditOpen((v) => !v);
                       }}
                       title={`Chỉ tiêu doanh thu: ${formatVND(totals.totalFeePreTax)} / ${formatVND(monthlyTarget)} — Nhấn để chỉnh sửa`}
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50/70 border border-slate-200 text-[11px] font-medium text-slate-700 transition cursor-pointer whitespace-nowrap tabular-nums"
+                      className="boat-nav-link inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50/70 border border-slate-200 text-[11px] font-medium text-slate-700 cursor-pointer whitespace-nowrap tabular-nums"
                     >
                       <Target className="w-3 h-3 text-[#005aab] shrink-0" />
                       <span className="hidden sm:inline">Chỉ tiêu:</span>
@@ -5611,6 +5657,7 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                {...dashBarEventProps}
                 onClick={() => {
                   if (isKpiCollapsed) {
                     setIsKpiCollapsed(false);
@@ -5635,10 +5682,11 @@ export default function App() {
                 <span>Biểu đồ</span>
               </button>
 
-              <div className="relative" ref={kpiCustomizeWrapperRef}>
+              <div className="relative" ref={kpiCustomizeWrapperRef} data-no-bar-toggle="true">
                 <button
                   type="button"
                   data-active={kpiCustomizeOpen}
+                  {...dashBarEventProps}
                   onClick={() => setKpiCustomizeOpen((v) => !v)}
                   aria-expanded={kpiCustomizeOpen}
                   aria-haspopup="true"
@@ -5696,6 +5744,7 @@ export default function App() {
 
               <button
                 type="button"
+                {...dashBarEventProps}
                 onClick={() => {
                   const next = !isKpiCollapsed;
                   setIsKpiCollapsed(next);
@@ -5752,6 +5801,7 @@ export default function App() {
                       key={cfg.id}
                       type="button"
                       title={kpiHint}
+                      onMouseMove={handleDashBarPointerMove}
                       onClick={() => {
                         if (kpiFlashTimerRef.current) {
                           window.clearTimeout(kpiFlashTimerRef.current);
@@ -5759,7 +5809,7 @@ export default function App() {
                         setFlashedKpiId(cfg.id);
                         kpiFlashTimerRef.current = window.setTimeout(() => {
                           setFlashedKpiId(null);
-                        }, 290);
+                        }, 440);
 
                         if (cfg.id === 'unbilledAmount') {
                           handleToggleStatusBucket('UNBILLED');
@@ -5848,7 +5898,13 @@ export default function App() {
         </section>
 
         {/* 2. CLEAN SEARCH, PERIOD & DISPLAY BAR */}
-        <section className="bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0">
+        <section
+          {...dashBarEventProps}
+          className="boat-dashboard-bar bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
+        >
+          <span aria-hidden="true" className="dash-bar-fx">
+            <span className="dash-bar-sheen" />
+          </span>
           {/* Group 1: Search & Period */}
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full xl:w-auto xl:flex-1 min-w-0">
             <div className="relative flex items-center w-full sm:w-auto sm:flex-1 min-w-[180px] xl:max-w-[380px] 2xl:max-w-[460px]">
@@ -5959,6 +6015,7 @@ export default function App() {
                 <button
                   type="button"
                   data-active={filterPopoverOpen || activeFilterCount > 0}
+                  {...dashBarEventProps}
                   onClick={() => setFilterPopoverOpen((v) => !v)}
                   className="boat-nav-link inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-300 cursor-pointer whitespace-nowrap shrink-0"
                 >
@@ -6149,11 +6206,13 @@ export default function App() {
             >
               <button
                 type="button"
+                data-active={displayMode === 'table'}
+                {...dashBarEventProps}
                 onClick={() => {
                   setDisplayMode('table');
                   safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'table');
                 }}
-                className={`h-full inline-flex items-center gap-1 px-2.5 rounded text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                className={`boat-nav-link h-full inline-flex items-center gap-1 px-2.5 rounded text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
                   displayMode === 'table'
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -6164,11 +6223,13 @@ export default function App() {
               </button>
               <button
                 type="button"
+                data-active={displayMode === 'card'}
+                {...dashBarEventProps}
                 onClick={() => {
                   setDisplayMode('card');
                   safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'card');
                 }}
-                className={`h-full inline-flex items-center gap-1 px-2.5 rounded text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                className={`boat-nav-link h-full inline-flex items-center gap-1 px-2.5 rounded text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
                   displayMode === 'card'
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'

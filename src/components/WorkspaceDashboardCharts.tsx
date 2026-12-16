@@ -28,6 +28,7 @@ import {
   parseRecordServices,
   parseTargetMoneyInput,
 } from '../utils/formatters';
+import { dashBarEventProps } from '../utils/dashboardEffects';
 
 export type StatusBucketKey = 'PAID' | 'BILLED_UNPAID' | 'UNBILLED';
 export type RenewalBucketKey = 'EXPIRED' | 'EXPIRING_60' | 'ACTIVE';
@@ -502,7 +503,13 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
   return (
     <div className="border-t border-slate-200 bg-white">
       {/* SLIM MODE BAR */}
-      <div className="px-3 py-1 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+      <div
+        {...dashBarEventProps}
+        className="boat-dashboard-bar px-3 py-1 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2"
+      >
+        <span aria-hidden="true" className="dash-bar-fx">
+          <span className="dash-bar-sheen" />
+        </span>
         <div className="inline-flex items-center p-0.5 rounded-md bg-slate-200/70 gap-0.5 overflow-x-auto max-w-full">
           {(
             [
@@ -515,8 +522,9 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
             <button
               key={tab.id}
               type="button"
+              data-active={chartTab === tab.id}
               onClick={() => handleTabChange(tab.id)}
-              className={`px-2 py-0.5 text-[10px] font-semibold rounded transition cursor-pointer whitespace-nowrap interactive-tile ${
+              className={`boat-nav-link px-2 py-0.5 text-[10px] font-semibold rounded cursor-pointer whitespace-nowrap ${
                 chartTab === tab.id
                   ? 'bg-white text-[#005aab] shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'

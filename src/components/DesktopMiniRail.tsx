@@ -28,6 +28,7 @@ import {
 import { WorkspaceMenu } from '../types';
 import { AdminPortalTab } from './LeftSidebarDrawer';
 import { IllustratedEmblem, RichMenuBadge } from './VisualEmblems';
+import { dashBarEventProps } from '../utils/dashboardEffects';
 
 interface DesktopMiniRailProps {
   visible: boolean;
@@ -97,8 +98,12 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
   return (
     <aside
       aria-label="Thanh điều hướng nhanh"
-      className="desktop-mini-rail hidden lg:flex flex-col items-center justify-between w-[54px] shrink-0 sticky top-14 h-[calc(100vh-56px)] bg-white border-r border-slate-200 py-2.5 px-1.5 z-20 select-none"
+      {...dashBarEventProps}
+      className="desktop-mini-rail boat-dashboard-bar boat-dashboard-bar--rail hidden lg:flex flex-col items-center justify-between w-[54px] shrink-0 sticky top-14 h-[calc(100vh-56px)] bg-white border-r border-slate-200 py-2.5 px-1.5 z-20 select-none"
     >
+      <span aria-hidden="true" className="dash-bar-fx">
+        <span className="dash-bar-sheen" />
+      </span>
       {/* Top Group */}
       <div className="flex flex-col items-center gap-1.5 w-full overflow-y-auto no-scrollbar">
         <button

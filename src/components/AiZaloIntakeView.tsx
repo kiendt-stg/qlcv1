@@ -81,6 +81,7 @@ import {
 } from './AiTaxCrossCheckPanel';
 import { IllustratedEmblem, RichMenuBadge, WORKSPACE_HERO_IMAGE } from './VisualEmblems';
 import type { RichBadgeTone } from './VisualEmblems';
+import { dashBarEventProps } from '../utils/dashboardEffects';
 
 export type AiHubTab =
   | 'zalo'
@@ -805,7 +806,13 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
       className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex-1 flex flex-col"
     >
       {/* Compact Single-Row AI Mode Bar */}
-      <div className="px-3 sm:px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+      <div
+        {...dashBarEventProps}
+        className="boat-dashboard-bar px-3 sm:px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2"
+      >
+        <span aria-hidden="true" className="dash-bar-fx">
+          <span className="dash-bar-sheen" />
+        </span>
         <div
           ref={aiMenuBarRef}
           className="flex flex-wrap items-center gap-1 sm:gap-1.5 flex-1 min-w-0"
