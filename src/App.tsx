@@ -6554,12 +6554,6 @@ export default function App() {
                       Đơn giá trước thuế
                     </th>
                     <th
-                      title="Thuế suất GTGT (%) và số tiền thuế (đ) — sửa trực tiếp % hoặc giá tiền thuế"
-                      className="px-2 py-2.5 font-semibold border-r border-slate-700 text-center"
-                    >
-                      Thuế (% / đ)
-                    </th>
-                    <th
                       title="Tổng tiền sau thuế = Đơn giá trước thuế + Thuế GTGT"
                       className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right"
                     >
@@ -6600,7 +6594,7 @@ export default function App() {
                 <tbody className="divide-y divide-slate-200">
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={26} className="py-10 text-center text-slate-400">
+                      <td colSpan={25} className="py-10 text-center text-slate-400">
                         <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto px-4">
                           {records.length === 0 ? (
                             <div className="boat-hero-visual w-full max-w-[300px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
@@ -6834,55 +6828,10 @@ export default function App() {
                           <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200 tabular-nums">
                             {formatVND(m.feePreTax)}
                           </td>
-                          <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200 tabular-nums">
-                            <div className="inline-flex flex-col items-center gap-0.5">
-                              <div className="inline-flex items-center gap-0.5">
-                                <InlineNumberCell
-                                  value={m.taxRatePct}
-                                  min={0}
-                                  max={100}
-                                  step="0.5"
-                                  disabled={locked}
-                                  title={
-                                    locked
-                                      ? 'Kỳ đã chốt sổ'
-                                      : 'Nhập thuế suất VAT (%) — VD: 0 (không thuế), 5, 8, 10'
-                                  }
-                                  onCommit={(val) =>
-                                    handleInlineFieldUpdate(rec.id, 'taxRatePct', val)
-                                  }
-                                  className="cell-input w-[54px] text-center font-semibold text-amber-700 tabular-nums"
-                                />
-                                <span className="text-[10.5px] font-semibold text-slate-400">%</span>
-                              </div>
-                              <div className="inline-flex items-center gap-0.5">
-                                <InlineNumberCell
-                                  value={m.serviceTaxAmount}
-                                  min={0}
-                                  max={100000000000}
-                                  step={1}
-                                  formatThousands
-                                  allowEmptyClear
-                                  disabled={locked}
-                                  title={
-                                    locked
-                                      ? 'Kỳ đã chốt sổ'
-                                      : 'Sửa trực tiếp số tiền thuế (VNĐ) hoặc xóa trống để tự tính theo %'
-                                  }
-                                  onCommit={(val) =>
-                                    handleInlineFieldUpdate(rec.id, 'serviceTaxOverride', val)
-                                  }
-                                  className={`cell-input w-[84px] text-right font-medium tabular-nums text-[10.5px] ${
-                                    m.isManualTaxAmount
-                                      ? 'text-amber-700 font-semibold'
-                                      : 'text-slate-600'
-                                  }`}
-                                />
-                                <span className="text-[10px] font-medium text-slate-400">đ</span>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-2 py-2 2xl:px-2.5 text-right whitespace-nowrap border-r border-slate-200 tabular-nums">
+                          <td
+                            title={`Thuế ${m.taxRatePct}%: ${formatVND(m.serviceTaxAmount)} (Sửa thuế trong bảng chi tiết hoặc Sửa hợp đồng)`}
+                            className="px-2 py-2 2xl:px-2.5 text-right whitespace-nowrap border-r border-slate-200 tabular-nums"
+                          >
                             <div className="font-bold text-[#005aab]">
                               {formatVND(m.serviceAfterTax)}
                             </div>
@@ -7103,9 +7052,6 @@ export default function App() {
                     </td>
                     <td className="px-2.5 py-2.5 text-right text-amber-300 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.totalFeePreTax)}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-right text-amber-200 whitespace-nowrap border-r border-slate-700">
-                      {formatVND(totals.totalServiceTax)}
                     </td>
                     <td className="px-2.5 py-2.5 text-right text-sky-300 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.totalFeeAfterTax)}
