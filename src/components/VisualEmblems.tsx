@@ -137,6 +137,7 @@ interface VnptBrandBannerProps {
   subtitle?: string;
   rightSlot?: React.ReactNode;
   compact?: boolean;
+  slim?: boolean;
   className?: string;
 }
 
@@ -148,49 +149,101 @@ export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
   subtitle,
   rightSlot,
   compact = false,
+  slim = false,
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
+  if (slim) {
+    return (
+      <div
+        className={`relative overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#f4f9fe] via-white to-[#eef6fd] text-slate-900 shadow-2xs flex items-stretch min-h-[60px] sm:min-h-[66px] ${className}`}
+      >
+        <div className="flex-1 min-w-0 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            {!imgFailed && (
+              <div className="sm:hidden w-20 h-12 rounded-lg overflow-hidden border border-sky-200/80 bg-sky-50 shrink-0">
+                <img
+                  src={imageSrc}
+                  alt={imageAlt}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgFailed(true)}
+                  className="w-full h-full object-cover object-center select-none"
+                />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#005aab] truncate">
+                {eyebrow}
+              </div>
+              <h3 className="text-xs sm:text-[13.5px] font-bold text-slate-900 leading-snug truncate mt-0.5">
+                {title}
+              </h3>
+              {subtitle && (
+                <p className="hidden xl:block text-[11px] text-slate-500 truncate mt-0.5">
+                  {subtitle}
+                </p>
+              )}
+            </div>
+          </div>
+          {rightSlot && (
+            <div className="shrink-0 flex flex-wrap items-center gap-1.5">{rightSlot}</div>
+          )}
+        </div>
+
+        {!imgFailed && (
+          <div className="hidden sm:block relative w-40 md:w-52 lg:w-64 shrink-0 overflow-hidden bg-[#edf6fd] border-l border-sky-100/90">
+            <img
+              src={imageSrc}
+              alt={imageAlt}
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="w-full h-full object-cover object-center select-none"
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
-      className={`relative overflow-hidden rounded-xl border border-sky-200/80 bg-[#edf6fd] text-slate-900 shadow-2xs ${
-        compact ? 'min-h-[82px]' : 'min-h-[104px] sm:min-h-[116px]'
+      className={`relative overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#f4f9fe] via-white to-[#edf6fd] text-slate-900 shadow-2xs flex items-stretch ${
+        compact ? 'min-h-[68px]' : 'min-h-[88px] sm:min-h-[96px]'
       } ${className}`}
     >
-      {!imgFailed && (
-        <img
-          src={imageSrc}
-          alt={imageAlt}
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className="absolute inset-0 w-full h-full object-cover object-right select-none"
-        />
-      )}
       <div
-        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#f4f9fe]/96 via-[#f4f9fe]/86 to-transparent"
-        aria-hidden="true"
-      />
-      <div
-        className={`relative z-[1] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
-          compact ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5 sm:py-4'
+        className={`flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${
+          compact ? 'px-3.5 py-2' : 'px-4 py-3'
         }`}
       >
-        <div className="min-w-0 max-w-xl">
-          <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#005aab]">
+        <div className="min-w-0 max-w-2xl">
+          <div className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#005aab]">
             {eyebrow}
           </div>
-          <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-snug mt-0.5">
+          <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug mt-0.5 truncate">
             {title}
           </h3>
           {subtitle && (
-            <p className="hidden sm:block text-xs text-slate-600 mt-1 leading-relaxed line-clamp-2">
+            <p className="hidden md:block text-[11px] text-slate-600 mt-0.5 leading-snug line-clamp-1">
               {subtitle}
             </p>
           )}
         </div>
-        {rightSlot && <div className="shrink-0 flex flex-wrap items-center gap-2">{rightSlot}</div>}
+        {rightSlot && <div className="shrink-0 flex flex-wrap items-center gap-1.5">{rightSlot}</div>}
       </div>
+
+      {!imgFailed && (
+        <div className="hidden sm:block relative w-44 md:w-56 lg:w-72 shrink-0 overflow-hidden bg-[#edf6fd] border-l border-sky-100">
+          <img
+            src={imageSrc}
+            alt={imageAlt}
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+            className="w-full h-full object-cover object-center select-none"
+          />
+        </div>
+      )}
     </div>
   );
 };
@@ -200,6 +253,7 @@ interface VnptServiceShowcaseStripProps {
   countsByPillar?: Partial<Record<'ca' | 'invoice' | 'cloud', number>>;
   countSuffix?: string;
   onSelectPillar?: (pillar: VnptServiceVisualItem) => void;
+  compact?: boolean;
   className?: string;
 }
 
@@ -208,32 +262,92 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
   countsByPillar,
   countSuffix = 'hồ sơ',
   onSelectPillar,
+  compact = true,
   className = '',
 }) => {
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
 
   return (
     <div
-      className={`flex md:grid md:grid-cols-3 gap-2.5 md:gap-3 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-0.5 md:pb-0 ${className}`}
+      className={`flex md:grid md:grid-cols-3 gap-2 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-0.5 md:pb-0 ${className}`}
     >
       {VNPT_SERVICE_VISUAL_PILLARS.map((pillar) => {
         const isSelected = activePillarId === pillar.id;
         const count = countsByPillar?.[pillar.id];
+
+        if (compact) {
+          return (
+            <button
+              key={pillar.id}
+              type="button"
+              onClick={() => onSelectPillar?.(pillar)}
+              title={`${pillar.title} — ${pillar.subtitle}`}
+              className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-150 cursor-pointer bg-white min-w-[244px] w-[76vw] max-w-[280px] shrink-0 snap-start md:w-auto md:min-w-0 md:max-w-none h-[62px] sm:h-[66px] flex items-stretch ${
+                isSelected
+                  ? 'border-[#005aab] bg-blue-50/35 ring-1 ring-[#005aab]/25 shadow-2xs'
+                  : 'border-slate-200 hover:border-sky-300 hover:shadow-2xs'
+              }`}
+            >
+              <div className="w-[104px] sm:w-[116px] h-full shrink-0 overflow-hidden bg-sky-50 border-r border-slate-100">
+                {!failedIds[pillar.id] && (
+                  <img
+                    src={pillar.image}
+                    alt={pillar.title}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    onError={() =>
+                      setFailedIds((prev) => ({
+                        ...prev,
+                        [pillar.id]: true,
+                      }))
+                    }
+                    className="w-full h-full object-cover object-center transition-transform duration-200 group-hover:scale-105 select-none"
+                  />
+                )}
+              </div>
+
+              <div className="px-2.5 py-1.5 flex-1 min-w-0 flex flex-col justify-between">
+                <div className="min-w-0">
+                  <div className="text-[11.5px] sm:text-xs font-bold text-slate-900 group-hover:text-[#005aab] transition-colors truncate leading-tight">
+                    {pillar.title}
+                  </div>
+                  <div className="text-[10.5px] text-slate-500 truncate leading-tight mt-0.5">
+                    {pillar.subtitle}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-1.5 text-[10.5px] leading-none">
+                  <span className="font-semibold text-[#005aab] truncate">
+                    {isSelected ? 'Đang lọc · Bỏ lọc' : 'Lọc nhóm'}
+                  </span>
+                  {typeof count === 'number' && (
+                    <span
+                      className={`font-bold tabular-nums shrink-0 ${
+                        isSelected ? 'text-[#005aab]' : 'text-slate-700'
+                      }`}
+                    >
+                      {count} {countSuffix}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
+          );
+        }
+
         return (
           <button
             key={pillar.id}
             type="button"
             onClick={() => onSelectPillar?.(pillar)}
-            className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-200 cursor-pointer bg-white min-w-[248px] w-[78vw] max-w-[280px] shrink-0 snap-start md:w-auto md:min-w-0 md:max-w-none ${
+            className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-200 cursor-pointer bg-white min-w-[235px] w-[74vw] max-w-[265px] shrink-0 snap-start md:w-auto md:min-w-0 md:max-w-none ${
               isSelected
                 ? 'border-[#005aab] ring-2 ring-[#005aab]/15 shadow-xs'
                 : 'border-slate-200 hover:border-slate-300 hover:shadow-xs'
             }`}
           >
             <div className="flex items-stretch h-full">
-              <div
-                className={`relative w-24 sm:w-28 md:w-32 shrink-0 overflow-hidden bg-slate-100 border-r border-slate-100`}
-              >
+              <div className="relative w-20 sm:w-24 shrink-0 overflow-hidden bg-slate-100 border-r border-slate-100">
                 {!failedIds[pillar.id] && (
                   <img
                     src={pillar.image}
@@ -251,21 +365,19 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
                 )}
               </div>
 
-              <div className="p-3 flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+              <div className="p-2.5 flex-1 min-w-0 flex flex-col justify-between gap-1">
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 group-hover:text-[#005aab] transition-colors line-clamp-1">
-                      {pillar.title}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed line-clamp-2">
+                  <span className="text-xs font-bold text-slate-900 group-hover:text-[#005aab] transition-colors line-clamp-1">
+                    {pillar.title}
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-0.5 leading-snug line-clamp-1">
                     {pillar.subtitle}
                   </p>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px]">
                   <span className="font-semibold text-[#005aab]">
-                    {isSelected ? 'Đang lọc nhóm này' : 'Xem nhóm dịch vụ'}
+                    {isSelected ? 'Đang lọc' : 'Xem nhóm'}
                   </span>
                   {typeof count === 'number' && (
                     <span className="font-semibold text-slate-600 tabular-nums">

@@ -623,14 +623,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       </div>
 
       {/* VNPT Brand Visual Header & Service Pillars */}
-      <div className="px-4 pt-4 space-y-3">
+      <div className="px-3.5 pt-2.5 space-y-2">
         <VnptBrandBanner
           imageSrc={VNPT_CONTRACTS_BANNER_IMAGE}
           imageAlt="Kho báo giá dịch vụ chuyển đổi số VNPT"
-          eyebrow="Danh mục Sản phẩm & Bảng giá VNPT"
+          eyebrow="Bảng giá VNPT"
           title="Kho Báo giá Chuẩn VNPT — Chọn nhanh gói cước, AI đọc tự động"
-          subtitle="Tải báo giá PDF/Word/Excel lên một lần, AI tự tách gói cước và đồng bộ sang biểu mẫu tạo hợp đồng hoặc công cụ tư vấn khách hàng."
-          compact
+          slim
         />
         {(() => {
           const matchPillarForService = (svc: string) => {

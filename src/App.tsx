@@ -5234,7 +5234,7 @@ export default function App() {
             />
           </div>
         ) : (
-          <div key="workspace-portal" className="animate-dashboard-enter flex-1 flex flex-col gap-3">
+          <div key="workspace-portal" className="animate-dashboard-enter flex-1 flex flex-col gap-2">
         {/* 0. COMPACT MOBILE/TABLET SWITCHER (Hidden on Desktop since Navigation Lives in Top Header) */}
         <input
           ref={quickInvoiceInputRef}
@@ -5710,7 +5710,7 @@ export default function App() {
         </nav>
         </div>
 
-        <div key={workspaceMenu} className="animate-tab-panel flex-1 flex flex-col gap-3">
+        <div key={workspaceMenu} className="animate-tab-panel flex-1 flex flex-col gap-2">
         {workspaceMenu === 'aiAssistant' ? (
           <AiZaloIntakeView
             records={records}
@@ -5802,19 +5802,19 @@ export default function App() {
           />
         ) : (
           <>
-        {/* 0. VNPT DIGITAL BRAND HERO & SERVICE PILLARS SHOWCASE */}
-        <section className="shrink-0 space-y-2.5">
+        {/* 0. SLIM VNPT DIGITAL BRAND STRIP & SERVICE PILLARS */}
+        <section className="shrink-0 space-y-1.5">
           {vnptBannerCollapsed ? (
-            <div className="bg-white rounded-lg border border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+            <div className="bg-white rounded-lg border border-slate-200 px-3 py-1 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                <IllustratedEmblem kind="hero" size={22} rounded="md" />
-                <span>Không gian Dịch vụ Số &amp; AI Đa phương tiện VNPT</span>
+                <IllustratedEmblem kind="hero" size={20} rounded="md" />
+                <span>Không gian Dịch vụ Số &amp; AI VNPT</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => handleOpenAiAssistantTab('posterStudio')}
-                  className="h-7 px-2.5 rounded-md bg-blue-50 hover:bg-blue-100 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="h-7 px-2 rounded-md bg-blue-50 hover:bg-blue-100 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Palette className="w-3 h-3" />
                   <span>Poster VNPT</span>
@@ -5822,7 +5822,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleOpenAiAssistantTab('companyIntel')}
-                  className="h-7 px-2.5 rounded-md bg-sky-50 hover:bg-sky-100 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="h-7 px-2 rounded-md bg-sky-50 hover:bg-sky-100 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Globe className="w-3 h-3" />
                   <span>Tra cứu DN</span>
@@ -5830,7 +5830,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleOpenAiAssistantTab('voiceHub')}
-                  className="h-7 px-2.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="h-7 px-2 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Mic className="w-3 h-3" />
                   <span>Giọng nói AI</span>
@@ -5841,47 +5841,46 @@ export default function App() {
                     setVnptBannerCollapsed(false);
                     safeStorage.setItem('vnpt_workspace_brand_banner_collapsed_v1', 'false');
                   }}
-                  className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <ChevronDown className="w-3 h-3" />
-                  <span>Hiện hình ảnh VNPT</span>
+                  <span>Hiện dải VNPT</span>
                 </button>
               </div>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-1.5">
               <VnptBrandBanner
                 imageSrc={VNPT_LOGIN_BANNER_IMAGE}
                 imageAlt="Không gian điều hành kinh doanh dịch vụ số VNPT"
-                eyebrow={targetProfile.unitHeader || 'Tập đoàn Bưu chính Viễn thông Việt Nam · VNPT'}
-                title={`Chào mừng ${targetProfile.displayName || targetUsername} — Hệ sinh thái Kinh doanh Số VNPT`}
-                subtitle="Điều hành hợp đồng, theo dõi doanh thu đã xuất hóa đơn và khai thác bộ công cụ AI đa phương tiện: Thiết kế Poster VNPT, Tra cứu Doanh nghiệp qua Google Search & Trợ lý Giọng nói."
-                compact
+                eyebrow={targetProfile.unitHeader || 'VNPT'}
+                title={`Chào ${targetProfile.displayName || targetUsername} · Hệ sinh thái Kinh doanh Số VNPT`}
+                slim
                 rightSlot={
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => handleOpenAiAssistantTab('posterStudio')}
-                      className="h-8 px-3 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                      className="h-7 px-2.5 rounded-md bg-[#005aab] hover:bg-[#00488a] text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap"
                     >
-                      <Palette className="w-3.5 h-3.5" />
-                      <span>Tạo Poster VNPT</span>
+                      <Palette className="w-3 h-3" />
+                      <span>Tạo Poster</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleOpenAiAssistantTab('companyIntel')}
-                      className="h-8 px-3 rounded-lg bg-white/95 hover:bg-white border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+                      className="h-7 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
-                      <Globe className="w-3.5 h-3.5 text-[#005aab]" />
+                      <Globe className="w-3 h-3 text-[#005aab]" />
                       <span>Tra cứu DN</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleOpenAiAssistantTab('voiceHub')}
-                      className="h-8 px-3 rounded-lg bg-white/95 hover:bg-white border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+                      className="h-7 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
-                      <Mic className="w-3.5 h-3.5 text-[#005aab]" />
-                      <span>Giọng nói AI</span>
+                      <Mic className="w-3 h-3 text-[#005aab]" />
+                      <span>Giọng nói</span>
                     </button>
                     <button
                       type="button"
@@ -5889,11 +5888,11 @@ export default function App() {
                         setVnptBannerCollapsed(true);
                         safeStorage.setItem('vnpt_workspace_brand_banner_collapsed_v1', 'true');
                       }}
-                      title="Thu gọn banner VNPT để mở rộng bảng dữ liệu"
-                      className="h-8 px-2.5 rounded-lg bg-white/85 hover:bg-white border border-slate-200 text-slate-600 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      title="Thu gọn dải hình ảnh VNPT để mở rộng bảng dữ liệu"
+                      className="h-7 px-2 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
-                      <ChevronUp className="w-3.5 h-3.5" />
-                      <span>Thu gọn</span>
+                      <ChevronUp className="w-3 h-3" />
+                      <span className="hidden sm:inline">Thu gọn</span>
                     </button>
                   </div>
                 }
@@ -6380,7 +6379,7 @@ export default function App() {
         {/* 2. CLEAN SEARCH, PERIOD & DISPLAY BAR */}
         <section
           {...dashBarEventProps}
-          className="boat-dashboard-bar bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
+          className="boat-dashboard-bar bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
         >
           <span aria-hidden="true" className="dash-bar-fx">
             <span className="dash-bar-sheen" />
@@ -6731,36 +6730,29 @@ export default function App() {
 
         {/* Active Payroll Period Rule Banner */}
         {selectedPeriod !== 'ALL' && (
-          <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="text-xs text-slate-700">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span>
-                  Kỳ đối soát lương <strong className="text-[#005aab]">Tháng {formatPeriodLabel(selectedPeriod)}</strong>
-                </span>
-                {isSelectedPeriodLocked && (
-                  <span className="text-[11px] font-semibold text-emerald-700">
-                    · Đã chốt sổ
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-slate-600 mt-0.5">
-                HĐ xuất hóa đơn trong tháng tính Lương ĐG · Thanh toán trong tháng tính Hoa hồng (trên Phí DV trước thuế).
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2.5 tabular-nums">
-              <span className="text-[11px] text-slate-600">
-                Tổng nhận:
+          <div className="bg-blue-50/80 border border-blue-200 rounded-lg px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="text-xs text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <span>
+                Kỳ lương <strong className="text-[#005aab]">T{formatPeriodLabel(selectedPeriod)}</strong>
               </span>
-              <span className="text-[11px] font-semibold text-slate-800">
+              {isSelectedPeriodLocked && (
+                <span className="text-[11px] font-semibold text-emerald-700">· Đã chốt sổ</span>
+              )}
+              <span className="hidden xl:inline text-[11px] text-slate-500">
+                · Xuất HĐ trong tháng tính Lương ĐG · Thanh toán trong tháng tính Hoa hồng
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 tabular-nums">
+              <span className="text-[11px] text-slate-600 hidden sm:inline">
                 {formatVND(totals.unitSalaryTotal)} + {formatVND(totals.commissionTotal)} =
               </span>
-              <span className="text-sm font-bold text-emerald-700">
+              <span className="text-xs sm:text-sm font-bold text-emerald-700">
                 {formatVND(totals.netSalaryTotal)}
               </span>
               <button
                 type="button"
                 onClick={() => setPayslipModalOpen(true)}
-                className="h-8 inline-flex items-center gap-1.5 px-3 rounded-md btn-primary-vnpt text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
+                className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-md btn-primary-vnpt text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Phiếu lương / Chốt sổ</span>
@@ -6771,9 +6763,9 @@ export default function App() {
 
         {/* 3A. DESKTOP MAIN DATA TABLE */}
         {displayMode === 'table' ? (
-          <section className="flex-1 flex flex-col bg-white rounded-lg border border-slate-300/80 shadow-xs overflow-hidden min-h-[420px]">
+          <section className="flex-1 flex flex-col bg-white rounded-lg border border-slate-300/80 shadow-xs overflow-hidden min-h-[460px]">
             {/* Compact Ledger Status & Controls Strip */}
-            <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2 text-slate-600">
                 <span className="font-semibold text-slate-800 tabular-nums">
                   Bảng kê hợp đồng ({filteredRecords.length})
@@ -6818,14 +6810,14 @@ export default function App() {
 
             <div
               ref={tableScrollRef}
-              className={`table-scroll-container flex-1 overflow-auto min-h-[380px] ${
-                isKpiCollapsed ? 'max-h-[calc(100vh-195px)]' : 'max-h-[calc(100vh-265px)]'
+              className={`table-scroll-container flex-1 overflow-auto min-h-[420px] ${
+                isKpiCollapsed ? 'max-h-[calc(100vh-165px)]' : 'max-h-[calc(100vh-225px)]'
               }`}
             >
               <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
                 <thead className="sticky-thead text-[11px]">
                   <tr>
-                    <th className="sticky-col-stt px-2 py-2.5 font-semibold text-center border-r border-slate-700 w-[48px] min-w-[48px]">
+                    <th className="sticky-col-stt px-2 py-2 font-semibold text-center border-r border-slate-700 w-[44px] min-w-[44px]">
                       STT
                     </th>
                     <th
@@ -6914,7 +6906,7 @@ export default function App() {
                       <td colSpan={25} className="py-10 text-center text-slate-400">
                         <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto px-4">
                           {records.length === 0 ? (
-                            <div className="boat-hero-visual w-full max-w-[300px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
+                            <div className="boat-hero-visual w-full max-w-[210px] aspect-[16/9] rounded-xl border border-slate-200 shadow-xs bg-blue-50">
                               <img
                                 src={VNPT_LOGIN_BANNER_IMAGE}
                                 alt="Bắt đầu quản lý hợp đồng VNPT"

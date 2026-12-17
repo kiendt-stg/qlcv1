@@ -539,19 +539,18 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
         </div>
       </div>
 
-      <div className="px-4 pt-4">
+      <div className="px-3.5 pt-2.5">
         <VnptBrandBanner
           imageSrc={VNPT_CONTRACTS_BANNER_IMAGE}
           imageAlt="Thư viện mẫu hợp đồng chuẩn VNPT"
-          eyebrow="Kho Phôi Hợp Đồng Chuẩn VNPT"
+          eyebrow="Kho Phôi Hợp Đồng"
           title="Mẫu Hợp đồng Word (.docx) Tự động Trộn Biến Doanh nghiệp"
-          subtitle="Quản lý mẫu Hợp đồng, Biên bản bàn giao, Thanh lý và Phụ lục gia hạn cho từng nhóm dịch vụ VNPT — xuất file hoàn chỉnh chỉ với một lần bấm."
-          compact
+          slim
         />
       </div>
 
       {/* Main Content Grid */}
-      <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
+      <div className="p-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1">
         {/* Column 1: Service Directory (3 cols) */}
         <div className="lg:col-span-3 space-y-2">
           <div className="text-xs font-bold text-slate-800 px-1">
