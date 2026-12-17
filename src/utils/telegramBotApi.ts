@@ -35,6 +35,23 @@ export interface TelegramMorningDigestConfig {
   minuteVN: number;
 }
 
+export interface TelegramCustomPreset {
+  id: string;
+  trigger: string;
+  label: string;
+  description: string;
+  template: string;
+  defaultOwner?: string;
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export interface TelegramCustomVariable {
+  key: string;
+  label: string;
+  description: string;
+}
+
 export interface TelegramBotStatus {
   configured: boolean;
   botUsername: string;
@@ -51,6 +68,8 @@ export interface TelegramBotStatus {
   lastSyncAt: string;
   lastError: string;
   presetQuestions?: TelegramPresetQuestion[];
+  customPresets?: TelegramCustomPreset[];
+  customVariables?: TelegramCustomVariable[];
   projectSync?: TelegramProjectSyncInfo | null;
   morningDigest?: TelegramMorningDigestConfig;
   error?: string;
@@ -180,6 +199,8 @@ export async function fetchTelegramBotStatus(forceRefresh = false): Promise<Tele
     lastSyncAt: String(data.lastSyncAt || ''),
     lastError: String(data.lastError || ''),
     presetQuestions: Array.isArray(data.presetQuestions) ? data.presetQuestions : [],
+    customPresets: Array.isArray(data.customPresets) ? data.customPresets : [],
+    customVariables: Array.isArray(data.customVariables) ? data.customVariables : [],
     projectSync: data.projectSync || null,
     morningDigest: data.morningDigest || { enabled: true, hourVN: 8, minuteVN: 0 },
     ...(data.error ? { error: String(data.error) } : {}),
@@ -533,5 +554,76 @@ export async function updateTelegramDigestConfig(params: {
     ok: true,
     morningDigest: data.morningDigest,
     sentCount: Number(data.sentCount) || 0,
+  };
+}
+
+export async function saveTelegramCustomPreset(params: {
+  id?: string;
+  trigger: string;
+  label: string;
+  description?: string;
+  template: string;
+  defaultOwner?: string;
+  enabled?: boolean;
+}): Promise<{ preset: TelegramCustomPreset; customPresets: TelegramCustomPreset[] }> {
+  const resp = await fetch('/api/telegram/custom-presets', {
+    method: 'POST',
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(params),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    preset?: TelegramCustomPreset;
+    customPresets?: TelegramCustomPreset[];
+    error?: string;
+  };
+  if (!resp.ok || !data.ok || !data.preset) {
+    throw new Error(data.error || 'Không thể lưu câu hỏi mặc định.');
+  }
+  return {
+    preset: data.preset,
+    customPresets: Array.isArray(data.customPresets) ? data.customPresets : [],
+  };
+}
+
+export async function deleteTelegramCustomPreset(id: string): Promise<TelegramCustomPreset[]> {
+  const resp = await fetch(`/api/telegram/custom-presets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: buildAuthHeaders(),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    customPresets?: TelegramCustomPreset[];
+    error?: string;
+  };
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Không thể xóa câu hỏi mặc định.');
+  }
+  return Array.isArray(data.customPresets) ? data.customPresets : [];
+}
+
+export async function testTelegramCustomPreset(
+  id: string,
+  params?: { query?: string; ownerUsername?: string; sendToTelegram?: boolean }
+): Promise<{ previewText: string; sentCount: number; ownerUsername: string }> {
+  const resp = await fetch(`/api/telegram/custom-presets/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(params || {}),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    previewText?: string;
+    sentCount?: number;
+    ownerUsername?: string;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok) {
+    throw new Error(data.error || 'Không thể chạy thử mẫu câu hỏi.');
+  }
+  return {
+    previewText: String(data.previewText || ''),
+    sentCount: Number(data.sentCount) || 0,
+    ownerUsername: String(data.ownerUsername || ''),
   };
 }

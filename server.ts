@@ -4960,6 +4960,17 @@ async function startServer() {
     lastSentByChat: Record<string, string>;
   }
 
+  interface TelegramCustomPreset {
+    id: string;
+    trigger: string;
+    label: string;
+    description: string;
+    template: string;
+    defaultOwner?: string;
+    enabled: boolean;
+    updatedAt: string;
+  }
+
   interface TelegramPersistedState {
     updateOffset: number;
     pairedChats: PairedTelegramChat[];
@@ -4967,6 +4978,124 @@ async function startServer() {
     activeOwnerUsername?: string;
     workspaceCache?: Record<string, ProjectWorkspaceData>;
     morningDigest?: TelegramMorningDigestConfig;
+    customPresets?: TelegramCustomPreset[];
+  }
+
+  const TELEGRAM_CUSTOM_VARIABLES = [
+    {
+      key: "{{ds_mst_kh}}",
+      label: "Danh sách MST & tên KH",
+      description:
+        "Hiện toàn bộ MST & tên khách hàng đã lưu; nếu gõ kèm tên gần đúng sau lệnh (vd: mst tuyết nga) sẽ tự động lọc gần đúng.",
+    },
+    {
+      key: "{{tim_kh}}",
+      label: "Chi tiết KH gần đúng",
+      description:
+        "Tìm khách hàng theo tên gần đúng hoặc MST, hiển thị MST, Tên, Đại diện, SĐT và Địa chỉ.",
+    },
+    {
+      key: "{{tong_kh}}",
+      label: "Tổng số khách hàng",
+      description: "Tổng số khách hàng đã lưu trong danh bạ.",
+    },
+    {
+      key: "{{doanh_thu_thang}}",
+      label: "Doanh thu tháng này",
+      description: "Tổng doanh thu trước thuế trong tháng hiện tại (VNĐ).",
+    },
+    {
+      key: "{{kpi_thang}}",
+      label: "% KPI tháng",
+      description: "Tỷ lệ % hoàn thành chỉ tiêu doanh thu tháng hiện tại.",
+    },
+    {
+      key: "{{so_hd_thang}}",
+      label: "Số HĐ tháng này",
+      description: "Tổng số hợp đồng phát sinh trong tháng hiện tại.",
+    },
+    {
+      key: "{{cong_no}}",
+      label: "Công nợ chưa thu",
+      description: "Tổng số tiền & số hồ sơ đã xuất hóa đơn nhưng chưa thu tiền.",
+    },
+    {
+      key: "{{chua_xuat_hd}}",
+      label: "Chưa xuất hóa đơn",
+      description: "Số hồ sơ hợp đồng chưa xuất hóa đơn.",
+    },
+    {
+      key: "{{sap_het_han}}",
+      label: "Sắp hết hạn (45 ngày)",
+      description: "Số hồ sơ sắp hết hạn hoặc quá hạn trong 45 ngày tới.",
+    },
+    {
+      key: "{{tai_khoan}}",
+      label: "Tài khoản tra cứu",
+      description: "Tên tài khoản đang lấy dữ liệu (vd: @kiendt.stg).",
+    },
+    {
+      key: "{{tu_khoa}}",
+      label: "Từ khóa gõ kèm",
+      description: "Phần chữ người dùng gõ phía sau lệnh (vd: tuyết nga).",
+    },
+    {
+      key: "{{ngay_hom_nay}}",
+      label: "Ngày hôm nay",
+      description: "Ngày hiện tại theo giờ Việt Nam (dd/mm/yyyy).",
+    },
+  ] as const;
+
+  const DEFAULT_CUSTOM_TELEGRAM_PRESETS: TelegramCustomPreset[] = [
+    {
+      id: "preset_mst_default",
+      trigger: "mst",
+      label: "Tra cứu MST & Danh sách khách hàng",
+      description:
+        "Gõ 'mst' để hiện toàn bộ mã số thuế & tên khách hàng đã lưu, hoặc gõ 'mst <tên gần đúng>' (hay nhắn trực tiếp tên khách hàng gần đúng) để hiện ngay MST.",
+      template:
+        "🧾 TRA CỨU MÃ SỐ THUẾ KHÁCH HÀNG ({{tai_khoan}} • {{tong_kh}} KH)\n{{ds_mst_kh}}",
+      defaultOwner: "kiendt.stg",
+      enabled: true,
+      updatedAt: new Date(0).toISOString(),
+    },
+  ];
+
+  function sanitizeCustomTelegramPresets(raw?: unknown): TelegramCustomPreset[] {
+    if (!Array.isArray(raw)) {
+      return DEFAULT_CUSTOM_TELEGRAM_PRESETS.map((p) => ({ ...p }));
+    }
+    const seen = new Set<string>();
+    const out: TelegramCustomPreset[] = [];
+    for (const entry of raw) {
+      if (!entry || typeof entry !== "object") continue;
+      const e = entry as Partial<TelegramCustomPreset>;
+      const trigger = String(e.trigger || "")
+        .trim()
+        .replace(/^\/+/, "")
+        .toLowerCase()
+        .replace(/\s+/g, "_");
+      if (!/^[a-z0-9._-]{1,40}$/.test(trigger) || seen.has(trigger)) continue;
+      seen.add(trigger);
+      const id =
+        String(e.id || "").trim().slice(0, 64) ||
+        `preset_${trigger}_${crypto.randomBytes(2).toString("hex")}`;
+      const defaultOwnerRaw = String(e.defaultOwner || "").trim().toLowerCase();
+      out.push({
+        id,
+        trigger,
+        label: String(e.label || trigger.toUpperCase()).trim().slice(0, 80) || trigger.toUpperCase(),
+        description: String(e.description || "").trim().slice(0, 240),
+        template: String(e.template || "").trim().slice(0, 2000),
+        ...(defaultOwnerRaw && /^[a-z0-9._-]{1,64}$/.test(defaultOwnerRaw)
+          ? { defaultOwner: defaultOwnerRaw }
+          : {}),
+        enabled: e.enabled !== false,
+        updatedAt: String(e.updatedAt || new Date().toISOString()),
+      });
+      if (out.length >= 40) break;
+    }
+    return out;
   }
 
   interface TelegramUser {
@@ -5077,6 +5206,7 @@ async function startServer() {
               ? parsed.workspaceCache
               : {},
           morningDigest: sanitizeMorningDigestConfig(parsed.morningDigest),
+          customPresets: sanitizeCustomTelegramPresets(parsed.customPresets),
         };
       }
     } catch (err) {
@@ -5090,6 +5220,7 @@ async function startServer() {
       ...(envOwner ? { activeOwnerUsername: envOwner } : {}),
       workspaceCache: {},
       morningDigest: sanitizeMorningDigestConfig(),
+      customPresets: DEFAULT_CUSTOM_TELEGRAM_PRESETS.map((p) => ({ ...p })),
     };
   }
 
@@ -5107,6 +5238,7 @@ async function startServer() {
             : {}),
           ...(telegramState.workspaceCache ? { workspaceCache: telegramState.workspaceCache } : {}),
           ...(telegramState.morningDigest ? { morningDigest: telegramState.morningDigest } : {}),
+          customPresets: sanitizeCustomTelegramPresets(telegramState.customPresets),
         },
         null,
         2
@@ -6441,6 +6573,414 @@ async function startServer() {
       return null;
     }
 
+    // Check Admin-configured Custom Presets & Variables (e.g. "mst", "/mst", "mst tuyết nga", etc.)
+    const normalizeLookupText = (s: string): string =>
+      String(s || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/Đ/g, "D")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+
+    const levenshteinSmall = (a: string, b: string): number => {
+      if (a === b) return 0;
+      if (!a.length) return b.length;
+      if (!b.length) return a.length;
+      if (Math.abs(a.length - b.length) > 2) return 3;
+      const dp: number[] = Array.from({ length: b.length + 1 }, (_, j) => j);
+      for (let i = 1; i <= a.length; i++) {
+        let prev = dp[0];
+        dp[0] = i;
+        for (let j = 1; j <= b.length; j++) {
+          const temp = dp[j];
+          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+          dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+          prev = temp;
+        }
+      }
+      return dp[b.length];
+    };
+
+    interface DirectoryCustomerLite {
+      customerName: string;
+      taxId: string;
+      customerAddress: string;
+      representativeName: string;
+      customerPhone: string;
+    }
+
+    const loadOwnerCustomersForLookup = async (
+      ownerUsername: string
+    ): Promise<DirectoryCustomerLite[]> => {
+      const uname = String(ownerUsername || "").trim().toLowerCase();
+      const map = new Map<string, DirectoryCustomerLite>();
+      const pushCust = (c: Partial<DirectoryCustomerLite>) => {
+        const name = String(c.customerName || "").trim();
+        const tax = String(c.taxId || "").trim();
+        if (!name && !tax) return;
+        const taxKey = tax.replace(/[\s-]+/g, "").toLowerCase();
+        const nameKey = normalizeLookupText(name);
+        const key = taxKey ? `t:${taxKey}` : `n:${nameKey}`;
+        const existing = map.get(key);
+        if (!existing) {
+          map.set(key, {
+            customerName: name || tax,
+            taxId: tax,
+            customerAddress: String(c.customerAddress || "").trim(),
+            representativeName: String(c.representativeName || "").trim(),
+            customerPhone: String(c.customerPhone || "").trim(),
+          });
+        } else {
+          if (!existing.taxId && tax) existing.taxId = tax;
+          if (name.length > existing.customerName.length) existing.customerName = name;
+          if (!existing.customerAddress && c.customerAddress) {
+            existing.customerAddress = String(c.customerAddress).trim();
+          }
+          if (!existing.representativeName && c.representativeName) {
+            existing.representativeName = String(c.representativeName).trim();
+          }
+          if (!existing.customerPhone && c.customerPhone) {
+            existing.customerPhone = String(c.customerPhone).trim();
+          }
+        }
+      };
+
+      const fullDoc = uname ? await fetchFullUserDocFromFirestore(uname).catch(() => null) : null;
+      if (fullDoc?.data) {
+        if (Array.isArray(fullDoc.data.savedCustomers)) {
+          for (const rawC of fullDoc.data.savedCustomers as Array<Record<string, unknown>>) {
+            pushCust({
+              customerName: String(rawC?.customerName || ""),
+              taxId: String(rawC?.taxId || ""),
+              customerAddress: String(rawC?.customerAddress || ""),
+              representativeName: String(rawC?.representativeName || ""),
+              customerPhone: String(rawC?.customerPhone || ""),
+            });
+          }
+        }
+        if (Array.isArray(fullDoc.data.records)) {
+          for (const rawR of fullDoc.data.records as Array<Record<string, unknown>>) {
+            pushCust({
+              customerName: String(rawR?.customerName || ""),
+              taxId: String(rawR?.taxId || ""),
+              customerAddress: String(rawR?.customerAddress || ""),
+              representativeName: String(rawR?.representativeName || ""),
+              customerPhone: String(rawR?.customerPhone || ""),
+            });
+          }
+        }
+      }
+      const ws = uname ? telegramState.workspaceCache?.[uname] : undefined;
+      if (ws?.records) {
+        for (const r of ws.records) {
+          pushCust({
+            customerName: r.customerName,
+            taxId: r.taxId,
+            customerPhone: r.customerPhone,
+          });
+        }
+      }
+      return Array.from(map.values()).sort((a, b) =>
+        a.customerName.localeCompare(b.customerName, "vi")
+      );
+    };
+
+    const fuzzyMatchCustomersList = (
+      customers: DirectoryCustomerLite[],
+      rawQuery: string
+    ): Array<{ customer: DirectoryCustomerLite; score: number }> => {
+      const normQ = normalizeLookupText(rawQuery);
+      const qDigits = String(rawQuery || "").replace(/[\s-]+/g, "").toLowerCase();
+      if (!normQ && !qDigits) return [];
+      const qTokens = normQ.split(" ").filter((t) => t.length >= 2);
+
+      const scored: Array<{ customer: DirectoryCustomerLite; score: number }> = [];
+      for (const c of customers) {
+        const cTax = c.taxId.replace(/[\s-]+/g, "").toLowerCase();
+        const cNameNorm = normalizeLookupText(c.customerName);
+        const cNameCompact = cNameNorm.replace(/\s+/g, "");
+        const qCompact = normQ.replace(/\s+/g, "");
+        const cTokens = cNameNorm.split(" ").filter(Boolean);
+
+        let score = 0;
+        if (qDigits.length >= 4 && cTax) {
+          if (cTax === qDigits) score = Math.max(score, 100);
+          else if (cTax.includes(qDigits)) score = Math.max(score, 96);
+        }
+        if (normQ.length >= 2 && cNameNorm) {
+          if (cNameNorm === normQ) score = Math.max(score, 99);
+          else if (cNameNorm.includes(normQ)) score = Math.max(score, 94);
+          else if (qCompact.length >= 4 && cNameCompact.includes(qCompact)) {
+            score = Math.max(score, 90);
+          } else if (qTokens.length > 0) {
+            let matchedTokens = 0;
+            let strongMatches = 0;
+            for (const qt of qTokens) {
+              const exactOrSub = cTokens.some(
+                (ct) => ct === qt || (qt.length >= 3 && ct.includes(qt))
+              );
+              if (exactOrSub) {
+                matchedTokens += 1;
+                strongMatches += 1;
+                continue;
+              }
+              if (qt.length >= 4) {
+                const typoOk = cTokens.some(
+                  (ct) => ct.length >= 4 && levenshteinSmall(qt, ct) <= 1
+                );
+                if (typoOk) {
+                  matchedTokens += 0.85;
+                }
+              }
+            }
+            const ratio = matchedTokens / qTokens.length;
+            if (ratio >= 0.99) {
+              score = Math.max(score, strongMatches === qTokens.length ? 88 : 80);
+            } else if (ratio >= 0.65 && matchedTokens >= 2) {
+              score = Math.max(score, Math.round(62 + ratio * 20));
+            } else if (qTokens.length === 1 && ratio >= 0.8) {
+              score = Math.max(score, 74);
+            }
+          }
+        }
+        if (score >= 60) {
+          scored.push({ customer: c, score });
+        }
+      }
+      scored.sort((a, b) => b.score - a.score || a.customer.customerName.localeCompare(b.customer.customerName, "vi"));
+      return scored;
+    };
+
+    const formatCustomerMstResultHtml = (
+      customers: DirectoryCustomerLite[],
+      query: string,
+      ownerLabel: string,
+      detailed = false
+    ): string => {
+      const cleanQ = String(query || "").trim();
+      if (cleanQ) {
+        const matches = fuzzyMatchCustomersList(customers, cleanQ);
+        if (matches.length === 0) {
+          return (
+            `⚠️ Không tìm thấy khách hàng nào khớp với <b>"${escapeTelegramHtml(
+              cleanQ
+            )}"</b> trong danh bạ (${escapeTelegramHtml(ownerLabel)}).\n` +
+            `💡 Gõ <code>mst</code> để xem toàn bộ danh sách MST khách hàng đã lưu.`
+          );
+        }
+        const top = matches.slice(0, 15);
+        const lines = top.map((m, idx) => {
+          const c = m.customer;
+          const mstStr = c.taxId
+            ? `<code>${escapeTelegramHtml(c.taxId)}</code>`
+            : `<i>(Chưa có MST)</i>`;
+          if (detailed || top.length <= 5) {
+            return (
+              `${idx + 1}. <b>${escapeTelegramHtml(c.customerName)}</b>\n` +
+              `   • MST/CCCD: ${mstStr}` +
+              (c.customerPhone ? ` • SĐT: <code>${escapeTelegramHtml(c.customerPhone)}</code>` : "") +
+              (c.representativeName
+                ? `\n   • Đại diện: ${escapeTelegramHtml(c.representativeName)}`
+                : "") +
+              (c.customerAddress ? `\n   • Đ/c: ${escapeTelegramHtml(c.customerAddress)}` : "")
+            );
+          }
+          return `${idx + 1}. ${mstStr} — <b>${escapeTelegramHtml(c.customerName)}</b>`;
+        });
+        const extra =
+          matches.length > top.length
+            ? `\n<i>... và còn ${matches.length - top.length} kết quả khác, hãy gõ tên cụ thể hơn.</i>`
+            : "";
+        return (
+          `🔎 <b>Tìm thấy ${matches.length} khách hàng khớp "${escapeTelegramHtml(cleanQ)}":</b>\n` +
+          lines.join("\n") +
+          extra
+        );
+      }
+
+      if (customers.length === 0) {
+        return `📭 Danh bạ tài khoản <b>${escapeTelegramHtml(ownerLabel)}</b> chưa có khách hàng nào được lưu.`;
+      }
+      const lines = customers.map((c, idx) => {
+        const mstStr = c.taxId
+          ? `<code>${escapeTelegramHtml(c.taxId)}</code>`
+          : `<i>(Chưa có MST)</i>`;
+        return `${idx + 1}. ${mstStr} — <b>${escapeTelegramHtml(c.customerName)}</b>`;
+      });
+      return (
+        lines.join("\n") +
+        `\n\n💡 <i>Mẹo: Bấm vào mã số thuế để sao chép nhanh, hoặc nhắn <code>mst tên_khách_hàng</code> (gần đúng) để lọc ngay.</i>`
+      );
+    };
+
+    const sendTelegramLongHtml = async (
+      targetChatId: string,
+      htmlText: string,
+      replyToMsgId?: number
+    ) => {
+      const MAX_CHUNK = 3700;
+      if (htmlText.length <= MAX_CHUNK) {
+        await sendTelegramMessage(botToken, targetChatId, htmlText, {
+          ...(replyToMsgId ? { replyToMessageId: replyToMsgId } : {}),
+        });
+        return;
+      }
+      const rawLines = htmlText.split("\n");
+      const chunks: string[] = [];
+      let current = "";
+      for (const line of rawLines) {
+        const candidate = current ? `${current}\n${line}` : line;
+        if (candidate.length > MAX_CHUNK && current) {
+          chunks.push(current);
+          current = line;
+        } else {
+          current = candidate;
+        }
+      }
+      if (current) chunks.push(current);
+      for (let i = 0; i < chunks.length; i++) {
+        await sendTelegramMessage(botToken, targetChatId, chunks[i], {
+          ...(i === 0 && replyToMsgId ? { replyToMessageId: replyToMsgId } : {}),
+        });
+      }
+    };
+
+    const renderCustomTelegramPresetHtml = async (
+      preset: TelegramCustomPreset,
+      opts: { ownerUsername: string; queryArg: string; chatIdForFallback?: string }
+    ): Promise<string> => {
+      const resolvedOwner =
+        String(opts.ownerUsername || "").trim().toLowerCase() ||
+        String(preset.defaultOwner || "").trim().toLowerCase() ||
+        MORNING_DIGEST_DEFAULT_OWNER;
+
+      const [customers, projectData] = await Promise.all([
+        loadOwnerCustomersForLookup(resolvedOwner),
+        resolveProjectDataForTelegramChat(opts.chatIdForFallback || "", resolvedOwner),
+      ]);
+
+      const nowInfo = getVietnamNowInfo();
+      const recordsList = projectData?.records || [];
+      const currentMonth = nowInfo.currentMonth;
+      let monthPreTax = 0;
+      let monthCount = 0;
+      let unpaidCount = 0;
+      let unpaidTotal = 0;
+      let unbilledCount = 0;
+      let expiringCount = 0;
+      const todayMs = Date.UTC(
+        Number(nowInfo.todayISO.slice(0, 4)),
+        Number(nowInfo.todayISO.slice(5, 7)) - 1,
+        Number(nowInfo.todayISO.slice(8, 10))
+      );
+
+      for (const r of recordsList) {
+        const cYm = (r.contractDate || "").slice(0, 7);
+        const iYm = (r.invoiceDate || "").slice(0, 7);
+        const pYm = (r.paymentDate || "").slice(0, 7);
+        if (cYm === currentMonth || iYm === currentMonth || pYm === currentMonth) {
+          monthCount += 1;
+          monthPreTax += Math.max(0, Number(r.feePreTax) || 0);
+        }
+        if (String(r.invoiceDate || "").trim() && !String(r.paymentDate || "").trim()) {
+          unpaidCount += 1;
+          unpaidTotal +=
+            Math.round((Number(r.feePreTax) || 0) * 1.08) +
+            Math.round((Number(r.equipmentFee) || 0) * 1.08);
+        }
+        if (!String(r.invoiceDate || "").trim()) {
+          unbilledCount += 1;
+        }
+        if (r.contractDate && (Number(r.cycleMonths) || 0) > 0) {
+          const [y, m, d] = r.contractDate.split("-").map(Number);
+          const exp = new Date(Date.UTC(y, m - 1 + Number(r.cycleMonths), d));
+          const daysLeft = Math.round((exp.getTime() - todayMs) / 86_400_000);
+          if (daysLeft <= 45) expiringCount += 1;
+        }
+      }
+
+      const target = projectData?.monthlyTarget || 30_000_000;
+      const kpiPct = target > 0 ? Math.round((monthPreTax / target) * 1000) / 10 : 0;
+      const ownerDisplay = `@${resolvedOwner}`;
+
+      const vars: Record<string, string> = {
+        "{{ds_mst_kh}}": formatCustomerMstResultHtml(customers, opts.queryArg, ownerDisplay, false),
+        "{{tim_kh}}": formatCustomerMstResultHtml(customers, opts.queryArg, ownerDisplay, true),
+        "{{tong_kh}}": `<b>${customers.length}</b>`,
+        "{{doanh_thu_thang}}": `<b>${escapeTelegramHtml(formatVndServer(monthPreTax))}</b>`,
+        "{{kpi_thang}}": `<b>${kpiPct}%</b>`,
+        "{{so_hd_thang}}": `<b>${monthCount}</b>`,
+        "{{cong_no}}": `<b>${escapeTelegramHtml(formatVndServer(unpaidTotal))}</b> (${unpaidCount} HS)`,
+        "{{chua_xuat_hd}}": `<b>${unbilledCount}</b> hồ sơ`,
+        "{{sap_het_han}}": `<b>${expiringCount}</b> hồ sơ`,
+        "{{tai_khoan}}": `<b>${escapeTelegramHtml(ownerDisplay)}</b>`,
+        "{{tu_khoa}}": escapeTelegramHtml(opts.queryArg || "(không có)"),
+        "{{ngay_hom_nay}}": `<b>${escapeTelegramHtml(nowInfo.todayVN)}</b>`,
+      };
+
+      let rendered = escapeTelegramHtml(preset.template || "{{ds_mst_kh}}");
+      for (const [token, val] of Object.entries(vars)) {
+        rendered = rendered.split(token).join(val);
+      }
+      return rendered;
+    };
+
+    const activeCustomPresets = sanitizeCustomTelegramPresets(telegramState.customPresets).filter(
+      (p) => p.enabled
+    );
+    const hasInlinePhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
+    const hasInlineDoc = Boolean(msg.document?.file_id);
+    if (!hasInlinePhoto && !hasInlineDoc && (cleanCmd || effectiveTextWithoutTarget)) {
+      const trimmedInput = cleanCmd
+        ? `${cleanCmd.replace(/^\/+/, "")}${effectiveCmdArg ? ` ${effectiveCmdArg}` : ""}`.trim()
+        : effectiveTextWithoutTarget.trim();
+      const firstWordMatch = trimmedInput.match(/^([^\s:,\-–]+)(?:(?:\s*[:,\-–]\s*|\s+)([\s\S]*))?$/);
+      const firstWordNorm = firstWordMatch
+        ? String(firstWordMatch[1] || "")
+            .replace(/^\/+/, "")
+            .toLowerCase()
+        : "";
+      const restQueryArg = firstWordMatch ? String(firstWordMatch[2] || "").trim() : "";
+
+      // Also match natural Vietnamese phrasing for built-in "mst" preset: "mã số thuế ...", "tìm mst ..."
+      let matchedPreset = activeCustomPresets.find((p) => p.trigger === firstWordNorm);
+      let presetQueryArg = restQueryArg;
+      if (!matchedPreset) {
+        const naturalMstMatch = trimmedInput.match(
+          /^(?:t[ìi]m\s+|xem\s+|tra\s*(?:c[ứu]u\s+)?)?(?:m[ãa]\s*s[ốo]\s*thu[ếe]|mst)(?:\s+(?:c[ủu]a\s+|kh[áa]ch\s*h[àa]ng\s+|kh\s+)?)?([\s\S]*)$/i
+        );
+        if (naturalMstMatch) {
+          matchedPreset = activeCustomPresets.find((p) => p.trigger === "mst");
+          presetQueryArg = String(naturalMstMatch[1] || "").trim();
+        }
+      }
+
+      if (matchedPreset) {
+        await callTelegramApi(botToken, "sendChatAction", {
+          chat_id: chatId,
+          action: "typing",
+        }).catch(() => undefined);
+        // Check if first word of query arg is an explicit target account (e.g. "/mst kiendt.stg tuyết nga")
+        let targetForPreset = explicitTargetUsername;
+        if (!targetForPreset && presetQueryArg) {
+          const subUser = await extractFromTextOrArg(presetQueryArg, true);
+          if (subUser.resolvedUsername) {
+            targetForPreset = subUser.resolvedUsername;
+            presetQueryArg = subUser.cleaned;
+          }
+        }
+        const html = await renderCustomTelegramPresetHtml(matchedPreset, {
+          ownerUsername: targetForPreset,
+          queryArg: presetQueryArg,
+          chatIdForFallback: chatId,
+        });
+        await sendTelegramLongHtml(chatId, html, msg.message_id);
+        return null;
+      }
+    }
+
     if (commandPresetMap[cleanCmd]) {
       await callTelegramApi(botToken, "sendChatAction", {
         chat_id: chatId,
@@ -7148,6 +7688,58 @@ async function startServer() {
       /^(?:t[aạ]o|l[aậ]p|l[aà]m)\s+(?:h[oợ]p\s*[đd][oồ]ng|h[đd])\b/i.test(effectiveTextInput);
 
     if (!hasPhoto && !hasDoc && effectiveTextInput && !isExplicitCreateCmd) {
+      // Direct fuzzy customer name lookup -> immediately show MST if user simply types an approximate customer name
+      const looksLikeProjectOrGeneralQuery =
+        /^(?:hi|hello|ch[aà]o|xin\s*ch[aà]o|menu|help|h[ướu]ng\s*d[ẫa]n|doanh\s*thu|kpi|c[ôo]ng\s*n[ợo]|h[ếe]t\s*h[ạa]n|l[ươu][ơo]ng|b[áa]o\s*gi[áa]|g[óo]i\s*c[ướu]c|h[ôo]m\s*nay|th[áa]ng\s*tr[ướu]c|top\s*kh|ch[ưua]\s*xu[ấa]t)/i.test(
+          effectiveTextInput.trim()
+        );
+      if (
+        !looksLikeProjectOrGeneralQuery &&
+        effectiveTextInput.trim().length >= 3 &&
+        effectiveTextInput.trim().length <= 80 &&
+        !effectiveTextInput.includes("\n")
+      ) {
+        const lookupOwner =
+          explicitTargetUsername ||
+          String(
+            telegramState.pairedChats.find((c) => c.chatId === chatId)?.ownerUsername || ""
+          )
+            .trim()
+            .toLowerCase() ||
+          MORNING_DIGEST_DEFAULT_OWNER;
+        const ownerCustomers = await loadOwnerCustomersForLookup(lookupOwner);
+        const fuzzyHits = fuzzyMatchCustomersList(ownerCustomers, effectiveTextInput.trim()).filter(
+          (m) => m.score >= 74
+        );
+        if (fuzzyHits.length > 0 && fuzzyHits.length <= 10) {
+          const lines = fuzzyHits.slice(0, 8).map((m, idx) => {
+            const c = m.customer;
+            const mstStr = c.taxId
+              ? `<code>${escapeTelegramHtml(c.taxId)}</code>`
+              : `<i>(Chưa có MST)</i>`;
+            return (
+              `${idx + 1}. <b>${escapeTelegramHtml(c.customerName)}</b>\n` +
+              `   • MST/CCCD: ${mstStr}` +
+              (c.customerPhone
+                ? ` • SĐT: <code>${escapeTelegramHtml(c.customerPhone)}</code>`
+                : "") +
+              (c.customerAddress ? `\n   • Đ/c: ${escapeTelegramHtml(c.customerAddress)}` : "")
+            );
+          });
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            `${voiceTranscriptEcho}🧾 <b>MÃ SỐ THUẾ KHÁCH HÀNG (@${escapeTelegramHtml(
+              lookupOwner
+            )})</b>\n` +
+              lines.join("\n") +
+              `\n\n<i>💡 Gõ <code>mst</code> để xem toàn bộ danh sách MST khách hàng đã lưu.</i>`,
+            { replyToMessageId: msg.message_id }
+          );
+          return null;
+        }
+      }
+
       const intentRes = await classifyTelegramTextIntent(effectiveTextInput, ai);
       if (intentRes.intent === "GENERAL_HELP") {
         await sendTelegramMessage(
@@ -7696,6 +8288,8 @@ async function startServer() {
           lastSyncAt: lastTelegramSyncAt,
           lastError: "",
           presetQuestions: TELEGRAM_PRESET_TEMPLATES,
+          customPresets: sanitizeCustomTelegramPresets(telegramState.customPresets),
+          customVariables: TELEGRAM_CUSTOM_VARIABLES,
           projectSync: null,
           morningDigest: sanitizeMorningDigestConfig(telegramState.morningDigest),
         });
@@ -7739,6 +8333,8 @@ async function startServer() {
         lastSyncAt: lastTelegramSyncAt,
         lastError: lastTelegramSyncError,
         presetQuestions: TELEGRAM_PRESET_TEMPLATES,
+        customPresets: sanitizeCustomTelegramPresets(telegramState.customPresets),
+        customVariables: TELEGRAM_CUSTOM_VARIABLES,
         morningDigest: sanitizeMorningDigestConfig(telegramState.morningDigest),
         projectSync: cachedProject
           ? {
@@ -8132,6 +8728,344 @@ async function startServer() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Không thể gửi mẫu câu hỏi lên Telegram.";
       res.status(502).json({ error: msg });
+    }
+  });
+
+  // Admin-only: Custom Telegram Default Questions & Variable Assignment CRUD + Preview/Test
+  app.get("/api/telegram/custom-presets", (req, res) => {
+    if (!requireAdminSession(req, res)) return;
+    res.json({
+      customPresets: sanitizeCustomTelegramPresets(telegramState.customPresets),
+      customVariables: TELEGRAM_CUSTOM_VARIABLES,
+    });
+  });
+
+  app.post("/api/telegram/custom-presets", (req, res) => {
+    if (!requireAdminSession(req, res)) return;
+    const { id, trigger, label, description, template, defaultOwner, enabled } = (req.body ||
+      {}) as Partial<TelegramCustomPreset>;
+
+    const cleanTrigger = String(trigger || "")
+      .trim()
+      .replace(/^\/+/, "")
+      .toLowerCase()
+      .replace(/\s+/g, "_");
+    if (!/^[a-z0-9._-]{1,40}$/.test(cleanTrigger)) {
+      res.status(400).json({
+        error:
+          "Từ khóa lệnh chỉ gồm chữ không dấu, số, dấu chấm/gạch dưới (VD: mst, kh, baocao).",
+      });
+      return;
+    }
+    const cleanLabel = String(label || "").trim().slice(0, 80);
+    const cleanTemplate = String(template || "").trim().slice(0, 2000);
+    if (!cleanLabel || !cleanTemplate) {
+      res.status(400).json({ error: "Vui lòng nhập Tên hiển thị và Nội dung trả lời / biến." });
+      return;
+    }
+    const cleanOwner = String(defaultOwner || "").trim().toLowerCase();
+    if (cleanOwner && !/^[a-z0-9._-]{1,64}$/.test(cleanOwner)) {
+      res.status(400).json({ error: "Tài khoản mặc định không hợp lệ." });
+      return;
+    }
+
+    const current = sanitizeCustomTelegramPresets(telegramState.customPresets);
+    const cleanId = String(id || "").trim();
+    const existingIdx = cleanId ? current.findIndex((p) => p.id === cleanId) : -1;
+    const duplicateTrigger = current.find(
+      (p, i) => p.trigger === cleanTrigger && i !== existingIdx
+    );
+    if (duplicateTrigger) {
+      res.status(409).json({
+        error: `Từ khóa "${cleanTrigger}" đã tồn tại. Vui lòng chọn từ khóa khác hoặc sửa mẫu hiện có.`,
+      });
+      return;
+    }
+
+    const savedPreset: TelegramCustomPreset = {
+      id:
+        existingIdx >= 0
+          ? current[existingIdx].id
+          : `preset_${cleanTrigger}_${crypto.randomBytes(2).toString("hex")}`,
+      trigger: cleanTrigger,
+      label: cleanLabel,
+      description: String(description || "").trim().slice(0, 240),
+      template: cleanTemplate,
+      ...(cleanOwner ? { defaultOwner: cleanOwner } : {}),
+      enabled: enabled !== false,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (existingIdx >= 0) {
+      current[existingIdx] = savedPreset;
+    } else {
+      current.unshift(savedPreset);
+    }
+    telegramState.customPresets = current.slice(0, 40);
+    saveTelegramState();
+    res.json({ ok: true, preset: savedPreset, customPresets: telegramState.customPresets });
+  });
+
+  app.delete("/api/telegram/custom-presets/:id", (req, res) => {
+    if (!requireAdminSession(req, res)) return;
+    const id = String(req.params.id || "").trim();
+    const current = sanitizeCustomTelegramPresets(telegramState.customPresets);
+    const next = current.filter((p) => p.id !== id);
+    telegramState.customPresets = next;
+    saveTelegramState();
+    res.json({ ok: true, customPresets: telegramState.customPresets });
+  });
+
+  app.post("/api/telegram/custom-presets/:id/test", async (req, res) => {
+    if (!requireAdminSession(req, res)) return;
+    try {
+      const id = String(req.params.id || "").trim();
+      const { query, ownerUsername, sendToTelegram } = (req.body || {}) as {
+        query?: string;
+        ownerUsername?: string;
+        sendToTelegram?: boolean;
+      };
+      const current = sanitizeCustomTelegramPresets(telegramState.customPresets);
+      const preset = current.find((p) => p.id === id);
+      if (!preset) {
+        res.status(404).json({ error: "Không tìm thấy mẫu câu hỏi này." });
+        return;
+      }
+
+      const resolvedOwner =
+        String(ownerUsername || "").trim().toLowerCase() ||
+        String(preset.defaultOwner || "").trim().toLowerCase() ||
+        MORNING_DIGEST_DEFAULT_OWNER;
+
+      // Reuse Firestore + workspace customer/project rendering
+      const fullDoc = await fetchFullUserDocFromFirestore(resolvedOwner).catch(() => null);
+      const projectData = await resolveProjectDataForTelegramChat("", resolvedOwner);
+      const custMap = new Map<
+        string,
+        {
+          customerName: string;
+          taxId: string;
+          customerAddress: string;
+          representativeName: string;
+          customerPhone: string;
+        }
+      >();
+      const pushCust = (raw: Record<string, unknown>) => {
+        const name = String(raw?.customerName || "").trim();
+        const tax = String(raw?.taxId || "").trim();
+        if (!name && !tax) return;
+        const taxKey = tax.replace(/[\s-]+/g, "").toLowerCase();
+        const nameKey = name
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .replace(/Đ/g, "D")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, " ")
+          .trim();
+        const key = taxKey ? `t:${taxKey}` : `n:${nameKey}`;
+        const prev = custMap.get(key);
+        if (!prev) {
+          custMap.set(key, {
+            customerName: name || tax,
+            taxId: tax,
+            customerAddress: String(raw?.customerAddress || "").trim(),
+            representativeName: String(raw?.representativeName || "").trim(),
+            customerPhone: String(raw?.customerPhone || "").trim(),
+          });
+        } else {
+          if (!prev.taxId && tax) prev.taxId = tax;
+          if (name.length > prev.customerName.length) prev.customerName = name;
+        }
+      };
+      if (fullDoc?.data) {
+        if (Array.isArray(fullDoc.data.savedCustomers)) {
+          for (const c of fullDoc.data.savedCustomers as Array<Record<string, unknown>>) {
+            pushCust(c);
+          }
+        }
+        if (Array.isArray(fullDoc.data.records)) {
+          for (const r of fullDoc.data.records as Array<Record<string, unknown>>) {
+            pushCust(r);
+          }
+        }
+      }
+      const ws = telegramState.workspaceCache?.[resolvedOwner];
+      if (ws?.records) {
+        for (const r of ws.records) {
+          pushCust({
+            customerName: r.customerName,
+            taxId: r.taxId,
+            customerPhone: r.customerPhone,
+          });
+        }
+      }
+      const customers = Array.from(custMap.values()).sort((a, b) =>
+        a.customerName.localeCompare(b.customerName, "vi")
+      );
+
+      const normLoose = (s: string) =>
+        String(s || "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .replace(/Đ/g, "D")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, " ")
+          .trim();
+      const cleanQ = String(query || "").trim();
+      const formatList = (detailed: boolean) => {
+        if (cleanQ) {
+          const normQ = normLoose(cleanQ);
+          const qDigits = cleanQ.replace(/[\s-]+/g, "").toLowerCase();
+          const qTokens = normQ.split(" ").filter((t) => t.length >= 2);
+          const matches = customers.filter((c) => {
+            const cTax = c.taxId.replace(/[\s-]+/g, "").toLowerCase();
+            if (qDigits.length >= 4 && cTax && cTax.includes(qDigits)) return true;
+            const cName = normLoose(c.customerName);
+            if (normQ && cName.includes(normQ)) return true;
+            if (qTokens.length > 0 && qTokens.every((t) => cName.includes(t))) return true;
+            return false;
+          });
+          if (matches.length === 0) {
+            return `⚠️ Không tìm thấy khách hàng khớp "${escapeTelegramHtml(cleanQ)}" (@${escapeTelegramHtml(resolvedOwner)}).`;
+          }
+          return (
+            `🔎 <b>Tìm thấy ${matches.length} khách hàng khớp "${escapeTelegramHtml(cleanQ)}":</b>\n` +
+            matches
+              .slice(0, 15)
+              .map((c, idx) => {
+                const mst = c.taxId
+                  ? `<code>${escapeTelegramHtml(c.taxId)}</code>`
+                  : `<i>(Chưa có MST)</i>`;
+                return detailed || matches.length <= 5
+                  ? `${idx + 1}. <b>${escapeTelegramHtml(c.customerName)}</b>\n   • MST: ${mst}${
+                      c.customerPhone ? ` • SĐT: ${escapeTelegramHtml(c.customerPhone)}` : ""
+                    }${c.customerAddress ? `\n   • Đ/c: ${escapeTelegramHtml(c.customerAddress)}` : ""}`
+                  : `${idx + 1}. ${mst} — <b>${escapeTelegramHtml(c.customerName)}</b>`;
+              })
+              .join("\n")
+          );
+        }
+        if (customers.length === 0) {
+          return `📭 Danh bạ @${escapeTelegramHtml(resolvedOwner)} chưa có khách hàng nào được lưu.`;
+        }
+        return customers
+          .map(
+            (c, idx) =>
+              `${idx + 1}. ${
+                c.taxId ? `<code>${escapeTelegramHtml(c.taxId)}</code>` : `<i>(Chưa có MST)</i>`
+              } — <b>${escapeTelegramHtml(c.customerName)}</b>`
+          )
+          .join("\n");
+      };
+
+      const nowInfo = getVietnamNowInfo();
+      const recs = projectData?.records || [];
+      let monthPreTax = 0;
+      let monthCount = 0;
+      let unpaidCount = 0;
+      let unpaidTotal = 0;
+      let unbilledCount = 0;
+      let expiringCount = 0;
+      const todayMs = Date.UTC(
+        Number(nowInfo.todayISO.slice(0, 4)),
+        Number(nowInfo.todayISO.slice(5, 7)) - 1,
+        Number(nowInfo.todayISO.slice(8, 10))
+      );
+      for (const r of recs) {
+        if (
+          (r.contractDate || "").slice(0, 7) === nowInfo.currentMonth ||
+          (r.invoiceDate || "").slice(0, 7) === nowInfo.currentMonth ||
+          (r.paymentDate || "").slice(0, 7) === nowInfo.currentMonth
+        ) {
+          monthCount += 1;
+          monthPreTax += Math.max(0, Number(r.feePreTax) || 0);
+        }
+        if (String(r.invoiceDate || "").trim() && !String(r.paymentDate || "").trim()) {
+          unpaidCount += 1;
+          unpaidTotal +=
+            Math.round((Number(r.feePreTax) || 0) * 1.08) +
+            Math.round((Number(r.equipmentFee) || 0) * 1.08);
+        }
+        if (!String(r.invoiceDate || "").trim()) unbilledCount += 1;
+        if (r.contractDate && (Number(r.cycleMonths) || 0) > 0) {
+          const [y, m, d] = r.contractDate.split("-").map(Number);
+          const exp = new Date(Date.UTC(y, m - 1 + Number(r.cycleMonths), d));
+          if (Math.round((exp.getTime() - todayMs) / 86_400_000) <= 45) expiringCount += 1;
+        }
+      }
+      const target = projectData?.monthlyTarget || 30_000_000;
+      const kpiPct = target > 0 ? Math.round((monthPreTax / target) * 1000) / 10 : 0;
+
+      const vars: Record<string, string> = {
+        "{{ds_mst_kh}}": formatList(false),
+        "{{tim_kh}}": formatList(true),
+        "{{tong_kh}}": `<b>${customers.length}</b>`,
+        "{{doanh_thu_thang}}": `<b>${escapeTelegramHtml(formatVndServer(monthPreTax))}</b>`,
+        "{{kpi_thang}}": `<b>${kpiPct}%</b>`,
+        "{{so_hd_thang}}": `<b>${monthCount}</b>`,
+        "{{cong_no}}": `<b>${escapeTelegramHtml(formatVndServer(unpaidTotal))}</b> (${unpaidCount} HS)`,
+        "{{chua_xuat_hd}}": `<b>${unbilledCount}</b> hồ sơ`,
+        "{{sap_het_han}}": `<b>${expiringCount}</b> hồ sơ`,
+        "{{tai_khoan}}": `<b>@${escapeTelegramHtml(resolvedOwner)}</b>`,
+        "{{tu_khoa}}": escapeTelegramHtml(cleanQ || "(không có)"),
+        "{{ngay_hom_nay}}": `<b>${escapeTelegramHtml(nowInfo.todayVN)}</b>`,
+      };
+
+      let previewHtml = escapeTelegramHtml(preset.template || "{{ds_mst_kh}}");
+      for (const [token, val] of Object.entries(vars)) {
+        previewHtml = previewHtml.split(token).join(val);
+      }
+
+      let sentCount = 0;
+      if (sendToTelegram) {
+        const botToken = getTelegramBotToken();
+        if (!botToken) {
+          res.status(503).json({
+            error: "Chưa cấu hình TELEGRAM_BOT_TOKEN trong Settings > Secrets.",
+          });
+          return;
+        }
+        const targetChats = new Set<string>();
+        for (const pc of telegramState.pairedChats) targetChats.add(pc.chatId);
+        for (const envId of getTelegramAllowedEnvChatIds()) targetChats.add(envId);
+        if (targetChats.size === 0) {
+          res.status(400).json({ error: "Chưa có chat Telegram nào được ghép nối." });
+          return;
+        }
+        const MAX_CHUNK = 3700;
+        const lines = previewHtml.split("\n");
+        const chunks: string[] = [];
+        let buf = "";
+        for (const line of lines) {
+          const cand = buf ? `${buf}\n${line}` : line;
+          if (cand.length > MAX_CHUNK && buf) {
+            chunks.push(buf);
+            buf = line;
+          } else {
+            buf = cand;
+          }
+        }
+        if (buf) chunks.push(buf);
+        for (const cid of targetChats) {
+          for (const ch of chunks) {
+            await sendTelegramMessage(botToken, cid, ch);
+          }
+          sentCount += 1;
+        }
+      }
+
+      const previewText = previewHtml
+        .replace(/<[^>]+>/g, "")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">");
+
+      res.json({ ok: true, previewText, sentCount, ownerUsername: resolvedOwner });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không thể chạy thử mẫu câu hỏi.";
+      res.status(500).json({ error: msg });
     }
   });
 

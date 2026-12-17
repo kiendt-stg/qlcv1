@@ -5,9 +5,11 @@ import {
   Bot,
   Building2,
   CheckCircle2,
+  Code2,
   Copy,
   Database,
   ExternalLink,
+  Eye,
   FileImage,
   FilePlus2,
   FileSignature,
@@ -18,6 +20,7 @@ import {
   Loader2,
   MessageSquare,
   Mic,
+  Pencil,
   Plus,
   QrCode,
   Receipt,
@@ -31,6 +34,7 @@ import {
   UserCheck,
   UserPlus,
   Wand2,
+  X,
 } from 'lucide-react';
 import {
   ContractRecord,
@@ -42,10 +46,12 @@ import { formatVND } from '../utils/formatters';
 import { QuoteTemplateMeta } from '../utils/quoteStore';
 import {
   TelegramBotStatus,
+  TelegramCustomPreset,
   TelegramInboxItem,
   TelegramPresetQuestion,
   assignPairedTelegramChatOwner,
   configureTelegramWebhook,
+  deleteTelegramCustomPreset,
   deleteTelegramInboxItem,
   fetchTelegramBotStatus,
   fetchTelegramInbox,
@@ -53,8 +59,10 @@ import {
   pushTelegramCatalogContext,
   removePairedTelegramChat,
   restorePairedTelegramChats,
+  saveTelegramCustomPreset,
   sendTelegramPresetOrQuestion,
   syncTelegramInboxNow,
+  testTelegramCustomPreset,
   updateTelegramDigestConfig,
   updateTelegramInboxStatus,
 } from '../utils/telegramBotApi';
@@ -163,6 +171,26 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(initialSelectedItemId || '');
   const [assigningChatId, setAssigningChatId] = useState('');
+
+  // Admin custom default questions & variable templates
+  const [customEditorOpen, setCustomEditorOpen] = useState(false);
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
+  const [customTrigger, setCustomTrigger] = useState('');
+  const [customLabel, setCustomLabel] = useState('');
+  const [customDescription, setCustomDescription] = useState('');
+  const [customTemplate, setCustomTemplate] = useState('');
+  const [customDefaultOwner, setCustomDefaultOwner] = useState('kiendt.stg');
+  const [customEnabled, setCustomEnabled] = useState(true);
+  const [savingCustomPreset, setSavingCustomPreset] = useState(false);
+  const [deletingCustomId, setDeletingCustomId] = useState('');
+  const [testingCustomId, setTestingCustomId] = useState('');
+  const [customTestQueryById, setCustomTestQueryById] = useState<Record<string, string>>({});
+  const [customPreview, setCustomPreview] = useState<{
+    presetLabel: string;
+    trigger: string;
+    ownerUsername: string;
+    text: string;
+  } | null>(null);
 
   const loadAll = useCallback(async (forceStatusRefresh = false) => {
     if (!isAdminUser) {
@@ -492,6 +520,189 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
     () => (Array.isArray(status?.presetQuestions) ? status.presetQuestions : []),
     [status?.presetQuestions]
   );
+
+  const customPresets = useMemo(
+    () => (Array.isArray(status?.customPresets) ? status.customPresets : []),
+    [status?.customPresets]
+  );
+
+  const customVariables = useMemo(
+    () => (Array.isArray(status?.customVariables) ? status.customVariables : []),
+    [status?.customVariables]
+  );
+
+  const customOwnerOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    map.set('kiendt.stg', 'kiendt.stg (Mặc định)');
+    availableMembers.forEach((m) => {
+      const u = String(m.username || '').trim().toLowerCase();
+      if (!u) return;
+      if (!map.has(u)) {
+        map.set(u, m.displayName ? `${u} (${m.displayName})` : u);
+      }
+    });
+    return Array.from(map.entries()).map(([username, label]) => ({ username, label }));
+  }, [availableMembers]);
+
+  const openNewCustomPresetEditor = () => {
+    setEditingCustomId(null);
+    setCustomTrigger('');
+    setCustomLabel('');
+    setCustomDescription('');
+    setCustomTemplate(
+      '📊 BÁO CÁO NHANH ({{tai_khoan}} - {{ngay_hom_nay}})\n• Doanh thu tháng: {{doanh_thu_thang}}\n• Tiến độ KPI: {{kpi_thang}}\n• Công nợ: {{cong_no}}'
+    );
+    setCustomDefaultOwner('kiendt.stg');
+    setCustomEnabled(true);
+    setCustomEditorOpen(true);
+  };
+
+  const openEditCustomPresetEditor = (preset: TelegramCustomPreset) => {
+    setEditingCustomId(preset.id);
+    setCustomTrigger(preset.trigger);
+    setCustomLabel(preset.label);
+    setCustomDescription(preset.description || '');
+    setCustomTemplate(preset.template);
+    setCustomDefaultOwner(preset.defaultOwner || '');
+    setCustomEnabled(preset.enabled !== false);
+    setCustomEditorOpen(true);
+  };
+
+  const handleInsertCustomVariable = (token: string) => {
+    setCustomTemplate((prev) => {
+      const trimmed = prev;
+      if (!trimmed) return token;
+      const needsSpace = !trimmed.endsWith(' ') && !trimmed.endsWith('\n');
+      return `${trimmed}${needsSpace ? ' ' : ''}${token}`;
+    });
+  };
+
+  const handleSaveCustomPreset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customTrigger.trim()) {
+      showToast('Vui lòng nhập từ khóa gọi lệnh (vd: mst, kpi, baocao).', 'warning');
+      return;
+    }
+    if (!customLabel.trim()) {
+      showToast('Vui lòng nhập tên hiển thị cho câu hỏi mặc định.', 'warning');
+      return;
+    }
+    if (!customTemplate.trim()) {
+      showToast('Vui lòng nhập nội dung trả lời hoặc chọn các biến dữ liệu.', 'warning');
+      return;
+    }
+    setSavingCustomPreset(true);
+    try {
+      const res = await saveTelegramCustomPreset({
+        ...(editingCustomId ? { id: editingCustomId } : {}),
+        trigger: customTrigger.trim(),
+        label: customLabel.trim(),
+        description: customDescription.trim(),
+        template: customTemplate,
+        defaultOwner: customDefaultOwner.trim(),
+        enabled: customEnabled,
+      });
+      setStatus((prev) => (prev ? { ...prev, customPresets: res.customPresets } : prev));
+      setCustomEditorOpen(false);
+      setEditingCustomId(null);
+      showToast(
+        editingCustomId
+          ? `Đã cập nhật câu hỏi mặc định "${res.preset.trigger}".`
+          : `Đã thêm câu hỏi mặc định "${res.preset.trigger}" cho Bot Telegram!`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể lưu câu hỏi mặc định.',
+        'error'
+      );
+    } finally {
+      setSavingCustomPreset(false);
+    }
+  };
+
+  const handleToggleCustomPresetEnabled = async (preset: TelegramCustomPreset) => {
+    setSavingCustomPreset(true);
+    try {
+      const res = await saveTelegramCustomPreset({
+        id: preset.id,
+        trigger: preset.trigger,
+        label: preset.label,
+        description: preset.description,
+        template: preset.template,
+        defaultOwner: preset.defaultOwner,
+        enabled: !preset.enabled,
+      });
+      setStatus((prev) => (prev ? { ...prev, customPresets: res.customPresets } : prev));
+      showToast(
+        res.preset.enabled
+          ? `Đã bật lệnh "${res.preset.trigger}".`
+          : `Đã tạm tắt lệnh "${res.preset.trigger}".`,
+        'info'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể cập nhật trạng thái lệnh.',
+        'error'
+      );
+    } finally {
+      setSavingCustomPreset(false);
+    }
+  };
+
+  const handleDeleteCustomPreset = async (preset: TelegramCustomPreset) => {
+    setDeletingCustomId(preset.id);
+    try {
+      const updated = await deleteTelegramCustomPreset(preset.id);
+      setStatus((prev) => (prev ? { ...prev, customPresets: updated } : prev));
+      if (editingCustomId === preset.id) {
+        setCustomEditorOpen(false);
+        setEditingCustomId(null);
+      }
+      showToast(`Đã xóa câu hỏi mặc định "${preset.trigger}".`, 'info');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể xóa câu hỏi mặc định.',
+        'error'
+      );
+    } finally {
+      setDeletingCustomId('');
+    }
+  };
+
+  const handleTestCustomPreset = async (
+    preset: TelegramCustomPreset,
+    sendToTelegram: boolean
+  ) => {
+    const query = (customTestQueryById[preset.id] || '').trim();
+    setTestingCustomId(`${preset.id}:${sendToTelegram ? 'send' : 'preview'}`);
+    try {
+      const res = await testTelegramCustomPreset(preset.id, {
+        query,
+        ownerUsername: preset.defaultOwner || undefined,
+        sendToTelegram,
+      });
+      setCustomPreview({
+        presetLabel: preset.label,
+        trigger: query ? `${preset.trigger} ${query}` : preset.trigger,
+        ownerUsername: res.ownerUsername,
+        text: res.previewText,
+      });
+      if (sendToTelegram) {
+        showToast(
+          `Đã gửi kết quả lệnh "${preset.trigger}" tới ${res.sentCount} đoạn chat Telegram!`,
+          'success'
+        );
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể chạy thử câu hỏi mặc định.',
+        'error'
+      );
+    } finally {
+      setTestingCustomId('');
+    }
+  };
 
   const filteredPresets = useMemo(() => {
     if (presetCategoryFilter === 'ALL') return presetQuestions;
@@ -950,6 +1161,415 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Admin Custom Default Questions & Dynamic Variable Assignment */}
+      {status?.configured && !status.error && (
+        <div className="rounded-xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/50 via-white to-teal-50/40 p-4 space-y-3.5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Code2 className="w-4.5 h-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Câu hỏi mặc định &amp; Gán biến tùy chỉnh (Admin)
+                  </h4>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold">
+                    {customPresets.length} mẫu đang lưu
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Tạo câu lệnh nhanh kèm biến dữ liệu tự động. Đã cài sẵn ví dụ{' '}
+                  <code className="px-1.5 py-0.5 rounded bg-white border border-emerald-200 font-mono text-[11px] font-bold text-emerald-700">
+                    mst
+                  </code>
+                  : nhắn <strong>mst</strong> để hiện toàn bộ Mã số thuế &amp; tên khách hàng đã lưu, hoặc nhắn{' '}
+                  <strong>mst + tên gần đúng</strong> (hay nhắn thẳng <strong>tên khách hàng gần đúng</strong>) trên Telegram để hiện ngay Mã số thuế.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                customEditorOpen && !editingCustomId
+                  ? setCustomEditorOpen(false)
+                  : openNewCustomPresetEditor()
+              }
+              className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm câu hỏi mặc định</span>
+            </button>
+          </div>
+
+          {/* Create / Edit Form */}
+          {customEditorOpen && (
+            <form
+              onSubmit={(e) => void handleSaveCustomPreset(e)}
+              className="rounded-xl border border-emerald-300 bg-white p-3.5 space-y-3 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <span className="text-xs font-bold text-emerald-900">
+                  {editingCustomId
+                    ? 'Chỉnh sửa câu hỏi mặc định'
+                    : 'Tạo câu hỏi mặc định mới & gán biến'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomEditorOpen(false);
+                    setEditingCustomId(null);
+                  }}
+                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  title="Đóng"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Từ khóa gọi trên Telegram *
+                  </label>
+                  <input
+                    type="text"
+                    value={customTrigger}
+                    onChange={(e) => setCustomTrigger(e.target.value)}
+                    placeholder="vd: mst, kpi, congno"
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                  />
+                  <p className="text-[10px] text-slate-500 mt-0.5">
+                    Dùng được cả dạng <code className="font-mono">{customTrigger.trim() || 'mst'}</code> và{' '}
+                    <code className="font-mono">/{customTrigger.trim() || 'mst'}</code>
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Tên câu hỏi / mô tả ngắn *
+                  </label>
+                  <input
+                    type="text"
+                    value={customLabel}
+                    onChange={(e) => setCustomLabel(e.target.value)}
+                    placeholder="vd: Tra cứu Mã số thuế khách hàng"
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Tài khoản dữ liệu mặc định
+                  </label>
+                  <select
+                    value={customDefaultOwner}
+                    onChange={(e) => setCustomDefaultOwner(e.target.value)}
+                    className="w-full h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                  >
+                    <option value="">Tự động theo người gọi / kiendt.stg</option>
+                    {customOwnerOptions.map((opt) => (
+                      <option key={opt.username} value={opt.username}>
+                        @{opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Ghi chú hướng dẫn sử dụng (tuỳ chọn)
+                </label>
+                <input
+                  type="text"
+                  value={customDescription}
+                  onChange={(e) => setCustomDescription(e.target.value)}
+                  placeholder="vd: Gõ mst để hiện toàn bộ MST, hoặc gõ mst + tên gần đúng để tìm nhanh"
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                />
+              </div>
+
+              {/* Variable Picker */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-semibold text-slate-700">
+                    Bấm để chèn biến dữ liệu tự động vào nội dung trả lời:
+                  </label>
+                  <span className="text-[10.5px] text-slate-500">
+                    Di chuột vào từng biến để xem giải thích
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {customVariables.map((v) => (
+                    <button
+                      key={v.key}
+                      type="button"
+                      title={v.description}
+                      onClick={() => handleInsertCustomVariable(v.key)}
+                      className="px-2 py-1 rounded-md border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition"
+                    >
+                      <code className="font-mono font-bold text-emerald-700">{v.key}</code>
+                      <span className="text-slate-600">· {v.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Mẫu nội dung Bot trả lời (hỗ trợ các biến {'{{...}}'} ở trên) *
+                </label>
+                <textarea
+                  rows={4}
+                  value={customTemplate}
+                  onChange={(e) => setCustomTemplate(e.target.value)}
+                  placeholder="Nhập nội dung trả lời kèm biến, vd: {{ds_mst_kh}}"
+                  className="w-full p-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={customEnabled}
+                    onChange={(e) => setCustomEnabled(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>Kích hoạt ngay trên Bot Telegram</span>
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomEditorOpen(false);
+                      setEditingCustomId(null);
+                    }}
+                    className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCustomPreset}
+                    className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {savingCustomPreset ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{editingCustomId ? 'Lưu thay đổi' : 'Lưu câu hỏi mặc định'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* Custom Preset Cards */}
+          {customPresets.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-emerald-300 bg-white/80 p-4 text-center text-xs text-slate-500">
+              Chưa có câu hỏi mặc định tùy chỉnh nào. Bấm <strong>Thêm câu hỏi mặc định</strong> ở góc phải để tạo mới.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+              {customPresets.map((preset) => {
+                const isPreviewBusy = testingCustomId === `${preset.id}:preview`;
+                const isSendBusy = testingCustomId === `${preset.id}:send`;
+                const isDeleting = deletingCustomId === preset.id;
+                const supportsKeyword =
+                  preset.template.includes('{{ds_mst_kh}}') ||
+                  preset.template.includes('{{tim_kh}}') ||
+                  preset.template.includes('{{tu_khoa}}') ||
+                  preset.trigger === 'mst';
+
+                return (
+                  <div
+                    key={preset.id}
+                    className={`rounded-xl border p-3 bg-white flex flex-col justify-between gap-2.5 transition ${
+                      preset.enabled
+                        ? 'border-emerald-200 hover:border-emerald-400'
+                        : 'border-slate-200 opacity-75'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <code className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-xs font-bold">
+                            {preset.trigger}
+                          </code>
+                          <span className="text-xs font-bold text-slate-900 truncate">
+                            {preset.label}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={savingCustomPreset}
+                            onClick={() => void handleToggleCustomPresetEnabled(preset)}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition ${
+                              preset.enabled
+                                ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {preset.enabled ? 'Đang bật' : 'Đang tắt'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditCustomPresetEditor(preset)}
+                            className="p-1 rounded-md text-slate-500 hover:text-[#005aab] hover:bg-sky-50 cursor-pointer"
+                            title="Sửa câu hỏi & biến"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => void handleDeleteCustomPreset(preset)}
+                            className="p-1 rounded-md text-slate-500 hover:text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50"
+                            title="Xóa câu hỏi mặc định"
+                          >
+                            {isDeleting ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {preset.description && (
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          {preset.description}
+                        </p>
+                      )}
+
+                      <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 font-mono text-[10.5px] text-slate-700 whitespace-pre-wrap line-clamp-3">
+                        {preset.template}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-500">
+                        <span>
+                          Dữ liệu:{' '}
+                          <strong className="text-slate-700">
+                            {preset.defaultOwner ? `@${preset.defaultOwner}` : 'Tự động theo người gọi'}
+                          </strong>
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Cú pháp Tele:{' '}
+                          <code className="font-mono text-emerald-700 font-semibold">
+                            {preset.trigger}
+                          </code>
+                          {supportsKeyword && (
+                            <>
+                              {' '}hoặc{' '}
+                              <code className="font-mono text-emerald-700 font-semibold">
+                                {preset.trigger} &lt;tên gần đúng&gt;
+                              </code>
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Quick Test Bar */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                      {supportsKeyword && (
+                        <input
+                          type="text"
+                          value={customTestQueryById[preset.id] || ''}
+                          onChange={(e) =>
+                            setCustomTestQueryById((prev) => ({
+                              ...prev,
+                              [preset.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Tên KH gần đúng (bỏ trống = tất cả)..."
+                          className="flex-1 min-w-[150px] h-7 px-2 rounded-md border border-slate-200 bg-white text-[11px] text-slate-800 focus:outline-none focus:border-emerald-500"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        disabled={Boolean(testingCustomId)}
+                        onClick={() => void handleTestCustomPreset(preset, false)}
+                        className="h-7 px-2.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {isPreviewBusy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Eye className="w-3 h-3" />
+                        )}
+                        <span>Xem trước</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasAuthorizedChats || Boolean(testingCustomId)}
+                        onClick={() => void handleTestCustomPreset(preset, true)}
+                        className="h-7 px-2.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[11px] font-bold text-emerald-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {isSendBusy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Send className="w-3 h-3" />
+                        )}
+                        <span>Gửi thử Tele</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Live Preview Output */}
+          {customPreview && (
+            <div className="rounded-xl border border-slate-200 bg-slate-900 text-slate-100 p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-700/80">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-bold text-emerald-400">Xem trước kết quả Bot trả lời</span>
+                  <code className="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-mono text-[11px]">
+                    {customPreview.trigger}
+                  </code>
+                  {customPreview.ownerUsername && (
+                    <span className="text-[11px] text-slate-400">
+                      • Dữ liệu @{customPreview.ownerUsername}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopyText(customPreview.text, 'kết quả xem trước')
+                    }
+                    className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>Sao chép</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCustomPreview(null)}
+                    className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                    title="Đóng xem trước"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+              <pre className="text-[11.5px] leading-relaxed whitespace-pre-wrap font-sans max-h-64 overflow-y-auto text-slate-100">
+                {customPreview.text}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Interactive Project Q&A & Preset Templates Card */}
       {status?.configured && !status.error && (
