@@ -45,6 +45,7 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
     let equipPreTax = 0;
     let equipAfterTax = 0;
     let equipQty = 0;
+    let billedCount = 0;
     let paidAfterTax = 0;
     let paidPreTax = 0;
     let paidCount = 0;
@@ -57,20 +58,25 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
 
     list.forEach((r) => {
       const m = computeRecordMetrics(r, 'ALL');
-      revPreTax += m.feePreTax;
-      revAfterTax += m.feeAfterTax;
-      equipPreTax += m.equipFeePreTax;
-      equipAfterTax += m.equipAfterTax;
-      equipQty += m.equipQty;
 
-      if (m.isPaid) {
-        paidAfterTax += m.feeAfterTax;
-        paidPreTax += m.feePreTax + m.equipFeePreTax;
-        paidCount++;
-      } else if (m.hasInvoiceDate) {
-        billedUnpaidAfterTax += m.feeAfterTax;
-        billedUnpaidPreTax += m.feePreTax + m.equipFeePreTax;
-        billedUnpaidCount++;
+      // Chỉ tính doanh thu và công nợ đối với thuê bao đã xuất hóa đơn
+      if (m.hasInvoiceDate) {
+        billedCount++;
+        revPreTax += m.feePreTax;
+        revAfterTax += m.feeAfterTax;
+        equipPreTax += m.equipFeePreTax;
+        equipAfterTax += m.equipAfterTax;
+        equipQty += m.equipQty;
+
+        if (m.isPaid) {
+          paidAfterTax += m.feeAfterTax;
+          paidPreTax += m.feePreTax + m.equipFeePreTax;
+          paidCount++;
+        } else {
+          billedUnpaidAfterTax += m.feeAfterTax;
+          billedUnpaidPreTax += m.feePreTax + m.equipFeePreTax;
+          billedUnpaidCount++;
+        }
       } else {
         unbilledAfterTax += m.feeAfterTax;
         unbilledPreTax += m.feePreTax + m.equipFeePreTax;
@@ -79,11 +85,11 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
     });
 
     const pctPaid = revAfterTax > 0 ? Math.round((paidAfterTax / revAfterTax) * 100) : 0;
-    const pctUnpaid = revAfterTax > 0 ? Math.round((billedUnpaidAfterTax / revAfterTax) * 100) : 0;
-    const pctUnbilled = revAfterTax > 0 ? Math.max(0, 100 - pctPaid - pctUnpaid) : 0;
+    const pctUnpaid = revAfterTax > 0 ? Math.max(0, 100 - pctPaid) : 0;
 
     return {
       list,
+      billedCount,
       revPreTax,
       revAfterTax,
       equipPreTax,
@@ -100,7 +106,6 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
       unbilledCount,
       pctPaid,
       pctUnpaid,
-      pctUnbilled,
     };
   }, [records, monthFilter]);
 
@@ -178,7 +183,7 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-slate-700 flex items-center gap-1.5">
               <TrendingUp className="w-4 h-4 text-emerald-600" />
-              <span>Tỷ lệ thu hồi công nợ (Tính trên tổng doanh thu sau thuế):</span>
+              <span>Tỷ lệ thu hồi công nợ (Chỉ tính hợp đồng đã xuất hóa đơn):</span>
             </span>
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-xs">
               {summary.pctPaid}% đã thu
@@ -195,11 +200,6 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
               style={{ width: `${summary.pctUnpaid}%` }}
               title="Đã xuất HĐ - Chưa TT"
             />
-            <div
-              className="bg-red-500 h-full transition-all"
-              style={{ width: `${summary.pctUnbilled}%` }}
-              title="Chưa xuất HĐ"
-            />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
             <span className="inline-flex items-center gap-1">
@@ -208,11 +208,11 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-amber-500" />
-              Còn nợ (Đã xuất HĐ): <strong>{formatVND(summary.billedUnpaidAfterTax)}</strong>
+              Công nợ (Đã xuất HĐ): <strong>{formatVND(summary.billedUnpaidAfterTax)}</strong>
             </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-red-500" />
-              Chưa xuất HĐ: <strong>{formatVND(summary.unbilledAfterTax)}</strong>
+            <span className="inline-flex items-center gap-1 text-slate-500">
+              <span className="w-2 h-2 rounded-full bg-red-400" />
+              Chưa xuất HĐ (chưa tính DT/CN): <strong>{formatVND(summary.unbilledAfterTax)}</strong>
             </span>
           </div>
         </div>
@@ -258,7 +258,7 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
               {summary.equipQty.toLocaleString('vi-VN')} thiết bị
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
-              Trên tổng {summary.list.length} hợp đồng
+              Trên {summary.billedCount} HĐ đã xuất hóa đơn
             </div>
           </div>
         </div>
@@ -296,25 +296,27 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
                 </td>
                 <td className="px-3.5 py-2.5 text-center font-bold">{summary.billedUnpaidCount}</td>
               </tr>
-              <tr>
-                <td className="px-3.5 py-2.5 font-semibold text-red-700">3. Chưa xuất hóa đơn</td>
-                <td className="px-3.5 py-2.5 text-right font-bold">
-                  {formatVND(summary.unbilledPreTax)}
-                </td>
-                <td className="px-3.5 py-2.5 text-right font-extrabold text-red-700">
-                  {formatVND(summary.unbilledAfterTax)}
-                </td>
-                <td className="px-3.5 py-2.5 text-center font-bold">{summary.unbilledCount}</td>
-              </tr>
               <tr className="bg-slate-100 font-extrabold">
-                <td className="px-3.5 py-2.5">TỔNG CỘNG</td>
+                <td className="px-3.5 py-2.5">TỔNG DOANH THU (ĐÃ XUẤT HÓA ĐƠN)</td>
                 <td className="px-3.5 py-2.5 text-right">
                   {formatVND(summary.revPreTax + summary.equipPreTax)}
                 </td>
                 <td className="px-3.5 py-2.5 text-right text-indigo-700">
                   {formatVND(summary.revAfterTax)}
                 </td>
-                <td className="px-3.5 py-2.5 text-center">{summary.list.length}</td>
+                <td className="px-3.5 py-2.5 text-center">{summary.billedCount}</td>
+              </tr>
+              <tr className="bg-rose-50/50 text-slate-600">
+                <td className="px-3.5 py-2.5 font-semibold text-red-700">
+                  Chưa xuất hóa đơn <span className="text-[11px] font-normal text-slate-500">(Không tính doanh thu &amp; công nợ)</span>
+                </td>
+                <td className="px-3.5 py-2.5 text-right font-semibold">
+                  {formatVND(summary.unbilledPreTax)}
+                </td>
+                <td className="px-3.5 py-2.5 text-right font-bold text-red-700">
+                  {formatVND(summary.unbilledAfterTax)}
+                </td>
+                <td className="px-3.5 py-2.5 text-center font-bold">{summary.unbilledCount}</td>
               </tr>
             </tbody>
           </table>

@@ -193,6 +193,7 @@ export interface KpiMetricConfig {
 
 export interface KpiTotals {
   count: number;
+  billedCount: number;
   totalServiceQty: number;
   totalFeePreTax: number;
   totalServiceTax: number;

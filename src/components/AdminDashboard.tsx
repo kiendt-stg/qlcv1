@@ -425,19 +425,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         const m = computeRecordMetrics(rec, teamPeriod);
         const svcs = parseRecordServices(rec);
 
-        feePreTax += m.feePreTax;
-        equipFeePreTax += m.equipFeePreTax;
-        feeAfterTax += m.feeAfterTax;
-        if (!m.hasInvoiceDate) unbilledCount += 1;
-        if (m.isPaid) paidAmount += m.feeAfterTax;
-        else unpaidAmount += m.feeAfterTax;
+        if (m.hasInvoiceDate) {
+          feePreTax += m.feePreTax;
+          equipFeePreTax += m.equipFeePreTax;
+          feeAfterTax += m.feeAfterTax;
+          if (m.isPaid) paidAmount += m.feeAfterTax;
+          else unpaidAmount += m.feeAfterTax;
+        } else {
+          unbilledCount += 1;
+        }
         unitSalaryTotal += m.unitSalaryAmount;
         commissionTotal += m.commissionAmount;
         netSalaryTotal += m.netIncomeAmount;
 
         detailRows.push({ member, rec, metrics: m, services: svcs });
 
-        const splitShare = svcs.length > 0 ? m.feePreTax / svcs.length : 0;
+        const splitShare = m.hasInvoiceDate && svcs.length > 0 ? m.feePreTax / svcs.length : 0;
         svcs.forEach((svc) => {
           memberServiceCounts.set(svc, (memberServiceCounts.get(svc) || 0) + 1);
           const prev = serviceAggMap.get(svc) || { service: svc, count: 0, revenuePreTax: 0 };
@@ -555,9 +558,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       activeSubAccounts.forEach((member) => {
         (member.records || []).forEach((rec) => {
           const cm = computeRecordMetrics(rec, ym);
-          const primaryMonth = cm.contractMonth || cm.invoiceMonth || cm.paymentMonth;
-          if (primaryMonth === ym) feePreTax += cm.feePreTax;
-          if (cm.isPaid && (cm.paymentMonth === ym || (!cm.paymentMonth && primaryMonth === ym))) {
+          if (cm.hasInvoiceDate && cm.invoiceMonth === ym) {
+            feePreTax += cm.feePreTax;
+          }
+          if (cm.hasInvoiceDate && cm.isPaid && (cm.paymentMonth === ym || (!cm.paymentMonth && cm.invoiceMonth === ym))) {
             paidAmount += cm.feeAfterTax;
           }
           if (
@@ -619,7 +623,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           if (!hay.includes(kw)) return;
         }
 
-        if (!m.isPaid) {
+        if (m.hasInvoiceDate && !m.isPaid) {
           let pendingDays = 0;
           const refDate = rec.invoiceDate || rec.contractDate;
           if (refDate) {
@@ -634,7 +638,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             amountPreTax: m.feePreTax,
             amountAfterTax: m.feeAfterTax,
             daysInfo: pendingDays > 0 ? `Chờ ${pendingDays} ngày` : 'Mới phát sinh',
-            statusTag: m.hasInvoiceDate ? `Đã xuất HĐ ${rec.invoiceNo || ''}`.trim() : 'Chưa xuất HĐ',
+            statusTag: `Đã xuất HĐ ${rec.invoiceNo || ''}`.trim(),
             severity: pendingDays >= 15 ? 'high' : 'warn',
           });
         }

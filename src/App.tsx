@@ -1796,6 +1796,7 @@ export default function App() {
   const totals: KpiTotals = useMemo(() => {
     const t: KpiTotals = {
       count: filteredRecords.length,
+      billedCount: 0,
       totalServiceQty: 0,
       totalFeePreTax: 0,
       totalServiceTax: 0,
@@ -1813,15 +1814,24 @@ export default function App() {
     filteredRecords.forEach((rec) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
       t.totalServiceQty += m.serviceQty;
-      t.totalFeePreTax += m.feePreTax;
-      t.totalServiceTax += m.serviceTaxAmount;
-      t.totalFeeAfterTax += m.serviceAfterTax;
-      t.totalEquipFeePreTax += m.equipFeePreTax;
       t.totalEquipQty += m.equipQty;
 
-      if (!m.hasInvoiceDate) t.unbilledAmount += m.feeAfterTax;
-      if (!m.isPaid) t.unpaidAmount += m.feeAfterTax;
-      else t.paidAmount += m.feeAfterTax;
+      // Chỉ tính doanh thu và công nợ đối với thuê bao đã xuất hóa đơn
+      if (m.hasInvoiceDate) {
+        t.billedCount += 1;
+        t.totalFeePreTax += m.feePreTax;
+        t.totalServiceTax += m.serviceTaxAmount;
+        t.totalFeeAfterTax += m.serviceAfterTax;
+        t.totalEquipFeePreTax += m.equipFeePreTax;
+
+        if (m.isPaid) {
+          t.paidAmount += m.feeAfterTax;
+        } else {
+          t.unpaidAmount += m.feeAfterTax;
+        }
+      } else {
+        t.unbilledAmount += m.feeAfterTax;
+      }
 
       t.unitSalaryTotal += m.unitSalaryAmount;
       t.commissionTotal += m.commissionAmount;
@@ -5675,7 +5685,7 @@ export default function App() {
                     : 0;
                 const gap = monthlyTarget - totals.totalFeePreTax;
                 const avgTicket =
-                  totals.count > 0 ? Math.round(totals.totalFeePreTax / totals.count) : 0;
+                  totals.billedCount > 0 ? Math.round(totals.totalFeePreTax / totals.billedCount) : 0;
                 return (
                   <div className="relative" ref={dashboardTargetPopoverRef} data-no-bar-toggle="true">
                     <button
@@ -5943,8 +5953,8 @@ export default function App() {
                       filterInvoiceStatus === 'UNBILLED' &&
                       filterPaymentStatus === 'ALL') ||
                     (cfg.id === 'unpaidAmount' &&
-                      filterPaymentStatus === 'UNPAID' &&
-                      filterInvoiceStatus === 'ALL') ||
+                      filterInvoiceStatus === 'BILLED' &&
+                      filterPaymentStatus === 'UNPAID') ||
                     (cfg.id === 'paidAmount' &&
                       filterPaymentStatus === 'PAID' &&
                       filterInvoiceStatus === 'ALL');
@@ -5952,9 +5962,9 @@ export default function App() {
 
                   const kpiHint =
                     cfg.id === 'unbilledAmount'
-                      ? 'Nhấn để lọc nhanh hợp đồng chưa xuất hóa đơn'
+                      ? 'Nhấn để lọc nhanh hợp đồng chưa xuất hóa đơn (chưa tính doanh thu & công nợ)'
                       : cfg.id === 'unpaidAmount'
-                        ? 'Nhấn để lọc nhanh công nợ chưa thanh toán'
+                        ? 'Nhấn để lọc nhanh công nợ chưa thanh toán (đã xuất hóa đơn)'
                         : cfg.id === 'paidAmount'
                           ? 'Nhấn để lọc nhanh hợp đồng đã thanh toán'
                           : cfg.id === 'netSalaryTotal' ||
@@ -5984,10 +5994,7 @@ export default function App() {
                         if (cfg.id === 'unbilledAmount') {
                           handleToggleStatusBucket('UNBILLED');
                         } else if (cfg.id === 'unpaidAmount') {
-                          const same =
-                            filterPaymentStatus === 'UNPAID' && filterInvoiceStatus === 'ALL';
-                          setFilterInvoiceStatus('ALL');
-                          setFilterPaymentStatus(same ? 'ALL' : 'UNPAID');
+                          handleToggleStatusBucket('BILLED_UNPAID');
                         } else if (cfg.id === 'paidAmount') {
                           handleToggleStatusBucket('PAID');
                         } else if (
@@ -7040,9 +7047,14 @@ export default function App() {
                     </td>
                     <td
                       colSpan={8}
+                      title="Chỉ cộng doanh thu từ các thuê bao đã xuất hóa đơn"
                       className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
                     >
-                      Tổng cộng ({totals.count} hợp đồng hiển thị):
+                      Tổng cộng ({totals.count} HĐ
+                      {totals.billedCount < totals.count
+                        ? ` · tính DT ${totals.billedCount} đã xuất HĐ`
+                        : ''}
+                      ):
                     </td>
                     <td className="px-2.5 py-2.5 text-right text-slate-400 whitespace-nowrap border-r border-slate-700">
                       —

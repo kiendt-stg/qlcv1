@@ -147,8 +147,8 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       let count = 0;
       records.forEach((rec) => {
         const m = computeRecordMetrics(rec, ym);
-        const primaryMonth = m.contractMonth || m.invoiceMonth || m.paymentMonth;
-        if (primaryMonth === ym) {
+        // Chỉ tính doanh thu khi thuê bao đã xuất hóa đơn trong kỳ
+        if (m.hasInvoiceDate && m.invoiceMonth === ym) {
           revenuePreTax += m.feePreTax;
         }
         netIncome += m.netIncomeAmount;
@@ -208,32 +208,36 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
 
     filteredRecords.forEach((rec) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
-      if (m.isPaid) {
-        paidAmt += m.feeAfterTax;
-        paidCount += 1;
-      } else if (m.hasInvoiceDate) {
-        billedUnpaidAmt += m.feeAfterTax;
-        billedUnpaidCount += 1;
+      if (m.hasInvoiceDate) {
+        if (m.isPaid) {
+          paidAmt += m.feeAfterTax;
+          paidCount += 1;
+        } else {
+          billedUnpaidAmt += m.feeAfterTax;
+          billedUnpaidCount += 1;
+        }
       } else {
         unbilledAmt += m.feeAfterTax;
         unbilledCount += 1;
       }
     });
 
-    const totalAfterTax = paidAmt + billedUnpaidAmt + unbilledAmt;
+    // Tổng doanh thu sau thuế chỉ tính trên các thuê bao đã xuất hóa đơn
+    const billedTotalAfterTax = paidAmt + billedUnpaidAmt;
+    const billedTotalCount = paidCount + billedUnpaidCount;
     const pct = (val: number) =>
-      totalAfterTax > 0 ? Math.round((val / totalAfterTax) * 1000) / 10 : 0;
+      billedTotalAfterTax > 0 ? Math.round((val / billedTotalAfterTax) * 1000) / 10 : 0;
 
     return {
-      totalAfterTax,
-      totalCount: filteredRecords.length,
+      totalAfterTax: billedTotalAfterTax,
+      totalCount: billedTotalCount,
       paid: { amount: paidAmt, count: paidCount, pct: pct(paidAmt) },
       billedUnpaid: {
         amount: billedUnpaidAmt,
         count: billedUnpaidCount,
         pct: pct(billedUnpaidAmt),
       },
-      unbilled: { amount: unbilledAmt, count: unbilledCount, pct: pct(unbilledAmt) },
+      unbilled: { amount: unbilledAmt, count: unbilledCount, pct: 0 },
     };
   }, [filteredRecords, selectedPeriod]);
 
@@ -244,6 +248,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
 
     filteredRecords.forEach((rec) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
+      if (!m.hasInvoiceDate) return;
       totalPreTax += m.feePreTax;
       const svcs = parseRecordServices(rec);
       const list = svcs.length > 0 ? svcs : ['Chưa phân loại dịch vụ'];
@@ -315,11 +320,12 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
     >();
 
     filteredRecords.forEach((rec) => {
+      const m = computeRecordMetrics(rec, selectedPeriod);
+      if (!m.hasInvoiceDate) return;
       const taxId = String(rec.taxId || '').trim();
       const name = String(rec.customerName || '').trim() || 'Khách hàng lẻ';
       const key = taxId ? `tax:${taxId.toLowerCase()}` : `name:${name.toLowerCase()}`;
       const filterToken = taxId || name;
-      const m = computeRecordMetrics(rec, selectedPeriod);
       const prev = map.get(key) || {
         key,
         name,
@@ -353,6 +359,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
     let equipFeePreTax = 0;
     let serviceOnlyPreTax = 0;
     let totalPreTax = 0;
+    let billedCount = 0;
     let incompleteDocCount = 0;
     let agedReceivableCount = 0;
     let agedReceivableAmt = 0;
@@ -374,9 +381,12 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       unitSalary += m.unitSalaryAmount;
       commission += m.commissionAmount;
       equipQty += m.equipQty;
-      equipFeePreTax += m.equipFeePreTax;
-      serviceOnlyPreTax += m.feePreTax;
-      totalPreTax += m.feePreTax + m.equipFeePreTax;
+      if (m.hasInvoiceDate) {
+        billedCount += 1;
+        equipFeePreTax += m.equipFeePreTax;
+        serviceOnlyPreTax += m.feePreTax;
+        totalPreTax += m.feePreTax + m.equipFeePreTax;
+      }
 
       if (m.hasInvoiceDate && !m.isPaid && rec.invoiceDate) {
         const invMs = new Date(`${rec.invoiceDate}T00:00:00`).getTime();
@@ -405,8 +415,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       .sort((a, b) => b.count - a.count)
       .slice(0, 3);
 
-    const avgTicket =
-      filteredRecords.length > 0 ? Math.round(totalPreTax / filteredRecords.length) : 0;
+    const avgTicket = billedCount > 0 ? Math.round(totalPreTax / billedCount) : 0;
 
     // Month-over-month delta using monthlyTrend points
     const pts = monthlyTrend.points;
@@ -833,15 +842,9 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                     style={{ width: `${statusSummary.billedUnpaid.pct}%` }}
                   />
                 )}
-                {statusSummary.unbilled.pct > 0 && (
-                  <div
-                    className="h-full bg-rose-500 transition-all"
-                    style={{ width: `${statusSummary.unbilled.pct}%` }}
-                  />
-                )}
               </div>
               <div className="flex items-center justify-between text-[10px] text-slate-500 tabular-nums mt-0.5">
-                <span>Sau thuế ({statusSummary.totalCount} HĐ)</span>
+                <span>Đã xuất HĐ ({statusSummary.totalCount} HĐ)</span>
                 <span className="font-semibold text-slate-700">
                   {formatVND(statusSummary.totalAfterTax)}
                 </span>
@@ -860,14 +863,14 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                   },
                   {
                     key: 'BILLED_UNPAID' as StatusBucketKey,
-                    label: 'Đã xuất HĐ · Chờ thu',
+                    label: 'Công nợ · Đã xuất HĐ',
                     swatch: 'bg-amber-500',
                     valClass: 'text-amber-700',
                     data: statusSummary.billedUnpaid,
                   },
                   {
                     key: 'UNBILLED' as StatusBucketKey,
-                    label: 'Chưa xuất hóa đơn',
+                    label: 'Chưa xuất HĐ (chưa tính DT)',
                     swatch: 'bg-rose-500',
                     valClass: 'text-rose-700',
                     data: statusSummary.unbilled,
@@ -902,7 +905,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                         {formatVND(row.data.amount)}
                       </span>
                       <span className="text-[10px] text-slate-500 w-8 text-right">
-                        {row.data.pct}%
+                        {row.key === 'UNBILLED' ? '—' : `${row.data.pct}%`}
                       </span>
                     </span>
                   </button>

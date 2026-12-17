@@ -530,14 +530,16 @@ export function buildAiAnalyticsContext(params: {
       const m = computeRecordMetrics(rec, period);
       if (period !== 'ALL' && m.periodRole === 'OUTSIDE') return;
       count += 1;
-      totalFeePreTax += m.feePreTax;
-      totalFeeAfterTax += m.feeAfterTax;
       if (!m.hasInvoiceDate) {
         unbilledAmount += m.feeAfterTax;
-      } else if (!m.isPaid) {
-        unpaidAmount += m.feeAfterTax;
       } else {
-        paidAmount += m.feeAfterTax;
+        totalFeePreTax += m.feePreTax;
+        totalFeeAfterTax += m.feeAfterTax;
+        if (!m.isPaid) {
+          unpaidAmount += m.feeAfterTax;
+        } else {
+          paidAmount += m.feeAfterTax;
+        }
       }
       netSalaryTotal += m.netIncomeAmount;
     });
@@ -577,16 +579,20 @@ export function buildAiAnalyticsContext(params: {
 
     const svcAgg = serviceMap.get(primarySvc) || { count: 0, feePreTax: 0, unpaid: 0 };
     svcAgg.count += 1;
-    svcAgg.feePreTax += mAll.feePreTax;
-    if (mAll.hasInvoiceDate && !mAll.isPaid) svcAgg.unpaid += mAll.feeAfterTax;
+    if (mAll.hasInvoiceDate) {
+      svcAgg.feePreTax += mAll.feePreTax;
+      if (!mAll.isPaid) svcAgg.unpaid += mAll.feeAfterTax;
+    }
     serviceMap.set(primarySvc, svcAgg);
 
-    const ym = getYearMonth(rec.contractDate);
+    const ym = mAll.hasInvoiceDate ? mAll.invoiceMonth : getYearMonth(rec.contractDate);
     if (ym) {
       const mAgg = monthMap.get(ym) || { count: 0, feePreTax: 0, paid: 0 };
       mAgg.count += 1;
-      mAgg.feePreTax += mAll.feePreTax;
-      if (mAll.isPaid) mAgg.paid += mAll.feeAfterTax;
+      if (mAll.hasInvoiceDate) {
+        mAgg.feePreTax += mAll.feePreTax;
+        if (mAll.isPaid) mAgg.paid += mAll.feeAfterTax;
+      }
       monthMap.set(ym, mAgg);
     }
 
@@ -861,7 +867,11 @@ export async function requestAiReconcilePayments(params: {
   records: ContractRecord[];
 }): Promise<AiReconcilePaymentsResult> {
   const unpaidRecords = params.records
-    .filter((rec) => !rec.paymentDate || !rec.paymentDate.trim())
+    .filter(
+      (rec) =>
+        Boolean(rec.invoiceDate && rec.invoiceDate.trim()) &&
+        (!rec.paymentDate || !rec.paymentDate.trim())
+    )
     .map((rec) => {
       const m = computeRecordMetrics(rec, 'ALL');
       return {
