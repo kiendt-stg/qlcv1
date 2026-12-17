@@ -18,7 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import { ToastType } from '../types';
-import { IllustratedEmblem } from './VisualEmblems';
+import {
+  IllustratedEmblem,
+  VNPT_CONTRACTS_BANNER_IMAGE,
+  VnptBrandBanner,
+} from './VisualEmblems';
 import {
   ALL_KNOWN_MERGE_TAGS,
   CustomWordDocKind,
@@ -533,6 +537,17 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
             <span>Quay lại Bảng công việc</span>
           </button>
         </div>
+      </div>
+
+      <div className="px-4 pt-4">
+        <VnptBrandBanner
+          imageSrc={VNPT_CONTRACTS_BANNER_IMAGE}
+          imageAlt="Thư viện mẫu hợp đồng chuẩn VNPT"
+          eyebrow="Kho Phôi Hợp Đồng Chuẩn VNPT"
+          title="Mẫu Hợp đồng Word (.docx) Tự động Trộn Biến Doanh nghiệp"
+          subtitle="Quản lý mẫu Hợp đồng, Biên bản bàn giao, Thanh lý và Phụ lục gia hạn cho từng nhóm dịch vụ VNPT — xuất file hoàn chỉnh chỉ với một lần bấm."
+          compact
+        />
       </div>
 
       {/* Main Content Grid */}

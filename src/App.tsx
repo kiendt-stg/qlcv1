@@ -19,6 +19,7 @@ import {
   FileSignature,
   FileText,
   FolderArchive,
+  Globe,
   HardDrive,
   Hash,
   Inbox,
@@ -28,7 +29,9 @@ import {
   Loader2,
   Lock,
   Menu,
+  Mic,
   Moon,
+  Palette,
   PanelRightOpen,
   Paperclip,
   Pencil,
@@ -80,7 +83,14 @@ import { RenewalCenterModal } from './components/RenewalCenterModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
-import { IllustratedEmblem, RichMenuBadge, WORKSPACE_HERO_IMAGE } from './components/VisualEmblems';
+import {
+  IllustratedEmblem,
+  RichMenuBadge,
+  VNPT_LOGIN_BANNER_IMAGE,
+  VNPT_SERVICE_VISUAL_PILLARS,
+  VnptBrandBanner,
+  VnptServiceShowcaseStrip,
+} from './components/VisualEmblems';
 import { WordExportModal } from './components/WordExportModal';
 import { ContractTemplatesView } from './components/ContractTemplatesView';
 import { GeneratedContractsView } from './components/GeneratedContractsView';
@@ -468,6 +478,9 @@ export default function App() {
   });
   const [isKpiCollapsed, setIsKpiCollapsed] = useState<boolean>(
     () => safeStorage.getItem(KPI_COLLAPSED_STORAGE_KEY) === 'true'
+  );
+  const [vnptBannerCollapsed, setVnptBannerCollapsed] = useState<boolean>(
+    () => safeStorage.getItem('vnpt_workspace_brand_banner_collapsed_v1') === 'true'
   );
   const [dashboardChartsOpen, setDashboardChartsOpen] = useState<boolean>(
     () => safeStorage.getItem(DASHBOARD_CHARTS_OPEN_KEY) === 'true'
@@ -5577,6 +5590,8 @@ export default function App() {
             selectedPeriod={selectedPeriod}
             monthlyTarget={monthlyTarget}
             senderName={targetProfile.displayName || targetUsername}
+            senderPhone={targetProfile.phoneNumber || ''}
+            unitName={targetProfile.unitHeader || ''}
             onBackToRecords={() => setWorkspaceMenu('records')}
             onQuickAddService={handleQuickAddService}
             onCreateWorkRecord={handleAiCreateWorkRecord}
@@ -5642,6 +5657,149 @@ export default function App() {
           />
         ) : (
           <>
+        {/* 0. VNPT DIGITAL BRAND HERO & SERVICE PILLARS SHOWCASE */}
+        <section className="shrink-0 space-y-2.5">
+          {vnptBannerCollapsed ? (
+            <div className="bg-white rounded-lg border border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <IllustratedEmblem kind="hero" size={22} rounded="md" />
+                <span>Không gian Dịch vụ Số &amp; AI Đa phương tiện VNPT</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleOpenAiAssistantTab('posterStudio')}
+                  className="h-7 px-2.5 rounded-md bg-blue-50 hover:bg-blue-100 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Palette className="w-3 h-3" />
+                  <span>Poster VNPT</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenAiAssistantTab('companyIntel')}
+                  className="h-7 px-2.5 rounded-md bg-sky-50 hover:bg-sky-100 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Globe className="w-3 h-3" />
+                  <span>Tra cứu DN</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenAiAssistantTab('voiceHub')}
+                  className="h-7 px-2.5 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Mic className="w-3 h-3" />
+                  <span>Giọng nói AI</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVnptBannerCollapsed(false);
+                    safeStorage.setItem('vnpt_workspace_brand_banner_collapsed_v1', 'false');
+                  }}
+                  className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <ChevronDown className="w-3 h-3" />
+                  <span>Hiện hình ảnh VNPT</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <VnptBrandBanner
+                imageSrc={VNPT_LOGIN_BANNER_IMAGE}
+                imageAlt="Không gian điều hành kinh doanh dịch vụ số VNPT"
+                eyebrow={targetProfile.unitHeader || 'Tập đoàn Bưu chính Viễn thông Việt Nam · VNPT'}
+                title={`Chào mừng ${targetProfile.displayName || targetUsername} — Hệ sinh thái Kinh doanh Số VNPT`}
+                subtitle="Điều hành hợp đồng, theo dõi doanh thu đã xuất hóa đơn và khai thác bộ công cụ AI đa phương tiện: Thiết kế Poster VNPT, Tra cứu Doanh nghiệp qua Google Search & Trợ lý Giọng nói."
+                compact
+                rightSlot={
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAiAssistantTab('posterStudio')}
+                      className="h-8 px-3 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer whitespace-nowrap"
+                    >
+                      <Palette className="w-3.5 h-3.5" />
+                      <span>Tạo Poster VNPT</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAiAssistantTab('companyIntel')}
+                      className="h-8 px-3 rounded-lg bg-white/95 hover:bg-white border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+                    >
+                      <Globe className="w-3.5 h-3.5 text-[#005aab]" />
+                      <span>Tra cứu DN</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAiAssistantTab('voiceHub')}
+                      className="h-8 px-3 rounded-lg bg-white/95 hover:bg-white border border-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+                    >
+                      <Mic className="w-3.5 h-3.5 text-[#005aab]" />
+                      <span>Giọng nói AI</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVnptBannerCollapsed(true);
+                        safeStorage.setItem('vnpt_workspace_brand_banner_collapsed_v1', 'true');
+                      }}
+                      title="Thu gọn banner VNPT để mở rộng bảng dữ liệu"
+                      className="h-8 px-2.5 rounded-lg bg-white/85 hover:bg-white border border-slate-200 text-slate-600 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                      <span>Thu gọn</span>
+                    </button>
+                  </div>
+                }
+              />
+
+              {(() => {
+                const matchPillar = (svcText: string) => {
+                  const low = (svcText || '').toLowerCase();
+                  return VNPT_SERVICE_VISUAL_PILLARS.find((p) =>
+                    p.keywords.some((kw) => low.includes(kw))
+                  );
+                };
+                const counts: Partial<Record<'ca' | 'invoice' | 'cloud', number>> = {
+                  ca: 0,
+                  invoice: 0,
+                  cloud: 0,
+                };
+                records.forEach((rec) => {
+                  const combinedSvc = `${(rec.services || []).join(' ')} ${rec.service || ''}`;
+                  const p = matchPillar(combinedSvc);
+                  if (p) counts[p.id] = (counts[p.id] || 0) + 1;
+                });
+                const activePillarId =
+                  filterService !== 'ALL' ? matchPillar(filterService)?.id || null : null;
+
+                return (
+                  <VnptServiceShowcaseStrip
+                    activePillarId={activePillarId}
+                    countsByPillar={counts}
+                    countSuffix="thuê bao"
+                    onSelectPillar={(pillar) => {
+                      if (activePillarId === pillar.id) {
+                        setFilterService('ALL');
+                        return;
+                      }
+                      const matchedCatalogSvc = services.find((svc) =>
+                        pillar.keywords.some((kw) => svc.toLowerCase().includes(kw))
+                      );
+                      if (matchedCatalogSvc) {
+                        setFilterService(matchedCatalogSvc);
+                      } else {
+                        setFilterKeyword(pillar.keywords[0] || '');
+                      }
+                    }}
+                  />
+                );
+              })()}
+            </div>
+          )}
+        </section>
+
         {/* 1. KPI SUMMARY LEDGER STRIP */}
         <section className="relative bg-white rounded-lg border border-slate-200 shrink-0 shadow-xs">
           <div
@@ -6606,7 +6764,7 @@ export default function App() {
                           {records.length === 0 ? (
                             <div className="boat-hero-visual w-full max-w-[300px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
                               <img
-                                src={WORKSPACE_HERO_IMAGE}
+                                src={VNPT_LOGIN_BANNER_IMAGE}
                                 alt="Bắt đầu quản lý hợp đồng VNPT"
                                 referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover"
@@ -7143,7 +7301,7 @@ export default function App() {
                   {records.length === 0 ? (
                     <div className="boat-hero-visual w-full max-w-[280px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
                       <img
-                        src={WORKSPACE_HERO_IMAGE}
+                        src={VNPT_LOGIN_BANNER_IMAGE}
                         alt="Bắt đầu quản lý hợp đồng VNPT"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"

@@ -15,11 +15,15 @@ import {
   FileSearch,
   FileSignature,
   FileUp,
+  Globe,
   ImagePlus,
   Landmark,
   Loader2,
   MessageCircle,
   MessageSquareText,
+  Mic,
+  MicOff,
+  Palette,
   Plus,
   RefreshCw,
   Search,
@@ -84,13 +88,20 @@ import {
   ApplyTaxFixOutcome,
   ApplyTaxFixPayload,
 } from './AiTaxCrossCheckPanel';
-import { IllustratedEmblem, RichMenuBadge, WORKSPACE_HERO_IMAGE } from './VisualEmblems';
+import { AiPosterStudioPanel } from './AiPosterStudioPanel';
+import { AiCompanyResearchPanel } from './AiCompanyResearchPanel';
+import { AiVoiceAssistantPanel } from './AiVoiceAssistantPanel';
+import { requestAiVoiceTranscribe } from '../utils/aiMultimodalApi';
+import { IllustratedEmblem, RichMenuBadge, VNPT_AI_BANNER_IMAGE } from './VisualEmblems';
 import type { RichBadgeTone } from './VisualEmblems';
 import { dashBarEventProps } from '../utils/dashboardEffects';
 
 export type AiHubTab =
   | 'zalo'
   | 'telegram'
+  | 'posterStudio'
+  | 'companyIntel'
+  | 'voiceHub'
   | 'templateBuilder'
   | 'taxCheck'
   | 'industryProposal'
@@ -158,6 +169,8 @@ interface AiZaloIntakeViewProps {
   selectedPeriod: string;
   monthlyTarget: number;
   senderName: string;
+  senderPhone?: string;
+  unitName?: string;
   onBackToRecords: () => void;
   onQuickAddService: (serviceName: string) => Promise<string | void> | string | void;
   onCreateWorkRecord: (
@@ -282,6 +295,8 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   selectedPeriod,
   monthlyTarget,
   senderName,
+  senderPhone = '',
+  unitName = '',
   onBackToRecords,
   onQuickAddService,
   onCreateWorkRecord,
@@ -317,8 +332,82 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   const [manualContractEdited, setManualContractEdited] = useState(false);
   const [telegramPendingCount, setTelegramPendingCount] = useState(0);
   const [openGroupMenu, setOpenGroupMenu] = useState<'check' | 'sales' | null>(null);
+  const [inlineRecording, setInlineRecording] = useState(false);
+  const [inlineTranscribing, setInlineTranscribing] = useState(false);
+  const inlineRecorderRef = useRef<MediaRecorder | null>(null);
+  const inlineStreamRef = useRef<MediaStream | null>(null);
+  const inlineChunksRef = useRef<Blob[]>([]);
   const aiMenuBarRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (inlineStreamRef.current) {
+        inlineStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  const handleToggleInlineVoice = async () => {
+    if (inlineRecording) {
+      inlineRecorderRef.current?.stop();
+      setInlineRecording(false);
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast('Trình duyệt không hỗ trợ ghi âm trực tiếp. Hãy mở mục Giọng nói AI để tải tệp âm thanh.', 'warning');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      inlineStreamRef.current = stream;
+      inlineChunksRef.current = [];
+      const mime = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) inlineChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        inlineStreamRef.current = null;
+        const blob = new Blob(inlineChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size === 0) return;
+        setInlineTranscribing(true);
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          try {
+            const dataUrl = String(reader.result || '');
+            const res = await requestAiVoiceTranscribe({
+              audioDataUrl: dataUrl,
+              mimeType: blob.type || 'audio/webm',
+            });
+            setDraft((prev) => ({
+              ...prev,
+              zaloRawText: prev.zaloRawText.trim()
+                ? `${prev.zaloRawText.trim()}\n${res.transcript}`
+                : res.transcript,
+            }));
+            showToast('Đã chép xong giọng nói vào khung Zalo! Bấm Phân tích để AI tự điền.', 'success');
+          } catch (err: unknown) {
+            showToast(err instanceof Error ? err.message : 'Không thể chép giọng nói.', 'error');
+          } finally {
+            setInlineTranscribing(false);
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      inlineRecorderRef.current = recorder;
+      recorder.start();
+      setInlineRecording(true);
+      showToast('Đang lắng nghe... Hãy đọc thông tin khách hàng rồi bấm "Dừng nói".', 'info');
+    } catch {
+      showToast('Chưa được cấp quyền Micro. Vui lòng bật quyền Micro trên trình duyệt.', 'warning');
+    }
+  };
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -532,9 +621,11 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
     return built;
   };
 
-  const handleAnalyzeZalo = async () => {
+  const handleAnalyzeZalo = async (overrideRawText?: string) => {
     if (analyzing) return;
-    if (!draft.zaloRawText.trim() && !attachedImagePreview) {
+    const textToAnalyze =
+      typeof overrideRawText === 'string' ? overrideRawText : draft.zaloRawText;
+    if (!textToAnalyze.trim() && !attachedImagePreview) {
       showToast('Vui lòng dán tin nhắn Zalo hoặc chọn ảnh chụp tin nhắn khách hàng.', 'warning');
       return;
     }
@@ -543,7 +634,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
     setUnmatchedServiceCandidate('');
     try {
       const parsed = await parseZaloMessageWithAi({
-        messageText: draft.zaloRawText,
+        messageText: textToAnalyze,
         dataUrl: attachedImagePreview?.dataUrl,
         mimeType: attachedImagePreview?.mimeType,
         availableServices: services,
@@ -949,6 +1040,9 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           {/* Grouped Dropdown 2: Sales, Analytics & KPI */}
           {(() => {
             const salesItems = [
+              { id: 'posterStudio' as const, label: 'Tạo Poster VNPT AI', icon: Palette, tone: 'blue' as RichBadgeTone },
+              { id: 'companyIntel' as const, label: 'Tra cứu DN (Google Search)', icon: Globe, tone: 'sky' as RichBadgeTone },
+              { id: 'voiceHub' as const, label: 'Trợ lý Giọng nói & Bản tin', icon: Mic, tone: 'rose' as RichBadgeTone },
               { id: 'industryProposal' as const, label: 'Giải pháp theo ngành', icon: Briefcase, tone: 'indigo' as RichBadgeTone },
               { id: 'rfqChecklist' as const, label: 'Checklist Công văn / Chào giá', icon: ClipboardList, tone: 'sky' as RichBadgeTone },
               { id: 'outreach' as const, label: 'Soạn CSKH & Bán chéo', icon: MessageCircle, tone: 'emerald' as RichBadgeTone },
@@ -1193,39 +1287,129 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           onImportOldContractRecord={onImportOldContractRecord}
           showToast={showToast}
         />
+      ) : activeTab === 'posterStudio' ? (
+        <AiPosterStudioPanel
+          senderName={senderName}
+          senderPhone={senderPhone}
+          unitName={unitName}
+          showToast={showToast}
+        />
+      ) : activeTab === 'companyIntel' ? (
+        <AiCompanyResearchPanel
+          customerDirectory={customerDirectory}
+          services={services}
+          senderName={senderName}
+          showToast={showToast}
+        />
+      ) : activeTab === 'voiceHub' ? (
+        <AiVoiceAssistantPanel
+          records={records}
+          selectedPeriod={selectedPeriod}
+          monthlyTarget={monthlyTarget}
+          senderName={senderName}
+          onSendTranscriptToZalo={(transcriptText, autoParse) => {
+            setDraft((prev) => ({ ...prev, zaloRawText: transcriptText }));
+            setActiveTab('zalo');
+            if (autoParse) {
+              window.setTimeout(() => {
+                void handleAnalyzeZalo(transcriptText);
+              }, 80);
+            } else {
+              showToast('Đã chuyển nội dung giọng nói sang khung tin nhắn Zalo.', 'info');
+            }
+          }}
+          showToast={showToast}
+        />
       ) : (
       /* Main Split Content: Zalo Intake */
       <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1">
         {/* LEFT COLUMN: Zalo Message Input */}
         <div className="lg:col-span-5 flex flex-col gap-3">
-          <div className="boat-hero-visual rounded-xl border border-indigo-200/80 shadow-xs aspect-[16/6] bg-gradient-to-r from-[#004280] to-indigo-800">
+          <div className="boat-hero-visual rounded-xl border border-sky-200/80 shadow-2xs aspect-[16/6] bg-[#eef6fd]">
             <img
-              src={WORKSPACE_HERO_IMAGE}
-              alt="Minh họa Trợ lý AI bóc tách hồ sơ VNPT"
+              src={VNPT_AI_BANNER_IMAGE}
+              alt="Minh họa hoạt hình trợ lý AI VNPT"
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
+              className="w-full h-full object-cover object-right"
             />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#00315f]/90 via-[#00315f]/65 to-indigo-950/35" />
-            <div className="absolute inset-0 px-3.5 py-2.5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-sky-200 uppercase tracking-wider">
-                  Xử lý hồ sơ tự động
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#f4f9fe]/95 via-[#f4f9fe]/82 to-transparent" />
+            <div className="absolute inset-0 px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0 max-w-[68%]">
+                <div className="text-[11px] font-bold text-[#005aab] uppercase tracking-wider">
+                  Trung tâm AI Đa phương tiện VNPT
                 </div>
-                <div className="text-xs sm:text-sm font-bold text-white leading-snug mt-0.5 drop-shadow">
-                  Dán tin nhắn Zalo hoặc tải ảnh GPKD / CCCD để AI tự điền
+                <div className="text-xs sm:text-sm font-bold text-slate-900 leading-snug mt-0.5">
+                  Dán tin Zalo, đọc giọng nói hoặc tải ảnh GPKD / CCCD để AI tự điền
                 </div>
               </div>
-              <IllustratedEmblem kind="ai" size={38} rounded="lg" className="shrink-0" />
             </div>
           </div>
 
+          {/* Quick-launch bar for new multimodal AI modules */}
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('posterStudio')}
+              className="p-2 rounded-lg border border-slate-200 bg-white hover:border-[#005aab]/60 hover:bg-blue-50/50 text-left transition cursor-pointer"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#005aab]">
+                <Palette className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Poster VNPT</span>
+              </div>
+              <div className="text-[10px] text-slate-500 mt-0.5 truncate">Tạo ảnh Zalo HD</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('companyIntel')}
+              className="p-2 rounded-lg border border-slate-200 bg-white hover:border-[#005aab]/60 hover:bg-blue-50/50 text-left transition cursor-pointer"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#005aab]">
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Tra cứu DN</span>
+              </div>
+              <div className="text-[10px] text-slate-500 mt-0.5 truncate">Google Search AI</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('voiceHub')}
+              className="p-2 rounded-lg border border-slate-200 bg-white hover:border-[#005aab]/60 hover:bg-blue-50/50 text-left transition cursor-pointer"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#005aab]">
+                <Mic className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Giọng nói AI</span>
+              </div>
+              <div className="text-[10px] text-slate-500 mt-0.5 truncate">Ghi âm &amp; Đọc KPI</div>
+            </button>
+          </div>
+
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                 <ClipboardPaste className="w-4 h-4 text-indigo-600" />
                 <span>1. Tin nhắn Zalo khách hàng gửi</span>
               </span>
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={inlineTranscribing}
+                  onClick={() => void handleToggleInlineVoice()}
+                  className={`h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 ${
+                    inlineRecording
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-white hover:bg-rose-50 border-slate-200 text-rose-700'
+                  }`}
+                >
+                  {inlineTranscribing ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : inlineRecording ? (
+                    <MicOff className="w-3 h-3" />
+                  ) : (
+                    <Mic className="w-3 h-3" />
+                  )}
+                  <span>
+                    {inlineTranscribing ? 'Đang chép...' : inlineRecording ? 'Dừng nói' : 'Nói nhanh'}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void handlePasteFromClipboard()}

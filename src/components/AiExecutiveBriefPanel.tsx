@@ -7,14 +7,21 @@ import {
   Pencil,
   Sparkles,
   Target,
+  Volume2,
 } from 'lucide-react';
 import { ContractRecord, ToastType } from '../types';
-import { formatDateVN, formatPeriodLabel, formatVND } from '../utils/formatters';
+import {
+  computeRecordMetrics,
+  formatDateVN,
+  formatPeriodLabel,
+  formatVND,
+} from '../utils/formatters';
 import {
   AiKpiActionPlanResult,
   buildAiAnalyticsContext,
   requestAiKpiActionPlan,
 } from '../utils/aiWorkspaceTools';
+import { requestAiTtsBriefing } from '../utils/aiMultimodalApi';
 
 interface AiExecutiveBriefPanelProps {
   records: ContractRecord[];
@@ -41,6 +48,9 @@ export const AiExecutiveBriefPanel: React.FC<AiExecutiveBriefPanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AiKpiActionPlanResult | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
+  const [audioBriefUrl, setAudioBriefUrl] = useState('');
+  const [audioBriefScript, setAudioBriefScript] = useState('');
 
   const liveSnapshot = useMemo(
     () => buildAiAnalyticsContext({ records, selectedPeriod, monthlyTarget }),
@@ -85,6 +95,53 @@ export const AiExecutiveBriefPanel: React.FC<AiExecutiveBriefPanelProps> = ({
     }
   };
 
+  const handlePlayAudioBrief = async () => {
+    if (audioLoading) return;
+    setAudioLoading(true);
+    try {
+      let billedContractCount = 0;
+      let unbilledContractCount = 0;
+      let unpaidCount = 0;
+      records.forEach((rec) => {
+        const m = computeRecordMetrics(rec, selectedPeriod);
+        if (m.hasInvoiceDate) {
+          if (selectedPeriod === 'ALL' || m.periodRole === 'CURRENT_MONTH_CONTRACT') {
+            billedContractCount += 1;
+          }
+          if (!m.isPaid) unpaidCount += 1;
+        } else {
+          if (selectedPeriod === 'ALL' || m.periodRole === 'CURRENT_MONTH_CONTRACT') {
+            unbilledContractCount += 1;
+          }
+        }
+      });
+
+      const res = await requestAiTtsBriefing({
+        voice: 'Kore',
+        senderName,
+        contextSummary: {
+          periodLabel: formatPeriodLabel(liveSnapshot.currentPeriod),
+          billedContractCount,
+          unbilledContractCount,
+          totalRevenuePreTax: liveSnapshot.currentPeriodKpi.totalFeePreTax,
+          totalRevenueAfterTax: liveSnapshot.currentPeriodKpi.totalFeeAfterTax,
+          unpaidDebt: liveSnapshot.allTimeKpi.unpaidAmount,
+          unpaidCount,
+          monthlyTarget,
+          targetProgressPct: liveSnapshot.targetProgressPct,
+          expiringCount: liveSnapshot.expiringRenewals.length,
+        },
+      });
+      setAudioBriefScript(res.scriptText);
+      setAudioBriefUrl(`data:${res.mimeType || 'audio/wav'};base64,${res.audioBase64}`);
+      showToast('Đã tạo xong bản tin giọng nói KPI & Công nợ!', 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể đọc bản tin KPI AI.', 'error');
+    } finally {
+      setAudioLoading(false);
+    }
+  };
+
   const categoryLabel = (cat: string) => {
     if (cat === 'RENEWAL') return 'Gia hạn';
     if (cat === 'COLLECTION') return 'Thu công nợ';
@@ -117,25 +174,61 @@ export const AiExecutiveBriefPanel: React.FC<AiExecutiveBriefPanelProps> = ({
           ))}
         </div>
 
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void handleGeneratePlan()}
-          className="h-9 px-4 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
-        >
-          {loading ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>AI đang tổng hợp số liệu...</span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Tạo Báo cáo &amp; Kế hoạch hành động</span>
-            </>
-          )}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={audioLoading}
+            onClick={() => void handlePlayAudioBrief()}
+            className="h-9 px-3.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#005aab] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            {audioLoading ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Đang đọc bản tin...</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Nghe bản tin KPI</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleGeneratePlan()}
+            className="h-9 px-4 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+          >
+            {loading ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>AI đang tổng hợp số liệu...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Tạo Báo cáo &amp; Kế hoạch hành động</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
+
+      {audioBriefUrl && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3 flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#005aab] inline-flex items-center gap-1.5">
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Bản tin giọng nói KPI &amp; Công nợ ({formatPeriodLabel(liveSnapshot.currentPeriod)})</span>
+            </span>
+            <audio controls autoPlay src={audioBriefUrl} className="h-8 max-w-full sm:w-80" />
+          </div>
+          {audioBriefScript && (
+            <p className="text-[11px] text-slate-700 leading-relaxed">{audioBriefScript}</p>
+          )}
+        </div>
+      )}
 
       {/* 4-column KPI Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

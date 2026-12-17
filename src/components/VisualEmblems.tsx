@@ -1,53 +1,98 @@
 import React, { useState } from 'react';
-import type { LucideIcon } from 'lucide-react';
-import workspaceHeroImg from '../assets/images/vnpt_workspace_hero_1797408405031.jpg';
-import iconWorkLedgerImg from '../assets/images/icon_work_ledger_1797408406195.jpg';
-import iconContractVaultImg from '../assets/images/icon_contract_vault_1797408406980.jpg';
-import iconAiAssistantImg from '../assets/images/icon_ai_assistant_1797408403345.jpg';
-import iconFinancePayslipImg from '../assets/images/icon_finance_payslip_1797408407349.jpg';
+import {
+  Building2,
+  ClipboardList,
+  FileText,
+  Sparkles,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
+import workspaceHeroImg from '../assets/images/vnpt_toon_office_1797508345848.jpg';
+import vnptLoginBannerImg from '../assets/images/vnpt_toon_office_1797508345848.jpg';
+import vnptAiBannerImg from '../assets/images/vnpt_toon_ai_1797508350523.jpg';
+import vnptContractsBannerImg from '../assets/images/vnpt_toon_docs_1797508349661.jpg';
+import vnptSvcCaImg from '../assets/images/vnpt_toon_ca_1797508349543.jpg';
+import vnptSvcInvoiceImg from '../assets/images/vnpt_toon_invoice_1797508350816.jpg';
+import vnptSvcCloudImg from '../assets/images/vnpt_toon_cloud_1797508349500.jpg';
 
 export const WORKSPACE_HERO_IMAGE = workspaceHeroImg;
+export const VNPT_LOGIN_BANNER_IMAGE = vnptLoginBannerImg;
+export const VNPT_AI_BANNER_IMAGE = vnptAiBannerImg;
+export const VNPT_CONTRACTS_BANNER_IMAGE = vnptContractsBannerImg;
+export const VNPT_SVC_CA_IMAGE = vnptSvcCaImg;
+export const VNPT_SVC_INVOICE_IMAGE = vnptSvcInvoiceImg;
+export const VNPT_SVC_CLOUD_IMAGE = vnptSvcCloudImg;
+
+export interface VnptServiceVisualItem {
+  id: 'ca' | 'invoice' | 'cloud';
+  title: string;
+  subtitle: string;
+  keywords: string[];
+  image: string;
+  accentGradient: string;
+}
+
+export const VNPT_SERVICE_VISUAL_PILLARS: VnptServiceVisualItem[] = [
+  {
+    id: 'ca',
+    title: 'Chữ ký số VNPT-CA & SmartCA',
+    subtitle: 'Ký số USB Token & ký số từ xa trên di động chuẩn pháp lý Bộ TT&TT',
+    keywords: ['ca', 'smartca', 'chữ ký', 'chuky', 'token'],
+    image: vnptSvcCaImg,
+    accentGradient: 'from-sky-50 to-blue-50',
+  },
+  {
+    id: 'invoice',
+    title: 'Hóa đơn điện tử & VNPT-BHXH',
+    subtitle: 'VNPT-Invoice, Biên lai điện tử, Kê khai Thuế & Bảo hiểm xã hội số',
+    keywords: ['invoice', 'hóa đơn', 'hddt', 'biên lai', 'bhxh', 'thuế'],
+    image: vnptSvcInvoiceImg,
+    accentGradient: 'from-slate-50 to-sky-50',
+  },
+  {
+    id: 'cloud',
+    title: 'FiberVNN & Hạ tầng VNPT Cloud',
+    subtitle: 'Cáp quang doanh nghiệp tốc độ cao, SmartCloud, Tổng đài & eContract',
+    keywords: ['fiber', 'internet', 'cloud', 'mạng', 'econtract', 'tổng đài', 'vps'],
+    image: vnptSvcCloudImg,
+    accentGradient: 'from-sky-50 to-blue-50',
+  },
+];
 
 export type EmblemKind = 'ledger' | 'contract' | 'ai' | 'finance' | 'hero';
 
 const EMBLEM_CONFIG: Record<
   EmblemKind,
   {
-    src: string;
-    alt: string;
-    fallbackGradient: string;
-    ringClass: string;
+    icon: LucideIcon;
+    label: string;
+    surfaceClass: string;
   }
 > = {
   ledger: {
-    src: iconWorkLedgerImg,
-    alt: 'Biểu tượng Bảng công việc VNPT',
-    fallbackGradient: 'from-sky-500 to-blue-700',
-    ringClass: 'ring-blue-200/90',
+    icon: ClipboardList,
+    label: 'Bảng công việc VNPT',
+    surfaceClass: 'bg-sky-50/80 text-[#005aab] border-sky-200/70',
   },
   contract: {
-    src: iconContractVaultImg,
-    alt: 'Biểu tượng Kho hợp đồng và mẫu',
-    fallbackGradient: 'from-emerald-500 to-teal-700',
-    ringClass: 'ring-emerald-200/90',
+    icon: FileText,
+    label: 'Kho hợp đồng và mẫu',
+    surfaceClass: 'bg-slate-100/90 text-slate-700 border-slate-200/80',
   },
   ai: {
-    src: iconAiAssistantImg,
-    alt: 'Biểu tượng Trợ lý AI thông minh',
-    fallbackGradient: 'from-indigo-500 to-violet-700',
-    ringClass: 'ring-indigo-200/90',
+    icon: Sparkles,
+    label: 'Trợ lý AI thông minh',
+    surfaceClass: 'bg-sky-50/80 text-[#005aab] border-sky-200/70',
   },
   finance: {
-    src: iconFinancePayslipImg,
-    alt: 'Biểu tượng Tài chính và Phiếu lương',
-    fallbackGradient: 'from-amber-400 to-blue-700',
-    ringClass: 'ring-amber-200/90',
+    icon: Wallet,
+    label: 'Tài chính và Phiếu lương',
+    surfaceClass: 'bg-slate-100/90 text-slate-700 border-slate-200/80',
   },
   hero: {
-    src: workspaceHeroImg,
-    alt: 'Không gian làm việc số VNPT',
-    fallbackGradient: 'from-blue-600 to-indigo-800',
-    ringClass: 'ring-sky-200/90',
+    icon: Building2,
+    label: 'Không gian làm việc số VNPT',
+    surfaceClass: 'bg-sky-50/80 text-[#005aab] border-sky-200/70',
   },
 };
 
@@ -66,30 +111,172 @@ export const IllustratedEmblem: React.FC<IllustratedEmblemProps> = ({
   rounded = 'lg',
   alt,
 }) => {
-  const [imgFailed, setImgFailed] = useState(false);
   const cfg = EMBLEM_CONFIG[kind];
+  const Icon = cfg.icon;
+  const iconSize = Math.max(12, Math.round(size * 0.56));
   const radiusClass =
     rounded === 'xl' ? 'rounded-xl' : rounded === 'md' ? 'rounded-md' : 'rounded-lg';
 
   return (
     <span
-      className={`boat-emblem-frame inline-flex items-center justify-center shrink-0 overflow-hidden bg-gradient-to-br ${cfg.fallbackGradient} ring-1 ${cfg.ringClass} shadow-xs ${radiusClass} ${className}`}
+      className={`boat-emblem-frame inline-flex items-center justify-center shrink-0 border ${cfg.surfaceClass} ${radiusClass} ${className}`}
       style={{ width: size, height: size }}
+      aria-label={alt || undefined}
       aria-hidden={alt ? undefined : true}
     >
-      {!imgFailed ? (
-        <img
-          src={cfg.src}
-          alt={alt || cfg.alt}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setImgFailed(true)}
-          className="w-full h-full object-cover select-none"
-        />
-      ) : (
-        <span className="w-2.5 h-2.5 rounded-full bg-white/85" />
-      )}
+      <Icon size={iconSize} strokeWidth={1.85} />
     </span>
+  );
+};
+
+interface VnptBrandBannerProps {
+  imageSrc: string;
+  imageAlt: string;
+  eyebrow: string;
+  title: string;
+  subtitle?: string;
+  rightSlot?: React.ReactNode;
+  compact?: boolean;
+  className?: string;
+}
+
+export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
+  imageSrc,
+  imageAlt,
+  eyebrow,
+  title,
+  subtitle,
+  rightSlot,
+  compact = false,
+  className = '',
+}) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  return (
+    <div
+      className={`relative overflow-hidden rounded-xl border border-sky-200/80 bg-[#edf6fd] text-slate-900 shadow-2xs ${
+        compact ? 'min-h-[82px]' : 'min-h-[104px] sm:min-h-[116px]'
+      } ${className}`}
+    >
+      {!imgFailed && (
+        <img
+          src={imageSrc}
+          alt={imageAlt}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="absolute inset-0 w-full h-full object-cover object-right select-none"
+        />
+      )}
+      <div
+        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#f4f9fe]/96 via-[#f4f9fe]/86 to-transparent"
+        aria-hidden="true"
+      />
+      <div
+        className={`relative z-[1] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+          compact ? 'px-4 py-3' : 'px-4 sm:px-5 py-3.5 sm:py-4'
+        }`}
+      >
+        <div className="min-w-0 max-w-xl">
+          <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#005aab]">
+            {eyebrow}
+          </div>
+          <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-snug mt-0.5">
+            {title}
+          </h3>
+          {subtitle && (
+            <p className="text-xs text-slate-600 mt-1 leading-relaxed line-clamp-2">
+              {subtitle}
+            </p>
+          )}
+        </div>
+        {rightSlot && <div className="shrink-0 flex flex-wrap items-center gap-2">{rightSlot}</div>}
+      </div>
+    </div>
+  );
+};
+
+interface VnptServiceShowcaseStripProps {
+  activePillarId?: string | null;
+  countsByPillar?: Partial<Record<'ca' | 'invoice' | 'cloud', number>>;
+  countSuffix?: string;
+  onSelectPillar?: (pillar: VnptServiceVisualItem) => void;
+  className?: string;
+}
+
+export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> = ({
+  activePillarId = null,
+  countsByPillar,
+  countSuffix = 'hồ sơ',
+  onSelectPillar,
+  className = '',
+}) => {
+  const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
+
+  return (
+    <div className={`grid grid-cols-1 md:grid-cols-3 gap-3 ${className}`}>
+      {VNPT_SERVICE_VISUAL_PILLARS.map((pillar) => {
+        const isSelected = activePillarId === pillar.id;
+        const count = countsByPillar?.[pillar.id];
+        return (
+          <button
+            key={pillar.id}
+            type="button"
+            onClick={() => onSelectPillar?.(pillar)}
+            className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-200 cursor-pointer bg-white ${
+              isSelected
+                ? 'border-[#005aab] ring-2 ring-[#005aab]/15 shadow-xs'
+                : 'border-slate-200 hover:border-slate-300 hover:shadow-xs'
+            }`}
+          >
+            <div className="flex items-stretch h-full">
+              <div
+                className={`relative w-28 sm:w-32 shrink-0 overflow-hidden bg-slate-100 border-r border-slate-100`}
+              >
+                {!failedIds[pillar.id] && (
+                  <img
+                    src={pillar.image}
+                    alt={pillar.title}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    onError={() =>
+                      setFailedIds((prev) => ({
+                        ...prev,
+                        [pillar.id]: true,
+                      }))
+                    }
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 select-none"
+                  />
+                )}
+              </div>
+
+              <div className="p-3 flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900 group-hover:text-[#005aab] transition-colors line-clamp-1">
+                      {pillar.title}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed line-clamp-2">
+                    {pillar.subtitle}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px]">
+                  <span className="font-semibold text-[#005aab]">
+                    {isSelected ? 'Đang lọc nhóm này' : 'Xem nhóm dịch vụ'}
+                  </span>
+                  {typeof count === 'number' && (
+                    <span className="font-semibold text-slate-600 tabular-nums">
+                      {count} {countSuffix}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </button>
+        );
+      })}
+    </div>
   );
 };
 
@@ -103,13 +290,13 @@ export type RichBadgeTone =
   | 'slate';
 
 const BADGE_TONE_STYLES: Record<RichBadgeTone, string> = {
-  blue: 'from-sky-500 via-[#005aab] to-blue-800 text-white shadow-blue-900/20 ring-blue-300/60',
-  indigo: 'from-violet-500 via-indigo-600 to-indigo-800 text-white shadow-indigo-900/20 ring-indigo-300/60',
-  emerald: 'from-teal-400 via-emerald-600 to-emerald-800 text-white shadow-emerald-900/20 ring-emerald-300/60',
-  amber: 'from-amber-400 via-orange-500 to-amber-700 text-white shadow-amber-900/20 ring-amber-300/60',
-  rose: 'from-rose-400 via-rose-600 to-red-800 text-white shadow-rose-900/20 ring-rose-300/60',
-  sky: 'from-cyan-400 via-sky-500 to-blue-700 text-white shadow-sky-900/20 ring-sky-300/60',
-  slate: 'from-slate-500 via-slate-600 to-slate-800 text-white shadow-slate-900/20 ring-slate-300/60',
+  blue: 'bg-sky-50/80 text-[#005aab] border-sky-200/70',
+  indigo: 'bg-slate-100/90 text-[#005aab] border-slate-200/80',
+  emerald: 'bg-emerald-50/75 text-emerald-700 border-emerald-200/70',
+  amber: 'bg-amber-50/75 text-amber-700 border-amber-200/70',
+  rose: 'bg-rose-50/75 text-rose-700 border-rose-200/70',
+  sky: 'bg-sky-50/80 text-[#005aab] border-sky-200/70',
+  slate: 'bg-slate-100 text-slate-600 border-slate-200/80',
 };
 
 interface RichMenuBadgeProps {
@@ -136,14 +323,10 @@ export const RichMenuBadge: React.FC<RichMenuBadgeProps> = ({
 
   return (
     <span
-      className={`boat-gloss-badge relative inline-flex items-center justify-center shrink-0 bg-gradient-to-br ${BADGE_TONE_STYLES[tone]} ring-1 shadow-xs overflow-hidden ${boxDim} ${className}`}
+      className={`boat-gloss-badge inline-flex items-center justify-center shrink-0 border ${BADGE_TONE_STYLES[tone]} ${boxDim} ${className}`}
       aria-hidden="true"
     >
-      <span
-        className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/35 to-transparent"
-        aria-hidden="true"
-      />
-      <Icon className={`${iconDim} relative z-[1] drop-shadow-[0_1px_1px_rgba(0,0,0,0.22)]`} />
+      <Icon className={iconDim} strokeWidth={1.85} />
     </span>
   );
 };

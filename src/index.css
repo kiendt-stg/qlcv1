@@ -695,16 +695,16 @@
 .boat-rail-btn:hover:not(:disabled) svg,
 .boat-rail-btn:hover:not(:disabled) .boat-emblem-frame,
 .boat-rail-btn:hover:not(:disabled) .boat-gloss-badge {
-  transform: scale(1.16) rotate(-5deg);
+  transform: scale(1.04);
 }
 
-/* 3D Illustrated Emblems & Glossy Dimensional Badges */
+/* Minimalist Flat Menu Icons & Badges */
 @keyframes boatHeroBreath {
   0%, 100% {
     transform: scale(1) translate3d(0, 0, 0);
   }
   50% {
-    transform: scale(1.035) translate3d(0, -3px, 0);
+    transform: scale(1.02) translate3d(0, -2px, 0);
   }
 }
 
@@ -712,25 +712,9 @@
 .boat-gloss-badge {
   position: relative;
   transition:
-    transform 340ms var(--boat-ease-out),
-    box-shadow 340ms var(--boat-ease-out),
-    filter 300ms var(--boat-ease-out);
-}
-
-.boat-emblem-frame img {
-  transition: transform 420ms var(--boat-ease-out);
-}
-
-.boat-emblem-frame::after,
-.boat-gloss-badge::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(120deg, transparent 20%, rgba(255, 255, 255, 0.5) 50%, transparent 80%);
-  transform: translate3d(-135%, 0, 0);
-  transition: transform 560ms var(--boat-ease-curtain);
-  pointer-events: none;
-  z-index: 3;
+    transform 180ms var(--boat-ease-out),
+    background-color 180ms var(--boat-ease-out),
+    border-color 180ms var(--boat-ease-out);
 }
 
 .boat-nav-link:hover:not(:disabled) .boat-emblem-frame,
@@ -743,23 +727,7 @@
 .boat-menu-item:hover:not(:disabled) .boat-gloss-badge,
 .interactive-tile:hover:not(:disabled) .boat-gloss-badge,
 .group:hover .boat-gloss-badge {
-  transform: scale(1.14) rotate(-5deg);
-  box-shadow: 0 8px 16px -4px rgba(0, 90, 171, 0.34);
-}
-
-.boat-nav-link:hover:not(:disabled) .boat-emblem-frame::after,
-.boat-nav-link-header:hover:not(:disabled) .boat-emblem-frame::after,
-.boat-menu-item:hover:not(:disabled) .boat-emblem-frame::after,
-.interactive-tile:hover:not(:disabled) .boat-emblem-frame::after,
-.group:hover .boat-emblem-frame::after,
-.boat-rail-btn:hover:not(:disabled) .boat-emblem-frame::after,
-.boat-nav-link:hover:not(:disabled) .boat-gloss-badge::after,
-.boat-nav-link-header:hover:not(:disabled) .boat-gloss-badge::after,
-.boat-menu-item:hover:not(:disabled) .boat-gloss-badge::after,
-.interactive-tile:hover:not(:disabled) .boat-gloss-badge::after,
-.group:hover .boat-gloss-badge::after,
-.boat-rail-btn:hover:not(:disabled) .boat-gloss-badge::after {
-  transform: translate3d(135%, 0, 0);
+  transform: scale(1.04);
 }
 
 .boat-hero-visual {

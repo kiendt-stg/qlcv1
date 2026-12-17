@@ -22,7 +22,13 @@ import {
   X,
 } from 'lucide-react';
 import { ToastType } from '../types';
-import { IllustratedEmblem } from './VisualEmblems';
+import {
+  IllustratedEmblem,
+  VNPT_CONTRACTS_BANNER_IMAGE,
+  VNPT_SERVICE_VISUAL_PILLARS,
+  VnptBrandBanner,
+  VnptServiceShowcaseStrip,
+} from './VisualEmblems';
 import { formatVND } from '../utils/formatters';
 import { parseQuoteFileWithAI } from '../utils/quoteParser';
 import {
@@ -614,6 +620,60 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Quay lại Bảng công việc</span>
         </button>
+      </div>
+
+      {/* VNPT Brand Visual Header & Service Pillars */}
+      <div className="px-4 pt-4 space-y-3">
+        <VnptBrandBanner
+          imageSrc={VNPT_CONTRACTS_BANNER_IMAGE}
+          imageAlt="Kho báo giá dịch vụ chuyển đổi số VNPT"
+          eyebrow="Danh mục Sản phẩm & Bảng giá VNPT"
+          title="Kho Báo giá Chuẩn VNPT — Chọn nhanh gói cước, AI đọc tự động"
+          subtitle="Tải báo giá PDF/Word/Excel lên một lần, AI tự tách gói cước và đồng bộ sang biểu mẫu tạo hợp đồng hoặc công cụ tư vấn khách hàng."
+          compact
+        />
+        {(() => {
+          const matchPillarForService = (svc: string) => {
+            const low = (svc || '').toLowerCase();
+            return VNPT_SERVICE_VISUAL_PILLARS.find((p) =>
+              p.keywords.some((kw) => low.includes(kw))
+            );
+          };
+          const counts: Partial<Record<'ca' | 'invoice' | 'cloud', number>> = {
+            ca: 0,
+            invoice: 0,
+            cloud: 0,
+          };
+          quotes.forEach((q) => {
+            const p = matchPillarForService(`${q.serviceName} ${q.name}`);
+            if (p) counts[p.id] = (counts[p.id] || 0) + 1;
+          });
+          const activePillar =
+            serviceFilter !== 'ALL_FILTER'
+              ? matchPillarForService(serviceFilter)?.id || null
+              : null;
+          return (
+            <VnptServiceShowcaseStrip
+              activePillarId={activePillar}
+              countsByPillar={counts}
+              countSuffix="báo giá"
+              onSelectPillar={(pillar) => {
+                if (activePillar === pillar.id) {
+                  setServiceFilter('ALL_FILTER');
+                  return;
+                }
+                const matchedSvc = serviceOptions.find((svc) =>
+                  pillar.keywords.some((kw) => svc.toLowerCase().includes(kw))
+                );
+                if (matchedSvc) {
+                  setServiceFilter(matchedSvc);
+                } else {
+                  setSearchKw(pillar.keywords[0] || '');
+                }
+              }}
+            />
+          );
+        })()}
       </div>
 
       {/* Main Content */}

@@ -2,15 +2,19 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  CalendarCheck,
   Check,
   CheckCircle2,
   Clock,
   Copy,
+  FileSignature,
   KeyRound,
   Lock,
   LogIn,
   Phone,
+  QrCode,
   ShieldAlert,
+  Sparkles,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -40,7 +44,14 @@ import {
   normalizePhoneVN,
 } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
-import { IllustratedEmblem, WORKSPACE_HERO_IMAGE } from './VisualEmblems';
+import {
+  VNPT_AI_BANNER_IMAGE,
+  VNPT_CONTRACTS_BANNER_IMAGE,
+  VNPT_LOGIN_BANNER_IMAGE,
+  VNPT_SVC_CA_IMAGE,
+  VNPT_SVC_CLOUD_IMAGE,
+  VNPT_SVC_INVOICE_IMAGE,
+} from './VisualEmblems';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserAccountData) => Promise<void> | void;
@@ -446,118 +457,252 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 auth-backdrop z-50 flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-      <div className="animate-modal-dialog bg-white rounded-xl shadow-xl max-w-4xl 2xl:max-w-5xl w-full border border-slate-300/80 my-auto overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Corporate Identity & Feature Showcase Column */}
-        <div className="lg:col-span-5 bg-[#004280] text-white p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
-          <div>
+    <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto">
+      <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Minimalist Corporate Showcase Column (7 cols on desktop) */}
+        <div className="lg:col-span-7 bg-slate-50 text-slate-900 flex flex-col justify-between p-5 sm:p-8 xl:p-10 border-b lg:border-b-0 lg:border-r border-slate-200">
+          {/* Top Brand Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-lg bg-white flex items-center justify-center p-1.5 shrink-0 shadow-xs">
+              <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1.5 shrink-0 shadow-2xs">
                 <VnptLogo />
               </div>
               <div className="min-w-0">
-                <div className="text-[11px] font-medium text-sky-200">
-                  Viễn Thông Cần Thơ
+                <div className="text-[11px] font-semibold uppercase tracking-[0.11em] text-[#005aab]">
+                  Viễn Thông Cần Thơ · VNPT Ngã Năm
                 </div>
-                <h1 className="text-lg font-bold tracking-tight text-white leading-snug">
+                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 leading-tight">
                   Quản Lý Công Việc VNPT
                 </h1>
               </div>
             </div>
 
-            <div className="boat-hero-visual mt-4 rounded-xl border border-white/15 bg-sky-950/50 shadow-lg aspect-[16/9]">
+            <div className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-[11px] font-medium text-slate-600">
+              <span>Tác giả:</span>
+              <strong className="text-slate-900">Đoàn Trung Kiên (Kiendt.stg)</strong>
+            </div>
+          </div>
+
+          {/* Main Visual Hero + Compact 2x2 Minimalist Feature Grid */}
+          <div className="my-5 space-y-4">
+            {/* Clean Flat Cartoon Office Hero Banner */}
+            <div className="relative rounded-xl overflow-hidden border border-sky-200/80 bg-[#e8f4fe] aspect-[21/9] max-h-[220px] w-full">
               <img
-                src={WORKSPACE_HERO_IMAGE}
-                alt="Minh họa hệ sinh thái số VNPT"
+                src={VNPT_LOGIN_BANNER_IMAGE}
+                alt="Minh họa hoạt hình đội ngũ và văn phòng VNPT"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className="w-full h-full object-cover object-right select-none"
               />
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#00315f]/90 via-[#00315f]/25 to-transparent" />
-              <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
-                <span className="text-[11px] font-semibold text-white/95 leading-tight drop-shadow">
-                  Điều hành hợp đồng, AI &amp; Phiếu lương trực quan
-                </span>
-                <IllustratedEmblem kind="ai" size={24} rounded="md" />
+              <div
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#eff7fe]/95 via-[#eff7fe]/78 to-transparent"
+                aria-hidden="true"
+              />
+              <div className="absolute inset-0 p-4 sm:p-5 flex flex-col justify-center max-w-[60%]">
+                <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#005aab]">
+                  Điều hành kinh doanh &amp; hợp đồng VNPT
+                </div>
+                <h2 className="text-sm sm:text-lg font-extrabold text-slate-900 leading-snug mt-1">
+                  Quản lý thuê bao, xuất hợp đồng Word, đối soát công nợ &amp; Trợ lý AI
+                </h2>
               </div>
             </div>
 
-            <p className="text-xs sm:text-[13px] text-sky-100/90 mt-3.5 leading-relaxed">
-              Nền tảng quản lý hợp đồng dịch vụ số, quét hồ sơ AI, xuất hợp đồng Word tự động và đối soát thu nhập theo kỳ dành cho đội ngũ VNPT.
-            </p>
-            <p className="text-[11px] font-medium text-sky-200 mt-2">
-              Tác giả: <span className="font-semibold text-white">Đoàn Trung Kiên (Kiendt.stg)</span> · VNPT Ngã Năm
-            </p>
-
-            <div className="hidden lg:block mt-4 border-t border-white/15 divide-y divide-white/15 boat-stagger">
-              <div className="group py-2.5 flex items-start gap-3">
-                <IllustratedEmblem kind="ai" size={32} className="mt-0.5 shrink-0" />
-                <div>
-                  <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Camera AI nhiều ảnh &amp; hóa đơn XML/PDF
+            {/* 2x2 Minimalist Clean Feature Cards */}
+            <div className="hidden lg:grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-white border border-slate-200/90 p-3.5 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-slate-100 text-[#005aab] flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 leading-snug">
+                    Trợ lý AI Đa phương tiện
                   </div>
-                  <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                    Chụp liên tiếp CCCD 2 mặt, GPKD nhiều tờ hoặc đọc file XML/PDF để tự điền đủ Tên DN, MST, Địa chỉ và thông tin người đại diện.
-                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                    Đọc tin Zalo, chụp CCCD/GPKD, tạo Poster VNPT, tra cứu DN &amp; đọc bản tin giọng nói.
+                  </p>
                 </div>
               </div>
 
-              <div className="group py-2.5 flex items-start gap-3">
-                <IllustratedEmblem kind="contract" size={32} className="mt-0.5 shrink-0" />
-                <div>
-                  <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Xuất Hợp đồng Word &amp; Kho mẫu theo dịch vụ
+              <div className="rounded-xl bg-white border border-slate-200/90 p-3.5 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-slate-100 text-[#005aab] flex items-center justify-center shrink-0">
+                  <FileSignature className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 leading-snug">
+                    Xuất Hợp đồng Word &amp; Kho mẫu
                   </div>
-                  <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                    Lưu sẵn mẫu theo dịch vụ, tự điền biến, tích ô điều khoản, tách dòng nhiều gói và lưu trữ lịch sử hợp đồng đã tạo.
-                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                    Lưu sẵn phôi chuẩn từng dịch vụ, tự trộn thông tin Bên A và lưu lịch sử hợp đồng.
+                  </p>
                 </div>
               </div>
 
-              <div className="group py-2.5 flex items-start gap-3">
-                <IllustratedEmblem kind="ledger" size={32} className="mt-0.5 shrink-0" />
-                <div>
-                  <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Danh mục Khách hàng &amp; VietQR thu tiền nhanh
+              <div className="rounded-xl bg-white border border-slate-200/90 p-3.5 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-slate-100 text-[#005aab] flex items-center justify-center shrink-0">
+                  <QrCode className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 leading-snug">
+                    Sổ Thuê bao &amp; VietQR thu tiền
                   </div>
-                  <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                    Quản lý hồ sơ Bên A chi tiết, xuất mẫu hợp đồng đi ký trước khi tạo việc và tạo mã VietQR SHB thanh toán tức thì.
-                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                    Theo dõi hóa đơn, tính doanh thu sau xuất hóa đơn và tạo mã VietQR đối soát tức thì.
+                  </p>
                 </div>
               </div>
 
-              <div className="group py-2.5 flex items-start gap-3">
-                <IllustratedEmblem kind="finance" size={32} className="mt-0.5 shrink-0" />
-                <div>
-                  <div className="text-[12.5px] font-semibold text-white leading-snug">
-                    Phiếu lương A4, nhắc gia hạn &amp; lưu tự động
+              <div className="rounded-xl bg-white border border-slate-200/90 p-3.5 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-slate-100 text-[#005aab] flex items-center justify-center shrink-0">
+                  <CalendarCheck className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 leading-snug">
+                    Phiếu lương A4 &amp; Nhắc gia hạn
                   </div>
-                  <div className="text-[11px] text-slate-300 mt-0.5 leading-relaxed">
-                    Tự tính đơn giá/hoa hồng theo kỳ, nhắc hết hạn dịch vụ, giao diện Sáng/Tối mượt mà và đồng bộ tức thì lên đám mây Firebase.
-                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                    Tự tính đơn giá, hoa hồng theo kỳ lương, cảnh báo hợp đồng sắp hết hạn và KPI.
+                  </p>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="hidden lg:block pt-3 mt-4 border-t border-white/15 text-[11px] text-sky-200/90">
-            <p className="leading-relaxed">
-              Dữ liệu tự động lưu tức thì &amp; bảo mật tách biệt theo từng nhân viên trên hạ tầng đám mây Firebase.
-            </p>
+          {/* Bottom 3-Card Minimalist VNPT Service Showcase */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+              {[
+                {
+                  src: VNPT_SVC_CA_IMAGE,
+                  title: 'VNPT-CA & SmartCA',
+                  desc: 'Chữ ký số USB & từ xa',
+                },
+                {
+                  src: VNPT_SVC_INVOICE_IMAGE,
+                  title: 'VNPT-Invoice & BHXH',
+                  desc: 'Hóa đơn & kê khai số',
+                },
+                {
+                  src: VNPT_SVC_CLOUD_IMAGE,
+                  title: 'FiberVNN & Cloud',
+                  desc: 'Hạ tầng mạng & lưu trữ',
+                },
+              ].map((item) => (
+                <div
+                  key={item.title}
+                  className="rounded-xl overflow-hidden border border-slate-200 bg-white flex flex-col"
+                >
+                  <div className="aspect-[16/10] bg-slate-100 overflow-hidden">
+                    <img
+                      src={item.src}
+                      alt={item.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover select-none"
+                    />
+                  </div>
+                  <div className="px-2.5 py-2 border-t border-slate-100">
+                    <div className="text-[11px] sm:text-xs font-bold text-slate-900 leading-tight truncate">
+                      {item.title}
+                    </div>
+                    <div className="hidden sm:block text-[10px] text-slate-500 truncate mt-0.5">
+                      {item.desc}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 text-[11px] text-slate-500">
+              <span>Đồng bộ bảo mật tách biệt theo từng nhân viên trên đám mây Firebase</span>
+              <span className="font-semibold text-slate-700">VNPT · 2026</span>
+            </div>
           </div>
         </div>
 
-        {/* Right Compact Single Authentication Form Column */}
-        <div className="lg:col-span-7 bg-white p-6 sm:p-8 flex flex-col justify-center">
-          <div className="mb-5">
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-              {tab === 'login' ? 'Đăng nhập hệ thống' : 'Đăng ký tài khoản mới'}
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              {tab === 'login'
-                ? 'Nhập thông tin tài khoản VNPT của bạn để truy cập dữ liệu công việc.'
-                : 'Điền thông tin bên dưới để tạo tài khoản nhân viên VNPT.'}
-            </p>
+        {/* Right Full-Height Authentication Panel (5 cols on desktop — clean & zero empty gaps) */}
+        <div className="lg:col-span-5 bg-white flex flex-col justify-between">
+          {/* Top Compact Cartoon Accent Banner */}
+          <div className="relative h-32 sm:h-36 w-full overflow-hidden bg-[#eef6fd] border-b border-slate-200 shrink-0">
+            <img
+              src={tab === 'login' ? VNPT_AI_BANNER_IMAGE : VNPT_CONTRACTS_BANNER_IMAGE}
+              alt={
+                tab === 'login'
+                  ? 'Minh họa hoạt hình trợ lý AI và bàn làm việc VNPT'
+                  : 'Minh họa hoạt hình hồ sơ và hợp đồng VNPT'
+              }
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-right select-none"
+            />
+            <div
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white/95 via-white/82 to-white/10"
+              aria-hidden="true"
+            />
+            <div className="absolute inset-0 px-6 sm:px-8 py-4 flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 bg-white border border-slate-200/90 rounded-lg px-2.5 py-1 shadow-2xs">
+                  <div className="w-4 h-4 flex items-center justify-center shrink-0">
+                    <VnptLogo />
+                  </div>
+                  <span className="text-[10.5px] font-extrabold tracking-wide text-[#005aab] uppercase">
+                    VNPT Workspace
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-slate-700 bg-white/90 border border-slate-200 rounded-md px-2 py-0.5">
+                  Cổng nhân viên
+                </span>
+              </div>
+              <div className="max-w-[78%]">
+                <div className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
+                  {tab === 'login'
+                    ? 'Chào mừng trở lại không gian làm việc'
+                    : 'Tạo tài khoản nhân viên VNPT'}
+                </div>
+                <div className="text-[11px] text-slate-600 mt-0.5">
+                  {tab === 'login'
+                    ? 'Đăng nhập để quản lý hợp đồng, công nợ & Trợ lý AI'
+                    : 'Xác thực bằng email @vnpt.vn để lưu dữ liệu riêng biệt'}
+                </div>
+              </div>
+            </div>
           </div>
+
+          {/* Main Form Body — aligned immediately below banner, zero dead space */}
+          <div className="px-6 sm:px-8 xl:px-10 py-6 flex-1 flex flex-col justify-start">
+            {/* Segmented Login / Register Switcher */}
+            <div className="grid grid-cols-2 p-1 rounded-lg bg-slate-100 border border-slate-200/80 mb-5">
+              <button
+                type="button"
+                onClick={() => switchTab('login')}
+                className={`h-9 rounded-md text-xs font-bold transition cursor-pointer ${
+                  tab === 'login'
+                    ? 'bg-white text-[#005aab] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Đăng nhập hệ thống
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTab('register')}
+                className={`h-9 rounded-md text-xs font-bold transition cursor-pointer ${
+                  tab === 'register'
+                    ? 'bg-white text-[#005aab] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Đăng ký tài khoản
+              </button>
+            </div>
+
+            <div className="mb-4">
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                {tab === 'login' ? 'Đăng nhập hệ thống' : 'Đăng ký tài khoản mới'}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {tab === 'login'
+                  ? 'Nhập thông tin tài khoản VNPT của bạn để truy cập dữ liệu công việc.'
+                  : 'Điền thông tin bên dưới để tạo tài khoản nhân viên VNPT.'}
+              </p>
+            </div>
 
           {idleLogoutMessage && (
             <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex items-start justify-between gap-2">
@@ -771,14 +916,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             </>
           )}
-        </div>
+          </div>
 
-        <div className="lg:col-span-12 border-t border-slate-200 bg-slate-50 px-5 sm:px-8 py-3 text-center">
-          <p className="text-[11px] sm:text-xs font-medium text-slate-600 leading-relaxed">
-            © 2026 · Ý tưởng &amp; phát triển bởi{' '}
-            <span className="font-bold text-slate-800">Đoàn Trung Kiên (Kiendt.stg)</span> ·{' '}
-            Viễn Thông Cần Thơ - VNPT Ngã Năm
-          </p>
+          {/* Pinned Compact Footer inside Right Column */}
+          <div className="border-t border-slate-200 bg-slate-50 px-6 sm:px-8 py-3 text-center">
+            <p className="text-[11px] font-medium text-slate-600 leading-relaxed">
+              © 2026 · Ý tưởng &amp; phát triển bởi{' '}
+              <span className="font-bold text-slate-800">Đoàn Trung Kiên (Kiendt.stg)</span> ·{' '}
+              Viễn Thông Cần Thơ - VNPT Ngã Năm
+            </p>
+          </div>
         </div>
       </div>
 

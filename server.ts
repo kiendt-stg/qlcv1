@@ -51,6 +51,30 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === "production";
 
+let cachedAudioAiKey = "";
+let cachedAudioAiClient: GoogleGenAI | null = null;
+
+function getAudioGeminiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+    return null;
+  }
+  if (cachedAudioAiClient && cachedAudioAiKey === apiKey) {
+    return cachedAudioAiClient;
+  }
+  cachedAudioAiKey = apiKey;
+  cachedAudioAiClient = new GoogleGenAI({
+    apiKey,
+    apiVersion: "v1beta",
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+  return cachedAudioAiClient;
+}
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
@@ -3945,6 +3969,519 @@ async function startServer() {
       });
     } catch (err: unknown) {
       sendGeminiErrorResponse(res, err, "Không thể đọc công văn / tách checklist hồ sơ");
+    }
+  });
+
+  // =========================================================================
+  // NEW MULTIMODAL AI ROUTES (Interactions API: Search Grounding, Poster Copy,
+  // Voice Transcribe STT v1beta, Executive KPI Briefing TTS v1beta)
+  // =========================================================================
+
+  app.post("/api/ai/company-research", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: "Hệ thống AI chưa sẵn sàng. Vui lòng kiểm tra cấu hình GEMINI_API_KEY.",
+        });
+      }
+
+      const {
+        query,
+        taxId,
+        existingServices,
+        availableServices,
+        senderName,
+      } = (req.body || {}) as {
+        query?: string;
+        taxId?: string;
+        existingServices?: string[];
+        availableServices?: string[];
+        senderName?: string;
+      };
+
+      const cleanQuery = String(query || "").trim();
+      const cleanTaxId = String(taxId || "").trim();
+      if (!cleanQuery && !cleanTaxId) {
+        return res.status(400).json({
+          error: "Vui lòng nhập tên doanh nghiệp, mã số thuế hoặc lĩnh vực cần tra cứu.",
+        });
+      }
+
+      const cleanExisting = Array.isArray(existingServices)
+        ? existingServices.map((s) => String(s || "").trim()).filter(Boolean)
+        : [];
+      const cleanAvailable = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 30)
+        : [
+            "VNPT-CA",
+            "VNPT SmartCA",
+            "VNPT-Invoice (Hóa đơn điện tử)",
+            "VNPT-BHXH",
+            "FiberVNN Doanh nghiệp",
+            "VNPT Cloud / SmartCloud",
+            "VNPT eContract",
+          ];
+
+      const prompt = [
+        "Hãy sử dụng công cụ Google Search để tra cứu thông tin thực tế mới nhất về doanh nghiệp/tổ chức tại Việt Nam dưới đây và tư vấn cơ hội bán chéo dịch vụ chuyển đổi số VNPT.",
+        cleanQuery ? `- Tên doanh nghiệp / Từ khóa: ${cleanQuery}` : "",
+        cleanTaxId ? `- Mã số thuế: ${cleanTaxId}` : "",
+        cleanExisting.length > 0
+          ? `- Dịch vụ VNPT khách hàng đang sử dụng: ${cleanExisting.join(", ")}`
+          : "- Dịch vụ VNPT đang sử dụng: Chưa ghi nhận",
+        `- Danh mục dịch vụ VNPT có thể chào bán: ${cleanAvailable.join(", ")}`,
+        senderName ? `- Nhân viên tư vấn: ${senderName}` : "",
+        "",
+        "YÊU CẦU ĐẦU RA: Trả về ĐÚNG 1 khối JSON hợp lệ (không thêm giải thích ngoài JSON) theo cấu trúc sau (bằng tiếng Việt chuẩn xác, không bịa đặt nếu tìm kiếm không thấy thông tin công khai thì ghi rõ chưa có thông tin công khai):",
+        "{",
+        '  "companyName": "Tên đầy đủ của doanh nghiệp tìm được",',
+        '  "taxIdFound": "Mã số thuế nếu tìm thấy, ngược lại để rỗng",',
+        '  "industry": "Ngành nghề / lĩnh vực hoạt động chính",',
+        '  "location": "Tỉnh/thành phố hoặc địa chỉ trụ sở chính",',
+        '  "scaleEstimate": "Ước lượng quy mô / tình trạng hoạt động",',
+        '  "summary": "Tóm tắt 2-4 câu về hoạt động, sản phẩm hoặc tin tức đáng chú ý mới nhất",',
+        '  "digitalSignals": ["3-5 dấu hiệu nhu cầu chuyển đổi số cụ thể của doanh nghiệp này"],',
+        '  "recommendedServices": [',
+        '    { "serviceName": "Tên gói dịch vụ VNPT ưu tiên bán chéo", "priority": "HIGH|MEDIUM", "reason": "Lý do thực tế gắn với ngành nghề/quy mô của doanh nghiệp", "suggestedPitch": "Câu mở lời ngắn gọn 1-2 câu" }',
+        "  ],",
+        '  "zaloOutreachScript": "Tin nhắn Zalo chuyên nghiệp, thân thiện, cá nhân hóa (120-180 chữ) gửi cho khách hàng này",',
+        '  "callOpeningScript": "Kịch bản 30 giây mở đầu cuộc gọi tư vấn"',
+        "}",
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      const interaction = await runWithTimeout(
+        ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: prompt,
+          system_instruction:
+            "Bạn là chuyên gia phân tích khách hàng doanh nghiệp B2B của VNPT. Luôn dựa vào kết quả tìm kiếm Google Search thực tế, trung thực, không bịa đặt số liệu. Trả lời bằng tiếng Việt chuyên nghiệp.",
+          tools: [{ type: "google_search" }],
+          store: false,
+        }),
+        32000,
+        "ai-company-research"
+      );
+
+      const rawOutput = (interaction.output_text || "").trim();
+
+      // Extract grounded web citations from model_output annotations
+      const citationMap = new Map<string, { url: string; title: string }>();
+      for (const step of interaction.steps ?? []) {
+        if (step.type === "model_output") {
+          for (const block of step.content ?? []) {
+            if (block.type === "text") {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === "url_citation" && ann.url && !citationMap.has(ann.url)) {
+                  let fallbackTitle = ann.url;
+                  try {
+                    fallbackTitle = new URL(ann.url).hostname.replace(/^www\./, "");
+                  } catch {
+                    fallbackTitle = ann.url;
+                  }
+                  citationMap.set(ann.url, {
+                    url: ann.url,
+                    title: (ann.title || "").trim() || fallbackTitle,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      let parsed: Record<string, unknown> = {};
+      const jsonBlockMatch =
+        /```(?:json)?\s*([\s\S]*?)```/i.exec(rawOutput) || /(\{[\s\S]*\})/.exec(rawOutput);
+      const candidateJson = jsonBlockMatch ? jsonBlockMatch[1].trim() : rawOutput;
+      try {
+        parsed = JSON.parse(candidateJson) as Record<string, unknown>;
+      } catch {
+        parsed = {};
+      }
+
+      const rawRecs = Array.isArray(parsed.recommendedServices)
+        ? (parsed.recommendedServices as Array<Record<string, unknown>>)
+        : [];
+      const recommendedServices = rawRecs
+        .map((item) => {
+          const serviceName = String(item?.serviceName || "").trim();
+          if (!serviceName) return null;
+          const prio = String(item?.priority || "").toUpperCase() === "HIGH" ? "HIGH" : "MEDIUM";
+          return {
+            serviceName,
+            priority: prio as "HIGH" | "MEDIUM",
+            reason: String(item?.reason || "").trim(),
+            suggestedPitch: String(item?.suggestedPitch || "").trim(),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .slice(0, 6);
+
+      res.json({
+        companyName: String(parsed.companyName || "").trim() || cleanQuery || cleanTaxId,
+        taxIdFound: String(parsed.taxIdFound || "").trim() || cleanTaxId,
+        industry: String(parsed.industry || "").trim() || "Doanh nghiệp / Tổ chức",
+        location: String(parsed.location || "").trim(),
+        scaleEstimate: String(parsed.scaleEstimate || "").trim(),
+        summary: String(parsed.summary || "").trim() || rawOutput,
+        digitalSignals: Array.isArray(parsed.digitalSignals)
+          ? parsed.digitalSignals.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 6)
+          : [],
+        recommendedServices,
+        zaloOutreachScript: String(parsed.zaloOutreachScript || "").trim(),
+        callOpeningScript: String(parsed.callOpeningScript || "").trim(),
+        citations: Array.from(citationMap.values()).slice(0, 10),
+        rawFallbackMarkdown: Object.keys(parsed).length === 0 ? rawOutput : "",
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể tra cứu doanh nghiệp qua Google Search AI");
+    }
+  });
+
+  app.post("/api/ai/poster-copy", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          error: "Hệ thống AI chưa sẵn sàng. Vui lòng kiểm tra cấu hình GEMINI_API_KEY.",
+        });
+      }
+
+      const {
+        serviceKey,
+        serviceLabel,
+        promoMessage,
+        targetAudience,
+        tone,
+        editInstruction,
+        previousCopy,
+        senderName,
+        senderPhone,
+        unitName,
+      } = (req.body || {}) as {
+        serviceKey?: string;
+        serviceLabel?: string;
+        promoMessage?: string;
+        targetAudience?: string;
+        tone?: string;
+        editInstruction?: string;
+        previousCopy?: Record<string, unknown>;
+        senderName?: string;
+        senderPhone?: string;
+        unitName?: string;
+      };
+
+      const cleanService = String(serviceLabel || serviceKey || "VNPT-CA").trim();
+      const prompt = [
+        `Hãy biên tập nội dung Poster / Banner quảng bá thương hiệu VNPT chuyên nghiệp cho dịch vụ: ${cleanService}.`,
+        promoMessage ? `- Thông điệp khuyến mãi / ưu đãi trọng tâm: ${String(promoMessage).trim()}` : "",
+        targetAudience ? `- Nhóm khách hàng mục tiêu: ${String(targetAudience).trim()}` : "",
+        tone ? `- Phong cách truyền thông: ${String(tone).trim()}` : "",
+        senderName ? `- Nhân viên phụ trách: ${String(senderName).trim()}` : "",
+        senderPhone ? `- Số điện thoại / Zalo tư vấn: ${String(senderPhone).trim()}` : "",
+        unitName ? `- Đơn vị VNPT: ${String(unitName).trim()}` : "",
+        editInstruction
+          ? `- YÊU CẦU CHỈNH SỬA TỪ NGƯỜI DÙNG (ưu tiên áp dụng vào bản trước): ${String(editInstruction).trim()}`
+          : "",
+        previousCopy
+          ? `- Bản nội dung trước đó: ${JSON.stringify(previousCopy).slice(0, 1500)}`
+          : "",
+        "",
+        "Yêu cầu ngắn gọn, súc tích để trình bày đẹp trên poster đồ họa (không dài dòng):",
+        "- badgeText: nhãn nhỏ 2-5 từ (VD: GIẢI PHÁP SỐ VNPT)",
+        "- headline: tiêu đề chính cực kỳ thu hút, tối đa 9 từ, viết hoa chữ đầu tự nhiên",
+        "- subheadline: mô tả phụ 1 câu ngắn tối đa 18 từ",
+        "- priceHighlight: điểm nhấn ưu đãi/giá ngắn gọn tối đa 8 từ (VD: Tặng thêm 6 tháng sử dụng)",
+        "- benefits: mảng đúng 3 gạch đầu dòng lợi ích cốt lõi, mỗi ý tối đa 10 từ",
+        "- ctaText: nút kêu gọi hành động 3-6 từ (VD: Đăng ký lắp đặt trong ngày)",
+        "- zaloCaption: bài đăng Zalo/Facebook 80-140 chữ kèm lời mời liên hệ nhân viên và 3-4 hashtag VNPT",
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      const interaction = await runWithTimeout(
+        ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: prompt,
+          system_instruction:
+            "Bạn là giám đốc sáng tạo nội dung truyền thông doanh nghiệp của VNPT. Viết tiếng Việt sắc nét, chuẩn mực thương hiệu viễn thông số VNPT, tối ưu hiển thị trên poster đồ họa và tin đăng Zalo.",
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                badgeText: { type: "string" },
+                headline: { type: "string" },
+                subheadline: { type: "string" },
+                priceHighlight: { type: "string" },
+                benefits: {
+                  type: "array",
+                  items: { type: "string" },
+                },
+                ctaText: { type: "string" },
+                zaloCaption: { type: "string" },
+                recommendedTheme: { type: "string" },
+              },
+              required: [
+                "badgeText",
+                "headline",
+                "subheadline",
+                "priceHighlight",
+                "benefits",
+                "ctaText",
+                "zaloCaption",
+              ],
+            },
+          },
+        }),
+        22000,
+        "ai-poster-copy"
+      );
+
+      const parsed = JSON.parse((interaction.output_text || "{}").trim()) as Record<string, unknown>;
+      const rawBenefits = Array.isArray(parsed.benefits)
+        ? parsed.benefits.map((b) => String(b || "").trim()).filter(Boolean).slice(0, 4)
+        : [];
+
+      res.json({
+        badgeText: String(parsed.badgeText || "").trim() || "GIẢI PHÁP SỐ VNPT",
+        headline: String(parsed.headline || "").trim() || `${cleanService} — Chuẩn Số Doanh Nghiệp`,
+        subheadline:
+          String(parsed.subheadline || "").trim() ||
+          "Triển khai nhanh chóng, bảo mật chuẩn quốc gia, hỗ trợ kỹ thuật 24/7.",
+        priceHighlight: String(parsed.priceHighlight || "").trim() || "Ưu đãi doanh nghiệp tháng này",
+        benefits:
+          rawBenefits.length > 0
+            ? rawBenefits
+            : [
+                "Khởi tạo nhanh trong ngày, thủ tục gọn nhẹ",
+                "Bảo mật chuẩn Bộ TT&TT, pháp lý đầy đủ",
+                "Hỗ trợ kỹ thuật tận nơi từ đội ngũ VNPT",
+              ],
+        ctaText: String(parsed.ctaText || "").trim() || "Liên hệ tư vấn & báo giá ngay",
+        zaloCaption: String(parsed.zaloCaption || "").trim(),
+        recommendedTheme: String(parsed.recommendedTheme || "").trim(),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể tạo nội dung Poster VNPT AI");
+    }
+  });
+
+  app.post("/api/ai/voice-transcribe", async (req, res) => {
+    try {
+      const audioAi = getAudioGeminiClient();
+      if (!audioAi) {
+        return res.status(503).json({
+          error: "Hệ thống AI chưa sẵn sàng. Vui lòng kiểm tra cấu hình GEMINI_API_KEY.",
+        });
+      }
+
+      const { audioDataUrl, mimeType } = (req.body || {}) as {
+        audioDataUrl?: string;
+        mimeType?: string;
+      };
+
+      const parsedAudio = parseDataUrl(String(audioDataUrl || ""), String(mimeType || "audio/webm"));
+      if (!parsedAudio || !parsedAudio.base64Data) {
+        return res.status(400).json({
+          error: "Không nhận được dữ liệu âm thanh để nhận diện giọng nói.",
+        });
+      }
+
+      // Strip codec suffixes such as "audio/webm;codecs=opus" -> "audio/webm"
+      const cleanMime = (parsedAudio.mimeType || "audio/webm").split(";")[0].trim().toLowerCase();
+      const allowedAudioMimes = new Set([
+        "audio/webm",
+        "audio/mp3",
+        "audio/mpeg",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/ogg",
+        "audio/mp4",
+        "audio/m4a",
+        "audio/aac",
+        "audio/flac",
+      ]);
+      const finalMime = allowedAudioMimes.has(cleanMime) ? cleanMime : "audio/webm";
+
+      const interaction = await runWithTimeout(
+        audioAi.interactions.create({
+          model: "gemini-3.5-transcribe",
+          input: [
+            {
+              type: "audio",
+              data: parsedAudio.base64Data,
+              mime_type: finalMime,
+            },
+            {
+              type: "text",
+              text: "Chuyển chính xác đoạn ghi âm tiếng Việt này thành văn bản có dấu đầy đủ. Chú ý giữ chính xác các mã số thuế (10 hoặc 13 chữ số), số điện thoại, số tiền VNĐ và tên dịch vụ viễn thông VNPT như VNPT-CA, SmartCA, VNPT-Invoice, Hóa đơn điện tử, BHXH, FiberVNN, VNPT Cloud. Chỉ trả về phần nội dung văn bản đã chép, không thêm lời bình.",
+            },
+          ],
+          store: false,
+        }),
+        28000,
+        "ai-voice-transcribe"
+      );
+
+      const transcript = (interaction.output_text || "").trim();
+      if (!transcript) {
+        return res.status(422).json({
+          error: "Không nghe rõ nội dung giọng nói. Vui lòng thử ghi âm lại gần micro hơn.",
+        });
+      }
+
+      res.json({ transcript });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể nhận diện giọng nói AI");
+    }
+  });
+
+  app.post("/api/ai/tts-briefing", async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      const audioAi = getAudioGeminiClient();
+      if (!ai || !audioAi) {
+        return res.status(503).json({
+          error: "Hệ thống AI chưa sẵn sàng. Vui lòng kiểm tra cấu hình GEMINI_API_KEY.",
+        });
+      }
+
+      const {
+        customScript,
+        voice,
+        speakerStyle,
+        contextSummary,
+        senderName,
+      } = (req.body || {}) as {
+        customScript?: string;
+        voice?: string;
+        speakerStyle?: string;
+        contextSummary?: {
+          periodLabel?: string;
+          billedContractCount?: number;
+          unbilledContractCount?: number;
+          totalRevenuePreTax?: number;
+          totalRevenueAfterTax?: number;
+          unpaidDebt?: number;
+          unpaidCount?: number;
+          monthlyTarget?: number;
+          targetProgressPct?: number;
+          expiringCount?: number;
+          topUrgentItems?: string[];
+        };
+        senderName?: string;
+      };
+
+      const allowedVoices = new Set(["Kore", "Puck", "Zephyr", "Fenrir", "Charon"]);
+      const selectedVoice = allowedVoices.has(String(voice || "")) ? String(voice) : "Kore";
+
+      let scriptText = String(customScript || "").trim();
+
+      if (!scriptText) {
+        const ctx = contextSummary || {};
+        const urgentList = Array.isArray(ctx.topUrgentItems)
+          ? ctx.topUrgentItems.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 4)
+          : [];
+
+        const scriptPrompt = [
+          "Hãy viết một bản tin điều hành ngắn gọn bằng tiếng Việt (khoảng 95 đến 135 từ, đọc trong 40-55 giây) để đọc thành tiếng cho nhân viên kinh doanh VNPT nghe nhanh đầu giờ làm việc.",
+          `Nhân viên: ${senderName || "Anh/Chị"}`,
+          `Kỳ đang xem: ${ctx.periodLabel || "Hiện tại"}`,
+          `Số thuê bao đã xuất hóa đơn (tính doanh thu): ${Number(ctx.billedContractCount) || 0} hợp đồng`,
+          `Số thuê bao chưa xuất hóa đơn (chưa tính vào doanh thu & công nợ): ${Number(ctx.unbilledContractCount) || 0} hợp đồng`,
+          `Doanh thu trước thuế (đã xuất HĐ): ${Math.round(Number(ctx.totalRevenuePreTax) || 0).toLocaleString("vi-VN")} đồng`,
+          `Tổng doanh thu sau thuế (đã xuất HĐ): ${Math.round(Number(ctx.totalRevenueAfterTax) || 0).toLocaleString("vi-VN")} đồng`,
+          `Công nợ chưa thu (đã xuất HĐ): ${Math.round(Number(ctx.unpaidDebt) || 0).toLocaleString("vi-VN")} đồng (${Number(ctx.unpaidCount) || 0} hợp đồng)`,
+          Number(ctx.monthlyTarget) > 0
+            ? `Chỉ tiêu KPI tháng: ${Math.round(Number(ctx.monthlyTarget)).toLocaleString("vi-VN")} đồng (đạt ${Number(ctx.targetProgressPct) || 0}%)`
+            : "Chỉ tiêu KPI tháng: Chưa thiết lập",
+          `Hợp đồng sắp hết hạn / cần gia hạn: ${Number(ctx.expiringCount) || 0} hồ sơ`,
+          urgentList.length > 0 ? `Việc cần ưu tiên: ${urgentList.join("; ")}` : "",
+          "",
+          "Quy tắc viết lời đọc:",
+          "- Văn phong tự nhiên như phát thanh viên bản tin nội bộ thân thiện, rõ ràng, truyền năng lượng tích cực.",
+          "- Không dùng ký hiệu markdown, không dùng dấu sao, không gạch đầu dòng, không viết tắt khó đọc (viết thành chữ dễ đọc như 'triệu đồng', 'phần trăm', 'hợp đồng').",
+          "- Chỉ trả về đúng đoạn văn bản lời đọc.",
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+        const scriptInteraction = await runWithTimeout(
+          ai.interactions.create({
+            model: "gemini-4-hydrogen",
+            input: scriptPrompt,
+            system_instruction:
+              "Bạn là biên tập viên bản tin điều hành kinh doanh VNPT. Viết lời đọc tiếng Việt mượt mà, dễ nghe, ngắn gọn, chính xác số liệu.",
+            store: false,
+          }),
+          18000,
+          "ai-tts-script"
+        );
+        scriptText = (scriptInteraction.output_text || "").replace(/[*#_`]/g, "").trim();
+      }
+
+      if (!scriptText) {
+        return res.status(400).json({
+          error: "Không có nội dung bản tin để chuyển thành giọng nói.",
+        });
+      }
+
+      // Cap script length for fast reliable unary WAV output
+      const cappedScript = scriptText.slice(0, 1400);
+
+      const ttsInteraction = await runWithTimeout(
+        audioAi.interactions.create({
+          model: "gemini-3.8-flash-lite-tts",
+          input: [
+            {
+              type: "text",
+              text: cappedScript,
+              annotations: [
+                {
+                  type: "speech_metadata",
+                  style:
+                    String(speakerStyle || "").trim() ||
+                    "Clear, warm, professional Vietnamese corporate briefing announcer",
+                },
+              ],
+            },
+          ],
+          response_format: { type: "audio" },
+          generation_config: {
+            speech_config: [
+              {
+                language: "vi-VN",
+                voice: selectedVoice,
+              },
+            ],
+          },
+          store: false,
+        }),
+        32000,
+        "ai-tts-audio"
+      );
+
+      const outputAudio = ttsInteraction.output_audio;
+      if (!outputAudio?.data) {
+        return res.status(502).json({
+          error: "Mô hình đọc giọng nói không trả về dữ liệu âm thanh. Vui lòng thử lại.",
+        });
+      }
+
+      res.json({
+        scriptText: cappedScript,
+        audioBase64: outputAudio.data,
+        mimeType: outputAudio.mime_type || "audio/wav",
+        voice: selectedVoice,
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể tạo bản tin giọng nói AI");
     }
   });
 
