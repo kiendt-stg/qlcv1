@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  Ban,
   BarChart3,
   BellRing,
   CalendarCheck,
@@ -193,6 +194,7 @@ import {
 import {
   TelegramInboxItem,
   clearServerSession,
+  dismissTelegramInboxItem,
   establishServerSession,
   fetchTelegramBotStatus,
   fetchTelegramInbox,
@@ -516,6 +518,8 @@ export default function App() {
   const activeUserPasswordRef = useRef<string>('');
   const [routedPersonalContracts, setRoutedPersonalContracts] = useState<TelegramInboxItem[]>([]);
   const [routedContractBusyId, setRoutedContractBusyId] = useState('');
+  const [rejectingContractId, setRejectingContractId] = useState('');
+  const [rejectReasonDraft, setRejectReasonDraft] = useState('');
   const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>(() => {
     try {
       const p = new URLSearchParams(window.location.search);
@@ -931,6 +935,8 @@ export default function App() {
     setSavedCustomers([]);
     setPairedTelegramChats([]);
     setRoutedPersonalContracts([]);
+    setRejectingContractId('');
+    setRejectReasonDraft('');
     setServerSessionReady(false);
     activeUserPasswordRef.current = '';
     clearServerSession();
@@ -3136,14 +3142,41 @@ export default function App() {
 
   const handleActionRoutedPersonalContract = async (
     item: TelegramInboxItem,
-    mode: 'saveWord' | 'modal' | 'ignore'
+    mode: 'saveWord' | 'modal' | 'delete' | 'reject',
+    reasonText?: string
   ) => {
+    const cleanReason = String(reasonText || '').trim();
+    if (mode === 'reject' && !cleanReason) {
+      showToast('Vui lòng nhập lý do từ chối trước khi xác nhận.', 'warning');
+      return;
+    }
     setRoutedContractBusyId(item.id);
     try {
-      if (mode === 'ignore') {
-        await updateTelegramInboxStatus(item.id, 'IGNORED');
+      if (mode === 'delete' || mode === 'reject') {
+        const res = await dismissTelegramInboxItem(item.id, {
+          action: mode,
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        });
         setRoutedPersonalContracts((prev) => prev.filter((it) => it.id !== item.id));
-        showToast('Đã ẩn đề xuất hợp đồng này.', 'info');
+        if (rejectingContractId === item.id) {
+          setRejectingContractId('');
+          setRejectReasonDraft('');
+        }
+        if (mode === 'reject') {
+          showToast(
+            res.telegramNotified
+              ? 'Đã từ chối, xóa yêu cầu và gửi lý do về Bot Telegram.'
+              : 'Đã từ chối và xóa yêu cầu hợp đồng.',
+            'info'
+          );
+        } else {
+          showToast(
+            res.telegramNotified
+              ? 'Đã xóa yêu cầu hợp đồng và thông báo về Bot Telegram.'
+              : 'Đã xóa yêu cầu hợp đồng.',
+            'info'
+          );
+        }
         return;
       }
       const draft = buildDraftFromRoutedItem(item);
@@ -5940,73 +5973,177 @@ export default function App() {
                   item.parsed.services.join(', ') || item.parsed.serviceName || 'Dịch vụ VNPT';
                 const busy = routedContractBusyId === item.id;
                 const isHighlighted = initialTelegramItemId && initialTelegramItemId === item.id;
+                const isRejectOpen = rejectingContractId === item.id;
+                const quickRejectReasons = [
+                  'Khách tạm hoãn / đổi ý',
+                  'Sai thông tin dịch vụ / gói cước',
+                  'Hợp đồng đã tạo trước đó',
+                ];
                 return (
                   <div
                     key={item.id}
-                    className={`rounded-lg border bg-white px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                    className={`rounded-lg border bg-white px-3 py-2 space-y-2 ${
                       isHighlighted ? 'border-[#005aab] ring-1 ring-[#005aab]/30' : 'border-blue-100'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="font-bold text-slate-900 truncate">{custName}</span>
-                        {item.parsed.taxId && (
-                          <span className="font-mono text-[11px] text-slate-500">
-                            MST: {item.parsed.taxId}
-                          </span>
-                        )}
-                        <span className="text-[#005aab] font-semibold">• {svcLabel}</span>
-                        {item.parsed.packageName && (
-                          <span className="text-slate-600 font-medium">
-                            ({item.parsed.packageName})
-                          </span>
-                        )}
-                        {item.parsed.feePreTax > 0 && (
-                          <span className="font-bold text-emerald-700 tabular-nums">
-                            • {formatVND(item.parsed.feePreTax)}
-                          </span>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="font-bold text-slate-900 truncate">{custName}</span>
+                          {item.parsed.taxId && (
+                            <span className="font-mono text-[11px] text-slate-500">
+                              MST: {item.parsed.taxId}
+                            </span>
+                          )}
+                          <span className="text-[#005aab] font-semibold">• {svcLabel}</span>
+                          {item.parsed.packageName && (
+                            <span className="text-slate-600 font-medium">
+                              ({item.parsed.packageName})
+                            </span>
+                          )}
+                          {item.parsed.feePreTax > 0 && (
+                            <span className="font-bold text-emerald-700 tabular-nums">
+                              • {formatVND(item.parsed.feePreTax)}
+                            </span>
+                          )}
+                        </div>
+                        {item.parsed.summaryNote && (
+                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {item.parsed.summaryNote}
+                          </p>
                         )}
                       </div>
-                      {item.parsed.summaryNote && (
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {item.parsed.summaryNote}
-                        </p>
-                      )}
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleActionRoutedPersonalContract(item, 'saveWord')}
+                          className="h-7 px-2.5 rounded-md btn-primary-vnpt text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          {busy ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <FileSignature className="w-3 h-3" />
+                          )}
+                          <span>Tạo &amp; Xuất Word</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleActionRoutedPersonalContract(item, 'modal')}
+                          className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <PlusCircle className="w-3 h-3" />
+                          <span>Mở form đầy đủ</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            if (isRejectOpen) {
+                              setRejectingContractId('');
+                              setRejectReasonDraft('');
+                            } else {
+                              setRejectingContractId(item.id);
+                              setRejectReasonDraft('');
+                            }
+                          }}
+                          title="Từ chối kèm lý do và báo về Bot Telegram"
+                          className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                            isRejectOpen
+                              ? 'border-amber-400 bg-amber-100 text-amber-800'
+                              : 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-700'
+                          }`}
+                        >
+                          <Ban className="w-3 h-3" />
+                          <span>Từ chối</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleActionRoutedPersonalContract(item, 'delete')}
+                          title="Xóa yêu cầu này và báo về Bot Telegram"
+                          className="h-7 px-2 rounded-md border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Xóa</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleActionRoutedPersonalContract(item, 'saveWord')}
-                        className="h-7 px-2.5 rounded-md btn-primary-vnpt text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      >
-                        {busy ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <FileSignature className="w-3 h-3" />
-                        )}
-                        <span>Tạo &amp; Xuất Word</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleActionRoutedPersonalContract(item, 'modal')}
-                        className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      >
-                        <PlusCircle className="w-3 h-3" />
-                        <span>Mở form đầy đủ</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleActionRoutedPersonalContract(item, 'ignore')}
-                        title="Ẩn đề xuất này"
-                        className="h-7 px-2 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-500 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      >
-                        <X className="w-3 h-3" />
-                        <span>Ẩn</span>
-                      </button>
-                    </div>
+
+                    {isRejectOpen && (
+                      <div className="pt-2 border-t border-amber-100 space-y-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-amber-800">
+                            Chọn nhanh lý do:
+                          </span>
+                          {quickRejectReasons.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setRejectReasonDraft(preset)}
+                              className="px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] text-amber-800 cursor-pointer"
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={rejectReasonDraft}
+                            disabled={busy}
+                            maxLength={300}
+                            onChange={(e) => setRejectReasonDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && rejectReasonDraft.trim()) {
+                                e.preventDefault();
+                                void handleActionRoutedPersonalContract(
+                                  item,
+                                  'reject',
+                                  rejectReasonDraft
+                                );
+                              }
+                            }}
+                            placeholder="Nhập lý do từ chối (sẽ xóa và báo ngay về Bot Telegram)..."
+                            className="flex-1 h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs text-slate-800 focus:outline-none focus:border-amber-500"
+                          />
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={busy || !rejectReasonDraft.trim()}
+                              onClick={() =>
+                                void handleActionRoutedPersonalContract(
+                                  item,
+                                  'reject',
+                                  rejectReasonDraft
+                                )
+                              }
+                              className="h-8 px-3 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              {busy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Ban className="w-3 h-3" />
+                              )}
+                              <span>Xác nhận từ chối &amp; Báo bot</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setRejectingContractId('');
+                                setRejectReasonDraft('');
+                              }}
+                              className="h-8 px-2.5 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-600 text-[11px] font-medium cursor-pointer"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

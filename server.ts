@@ -8332,6 +8332,115 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.post("/api/telegram/inbox/:id/dismiss", async (req, res) => {
+    const session = requireAppSession(req, res);
+    if (!session) return;
+    const id = String(req.params.id || "").trim();
+    const { action, reason } = (req.body || {}) as {
+      action?: string;
+      reason?: string;
+    };
+    const mode: "reject" | "delete" = action === "reject" ? "reject" : "delete";
+    const cleanReason = String(reason || "").trim().slice(0, 300);
+    if (mode === "reject" && !cleanReason) {
+      res.status(400).json({ error: "Vui lòng nhập lý do từ chối trước khi gửi." });
+      return;
+    }
+
+    const found = telegramState.items.find((it) => it.id === id);
+    if (!found) {
+      res.status(404).json({ error: "Không tìm thấy yêu cầu hợp đồng này." });
+      return;
+    }
+    const itemOwner = String(found.targetOwnerUsername || "").trim().toLowerCase();
+    if (!session.isAdmin && itemOwner !== session.username) {
+      res.status(403).json({ error: "Bạn không có quyền thao tác với yêu cầu này." });
+      return;
+    }
+
+    telegramState.items = telegramState.items.filter((it) => it.id !== id);
+    saveTelegramState();
+
+    let telegramNotified = false;
+    const botToken = getTelegramBotToken();
+    if (botToken) {
+      try {
+        const actorInfo = await verifyAccountExistsInFirestore(session.username).catch(() => ({
+          exists: false,
+          displayName: "",
+          isAdmin: session.isAdmin,
+        }));
+        const actorLabel =
+          actorInfo.displayName && actorInfo.displayName.toLowerCase() !== session.username
+            ? `<b>@${escapeTelegramHtml(session.username)}</b> (${escapeTelegramHtml(
+                actorInfo.displayName
+              )})`
+            : `<b>@${escapeTelegramHtml(session.username)}</b>`;
+
+        const custName =
+          found.parsed.customerName ||
+          found.taxLookup?.customerName ||
+          found.parsed.taxId ||
+          "(Chưa rõ tên khách hàng)";
+        const taxId = found.parsed.taxId || found.taxLookup?.taxId || "";
+        const svcLabel =
+          (Array.isArray(found.parsed.services) && found.parsed.services.length > 0
+            ? found.parsed.services.join(", ")
+            : found.parsed.serviceName) || "Dịch vụ VNPT";
+        const nowInfo = getVietnamNowInfo();
+
+        const header =
+          mode === "reject"
+            ? `🚫 <b>ĐÃ TỪ CHỐI &amp; XÓA YÊU CẦU HỢP ĐỒNG</b>`
+            : `🗑️ <b>ĐÃ XÓA YÊU CẦU HỢP ĐỒNG</b>`;
+
+        const reasonLine =
+          mode === "reject"
+            ? `• Lý do từ chối: <i>${escapeTelegramHtml(cleanReason)}</i>\n`
+            : cleanReason
+              ? `• Ghi chú/Lý do: <i>${escapeTelegramHtml(cleanReason)}</i>\n`
+              : `• Ghi chú: <i>Tài khoản đã xóa yêu cầu trực tiếp trên phần mềm web</i>\n`;
+
+        const notifyHtml =
+          `${header}\n` +
+          `• Tài khoản xử lý: ${actorLabel}\n` +
+          `• Khách hàng: <b>${escapeTelegramHtml(custName)}</b>` +
+          (taxId ? ` (MST: <code>${escapeTelegramHtml(taxId)}</code>)` : "") +
+          `\n` +
+          `• Dịch vụ: <b>${escapeTelegramHtml(svcLabel)}</b>\n` +
+          reasonLine +
+          `• Thời gian: <code>${escapeTelegramHtml(nowInfo.timeVN)} ${escapeTelegramHtml(
+            nowInfo.todayVN
+          )}</code>`;
+
+        const targetChats = new Set<string>();
+        if (found.chatId) {
+          targetChats.add(found.chatId);
+        } else {
+          for (const pc of telegramState.pairedChats) {
+            if (isAdminTelegramChat(pc.chatId)) targetChats.add(pc.chatId);
+          }
+          for (const envId of getTelegramAllowedEnvChatIds()) {
+            targetChats.add(envId);
+          }
+        }
+
+        for (const cid of targetChats) {
+          await sendTelegramMessage(botToken, cid, notifyHtml, {
+            ...(cid === found.chatId && found.messageId
+              ? { replyToMessageId: found.messageId }
+              : {}),
+          });
+          telegramNotified = true;
+        }
+      } catch (notifyErr) {
+        console.warn("[Telegram] Failed to notify bot on inbox dismiss:", notifyErr);
+      }
+    }
+
+    res.json({ ok: true, id, action: mode, telegramNotified });
+  });
+
   app.post("/api/telegram/webhook-config", async (req, res) => {
     if (!requireAdminSession(req, res)) return;
     try {

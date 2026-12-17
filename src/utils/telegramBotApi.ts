@@ -448,6 +448,37 @@ export async function deleteTelegramInboxItem(id: string): Promise<void> {
   }
 }
 
+export async function dismissTelegramInboxItem(
+  id: string,
+  params: { action: 'reject' | 'delete'; reason?: string }
+): Promise<{ ok: boolean; telegramNotified: boolean }> {
+  const resp = await fetch(`/api/telegram/inbox/${encodeURIComponent(id)}/dismiss`, {
+    method: 'POST',
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      action: params.action,
+      ...(params.reason ? { reason: params.reason.trim().slice(0, 300) } : {}),
+    }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    telegramNotified?: boolean;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok) {
+    throw new Error(
+      data.error ||
+        (params.action === 'reject'
+          ? 'Không thể gửi từ chối yêu cầu hợp đồng.'
+          : 'Không thể xóa yêu cầu hợp đồng.')
+    );
+  }
+  return {
+    ok: true,
+    telegramNotified: Boolean(data.telegramNotified),
+  };
+}
+
 export async function configureTelegramWebhook(enable: boolean): Promise<{
   mode: 'polling' | 'webhook';
   webhookUrl: string;
