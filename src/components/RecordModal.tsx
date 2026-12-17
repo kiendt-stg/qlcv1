@@ -38,7 +38,9 @@ import {
   ToastType,
 } from '../types';
 import {
+  DEFAULT_TAX_RATE_PCT,
   buildCustomerDirectory,
+  computeTaxRatePctFromAmount,
   formatDateVN,
   formatPeriodLabel,
   formatQtyVN,
@@ -49,6 +51,7 @@ import {
   parseRecordServices,
   parseVNDateInputToISO,
   parseVnIntegerInput,
+  resolveTaxRatePct,
   suggestNextContractNumber,
 } from '../utils/formatters';
 import {
@@ -123,6 +126,8 @@ export interface DraftConversionPrefill {
   packageName?: string;
   cycleMonths?: number;
   feePreTax?: number;
+  taxRatePct?: number;
+  serviceTaxOverride?: number;
   equipmentFee?: number;
   equipmentQty?: number;
   preferredTemplateId?: string;
@@ -247,6 +252,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [serviceQty, setServiceQty] = useState('1');
   const [packageName, setPackageName] = useState('');
   const [feePreTax, setFeePreTax] = useState('');
+  const [taxRatePct, setTaxRatePct] = useState('8');
+  const [serviceTaxOverride, setServiceTaxOverride] = useState('');
   const [equipmentFee, setEquipmentFee] = useState('0');
   const [equipmentQty, setEquipmentQty] = useState('0');
   const [showEquipmentFields, setShowEquipmentFields] = useState(false);
@@ -438,6 +445,16 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setServiceQty(formatQtyVN(parseVnIntegerInput(editingRecord.serviceQty, 1, 1)));
       setPackageName(editingRecord.packageName || '');
       setFeePreTax(String(Number(editingRecord.feePreTax) || 0));
+      setTaxRatePct(
+        String(resolveTaxRatePct(editingRecord.taxRatePct, DEFAULT_TAX_RATE_PCT))
+      );
+      setServiceTaxOverride(
+        editingRecord.serviceTaxOverride !== undefined &&
+          editingRecord.serviceTaxOverride !== null &&
+          Number.isFinite(Number(editingRecord.serviceTaxOverride))
+          ? formatQtyVN(Math.max(0, Math.round(Number(editingRecord.serviceTaxOverride))))
+          : ''
+      );
       setEquipmentFee(String(Number(editingRecord.equipmentFee) || 0));
       setEquipmentQty(String(Number(editingRecord.equipmentQty) || 0));
 
@@ -528,6 +545,30 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setServiceQty('1');
       setPackageName(prefillInvoice.serviceDescription || '');
       setFeePreTax(prefillInvoice.feePreTax > 0 ? String(prefillInvoice.feePreTax) : '');
+      const inferredTaxPct = (() => {
+        const pre = Number(prefillInvoice.feePreTax) || 0;
+        const post = Number(prefillInvoice.totalAfterTax) || 0;
+        if (pre > 0 && post >= pre) {
+          const ratioPct = ((post - pre) / pre) * 100;
+          const common = [0, 5, 8, 10];
+          const near = common.find((r) => Math.abs(ratioPct - r) < 0.25);
+          if (near !== undefined) return near;
+          return Math.round(ratioPct * 100) / 100;
+        }
+        return DEFAULT_TAX_RATE_PCT;
+      })();
+      setTaxRatePct(String(inferredTaxPct));
+      const preInv = Number(prefillInvoice.feePreTax) || 0;
+      const postInv = Number(prefillInvoice.totalAfterTax) || 0;
+      if (
+        preInv > 0 &&
+        postInv >= preInv &&
+        Math.round(preInv * (1 + inferredTaxPct / 100)) !== Math.round(postInv)
+      ) {
+        setServiceTaxOverride(formatQtyVN(Math.round(postInv - preInv)));
+      } else {
+        setServiceTaxOverride('');
+      }
       setEquipmentFee('0');
       setEquipmentQty('0');
       setInvoiceDateISO(invIso);
@@ -631,6 +672,16 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setFeePreTax(
         prefillDraft.feePreTax && prefillDraft.feePreTax > 0 ? String(prefillDraft.feePreTax) : ''
       );
+      setTaxRatePct(
+        String(resolveTaxRatePct(prefillDraft.taxRatePct, DEFAULT_TAX_RATE_PCT))
+      );
+      setServiceTaxOverride(
+        prefillDraft.serviceTaxOverride !== undefined &&
+          prefillDraft.serviceTaxOverride !== null &&
+          Number.isFinite(Number(prefillDraft.serviceTaxOverride))
+          ? formatQtyVN(Math.max(0, Math.round(Number(prefillDraft.serviceTaxOverride))))
+          : ''
+      );
       setEquipmentFee(
         String(prefillDraft.equipmentFee && prefillDraft.equipmentFee > 0 ? prefillDraft.equipmentFee : 0)
       );
@@ -716,6 +767,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setFeePreTax(
         prefillQuote.feePreTax && prefillQuote.feePreTax > 0 ? String(prefillQuote.feePreTax) : ''
       );
+      setTaxRatePct(String(DEFAULT_TAX_RATE_PCT));
+      setServiceTaxOverride('');
       setEquipmentFee(
         prefillQuote.equipmentFee && prefillQuote.equipmentFee > 0
           ? String(prefillQuote.equipmentFee)
@@ -793,6 +846,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setServiceQty('1');
       setPackageName('');
       setFeePreTax('');
+      setTaxRatePct(String(DEFAULT_TAX_RATE_PCT));
+      setServiceTaxOverride('');
       setEquipmentFee('0');
       setEquipmentQty('0');
       setInvoiceDateText('');
@@ -1855,6 +1910,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       serviceQty: parseVnIntegerInput(serviceQty, 1, 1),
       packageName: packageName.trim(),
       feePreTax: feeVal,
+      taxRatePct: resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT),
+      ...(serviceTaxOverride.trim() !== ''
+        ? { serviceTaxOverride: parseVnIntegerInput(serviceTaxOverride, 0, 0) }
+        : {}),
       equipmentFee: Math.max(0, Number(equipmentFee) || 0),
       equipmentQty: Math.max(0, Math.round(Number(equipmentQty) || 0)),
       invoiceDate: parsedInvISO,
@@ -1886,8 +1945,15 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const hasEquipmentValues = numericEquipFee > 0 || numericEquipQty > 0;
   const equipmentExpanded = showEquipmentFields || hasEquipmentValues;
 
-  const liveServiceAfterTax = Math.round(liveSubtotalPreTax * 1.08);
-  const liveEquipAfterTax = Math.round(numericEquipFee * 1.08);
+  const liveTaxRatePct = resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT);
+  const liveTaxMultiplier = 1 + liveTaxRatePct / 100;
+  const liveAutoServiceTax = Math.round(liveSubtotalPreTax * liveTaxMultiplier) - liveSubtotalPreTax;
+  const hasManualTaxInput = serviceTaxOverride.trim() !== '';
+  const liveServiceTaxAmount = hasManualTaxInput
+    ? parseVnIntegerInput(serviceTaxOverride, 0, 0)
+    : liveAutoServiceTax;
+  const liveServiceAfterTax = liveSubtotalPreTax + liveServiceTaxAmount;
+  const liveEquipAfterTax = Math.round(numericEquipFee * liveTaxMultiplier);
   const liveTotalAfterTax = liveServiceAfterTax + liveEquipAfterTax;
   const numericUnitPct = Math.max(0, Number(unitSalaryPct) || 0);
   const numericCommPct = Math.max(0, Number(commissionPct) || 0);
@@ -1958,7 +2024,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 {editingRecord ? 'Chỉnh Sửa Thông Tin Hợp Đồng' : 'Thêm Công Việc / Hợp Đồng Mới'}
               </h3>
               <p className="text-xs text-slate-500 truncate">
-                Điền theo 4 bước bên dưới · Hệ thống tự tính VAT 8%, hết hạn và tạm tính lương
+                Điền theo 4 bước bên dưới · Hệ thống tự tính thuế VAT, hết hạn và tạm tính lương
               </p>
             </div>
           </div>
@@ -3234,7 +3300,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     type="text"
                     inputMode="numeric"
                     value={serviceQty}
-                    onChange={(e) => setServiceQty(e.target.value)}
+                    onChange={(e) => {
+                      setServiceQty(e.target.value);
+                      if (hasManualTaxInput) setServiceTaxOverride('');
+                    }}
                     onBlur={() =>
                       setServiceQty(formatQtyVN(parseVnIntegerInput(serviceQty, 1, 1)))
                     }
@@ -3278,7 +3347,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
-                <div className={equipmentExpanded ? 'sm:col-span-6' : 'sm:col-span-8'}>
+                <div className={equipmentExpanded ? 'sm:col-span-4' : 'sm:col-span-5'}>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Phí DV trước thuế (VNĐ) <span className="text-red-500">*</span>
                   </label>
@@ -3289,7 +3358,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     min={0.0001}
                     step="any"
                     value={feePreTax}
-                    onChange={(e) => setFeePreTax(e.target.value)}
+                    onChange={(e) => {
+                      setFeePreTax(e.target.value);
+                      if (hasManualTaxInput) setServiceTaxOverride('');
+                    }}
                     placeholder="Nhập số tiền trước thuế (VD: 1650000)"
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold tabular-nums text-[#005aab] focus:outline-none focus:border-[#005aab]"
                   />
@@ -3302,12 +3374,112 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         </span>
                         <span className="text-slate-400">·</span>
                         <span className="text-[#005aab] font-semibold">
-                          Tổng tiền sau thuế (8%): {formatVND(liveServiceAfterTax)}
+                          Sau thuế ({liveTaxRatePct}%): {formatVND(liveServiceAfterTax)}
                         </span>
                       </>
                     ) : (
                       <span className="text-slate-400">Nhập giá trị trước VAT để tự tính doanh thu</span>
                     )}
+                  </div>
+                </div>
+
+                <div className={equipmentExpanded ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Thuế (%)
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {[0, 5, 8, 10].map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => {
+                            setTaxRatePct(String(rate));
+                            setServiceTaxOverride('');
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer transition ${
+                            !hasManualTaxInput && liveTaxRatePct === rate
+                              ? 'bg-[#005aab] text-white border-[#005aab]'
+                              : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {rate}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.5"
+                    value={taxRatePct}
+                    onChange={(e) => {
+                      setTaxRatePct(e.target.value);
+                      setServiceTaxOverride('');
+                    }}
+                    onBlur={() =>
+                      setTaxRatePct(String(resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT)))
+                    }
+                    placeholder="8"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold tabular-nums text-amber-700 focus:outline-none focus:border-[#005aab]"
+                  />
+                  <div className="mt-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-slate-600 mb-0.5">
+                      <span>Tiền thuế (đ)</span>
+                      {hasManualTaxInput && (
+                        <button
+                          type="button"
+                          onClick={() => setServiceTaxOverride('')}
+                          className="text-[10px] text-[#005aab] hover:underline cursor-pointer"
+                        >
+                          Tính theo %
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={
+                        hasManualTaxInput
+                          ? serviceTaxOverride
+                          : formatQtyVN(liveAutoServiceTax)
+                      }
+                      onFocus={(e) => {
+                        if (!hasManualTaxInput) {
+                          setServiceTaxOverride(formatQtyVN(liveAutoServiceTax));
+                        }
+                        e.currentTarget.select();
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setServiceTaxOverride(raw);
+                        if (raw.trim() !== '' && liveSubtotalPreTax > 0) {
+                          const amt = parseVnIntegerInput(raw, -1, 0);
+                          if (amt >= 0) {
+                            setTaxRatePct(
+                              String(
+                                computeTaxRatePctFromAmount(amt, liveSubtotalPreTax, liveTaxRatePct)
+                              )
+                            );
+                          }
+                        }
+                      }}
+                      onBlur={() => {
+                        if (serviceTaxOverride.trim() === '') {
+                          setServiceTaxOverride('');
+                          return;
+                        }
+                        const parsed = parseVnIntegerInput(serviceTaxOverride, -1, 0);
+                        if (parsed < 0) {
+                          setServiceTaxOverride('');
+                        } else {
+                          setServiceTaxOverride(formatQtyVN(parsed));
+                        }
+                      }}
+                      placeholder="Nhập tiền thuế (đ)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-slate-800 focus:outline-none focus:border-[#005aab]"
+                    />
                   </div>
                 </div>
 
@@ -3349,7 +3521,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       />
                       {numericEquipFee > 0 && (
                         <div className="text-[11px] text-purple-700 font-medium mt-1 tabular-nums">
-                          Sau VAT: {formatVND(liveEquipAfterTax)}
+                          Sau VAT ({liveTaxRatePct}%): {formatVND(liveEquipAfterTax)}
                         </div>
                       )}
                     </div>

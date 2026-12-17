@@ -266,7 +266,7 @@ export const AiSmartQuotePanel: React.FC<AiSmartQuotePanelProps> = ({
           <div className="flex-1 rounded-xl border border-slate-200 bg-slate-50/50 p-6 flex flex-col items-center justify-center text-center gap-2">
             <Calculator className="w-8 h-8 text-[#005aab]" />
             <div className="text-sm font-semibold text-slate-900">
-              Đề xuất phương án gói cước &amp; tính sẵn VAT 8%
+              Đề xuất phương án gói cước &amp; tính sẵn thuế VAT
             </div>
             <p className="text-xs text-slate-500 max-w-md">
               AI tự đối chiếu nhu cầu khách hàng với toàn bộ bảng báo giá bạn đã tải lên để đề xuất 2–3 phương án kèm tin nhắn báo giá gửi Zalo và nút chuyển thẳng sang Hợp đồng.

@@ -198,7 +198,10 @@ function buildLineItemsTable(record: ContractRecord, serviceQtyOverride?: number
   const svcQty = parseVnIntegerInput(serviceQtyOverride ?? m.serviceQty ?? record.serviceQty, 1, 1);
   const svcUnit = m.unitFeePreTax;
   const svcPreTaxTotal = Math.round(svcUnit * svcQty);
-  const svcAfterTaxTotal = Math.round(svcPreTaxTotal * 1.08);
+  const svcAfterTaxTotal =
+    svcQty === m.serviceQty
+      ? m.serviceAfterTax
+      : Math.round(svcPreTaxTotal * (1 + m.taxRatePct / 100));
   const serviceVat = svcAfterTaxTotal - svcPreTaxTotal;
   const equipVat = m.equipAfterTax - m.equipFeePreTax;
   const totalPreTax = svcPreTaxTotal + m.equipFeePreTax;
@@ -232,7 +235,7 @@ function buildLineItemsTable(record: ContractRecord, serviceQtyOverride?: number
         headerCell('Nội dung dịch vụ / Thiết bị', 36, AlignmentType.LEFT),
         headerCell('SL / Chu kỳ', 13, AlignmentType.CENTER),
         headerCell('Trước thuế', 15, AlignmentType.RIGHT),
-        headerCell('VAT (8%)', 13, AlignmentType.RIGHT),
+        headerCell(`VAT (${m.taxRatePct}%)`, 13, AlignmentType.RIGHT),
         headerCell('Thành tiền', 16, AlignmentType.RIGHT),
       ],
     }),

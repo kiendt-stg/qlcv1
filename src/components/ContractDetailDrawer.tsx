@@ -26,6 +26,7 @@ import {
   isPeriodLocked,
   isRecordLocked,
   parseRecordServices,
+  parseVnIntegerInput,
 } from '../utils/formatters';
 
 interface ContractDetailDrawerProps {
@@ -48,6 +49,8 @@ interface ContractDetailDrawerProps {
       | 'invoiceDate'
       | 'invoiceNo'
       | 'paymentDate'
+      | 'taxRatePct'
+      | 'serviceTaxOverride'
       | 'unitSalaryPct'
       | 'commissionPct',
     rawValue: string
@@ -86,13 +89,18 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   const [invoiceDateDraft, setInvoiceDateDraft] = useState('');
   const [invoiceNoDraft, setInvoiceNoDraft] = useState('');
   const [paymentDateDraft, setPaymentDateDraft] = useState('');
+  const [taxRateDraft, setTaxRateDraft] = useState('8');
+  const [taxAmountDraft, setTaxAmountDraft] = useState('0');
 
   useEffect(() => {
     if (!record) return;
     setInvoiceDateDraft(record.invoiceDate ? formatDateVN(record.invoiceDate) : '');
     setInvoiceNoDraft(record.invoiceNo || '');
     setPaymentDateDraft(record.paymentDate ? formatDateVN(record.paymentDate) : '');
-  }, [record]);
+    const metrics = computeRecordMetrics(record, selectedPeriod);
+    setTaxRateDraft(String(metrics.taxRatePct));
+    setTaxAmountDraft(formatQtyVN(metrics.serviceTaxAmount));
+  }, [record, selectedPeriod]);
 
   useEffect(() => {
     if (!record) return;
@@ -409,7 +417,69 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                 <dd className="font-semibold text-slate-900">{formatVND(m.feePreTax)}</dd>
               </div>
               <div>
-                <dt className="text-[11px] text-slate-500">Tổng tiền sau thuế (8%)</dt>
+                <dt className="text-[11px] text-slate-500 mb-0.5">Thuế (% &amp; Tiền thuế đ)</dt>
+                <dd className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-flex items-center gap-0.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.5"
+                      disabled={locked}
+                      value={taxRateDraft}
+                      onChange={(e) => setTaxRateDraft(e.target.value)}
+                      onBlur={() => {
+                        if (taxRateDraft.trim() === '') {
+                          setTaxRateDraft(String(m.taxRatePct));
+                          return;
+                        }
+                        const num = Number(taxRateDraft);
+                        if (!Number.isFinite(num) || num < 0 || num > 100) {
+                          setTaxRateDraft(String(m.taxRatePct));
+                          return;
+                        }
+                        if (num !== m.taxRatePct) {
+                          void onInlineFieldUpdate(record.id, 'taxRatePct', String(num));
+                        }
+                      }}
+                      className="w-14 h-6 px-1 rounded border border-slate-300 text-xs font-bold text-amber-700 text-center tabular-nums"
+                    />
+                    <span className="text-[11px] text-slate-500">%</span>
+                  </div>
+                  <div className="inline-flex items-center gap-0.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      disabled={locked}
+                      value={taxAmountDraft}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setTaxAmountDraft(e.target.value)}
+                      onBlur={() => {
+                        if (taxAmountDraft.trim() === '') {
+                          void onInlineFieldUpdate(record.id, 'serviceTaxOverride', '');
+                          return;
+                        }
+                        const parsed = parseVnIntegerInput(taxAmountDraft, -1, 0);
+                        if (parsed < 0) {
+                          setTaxAmountDraft(formatQtyVN(m.serviceTaxAmount));
+                          return;
+                        }
+                        setTaxAmountDraft(formatQtyVN(parsed));
+                        if (parsed !== m.serviceTaxAmount) {
+                          void onInlineFieldUpdate(record.id, 'serviceTaxOverride', String(parsed));
+                        }
+                      }}
+                      title="Nhập trực tiếp số tiền thuế (VNĐ) hoặc xóa trống để tính lại theo %"
+                      className="w-24 h-6 px-1.5 rounded border border-slate-300 text-xs font-semibold text-slate-800 text-right tabular-nums"
+                    />
+                    <span className="text-[11px] text-slate-500">₫</span>
+                  </div>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">
+                  Tổng tiền sau thuế ({m.taxRatePct}%)
+                </dt>
                 <dd className="font-semibold text-[#005aab]">{formatVND(m.serviceAfterTax)}</dd>
                 {m.equipFeePreTax > 0 && (
                   <div className="text-[10px] text-slate-500">

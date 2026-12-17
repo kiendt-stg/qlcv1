@@ -36,6 +36,8 @@ export interface DraftContractSnapshot {
   packageName?: string;
   cycleMonths?: number;
   feePreTax?: number;
+  taxRatePct?: number;
+  serviceTaxOverride?: number;
   equipmentFee?: number;
   equipmentQty?: number;
   preferredTemplateId?: string;

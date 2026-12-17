@@ -358,15 +358,55 @@ export function numberToVietnameseCurrencyWords(amount: number): string {
   return sentence.charAt(0).toUpperCase() + sentence.slice(1) + ' đồng chẵn./.';
 }
 
+export const DEFAULT_TAX_RATE_PCT = 8;
+
+export function resolveTaxRatePct(
+  raw: number | string | null | undefined,
+  fallback = DEFAULT_TAX_RATE_PCT
+): number {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === 'string') {
+    const cleaned = raw.trim().replace('%', '').replace(',', '.');
+    if (!cleaned) return fallback;
+    const parsed = Number(cleaned);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.round(Math.min(100, Math.max(0, parsed)) * 100) / 100;
+  }
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.round(Math.min(100, Math.max(0, raw)) * 100) / 100;
+}
+
+export function computeTaxRatePctFromAmount(
+  taxAmount: number,
+  feePreTax: number,
+  fallback = DEFAULT_TAX_RATE_PCT
+): number {
+  if (!Number.isFinite(feePreTax) || feePreTax <= 0) return fallback;
+  const pct = (Math.max(0, taxAmount) / feePreTax) * 100;
+  return Math.round(Math.min(100, Math.max(0, pct)) * 100) / 100;
+}
+
 export function computeRecordMetrics(rec: ContractRecord, selectedPeriod: string): RecordMetrics {
   const unitFeePreTax = Number(rec.feePreTax) || 0;
   const serviceQty = parseVnIntegerInput(rec.serviceQty, 1, 1);
   const feePreTax = Math.round(unitFeePreTax * serviceQty);
+  const taxRatePct = resolveTaxRatePct(rec.taxRatePct, DEFAULT_TAX_RATE_PCT);
+  const taxMultiplier = 1 + taxRatePct / 100;
   const equipFeePreTax = Number(rec.equipmentFee) || 0;
   const equipQty = Number(rec.equipmentQty) || 0;
 
-  const serviceAfterTax = Math.round(feePreTax * 1.08);
-  const equipAfterTax = Math.round(equipFeePreTax * 1.08);
+  const isManualTaxAmount =
+    rec.serviceTaxOverride !== undefined &&
+    rec.serviceTaxOverride !== null &&
+    String(rec.serviceTaxOverride).trim() !== '' &&
+    Number.isFinite(Number(rec.serviceTaxOverride)) &&
+    Number(rec.serviceTaxOverride) >= 0;
+  const rawServiceAfterTax = Math.round(feePreTax * taxMultiplier);
+  const serviceTaxAmount = isManualTaxAmount
+    ? Math.max(0, Math.round(Number(rec.serviceTaxOverride)))
+    : rawServiceAfterTax - feePreTax;
+  const serviceAfterTax = feePreTax + serviceTaxAmount;
+  const equipAfterTax = Math.round(equipFeePreTax * taxMultiplier);
   const feeAfterTax = serviceAfterTax + equipAfterTax;
 
   const hasInvoiceDate = Boolean(rec.invoiceDate && rec.invoiceDate.trim());
@@ -428,6 +468,9 @@ export function computeRecordMetrics(rec: ContractRecord, selectedPeriod: string
     unitFeePreTax,
     serviceQty,
     feePreTax,
+    taxRatePct,
+    serviceTaxAmount,
+    isManualTaxAmount,
     equipFeePreTax,
     equipQty,
     serviceAfterTax,

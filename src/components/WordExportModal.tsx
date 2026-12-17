@@ -35,9 +35,11 @@ import {
   UserProfile,
 } from '../types';
 import {
+  DEFAULT_TAX_RATE_PCT,
   buildCustomerDirectory,
   computeRecordMetrics,
   computeRenewalInfo,
+  computeTaxRatePctFromAmount,
   formatDateVN,
   formatQtyVN,
   formatVND,
@@ -46,6 +48,7 @@ import {
   numberToVietnameseCurrencyWords,
   parseRecordServices,
   parseVnIntegerInput,
+  resolveTaxRatePct,
   suggestNextContractNumber,
 } from '../utils/formatters';
 import type {
@@ -105,7 +108,7 @@ const TEMPLATE_LABELS: Record<
   CONTRACT: {
     title: 'Hợp đồng cung cấp dịch vụ',
     shortTitle: 'Hợp đồng',
-    subtitle: 'Đầy đủ điều khoản Bên A/B, bảng giá 8% VAT và khối ký tên chuẩn',
+    subtitle: 'Đầy đủ điều khoản Bên A/B, bảng giá đã VAT và khối ký tên chuẩn',
   },
   HANDOVER: {
     title: 'Biên bản bàn giao & nghiệm thu',
@@ -180,6 +183,8 @@ interface WordExportModalProps {
       handoverContactIdCard?: string;
       handoverContactIdDate?: string;
       serviceQty?: number;
+      taxRatePct?: number;
+      serviceTaxOverride?: number;
     }
   ) => Promise<void>;
   onContractGenerated?: (saved: GeneratedContractMeta) => void;
@@ -238,6 +243,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [showExtraContractFields, setShowExtraContractFields] = useState(false);
   const [showDraftPricing, setShowDraftPricing] = useState(false);
   const [serviceQty, setServiceQty] = useState('1');
+  const [taxRatePct, setTaxRatePct] = useState('8');
+  const [serviceTaxOverride, setServiceTaxOverride] = useState('');
   const [draftServices, setDraftServices] = useState<string[]>(['VNPT-CA']);
   const [draftPackageName, setDraftPackageName] = useState('');
   const [draftCycleMonths, setDraftCycleMonths] = useState('12');
@@ -311,7 +318,21 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
   const effectiveRecord = useMemo<ContractRecord | null>(() => {
     if (!record) return null;
-    if (!isPreSignDraft) return record;
+    const resolvedTaxPct = resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT);
+    const parsedQty = parseVnIntegerInput(serviceQty, 1, 1);
+    const parsedTaxOvr =
+      serviceTaxOverride.trim() !== ''
+        ? parseVnIntegerInput(serviceTaxOverride, -1, 0)
+        : undefined;
+    const hasValidTaxOvr = parsedTaxOvr !== undefined && parsedTaxOvr >= 0;
+    if (!isPreSignDraft) {
+      return {
+        ...record,
+        serviceQty: parsedQty,
+        taxRatePct: resolvedTaxPct,
+        ...(hasValidTaxOvr ? { serviceTaxOverride: parsedTaxOvr } : { serviceTaxOverride: undefined }),
+      };
+    }
     const cleanSvcs = draftServices.length > 0 ? draftServices : [record.service || 'VNPT-CA'];
     return {
       ...record,
@@ -319,8 +340,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       services: cleanSvcs,
       packageName: draftPackageName.trim(),
       cycleMonths: Math.max(0, Math.round(Number(draftCycleMonths) || 0)),
-      serviceQty: parseVnIntegerInput(serviceQty, 1, 1),
+      serviceQty: parsedQty,
       feePreTax: Math.max(0, Number(draftFeePreTax) || 0),
+      taxRatePct: resolvedTaxPct,
+      ...(hasValidTaxOvr ? { serviceTaxOverride: parsedTaxOvr } : { serviceTaxOverride: undefined }),
       equipmentFee: Math.max(0, Number(draftEquipmentFee) || 0),
       equipmentQty: Math.max(0, Math.round(Number(draftEquipmentQty) || 0)),
       customerName: customerName.trim() || record.customerName,
@@ -333,6 +356,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     draftPackageName,
     draftCycleMonths,
     serviceQty,
+    taxRatePct,
+    serviceTaxOverride,
     draftFeePreTax,
     draftEquipmentFee,
     draftEquipmentQty,
@@ -463,6 +488,14 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       )
     );
     setServiceQty(formatQtyVN(parseVnIntegerInput(record.serviceQty, 1, 1)));
+    setTaxRatePct(String(resolveTaxRatePct(record.taxRatePct, DEFAULT_TAX_RATE_PCT)));
+    setServiceTaxOverride(
+      record.serviceTaxOverride !== undefined &&
+        record.serviceTaxOverride !== null &&
+        Number.isFinite(Number(record.serviceTaxOverride))
+        ? formatQtyVN(Math.max(0, Math.round(Number(record.serviceTaxOverride))))
+        : ''
+    );
     setDraftServices(initialDraftSvcs);
     setDraftPackageName(record.packageName || '');
     setDraftCycleMonths(String(Number(record.cycleMonths) >= 0 ? Number(record.cycleMonths) : 12));
@@ -715,6 +748,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         handoverContactIdCard,
         handoverContactIdDate,
         serviceQty,
+        taxRatePct,
+        serviceTaxOverride,
         handoverNote,
         customMergeVars,
         recordId: effectiveRecord?.id,
@@ -722,6 +757,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         packageName: effectiveRecord?.packageName,
         cycleMonths: effectiveRecord?.cycleMonths,
         feePreTax: effectiveRecord?.feePreTax,
+        taxRateEffective: effectiveRecord?.taxRatePct,
+        taxOvrEffective: effectiveRecord?.serviceTaxOverride,
         equipmentFee: effectiveRecord?.equipmentFee,
         equipmentQty: effectiveRecord?.equipmentQty,
       }),
@@ -758,6 +795,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       handoverContactIdCard,
       handoverContactIdDate,
       serviceQty,
+      taxRatePct,
+      serviceTaxOverride,
       handoverNote,
       customMergeVars,
       effectiveRecord,
@@ -966,6 +1005,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         handoverContactIdCard: handoverContactIdCard.trim() || undefined,
         handoverContactIdDate: handoverContactIdDate.trim() || undefined,
         serviceQty: parsedServiceQty,
+        taxRatePct: resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT),
+        ...(serviceTaxOverride.trim() !== ''
+          ? { serviceTaxOverride: parseVnIntegerInput(serviceTaxOverride, 0, 0) }
+          : { serviceTaxOverride: undefined }),
       });
     } finally {
       setSavingLegal(false);
@@ -1134,6 +1177,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
             packageName: activeRecord.packageName || '',
             cycleMonths: Number(activeRecord.cycleMonths) >= 0 ? Number(activeRecord.cycleMonths) : 12,
             feePreTax: Math.max(0, Number(activeRecord.feePreTax) || 0),
+            taxRatePct: metrics.taxRatePct,
+            ...(metrics.isManualTaxAmount ? { serviceTaxOverride: metrics.serviceTaxAmount } : {}),
             equipmentFee: Math.max(0, Number(activeRecord.equipmentFee) || 0),
             equipmentQty: Math.max(0, Math.round(Number(activeRecord.equipmentQty) || 0)),
             preferredTemplateId: selectedCustomTemplate?.id || activeRecord.preferredTemplateId || '',
@@ -2259,31 +2304,111 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                       className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Số lượng dịch vụ (trên bảng cước)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={serviceQty}
-                      onChange={(e) => setServiceQty(e.target.value)}
-                      onBlur={() =>
-                        setServiceQty(formatQtyVN(parseVnIntegerInput(serviceQty, 1, 1)))
-                      }
-                      placeholder="VD: 1, 20.000, 100.000"
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-semibold tabular-nums"
-                    />
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        SL dịch vụ
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={serviceQty}
+                        onChange={(e) => {
+                          setServiceQty(e.target.value);
+                          if (serviceTaxOverride.trim() !== '') setServiceTaxOverride('');
+                        }}
+                        onBlur={() =>
+                          setServiceQty(formatQtyVN(parseVnIntegerInput(serviceQty, 1, 1)))
+                        }
+                        placeholder="VD: 1, 20.000"
+                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Thuế (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="0.5"
+                        value={taxRatePct}
+                        onChange={(e) => {
+                          setTaxRatePct(e.target.value);
+                          setServiceTaxOverride('');
+                        }}
+                        onBlur={() =>
+                          setTaxRatePct(
+                            String(resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT))
+                          )
+                        }
+                        placeholder="8"
+                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-bold text-amber-700 tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Tiền thuế (đ)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={
+                          serviceTaxOverride.trim() !== ''
+                            ? serviceTaxOverride
+                            : formatQtyVN(metrics.serviceTaxAmount)
+                        }
+                        onFocus={(e) => {
+                          if (serviceTaxOverride.trim() === '') {
+                            setServiceTaxOverride(formatQtyVN(metrics.serviceTaxAmount));
+                          }
+                          e.currentTarget.select();
+                        }}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setServiceTaxOverride(raw);
+                          if (raw.trim() !== '' && metrics.feePreTax > 0) {
+                            const amt = parseVnIntegerInput(raw, -1, 0);
+                            if (amt >= 0) {
+                              setTaxRatePct(
+                                String(
+                                  computeTaxRatePctFromAmount(
+                                    amt,
+                                    metrics.feePreTax,
+                                    metrics.taxRatePct
+                                  )
+                                )
+                              );
+                            }
+                          }
+                        }}
+                        onBlur={() => {
+                          if (serviceTaxOverride.trim() === '') {
+                            setServiceTaxOverride('');
+                            return;
+                          }
+                          const parsed = parseVnIntegerInput(serviceTaxOverride, -1, 0);
+                          if (parsed < 0) {
+                            setServiceTaxOverride('');
+                          } else {
+                            setServiceTaxOverride(formatQtyVN(parsed));
+                          }
+                        }}
+                        placeholder="Tự tính"
+                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold tabular-nums text-right"
+                      />
+                    </div>
                   </div>
                   <div className="flex items-end pb-1 text-[11px] text-slate-600 tabular-nums">
                     <span>
                       Đơn giá trước thuế:{' '}
                       <strong className="text-slate-900">
-                        {formatVND(Math.round(metrics.unitFeePreTax * parsedServiceQty))}
+                        {formatVND(metrics.feePreTax)}
                       </strong>{' '}
-                      ({formatVND(metrics.unitFeePreTax)} × {formatQtyVN(parsedServiceQty)}) · Sau thuế 8%:{' '}
+                      ({formatVND(metrics.unitFeePreTax)} × {formatQtyVN(parsedServiceQty)}) · Sau thuế {metrics.taxRatePct}%:{' '}
                       <strong className="text-[#005aab]">
-                        {formatVND(Math.round(metrics.unitFeePreTax * parsedServiceQty * 1.08))}
+                        {formatVND(metrics.serviceAfterTax)}
                       </strong>
                     </span>
                   </div>
@@ -2746,7 +2871,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                         </div>
                       )}
                       <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between font-bold text-[#005aab]">
-                        <span>Tổng giá trị (đã VAT 8%):</span>
+                        <span>Tổng giá trị (đã VAT {metrics.taxRatePct}%):</span>
                         <span>{formatVND(metrics.feeAfterTax)}</span>
                       </div>
                       <div className="text-[10px] italic text-slate-600">

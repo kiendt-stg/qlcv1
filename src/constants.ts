@@ -44,7 +44,7 @@ export const DEFAULT_DOC_STATUSES: string[] = [
 
 export const KPI_METRICS_CONFIG: KpiMetricConfig[] = [
   { id: 'totalFeePreTax', label: 'Doanh thu dịch vụ (Trước thuế)', badgeColor: 'blue', defaultVisible: true },
-  { id: 'totalFeeAfterTax', label: 'Doanh thu dịch vụ (Sau thuế 8%)', badgeColor: 'indigo', defaultVisible: false },
+  { id: 'totalFeeAfterTax', label: 'Doanh thu dịch vụ (Sau thuế)', badgeColor: 'indigo', defaultVisible: false },
   { id: 'unbilledAmount', label: 'Chưa xuất hóa đơn (Sau thuế)', badgeColor: 'red', defaultVisible: true },
   { id: 'unpaidAmount', label: 'Công nợ chưa thu (Sau thuế)', badgeColor: 'amber', defaultVisible: true },
   { id: 'paidAmount', label: 'Đã thanh toán (Sau thuế)', badgeColor: 'emerald', defaultVisible: false },

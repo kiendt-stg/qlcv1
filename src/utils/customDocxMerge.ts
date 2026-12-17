@@ -156,7 +156,10 @@ export function buildWordMergeData(
   const svcQty = parseVnIntegerInput(form.serviceQty ?? m.serviceQty ?? record.serviceQty, 1, 1);
   const svcUnitPreTax = m.unitFeePreTax;
   const svcFeePreTaxTotal = Math.round(svcUnitPreTax * svcQty);
-  const serviceAfterTaxTotal = Math.round(svcFeePreTaxTotal * 1.08);
+  const serviceAfterTaxTotal =
+    svcQty === m.serviceQty
+      ? m.serviceAfterTax
+      : Math.round(svcFeePreTaxTotal * (1 + m.taxRatePct / 100));
   const serviceVat = serviceAfterTaxTotal - svcFeePreTaxTotal;
   const equipVat = m.equipAfterTax - m.equipFeePreTax;
   const totalPreTax = svcFeePreTaxTotal + m.equipFeePreTax;
@@ -415,6 +418,8 @@ export function buildWordMergeData(
     tien_vat_so: formatNumberNoUnit(totalVat),
     vat: formatVND(totalVat),
     thue_vat: formatVND(totalVat),
+    thue_suat: `${m.taxRatePct}%`,
+    vat_pct: String(m.taxRatePct),
     tong_sau_thue: formatVND(feeAfterTaxTotal),
     tong_sau_thue_so: formatNumberNoUnit(feeAfterTaxTotal),
     tong_tien: formatVND(feeAfterTaxTotal),

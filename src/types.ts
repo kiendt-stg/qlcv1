@@ -45,6 +45,8 @@ export interface ContractRecord {
   serviceQty?: number;
   packageName: string;
   feePreTax: number;
+  taxRatePct?: number;
+  serviceTaxOverride?: number;
   equipmentFee: number;
   equipmentQty: number;
   invoiceDate: string;
@@ -138,6 +140,9 @@ export interface RecordMetrics {
   unitFeePreTax: number;
   serviceQty: number;
   feePreTax: number;
+  taxRatePct: number;
+  serviceTaxAmount: number;
+  isManualTaxAmount: boolean;
   equipFeePreTax: number;
   equipQty: number;
   serviceAfterTax: number;
@@ -190,6 +195,7 @@ export interface KpiTotals {
   count: number;
   totalServiceQty: number;
   totalFeePreTax: number;
+  totalServiceTax: number;
   totalFeeAfterTax: number;
   totalEquipFeePreTax: number;
   totalEquipQty: number;

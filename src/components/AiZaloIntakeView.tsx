@@ -41,11 +41,14 @@ import {
   ToastType,
 } from '../types';
 import {
+  DEFAULT_TAX_RATE_PCT,
   buildCustomerDirectory,
+  computeTaxRatePctFromAmount,
   formatQtyVN,
   formatVND,
   getTodayISODate,
   parseVnIntegerInput,
+  resolveTaxRatePct,
   suggestNextContractNumber,
 } from '../utils/formatters';
 import { ParsedZaloMessageData, parseZaloMessageWithAi } from '../utils/aiZaloParser';
@@ -128,6 +131,8 @@ export interface AiIntakeFormDraft {
   cycleMonths: string;
   serviceQty: string;
   feePreTax: string;
+  taxRatePct: string;
+  serviceTaxOverride: string;
   equipmentFee: string;
   equipmentQty: string;
   contractDate: string;
@@ -241,6 +246,8 @@ function createEmptyDraft(defaultService = ''): AiIntakeFormDraft {
     cycleMonths: '12',
     serviceQty: '1',
     feePreTax: '0',
+    taxRatePct: '8',
+    serviceTaxOverride: '',
     equipmentFee: '0',
     equipmentQty: '0',
     contractDate: getTodayISODate(),
@@ -800,9 +807,16 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
 
   const svcQtyNum = parseVnIntegerInput(draft.serviceQty, 1, 1);
   const feePreTaxNum = Math.max(0, Number(draft.feePreTax) || 0);
+  const taxRateNum = resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT);
   const subtotalPreTax = Math.round(feePreTaxNum * svcQtyNum);
   const equipFeeNum = Math.max(0, Number(draft.equipmentFee) || 0);
-  const totalAfterTax = Math.round((subtotalPreTax + equipFeeNum) * 1.08);
+  const autoServiceTax = Math.round(subtotalPreTax * (1 + taxRateNum / 100)) - subtotalPreTax;
+  const hasManualTaxOvr = draft.serviceTaxOverride.trim() !== '';
+  const serviceTaxNum = hasManualTaxOvr
+    ? parseVnIntegerInput(draft.serviceTaxOverride, 0, 0)
+    : autoServiceTax;
+  const equipAfterTaxNum = Math.round(equipFeeNum * (1 + taxRateNum / 100));
+  const totalAfterTax = subtotalPreTax + serviceTaxNum + equipAfterTaxNum;
 
   return (
     <section
@@ -1900,7 +1914,84 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                 />
               </div>
 
-              <div className="sm:col-span-7">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Thuế (%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={draft.taxRatePct}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      taxRatePct: e.target.value,
+                      serviceTaxOverride: '',
+                    }))
+                  }
+                  onBlur={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      taxRatePct: String(resolveTaxRatePct(prev.taxRatePct, DEFAULT_TAX_RATE_PCT)),
+                    }))
+                  }
+                  placeholder="8"
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-amber-700 tabular-nums"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Tiền thuế (đ)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={
+                    hasManualTaxOvr ? draft.serviceTaxOverride : formatQtyVN(autoServiceTax)
+                  }
+                  onFocus={(e) => {
+                    if (!hasManualTaxOvr) {
+                      setDraft((prev) => ({
+                        ...prev,
+                        serviceTaxOverride: formatQtyVN(autoServiceTax),
+                      }));
+                    }
+                    e.currentTarget.select();
+                  }}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setDraft((prev) => {
+                      const amt = parseVnIntegerInput(raw, -1, 0);
+                      const nextPct =
+                        raw.trim() !== '' && subtotalPreTax > 0 && amt >= 0
+                          ? String(
+                              computeTaxRatePctFromAmount(amt, subtotalPreTax, taxRateNum)
+                            )
+                          : prev.taxRatePct;
+                      return { ...prev, serviceTaxOverride: raw, taxRatePct: nextPct };
+                    });
+                  }}
+                  onBlur={() =>
+                    setDraft((prev) => {
+                      if (prev.serviceTaxOverride.trim() === '') {
+                        return { ...prev, serviceTaxOverride: '' };
+                      }
+                      const parsed = parseVnIntegerInput(prev.serviceTaxOverride, -1, 0);
+                      return {
+                        ...prev,
+                        serviceTaxOverride: parsed >= 0 ? formatQtyVN(parsed) : '',
+                      };
+                    })
+                  }
+                  placeholder="Tự tính"
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 text-right tabular-nums"
+                />
+              </div>
+
+              <div className="sm:col-span-3">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Số hợp đồng gợi ý tự động
                 </label>
@@ -1964,7 +2055,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
               </span>
               <span className="text-slate-300">·</span>
               <span>
-                Tổng tiền sau thuế (8%):{' '}
+                Tổng tiền sau thuế ({taxRateNum}%):{' '}
                 <strong className="text-[#005aab]">{formatVND(totalAfterTax)}</strong>
               </span>
             </div>

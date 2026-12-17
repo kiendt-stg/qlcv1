@@ -18,11 +18,14 @@ import {
   ToastType,
 } from '../types';
 import {
+  DEFAULT_TAX_RATE_PCT,
   buildCustomerDirectory,
+  computeTaxRatePctFromAmount,
   formatQtyVN,
   formatVND,
   getTodayISODate,
   parseVnIntegerInput,
+  resolveTaxRatePct,
 } from '../utils/formatters';
 import { parseOldContractDocumentWithAi } from '../utils/aiWorkspaceTools';
 
@@ -57,6 +60,8 @@ export interface OldContractImportDraft {
   cycleMonths: string;
   serviceQty: string;
   feePreTax: string;
+  taxRatePct: string;
+  serviceTaxOverride: string;
   equipmentFee: string;
   equipmentQty: string;
   paymentCode: string;
@@ -112,6 +117,8 @@ function createEmptyImportDraft(): OldContractImportDraft {
     cycleMonths: '12',
     serviceQty: '1',
     feePreTax: '',
+    taxRatePct: '8',
+    serviceTaxOverride: '',
     equipmentFee: '0',
     equipmentQty: '0',
     paymentCode: '',
@@ -232,6 +239,8 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
         cycleMonths: String(parsed.cycleMonths > 0 ? parsed.cycleMonths : 12),
         serviceQty: String(parsed.serviceQty > 0 ? parsed.serviceQty : 1),
         feePreTax: parsed.feePreTax > 0 ? String(parsed.feePreTax) : '',
+        taxRatePct: String(DEFAULT_TAX_RATE_PCT),
+        serviceTaxOverride: '',
         equipmentFee: parsed.equipmentFee > 0 ? String(parsed.equipmentFee) : '0',
         equipmentQty: parsed.equipmentQty > 0 ? String(parsed.equipmentQty) : '0',
         paymentCode: parsed.paymentCode || '',
@@ -653,7 +662,7 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Phí DV trước thuế
@@ -689,6 +698,95 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
                 className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs tabular-nums focus:outline-none focus:border-[#005aab]"
               />
             </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Thuế (%)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="0.5"
+                value={draft.taxRatePct}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    taxRatePct: e.target.value,
+                    serviceTaxOverride: '',
+                  }))
+                }
+                onBlur={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    taxRatePct: String(resolveTaxRatePct(prev.taxRatePct, DEFAULT_TAX_RATE_PCT)),
+                  }))
+                }
+                placeholder="8"
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-amber-700 tabular-nums focus:outline-none focus:border-[#005aab]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Tiền thuế (đ)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={
+                  draft.serviceTaxOverride.trim() !== ''
+                    ? draft.serviceTaxOverride
+                    : formatQtyVN(
+                        Math.round(
+                          subtotalPreTax *
+                            (1 + resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT) / 100)
+                        ) - subtotalPreTax
+                      )
+                }
+                onFocus={(e) => {
+                  if (draft.serviceTaxOverride.trim() === '') {
+                    const autoTax =
+                      Math.round(
+                        subtotalPreTax *
+                          (1 + resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT) / 100)
+                      ) - subtotalPreTax;
+                    setDraft((prev) => ({
+                      ...prev,
+                      serviceTaxOverride: formatQtyVN(autoTax),
+                    }));
+                  }
+                  e.currentTarget.select();
+                }}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setDraft((prev) => {
+                    const curRate = resolveTaxRatePct(prev.taxRatePct, DEFAULT_TAX_RATE_PCT);
+                    const amt = parseVnIntegerInput(raw, -1, 0);
+                    const nextPct =
+                      raw.trim() !== '' && subtotalPreTax > 0 && amt >= 0
+                        ? String(computeTaxRatePctFromAmount(amt, subtotalPreTax, curRate))
+                        : prev.taxRatePct;
+                    return { ...prev, serviceTaxOverride: raw, taxRatePct: nextPct };
+                  });
+                }}
+                onBlur={() =>
+                  setDraft((prev) => {
+                    if (prev.serviceTaxOverride.trim() === '') {
+                      return { ...prev, serviceTaxOverride: '' };
+                    }
+                    const parsed = parseVnIntegerInput(prev.serviceTaxOverride, -1, 0);
+                    return {
+                      ...prev,
+                      serviceTaxOverride: parsed >= 0 ? formatQtyVN(parsed) : '',
+                    };
+                  })
+                }
+                placeholder="Tự tính"
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 text-right tabular-nums focus:outline-none focus:border-[#005aab]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Phí thiết bị
@@ -744,8 +842,18 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
               <span>Đồng thời lưu / cập nhật thông tin vào Danh bạ khách hàng</span>
             </label>
             <span className="font-semibold text-slate-900 tabular-nums">
-              Đơn giá trước thuế: {formatVND(subtotalPreTax)} · Tổng sau VAT (8%):{' '}
-              {formatVND(Math.round((subtotalPreTax + equipNum) * 1.08))}
+              Đơn giá trước thuế: {formatVND(subtotalPreTax)} · Tổng sau VAT ({resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT)}%):{' '}
+              {formatVND(
+                (() => {
+                  const rate = resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT);
+                  const svcTax =
+                    draft.serviceTaxOverride.trim() !== ''
+                      ? parseVnIntegerInput(draft.serviceTaxOverride, 0, 0)
+                      : Math.round(subtotalPreTax * (1 + rate / 100)) - subtotalPreTax;
+                  const equipAfter = Math.round(equipNum * (1 + rate / 100));
+                  return subtotalPreTax + svcTax + equipAfter;
+                })()
+              )}
             </span>
           </div>
         </div>

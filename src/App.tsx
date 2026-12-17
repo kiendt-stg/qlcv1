@@ -187,10 +187,12 @@ import {
   restorePairedTelegramChats,
 } from './utils/telegramBotApi';
 import {
+  DEFAULT_TAX_RATE_PCT,
   compareRecordsByContractDateAsc,
   compareRecordsByContractDateDesc,
   computeRecordMetrics,
   computeRenewalInfo,
+  computeTaxRatePctFromAmount,
   createDefaultProfile,
   formatCompactMoney,
   formatDateVN,
@@ -206,6 +208,7 @@ import {
   parseTargetMoneyInput,
   parseVNDateInputToISO,
   parseVnIntegerInput,
+  resolveTaxRatePct,
   suggestNextContractNumber,
 } from './utils/formatters';
 import { ParsedEInvoiceData, parseEInvoiceFile } from './utils/invoiceParser';
@@ -315,6 +318,7 @@ interface InlineNumberCellProps {
   max?: number;
   step?: number | string;
   formatThousands?: boolean;
+  allowEmptyClear?: boolean;
   title?: string;
   className?: string;
   onCommit: (nextVal: string) => void;
@@ -327,6 +331,7 @@ const InlineNumberCell: React.FC<InlineNumberCellProps> = ({
   max = 100,
   step = '0.5',
   formatThousands = false,
+  allowEmptyClear = false,
   title,
   className = '',
   onCommit,
@@ -362,6 +367,11 @@ const InlineNumberCell: React.FC<InlineNumberCellProps> = ({
       onBlur={() => {
         isFocusedRef.current = false;
         if (formatThousands) {
+          if (allowEmptyClear && draft.trim() === '') {
+            setDraft(formatQtyVN(value));
+            onCommit('');
+            return;
+          }
           const parsed = parseVnIntegerInput(draft, -1, 0);
           if (parsed < min) {
             setDraft(formatQtyVN(value));
@@ -374,8 +384,14 @@ const InlineNumberCell: React.FC<InlineNumberCellProps> = ({
               onCommit(String(parsed));
             }
           }
-        } else if (draft !== String(value)) {
-          onCommit(draft);
+        } else {
+          if (draft.trim() === '') {
+            setDraft(String(value));
+            return;
+          }
+          if (draft !== String(value)) {
+            onCommit(draft);
+          }
         }
       }}
       onKeyDown={(e) => {
@@ -1782,6 +1798,7 @@ export default function App() {
       count: filteredRecords.length,
       totalServiceQty: 0,
       totalFeePreTax: 0,
+      totalServiceTax: 0,
       totalFeeAfterTax: 0,
       totalEquipFeePreTax: 0,
       totalEquipQty: 0,
@@ -1797,6 +1814,7 @@ export default function App() {
       const m = computeRecordMetrics(rec, selectedPeriod);
       t.totalServiceQty += m.serviceQty;
       t.totalFeePreTax += m.feePreTax;
+      t.totalServiceTax += m.serviceTaxAmount;
       t.totalFeeAfterTax += m.serviceAfterTax;
       t.totalEquipFeePreTax += m.equipFeePreTax;
       t.totalEquipQty += m.equipQty;
@@ -1927,7 +1945,28 @@ export default function App() {
       if (field === 'invoiceDate' && !nextIso) {
         updated.invoiceNo = '';
       }
+    } else if (field === 'serviceTaxOverride') {
+      const curMetrics = computeRecordMetrics(rec, selectedPeriod);
+      const trimmed = rawValue.trim();
+      if (trimmed === '') {
+        delete updated.serviceTaxOverride;
+      } else {
+        const parsedAmt = parseVnIntegerInput(trimmed, -1, 0);
+        if (parsedAmt < 0) {
+          showToast('Số tiền thuế phải lớn hơn hoặc bằng 0.', 'error');
+          return;
+        }
+        updated.serviceTaxOverride = parsedAmt;
+        if (curMetrics.feePreTax > 0) {
+          updated.taxRatePct = computeTaxRatePctFromAmount(
+            parsedAmt,
+            curMetrics.feePreTax,
+            curMetrics.taxRatePct
+          );
+        }
+      }
     } else if (
+      field === 'taxRatePct' ||
       field === 'unitSalaryPct' ||
       field === 'commissionPct' ||
       field === 'feePreTax' ||
@@ -1942,6 +1981,16 @@ export default function App() {
           return;
         }
         updated.serviceQty = parsedQty;
+        delete updated.serviceTaxOverride;
+      } else if (field === 'taxRatePct') {
+        const cleaned = rawValue.trim().replace('%', '').replace(',', '.');
+        const numVal = cleaned === '' ? NaN : Number(cleaned);
+        if (!Number.isFinite(numVal) || numVal < 0 || numVal > 100) {
+          showToast('Thuế suất VAT (%) phải từ 0 đến 100.', 'error');
+          return;
+        }
+        updated.taxRatePct = Math.round(numVal * 100) / 100;
+        delete updated.serviceTaxOverride;
       } else {
         const numVal = Number(rawValue);
         if (field === 'feePreTax' && (!Number.isFinite(numVal) || numVal <= 0)) {
@@ -1949,6 +1998,9 @@ export default function App() {
           return;
         }
         updated[field] = Math.max(0, Number.isFinite(numVal) ? numVal : 0);
+        if (field === 'feePreTax') {
+          delete updated.serviceTaxOverride;
+        }
       }
     } else if (field === 'docStatus' || field === 'invoiceNo') {
       updated[field] = rawValue.trim();
@@ -2047,6 +2099,8 @@ export default function App() {
       handoverContactPhone?: string;
       handoverContactEmail?: string;
       serviceQty?: number;
+      taxRatePct?: number;
+      serviceTaxOverride?: number;
     }
   ) => {
     if (recordId.startsWith('draft_customer_')) {
@@ -2077,10 +2131,21 @@ export default function App() {
             handoverContactPhone: legal.handoverContactPhone || '',
             handoverContactEmail: legal.handoverContactEmail || '',
             serviceQty: legal.serviceQty && legal.serviceQty > 0 ? legal.serviceQty : 1,
+            ...(legal.taxRatePct !== undefined && Number.isFinite(legal.taxRatePct)
+              ? { taxRatePct: resolveTaxRatePct(legal.taxRatePct, DEFAULT_TAX_RATE_PCT) }
+              : {}),
+            ...(legal.serviceTaxOverride !== undefined &&
+            Number.isFinite(legal.serviceTaxOverride) &&
+            legal.serviceTaxOverride >= 0
+              ? { serviceTaxOverride: Math.round(legal.serviceTaxOverride) }
+              : {}),
             updatedAt: new Date().toISOString(),
           }
         : null;
       if (updatedDraft) {
+        if ('serviceTaxOverride' in legal && legal.serviceTaxOverride === undefined) {
+          delete updatedDraft.serviceTaxOverride;
+        }
         setWordExportRecord(updatedDraft);
       }
       await handleUpsertSavedCustomer({
@@ -2145,9 +2210,20 @@ export default function App() {
       ...(legal.handoverContactPhone ? { handoverContactPhone: legal.handoverContactPhone } : {}),
       ...(legal.handoverContactEmail ? { handoverContactEmail: legal.handoverContactEmail } : {}),
       ...(legal.serviceQty && legal.serviceQty > 0 ? { serviceQty: legal.serviceQty } : {}),
+      ...(legal.taxRatePct !== undefined && Number.isFinite(legal.taxRatePct)
+        ? { taxRatePct: resolveTaxRatePct(legal.taxRatePct, DEFAULT_TAX_RATE_PCT) }
+        : {}),
+      ...(legal.serviceTaxOverride !== undefined &&
+      Number.isFinite(legal.serviceTaxOverride) &&
+      legal.serviceTaxOverride >= 0
+        ? { serviceTaxOverride: Math.round(legal.serviceTaxOverride) }
+        : {}),
       updatedAt: new Date().toISOString(),
     };
 
+    if ('serviceTaxOverride' in legal && legal.serviceTaxOverride === undefined) {
+      delete updated.serviceTaxOverride;
+    }
     if (!legal.customerAddress) delete updated.customerAddress;
     if (!legal.representativeName) delete updated.representativeName;
     if (!legal.representativeTitle) delete updated.representativeTitle;
@@ -2389,6 +2465,8 @@ export default function App() {
       packageName: snap?.packageName ?? item.packageName,
       cycleMonths: snap?.cycleMonths,
       feePreTax: snap?.feePreTax,
+      taxRatePct: snap?.taxRatePct,
+      serviceTaxOverride: snap?.serviceTaxOverride,
       equipmentFee: snap?.equipmentFee,
       equipmentQty: snap?.equipmentQty,
       preferredTemplateId: snap?.preferredTemplateId,
@@ -2439,6 +2517,8 @@ export default function App() {
       packageName: draftRecord.packageName,
       cycleMonths: draftRecord.cycleMonths,
       feePreTax: draftRecord.feePreTax,
+      taxRatePct: draftRecord.taxRatePct,
+      serviceTaxOverride: draftRecord.serviceTaxOverride,
       equipmentFee: draftRecord.equipmentFee,
       equipmentQty: draftRecord.equipmentQty,
       preferredTemplateId: draftRecord.preferredTemplateId,
@@ -2560,6 +2640,10 @@ export default function App() {
     packageName: draft.packageName.trim() || undefined,
     cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
     feePreTax: Math.max(0, Number(draft.feePreTax) || 0),
+    taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+    ...(draft.serviceTaxOverride.trim() !== ''
+      ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
+      : {}),
     equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
     equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
     note: draft.note.trim() || undefined,
@@ -2659,6 +2743,10 @@ export default function App() {
         serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
         packageName: draft.packageName.trim(),
         feePreTax: feeVal,
+        taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+        ...(draft.serviceTaxOverride.trim() !== ''
+          ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
+          : {}),
         equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
         equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
         invoiceDate: '',
@@ -2758,6 +2846,10 @@ export default function App() {
       packageName: draft.packageName.trim(),
       cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
       feePreTax: Math.max(0, Number(draft.feePreTax) || 0),
+      taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+      ...(draft.serviceTaxOverride.trim() !== ''
+        ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
+        : {}),
       equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
       equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
       invoiceDate: '',
@@ -3034,6 +3126,10 @@ export default function App() {
         serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
         packageName: draft.packageName.trim(),
         feePreTax: feeVal,
+        taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+        ...(draft.serviceTaxOverride.trim() !== ''
+          ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
+          : {}),
         equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
         equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
         invoiceDate: draft.invoiceDate.trim(),
@@ -3090,6 +3186,10 @@ export default function App() {
       packageName: draft.packageName.trim() || undefined,
       cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
       feePreTax: feeVal,
+      taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+      ...(draft.serviceTaxOverride.trim() !== ''
+        ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
+        : {}),
       equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
       equipmentQty: Math.max(0, Math.round(Number(draft.equipmentQty) || 0)),
       paymentCode: draft.paymentCode.trim() || undefined,
@@ -3891,6 +3991,7 @@ export default function App() {
         GoiCuoc: 'CA-1 năm',
         PhiDV_TruocThue: 1200000,
         SoLuongDichVu: 1,
+        ThueGTGT_Pct: 8,
         PhiThietBi: 0,
         SoLuongThietBi: 0,
         NgayXuatHD: '',
@@ -3967,6 +4068,25 @@ export default function App() {
               1
             ),
             feePreTax,
+            taxRatePct: resolveTaxRatePct(
+              String(
+                row['ThueGTGT_Pct'] ??
+                  row['Thuế (%)'] ??
+                  row['ThueGTGT'] ??
+                  row['Thuế GTGT'] ??
+                  DEFAULT_TAX_RATE_PCT
+              ),
+              DEFAULT_TAX_RATE_PCT
+            ),
+            ...(row['TienThue_VND'] !== undefined && String(row['TienThue_VND']).trim() !== ''
+              ? {
+                  serviceTaxOverride: parseVnIntegerInput(
+                    String(row['TienThue_VND']),
+                    0,
+                    0
+                  ),
+                }
+              : {}),
             equipmentFee: Math.max(
               0,
               Number(row['PhiThietBi'] || row['Phí thiết bị'] || 0) || 0
@@ -6434,7 +6554,13 @@ export default function App() {
                       Đơn giá trước thuế
                     </th>
                     <th
-                      title="Tổng tiền sau thuế = Đơn giá trước thuế + 8% thuế GTGT"
+                      title="Thuế suất GTGT (%) và số tiền thuế (đ) — sửa trực tiếp % hoặc giá tiền thuế"
+                      className="px-2 py-2.5 font-semibold border-r border-slate-700 text-center"
+                    >
+                      Thuế (% / đ)
+                    </th>
+                    <th
+                      title="Tổng tiền sau thuế = Đơn giá trước thuế + Thuế GTGT"
                       className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right"
                     >
                       Tổng tiền sau thuế
@@ -6474,7 +6600,7 @@ export default function App() {
                 <tbody className="divide-y divide-slate-200">
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={25} className="py-10 text-center text-slate-400">
+                      <td colSpan={26} className="py-10 text-center text-slate-400">
                         <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto px-4">
                           {records.length === 0 ? (
                             <div className="boat-hero-visual w-full max-w-[300px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
@@ -6708,6 +6834,54 @@ export default function App() {
                           <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200 tabular-nums">
                             {formatVND(m.feePreTax)}
                           </td>
+                          <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200 tabular-nums">
+                            <div className="inline-flex flex-col items-center gap-0.5">
+                              <div className="inline-flex items-center gap-0.5">
+                                <InlineNumberCell
+                                  value={m.taxRatePct}
+                                  min={0}
+                                  max={100}
+                                  step="0.5"
+                                  disabled={locked}
+                                  title={
+                                    locked
+                                      ? 'Kỳ đã chốt sổ'
+                                      : 'Nhập thuế suất VAT (%) — VD: 0 (không thuế), 5, 8, 10'
+                                  }
+                                  onCommit={(val) =>
+                                    handleInlineFieldUpdate(rec.id, 'taxRatePct', val)
+                                  }
+                                  className="cell-input w-[54px] text-center font-semibold text-amber-700 tabular-nums"
+                                />
+                                <span className="text-[10.5px] font-semibold text-slate-400">%</span>
+                              </div>
+                              <div className="inline-flex items-center gap-0.5">
+                                <InlineNumberCell
+                                  value={m.serviceTaxAmount}
+                                  min={0}
+                                  max={100000000000}
+                                  step={1}
+                                  formatThousands
+                                  allowEmptyClear
+                                  disabled={locked}
+                                  title={
+                                    locked
+                                      ? 'Kỳ đã chốt sổ'
+                                      : 'Sửa trực tiếp số tiền thuế (VNĐ) hoặc xóa trống để tự tính theo %'
+                                  }
+                                  onCommit={(val) =>
+                                    handleInlineFieldUpdate(rec.id, 'serviceTaxOverride', val)
+                                  }
+                                  className={`cell-input w-[84px] text-right font-medium tabular-nums text-[10.5px] ${
+                                    m.isManualTaxAmount
+                                      ? 'text-amber-700 font-semibold'
+                                      : 'text-slate-600'
+                                  }`}
+                                />
+                                <span className="text-[10px] font-medium text-slate-400">đ</span>
+                              </div>
+                            </div>
+                          </td>
                           <td className="px-2 py-2 2xl:px-2.5 text-right whitespace-nowrap border-r border-slate-200 tabular-nums">
                             <div className="font-bold text-[#005aab]">
                               {formatVND(m.serviceAfterTax)}
@@ -6929,6 +7103,9 @@ export default function App() {
                     </td>
                     <td className="px-2.5 py-2.5 text-right text-amber-300 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.totalFeePreTax)}
+                    </td>
+                    <td className="px-2.5 py-2.5 text-right text-amber-200 whitespace-nowrap border-r border-slate-700">
+                      {formatVND(totals.totalServiceTax)}
                     </td>
                     <td className="px-2.5 py-2.5 text-right text-sky-300 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.totalFeeAfterTax)}
@@ -7235,9 +7412,14 @@ export default function App() {
                           </div>
                         </div>
                         <div>
-                          <div className="text-[10.5px] text-slate-500">Tổng tiền sau thuế (8%)</div>
+                          <div className="text-[10.5px] text-slate-500">
+                            Sau thuế ({m.taxRatePct}%)
+                          </div>
                           <div className="font-bold text-[12.5px] text-[#005aab] mt-0.5">
                             {formatVND(m.serviceAfterTax)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Thuế: {formatVND(m.serviceTaxAmount)}
                           </div>
                         </div>
                         <div>

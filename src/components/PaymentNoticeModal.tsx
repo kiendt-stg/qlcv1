@@ -478,7 +478,9 @@ export const PaymentNoticeModal: React.FC<PaymentNoticeModalProps> = ({
                   <th className="border border-slate-300 px-2.5 py-2 text-right w-28">
                     Trước thuế
                   </th>
-                  <th className="border border-slate-300 px-2.5 py-2 text-right w-24">VAT (8%)</th>
+                  <th className="border border-slate-300 px-2.5 py-2 text-right w-24">
+                    VAT ({metrics.taxRatePct}%)
+                  </th>
                   <th className="border border-slate-300 px-2.5 py-2 text-right w-28">
                     Thành tiền
                   </th>

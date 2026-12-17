@@ -119,7 +119,9 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
         'Dịch vụ': parseRecordServices(r).join(', '),
         'Phí DV trước thuế': m.feePreTax,
         'Phí thiết bị': m.equipFeePreTax,
-        'Tổng sau thuế (8%)': m.feeAfterTax,
+        'Thuế (%)': m.taxRatePct,
+        'Tiền thuế DV': m.serviceTaxAmount,
+        'Tổng sau thuế': m.feeAfterTax,
         'Trạng thái': m.statusLabel,
         'Số hóa đơn': r.invoiceNo || '',
         'Ngày thanh toán': r.paymentDate ? formatDateVN(r.paymentDate) : '',
@@ -228,7 +230,7 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
 
           <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
             <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
-              Tổng DT (Sau thuế 8%)
+              Tổng DT (Sau thuế)
             </div>
             <div className="text-sm sm:text-base font-extrabold text-indigo-700 mt-1">
               {formatVND(summary.revAfterTax)}
@@ -244,7 +246,7 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
               {formatVND(summary.equipPreTax)}
             </div>
             <div className="text-[10px] text-slate-500 mt-0.5">
-              Sau thuế (8%): {formatVND(summary.equipAfterTax)}
+              Sau thuế: {formatVND(summary.equipAfterTax)}
             </div>
           </div>
 
@@ -267,7 +269,7 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
               <tr>
                 <th className="px-3.5 py-2.5 font-bold">Phân loại trạng thái công nợ</th>
                 <th className="px-3.5 py-2.5 font-bold text-right">Trước thuế</th>
-                <th className="px-3.5 py-2.5 font-bold text-right">Sau thuế (8%)</th>
+                <th className="px-3.5 py-2.5 font-bold text-right">Sau thuế</th>
                 <th className="px-3.5 py-2.5 font-bold text-center">Số HĐ</th>
               </tr>
             </thead>

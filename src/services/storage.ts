@@ -317,6 +317,26 @@ function describeRecordDiff(prev: ContractRecord, next: ContractRecord): {
   if (prevSvcQty !== nextSvcQty) {
     changes.push(`SL DV: ${prevSvcQty.toLocaleString('vi-VN')} → ${nextSvcQty.toLocaleString('vi-VN')}`);
   }
+  const prevTaxPct = prev.taxRatePct !== undefined ? Number(prev.taxRatePct) : 8;
+  const nextTaxPct = next.taxRatePct !== undefined ? Number(next.taxRatePct) : 8;
+  if (prevTaxPct !== nextTaxPct) {
+    changes.push(`Thuế GTGT: ${prevTaxPct}% → ${nextTaxPct}%`);
+  }
+  const prevTaxOvr =
+    prev.serviceTaxOverride !== undefined && prev.serviceTaxOverride !== null
+      ? Number(prev.serviceTaxOverride)
+      : null;
+  const nextTaxOvr =
+    next.serviceTaxOverride !== undefined && next.serviceTaxOverride !== null
+      ? Number(next.serviceTaxOverride)
+      : null;
+  if (prevTaxOvr !== nextTaxOvr) {
+    changes.push(
+      `Tiền thuế: ${prevTaxOvr !== null ? formatVND(prevTaxOvr) : 'Theo %'} → ${
+        nextTaxOvr !== null ? formatVND(nextTaxOvr) : 'Theo %'
+      }`
+    );
+  }
   if (Number(prev.equipmentFee || 0) !== Number(next.equipmentFee || 0)) {
     changes.push(`Phí TB: ${formatVND(prev.equipmentFee)} → ${formatVND(next.equipmentFee)}`);
   }
