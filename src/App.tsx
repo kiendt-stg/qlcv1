@@ -200,7 +200,6 @@ import {
   fetchTelegramInbox,
   pushTelegramCatalogContext,
   restorePairedTelegramChats,
-  updateTelegramInboxStatus,
 } from './utils/telegramBotApi';
 import {
   DEFAULT_TAX_RATE_PCT,
@@ -518,6 +517,7 @@ export default function App() {
   const activeUserPasswordRef = useRef<string>('');
   const [routedPersonalContracts, setRoutedPersonalContracts] = useState<TelegramInboxItem[]>([]);
   const [routedContractBusyId, setRoutedContractBusyId] = useState('');
+  const [inProgressRoutedIds, setInProgressRoutedIds] = useState<Record<string, string>>({});
   const [rejectingContractId, setRejectingContractId] = useState('');
   const [rejectReasonDraft, setRejectReasonDraft] = useState('');
   const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>(() => {
@@ -935,6 +935,7 @@ export default function App() {
     setSavedCustomers([]);
     setPairedTelegramChats([]);
     setRoutedPersonalContracts([]);
+    setInProgressRoutedIds({});
     setRejectingContractId('');
     setRejectReasonDraft('');
     setServerSessionReady(false);
@@ -3142,7 +3143,7 @@ export default function App() {
 
   const handleActionRoutedPersonalContract = async (
     item: TelegramInboxItem,
-    mode: 'saveWord' | 'modal' | 'delete' | 'reject',
+    mode: 'saveWord' | 'modal' | 'complete' | 'delete' | 'reject',
     reasonText?: string
   ) => {
     const cleanReason = String(reasonText || '').trim();
@@ -3152,17 +3153,30 @@ export default function App() {
     }
     setRoutedContractBusyId(item.id);
     try {
-      if (mode === 'delete' || mode === 'reject') {
+      if (mode === 'complete' || mode === 'delete' || mode === 'reject') {
         const res = await dismissTelegramInboxItem(item.id, {
           action: mode,
           ...(cleanReason ? { reason: cleanReason } : {}),
         });
         setRoutedPersonalContracts((prev) => prev.filter((it) => it.id !== item.id));
+        setInProgressRoutedIds((prev) => {
+          if (!prev[item.id]) return prev;
+          const next = { ...prev };
+          delete next[item.id];
+          return next;
+        });
         if (rejectingContractId === item.id) {
           setRejectingContractId('');
           setRejectReasonDraft('');
         }
-        if (mode === 'reject') {
+        if (mode === 'complete') {
+          showToast(
+            res.telegramNotified
+              ? 'Đã xác nhận hoàn thành và báo về Bot Telegram.'
+              : 'Đã xác nhận hoàn thành yêu cầu hợp đồng.',
+            'success'
+          );
+        } else if (mode === 'reject') {
           showToast(
             res.telegramNotified
               ? 'Đã từ chối, xóa yêu cầu và gửi lý do về Bot Telegram.'
@@ -3179,17 +3193,24 @@ export default function App() {
         }
         return;
       }
+
+      // Opening form or generating Word keeps the item in the pending list
+      // until the user explicitly confirms "Đã hoàn thành", "Từ chối", or "Xóa".
       const draft = buildDraftFromRoutedItem(item);
       await handleAiCreateWorkRecord(draft, {
         openFullModal: mode === 'modal',
         openWordExportAfterSave: mode === 'saveWord',
       });
-      await updateTelegramInboxStatus(
-        item.id,
-        'LINKED',
-        mode === 'saveWord' ? 'Đã tạo công việc & xuất Word' : 'Đã mở form tạo hợp đồng'
-      ).catch(() => undefined);
-      setRoutedPersonalContracts((prev) => prev.filter((it) => it.id !== item.id));
+      setInProgressRoutedIds((prev) => ({
+        ...prev,
+        [item.id]: mode === 'saveWord' ? 'Đã tạo & xuất Word — bấm Đã hoàn thành để đóng' : 'Đang xử lý',
+      }));
+      if (mode === 'modal') {
+        showToast(
+          'Đã mở form hợp đồng. Nếu thoát giữa chừng bạn vẫn có thể mở lại; bấm "Đã hoàn thành" khi xử lý xong.',
+          'info'
+        );
+      }
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Không thể xử lý hợp đồng này.', 'error');
     } finally {
@@ -5959,7 +5980,7 @@ export default function App() {
                 </span>
               </div>
               <span className="text-[11px] text-slate-500 hidden sm:inline">
-                Chỉ hiển thị riêng cho tài khoản của bạn
+                Giữ lại đến khi bạn xác nhận Đã hoàn thành, Từ chối hoặc Xóa
               </span>
             </div>
             <div className="space-y-1.5">
@@ -5974,6 +5995,7 @@ export default function App() {
                 const busy = routedContractBusyId === item.id;
                 const isHighlighted = initialTelegramItemId && initialTelegramItemId === item.id;
                 const isRejectOpen = rejectingContractId === item.id;
+                const progressNote = inProgressRoutedIds[item.id] || '';
                 const quickRejectReasons = [
                   'Khách tạm hoãn / đổi ý',
                   'Sai thông tin dịch vụ / gói cước',
@@ -6006,6 +6028,11 @@ export default function App() {
                               • {formatVND(item.parsed.feePreTax)}
                             </span>
                           )}
+                          {progressNote && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] font-semibold text-[#005aab]">
+                              {progressNote}
+                            </span>
+                          )}
                         </div>
                         {item.parsed.summaryNote && (
                           <p className="text-[11px] text-slate-500 truncate mt-0.5">
@@ -6034,7 +6061,17 @@ export default function App() {
                           className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                         >
                           <PlusCircle className="w-3 h-3" />
-                          <span>Mở form đầy đủ</span>
+                          <span>{progressNote ? 'Mở lại form' : 'Mở form'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleActionRoutedPersonalContract(item, 'complete')}
+                          title="Xác nhận đã hoàn thành hợp đồng và báo về Bot Telegram"
+                          className="h-7 px-2.5 rounded-md border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Đã hoàn thành</span>
                         </button>
                         <button
                           type="button"

@@ -8340,25 +8340,37 @@ async function startServer() {
       action?: string;
       reason?: string;
     };
-    const mode: "reject" | "delete" = action === "reject" ? "reject" : "delete";
+    const mode: "complete" | "reject" | "delete" =
+      action === "complete" ? "complete" : action === "reject" ? "reject" : "delete";
     const cleanReason = String(reason || "").trim().slice(0, 300);
     if (mode === "reject" && !cleanReason) {
       res.status(400).json({ error: "Vui lòng nhập lý do từ chối trước khi gửi." });
       return;
     }
 
-    const found = telegramState.items.find((it) => it.id === id);
-    if (!found) {
+    const foundIdx = telegramState.items.findIndex((it) => it.id === id);
+    if (foundIdx < 0) {
       res.status(404).json({ error: "Không tìm thấy yêu cầu hợp đồng này." });
       return;
     }
+    const found = telegramState.items[foundIdx];
     const itemOwner = String(found.targetOwnerUsername || "").trim().toLowerCase();
     if (!session.isAdmin && itemOwner !== session.username) {
       res.status(403).json({ error: "Bạn không có quyền thao tác với yêu cầu này." });
       return;
     }
 
-    telegramState.items = telegramState.items.filter((it) => it.id !== id);
+    if (mode === "complete") {
+      telegramState.items[foundIdx] = {
+        ...found,
+        status: "LINKED",
+        linkedAt: new Date().toISOString(),
+        linkedContractNote:
+          cleanReason || `Đã xác nhận hoàn thành bởi @${session.username}`,
+      };
+    } else {
+      telegramState.items = telegramState.items.filter((it) => it.id !== id);
+    }
     saveTelegramState();
 
     let telegramNotified = false;
@@ -8390,16 +8402,22 @@ async function startServer() {
         const nowInfo = getVietnamNowInfo();
 
         const header =
-          mode === "reject"
-            ? `🚫 <b>ĐÃ TỪ CHỐI &amp; XÓA YÊU CẦU HỢP ĐỒNG</b>`
-            : `🗑️ <b>ĐÃ XÓA YÊU CẦU HỢP ĐỒNG</b>`;
+          mode === "complete"
+            ? `✅ <b>ĐÃ HOÀN THÀNH YÊU CẦU HỢP ĐỒNG</b>`
+            : mode === "reject"
+              ? `🚫 <b>ĐÃ TỪ CHỐI &amp; XÓA YÊU CẦU HỢP ĐỒNG</b>`
+              : `🗑️ <b>ĐÃ XÓA YÊU CẦU HỢP ĐỒNG</b>`;
 
-        const reasonLine =
-          mode === "reject"
-            ? `• Lý do từ chối: <i>${escapeTelegramHtml(cleanReason)}</i>\n`
-            : cleanReason
-              ? `• Ghi chú/Lý do: <i>${escapeTelegramHtml(cleanReason)}</i>\n`
-              : `• Ghi chú: <i>Tài khoản đã xóa yêu cầu trực tiếp trên phần mềm web</i>\n`;
+        const detailLine =
+          mode === "complete"
+            ? `• Trạng thái: <i>${escapeTelegramHtml(
+                cleanReason || "Đã xác nhận hoàn thành xử lý hợp đồng trên phần mềm web"
+              )}</i>\n`
+            : mode === "reject"
+              ? `• Lý do từ chối: <i>${escapeTelegramHtml(cleanReason)}</i>\n`
+              : cleanReason
+                ? `• Ghi chú/Lý do: <i>${escapeTelegramHtml(cleanReason)}</i>\n`
+                : `• Ghi chú: <i>Tài khoản đã xóa yêu cầu trực tiếp trên phần mềm web</i>\n`;
 
         const notifyHtml =
           `${header}\n` +
@@ -8408,7 +8426,7 @@ async function startServer() {
           (taxId ? ` (MST: <code>${escapeTelegramHtml(taxId)}</code>)` : "") +
           `\n` +
           `• Dịch vụ: <b>${escapeTelegramHtml(svcLabel)}</b>\n` +
-          reasonLine +
+          detailLine +
           `• Thời gian: <code>${escapeTelegramHtml(nowInfo.timeVN)} ${escapeTelegramHtml(
             nowInfo.todayVN
           )}</code>`;

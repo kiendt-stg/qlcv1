@@ -450,7 +450,7 @@ export async function deleteTelegramInboxItem(id: string): Promise<void> {
 
 export async function dismissTelegramInboxItem(
   id: string,
-  params: { action: 'reject' | 'delete'; reason?: string }
+  params: { action: 'complete' | 'reject' | 'delete'; reason?: string }
 ): Promise<{ ok: boolean; telegramNotified: boolean }> {
   const resp = await fetch(`/api/telegram/inbox/${encodeURIComponent(id)}/dismiss`, {
     method: 'POST',
@@ -468,9 +468,11 @@ export async function dismissTelegramInboxItem(
   if (!resp.ok || !data.ok) {
     throw new Error(
       data.error ||
-        (params.action === 'reject'
-          ? 'Không thể gửi từ chối yêu cầu hợp đồng.'
-          : 'Không thể xóa yêu cầu hợp đồng.')
+        (params.action === 'complete'
+          ? 'Không thể xác nhận hoàn thành yêu cầu hợp đồng.'
+          : params.action === 'reject'
+            ? 'Không thể gửi từ chối yêu cầu hợp đồng.'
+            : 'Không thể xóa yêu cầu hợp đồng.')
     );
   }
   return {
