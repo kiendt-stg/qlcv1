@@ -20,7 +20,6 @@ import {
   VNPT_SVC_CA_IMAGE,
   VNPT_SVC_CLOUD_IMAGE,
   VNPT_SVC_INVOICE_IMAGE,
-  VnptBrandBanner,
 } from './VisualEmblems';
 
 interface AiPosterStudioPanelProps {
@@ -613,17 +612,27 @@ export const AiPosterStudioPanel: React.FC<AiPosterStudioPanelProps> = ({
   };
 
   return (
-    <div className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col">
-      <VnptBrandBanner
-        imageSrc={VNPT_AI_BANNER_IMAGE}
-        imageAlt="Xưởng thiết kế Poster quảng bá VNPT bằng AI"
-        eyebrow="Xưởng Truyền Thông VNPT AI"
-        title="Thiết kế Poster & Bài đăng Zalo chuẩn thương hiệu VNPT trong vài giây"
-        subtitle="AI tự viết tiêu đề, ưu đãi & bài đăng Zalo theo từng dịch vụ VNPT, kết hợp ảnh thương hiệu sắc nét và tự động gắn khung liên hệ cá nhân để xuất file PNG HD."
-        compact
-      />
+    <div className="p-3 sm:p-5 space-y-4 flex-1 flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">
+            Thiết kế Poster &amp; Bài đăng Zalo VNPT
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Chọn dịch vụ để AI viết nội dung, xem trước ảnh HD và tải PNG gửi khách hàng.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleDownloadPng}
+          className="h-9 sm:h-8 px-3.5 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Tải Poster PNG</span>
+        </button>
+      </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 flex-1">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 flex-1">
         {/* Left Controls (5 cols) */}
         <div className="xl:col-span-5 space-y-3.5">
           {/* 1. Service Presets */}

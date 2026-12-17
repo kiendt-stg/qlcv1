@@ -459,8 +459,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto">
       <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Minimalist Corporate Showcase Column (7 cols on desktop) */}
-        <div className="lg:col-span-7 bg-slate-50 text-slate-900 flex flex-col justify-between p-5 sm:p-8 xl:p-10 border-b lg:border-b-0 lg:border-r border-slate-200">
+        {/* Left Minimalist Corporate Showcase Column (7 cols on desktop, placed below form on mobile) */}
+        <div className="order-2 lg:order-1 lg:col-span-7 bg-slate-50 text-slate-900 flex flex-col justify-between p-5 sm:p-8 xl:p-10 border-t lg:border-t-0 lg:border-r border-slate-200">
           {/* Top Brand Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -618,8 +618,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
         </div>
 
-        {/* Right Full-Height Authentication Panel (5 cols on desktop — clean & zero empty gaps) */}
-        <div className="lg:col-span-5 bg-white flex flex-col justify-between">
+        {/* Right Full-Height Authentication Panel (5 cols on desktop, appears first on mobile) */}
+        <div className="order-1 lg:order-2 lg:col-span-5 bg-white flex flex-col justify-between">
           {/* Top Compact Cartoon Accent Banner */}
           <div className="relative h-32 sm:h-36 w-full overflow-hidden bg-[#eef6fd] border-b border-slate-200 shrink-0">
             <img

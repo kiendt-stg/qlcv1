@@ -184,7 +184,7 @@ export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
             {title}
           </h3>
           {subtitle && (
-            <p className="text-xs text-slate-600 mt-1 leading-relaxed line-clamp-2">
+            <p className="hidden sm:block text-xs text-slate-600 mt-1 leading-relaxed line-clamp-2">
               {subtitle}
             </p>
           )}
@@ -213,7 +213,9 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
 
   return (
-    <div className={`grid grid-cols-1 md:grid-cols-3 gap-3 ${className}`}>
+    <div
+      className={`flex md:grid md:grid-cols-3 gap-2.5 md:gap-3 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-0.5 md:pb-0 ${className}`}
+    >
       {VNPT_SERVICE_VISUAL_PILLARS.map((pillar) => {
         const isSelected = activePillarId === pillar.id;
         const count = countsByPillar?.[pillar.id];
@@ -222,7 +224,7 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
             key={pillar.id}
             type="button"
             onClick={() => onSelectPillar?.(pillar)}
-            className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-200 cursor-pointer bg-white ${
+            className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-200 cursor-pointer bg-white min-w-[248px] w-[78vw] max-w-[280px] shrink-0 snap-start md:w-auto md:min-w-0 md:max-w-none ${
               isSelected
                 ? 'border-[#005aab] ring-2 ring-[#005aab]/15 shadow-xs'
                 : 'border-slate-200 hover:border-slate-300 hover:shadow-xs'
@@ -230,7 +232,7 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
           >
             <div className="flex items-stretch h-full">
               <div
-                className={`relative w-28 sm:w-32 shrink-0 overflow-hidden bg-slate-100 border-r border-slate-100`}
+                className={`relative w-24 sm:w-28 md:w-32 shrink-0 overflow-hidden bg-slate-100 border-r border-slate-100`}
               >
                 {!failedIds[pillar.id] && (
                   <img

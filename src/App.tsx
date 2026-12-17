@@ -5243,15 +5243,16 @@ export default function App() {
           onChange={handleQuickInvoiceFileImport}
           className="hidden"
         />
+        <div ref={mobileToolsMenuRef} className="lg:hidden shrink-0">
         <nav
           aria-label="Menu điều hướng nhanh trên màn hình nhỏ"
           {...dashBarEventProps}
-          className="lg:hidden boat-dashboard-bar bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-1.5 shrink-0"
+          className="boat-dashboard-bar bg-white p-1.5 sm:px-2.5 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-1.5"
         >
           <span aria-hidden="true" className="dash-bar-fx">
             <span className="dash-bar-sheen" />
           </span>
-          <div className="flex items-center gap-1 flex-wrap">
+          <div className="grid grid-cols-4 sm:flex sm:items-center gap-1 w-full sm:w-auto">
             <button
               type="button"
               data-active={workspaceMenu === 'records'}
@@ -5261,19 +5262,19 @@ export default function App() {
                 setToolsMenuOpen(false);
                 setWorkspaceMenu('records');
               }}
-              className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`boat-nav-link h-9 sm:h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap min-w-0 ${
                 workspaceMenu === 'records'
-                  ? 'text-[#005aab] bg-blue-50/70'
+                  ? 'text-[#005aab] bg-blue-50/80'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50/80'
               }`}
             >
               <TableIcon className="hidden" />
-              <IllustratedEmblem kind="ledger" size={18} rounded="md" />
-              <span>Công việc</span>
-              <span className="text-[11px] opacity-70 tabular-nums">· {records.length}</span>
+              <IllustratedEmblem kind="ledger" size={18} rounded="md" className="hidden xs:inline-flex sm:inline-flex" />
+              <span className="truncate">Công việc</span>
+              <span className="hidden sm:inline text-[11px] opacity-70 tabular-nums">· {records.length}</span>
             </button>
 
-            <div ref={mobileContractMenuRef} className="relative">
+            <div ref={mobileContractMenuRef} className="relative min-w-0">
               <button
                 type="button"
                 data-active={
@@ -5288,16 +5289,16 @@ export default function App() {
                 }}
                 aria-expanded={contractMenuOpen}
                 aria-haspopup="menu"
-                className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`boat-nav-link w-full h-9 sm:h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap min-w-0 ${
                   workspaceMenu === 'quotes' ||
                   workspaceMenu === 'templates' ||
                   workspaceMenu === 'generatedContracts'
-                    ? 'text-[#005aab] bg-blue-50/70'
+                    ? 'text-[#005aab] bg-blue-50/80'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50/80'
                 }`}
               >
-                <IllustratedEmblem kind="contract" size={18} rounded="md" />
-                <span>
+                <IllustratedEmblem kind="contract" size={18} rounded="md" className="hidden sm:inline-flex" />
+                <span className="truncate">
                   {workspaceMenu === 'quotes'
                     ? 'Báo giá'
                     : workspaceMenu === 'templates'
@@ -5307,7 +5308,7 @@ export default function App() {
                         : 'Hợp đồng'}
                 </span>
                 <ChevronDown
-                  className={`w-3.5 h-3.5 transition-transform duration-300 ${
+                  className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 transition-transform duration-300 ${
                     contractMenuOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -5316,7 +5317,7 @@ export default function App() {
               {contractMenuOpen && (
                 <div
                   role="menu"
-                  className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-1.5 w-60 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
+                  className="animate-collapse-reveal boat-menu-stagger fixed inset-x-3 top-28 sm:inset-auto sm:absolute sm:left-0 sm:top-auto sm:mt-1.5 sm:w-60 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5"
                 >
                   <button
                     type="button"
@@ -5396,19 +5397,41 @@ export default function App() {
                 setToolsMenuOpen(false);
                 setWorkspaceMenu('aiAssistant');
               }}
-              className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`boat-nav-link h-9 sm:h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap min-w-0 ${
                 workspaceMenu === 'aiAssistant'
-                  ? 'text-indigo-700 bg-indigo-50/80'
-                  : 'text-indigo-700 hover:bg-indigo-50/50'
+                  ? 'text-[#005aab] bg-blue-50/80'
+                  : 'text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <IllustratedEmblem kind="ai" size={18} rounded="md" />
-              <span>Trợ lý AI</span>
+              <IllustratedEmblem kind="ai" size={18} rounded="md" className="hidden sm:inline-flex" />
+              <span className="truncate">Trợ lý AI</span>
             </button>
+
+            <div className="relative min-w-0 sm:hidden">
+              <button
+                type="button"
+                data-active={toolsMenuOpen}
+                {...dashBarEventProps}
+                onClick={() => {
+                  setContractMenuOpen(false);
+                  setToolsMenuOpen((prev) => !prev);
+                }}
+                aria-expanded={toolsMenuOpen}
+                aria-haspopup="menu"
+                className="boat-nav-link w-full h-9 inline-flex items-center justify-center gap-1 px-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <span className="truncate">Công cụ</span>
+                <ChevronDown
+                  className={`w-3 h-3 shrink-0 transition-transform duration-300 ${
+                    toolsMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div ref={mobileToolsMenuRef} className="relative">
+          <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+            <div className="relative">
               <button
                 type="button"
                 data-active={toolsMenuOpen}
@@ -5433,7 +5456,7 @@ export default function App() {
               {toolsMenuOpen && (
                 <div
                   role="menu"
-                  className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
+                  className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5"
                 >
                   <button
                     type="button"
@@ -5563,7 +5586,129 @@ export default function App() {
               <span>Thêm mới</span>
             </button>
           </div>
+
+          {/* Mobile Viewport-Safe Tools Sheet (< sm) */}
+          {toolsMenuOpen && (
+            <div className="sm:hidden">
+              <div
+                className="fixed inset-0 bg-slate-900/35 z-40"
+                onClick={() => setToolsMenuOpen(false)}
+                aria-hidden="true"
+              />
+              <div
+                role="menu"
+                className="animate-collapse-reveal fixed inset-x-3 top-28 max-h-[70vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-2xl p-2 z-50 space-y-0.5"
+              >
+                <div className="flex items-center justify-between px-2 py-1.5 border-b border-slate-100 mb-1">
+                  <span className="text-xs font-bold text-slate-800">Công cụ nhanh</span>
+                  <button
+                    type="button"
+                    onClick={() => setToolsMenuOpen(false)}
+                    className="p-1 rounded-md text-slate-400 hover:text-slate-700"
+                    aria-label="Đóng"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setCustomerDirModalOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  <RichMenuBadge icon={Contact} tone="blue" size="xs" />
+                  <span>Danh bạ khách hàng</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setRenewalModalOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <RichMenuBadge icon={BellRing} tone={renewalNeedActionCount > 0 ? 'rose' : 'amber'} size="xs" />
+                    <span>Gia hạn thuê bao</span>
+                  </span>
+                  {renewalNeedActionCount > 0 && (
+                    <span className="text-xs font-bold text-rose-600 tabular-nums">{renewalNeedActionCount}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setDebtModalOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  <RichMenuBadge icon={ReceiptText} tone="amber" size="xs" />
+                  <span>Theo dõi Công nợ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setPayslipModalOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  <IllustratedEmblem kind="finance" size={20} rounded="md" />
+                  <span>Phiếu lương &amp; Chốt sổ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setContractRegistryModalOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  <RichMenuBadge icon={Hash} tone="indigo" size="xs" />
+                  <span>Sổ Mã hợp đồng</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={quickInvoiceParsing}
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    quickInvoiceInputRef.current?.click();
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-60"
+                >
+                  <RichMenuBadge icon={FileCode2} tone="sky" size="xs" />
+                  <span>Đọc Hóa đơn XML / PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setDriveModalOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  <RichMenuBadge icon={HardDrive} tone={driveConnected ? 'emerald' : 'slate'} size="xs" />
+                  <span>Google Drive (VNPT)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    handleExportToExcel();
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                >
+                  <RichMenuBadge icon={Download} tone="emerald" size="xs" />
+                  <span>Xuất bảng kê Excel</span>
+                </button>
+              </div>
+            </div>
+          )}
         </nav>
+        </div>
 
         <div key={workspaceMenu} className="animate-tab-panel flex-1 flex flex-col gap-3">
         {workspaceMenu === 'aiAssistant' ? (
@@ -5873,7 +6018,7 @@ export default function App() {
                     {dashboardTargetEditOpen && (
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className="animate-collapse-reveal absolute left-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-50 space-y-2.5"
+                        className="animate-collapse-reveal fixed inset-x-3 top-20 sm:inset-auto sm:absolute sm:left-0 sm:top-auto sm:mt-1.5 sm:w-72 bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-50 space-y-2.5"
                       >
                         <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
                           <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
@@ -6037,7 +6182,7 @@ export default function App() {
                 {kpiCustomizeOpen && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="animate-collapse-reveal absolute right-0 mt-1.5 w-72 max-w-[calc(100vw-24px)] bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-50"
+                    className="animate-collapse-reveal fixed inset-x-3 top-20 sm:inset-auto sm:absolute sm:right-0 sm:top-auto sm:mt-1.5 sm:w-72 bg-white rounded-xl shadow-2xl border border-slate-200 p-3 z-50"
                   >
                     <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
                       <span className="text-[11px] font-bold text-slate-800">
@@ -6343,8 +6488,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Group 2: Table Filter & View Switcher */}
-          <div className="hidden sm:flex items-center justify-between xl:justify-end gap-2 shrink-0 pt-2 border-t border-slate-100 xl:pt-0 xl:border-t-0">
+          {/* Group 2: Table Filter & View Switcher (keep filterWrapperRef mounted on mobile so bottom-bar Filter works!) */}
+          <div className="flex items-center justify-between xl:justify-end gap-2 shrink-0 sm:pt-2 sm:border-t sm:border-slate-100 xl:pt-0 xl:border-t-0 empty:hidden">
             <div className="flex items-center gap-1.5 flex-wrap">
               <div className="relative" ref={filterWrapperRef}>
                 <button
@@ -6352,7 +6497,7 @@ export default function App() {
                   data-active={filterPopoverOpen || activeFilterCount > 0}
                   {...dashBarEventProps}
                   onClick={() => setFilterPopoverOpen((v) => !v)}
-                  className="boat-nav-link inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-300 cursor-pointer whitespace-nowrap shrink-0"
+                  className="boat-nav-link hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-300 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[#005aab]" />
                   <span>Bộ lọc</span>
@@ -6365,7 +6510,13 @@ export default function App() {
                 </button>
 
                 {filterPopoverOpen && (
-                  <div className="animate-collapse-reveal fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:left-0 xl:left-auto xl:right-0 sm:top-auto sm:mt-2 w-auto sm:w-[440px] max-h-[75vh] overflow-y-auto bg-white rounded-xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3">
+                  <>
+                    <div
+                      className="fixed inset-0 bg-slate-900/40 z-40 sm:hidden"
+                      onClick={() => setFilterPopoverOpen(false)}
+                      aria-hidden="true"
+                    />
+                    <div className="animate-collapse-reveal fixed inset-x-3 top-16 bottom-20 sm:bottom-auto sm:inset-auto sm:absolute sm:left-0 xl:left-auto xl:right-0 sm:top-auto sm:mt-2 w-auto sm:w-[440px] sm:max-h-[75vh] overflow-y-auto bg-white rounded-xl shadow-2xl border border-slate-200 p-4 z-50 space-y-3">
                   <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                     <span className="text-xs font-bold text-slate-800">
                       Bộ lọc dữ liệu &amp; Kỳ lương
@@ -6529,13 +6680,14 @@ export default function App() {
                       Đóng bộ lọc
                     </button>
                   </div>
-                </div>
-              )}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
 
             <div
-              className="h-8 inline-flex items-center bg-slate-100 p-0.5 rounded-md border border-slate-200 shrink-0"
+              className="hidden sm:inline-flex h-8 items-center bg-slate-100 p-0.5 rounded-md border border-slate-200 shrink-0"
               role="group"
               aria-label="Chế độ hiển thị"
             >
@@ -7782,7 +7934,14 @@ export default function App() {
             <button
               ref={mobileFilterTriggerRef}
               type="button"
-              onClick={() => setFilterPopoverOpen((v) => !v)}
+              onClick={() => {
+                if (workspaceMenu !== 'records') {
+                  setWorkspaceMenu('records');
+                  setFilterPopoverOpen(true);
+                } else {
+                  setFilterPopoverOpen((v) => !v);
+                }
+              }}
               className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
             >
               <SlidersHorizontal className="w-5 h-5 text-[#005aab]" />

@@ -18,7 +18,6 @@ import {
   requestAiTtsBriefing,
   requestAiVoiceTranscribe,
 } from '../utils/aiMultimodalApi';
-import { VNPT_AI_BANNER_IMAGE, VnptBrandBanner } from './VisualEmblems';
 
 interface AiVoiceAssistantPanelProps {
   records: ContractRecord[];
@@ -53,6 +52,8 @@ export const AiVoiceAssistantPanel: React.FC<AiVoiceAssistantPanelProps> = ({
   onSendTranscriptToZalo,
   showToast,
 }) => {
+  const [mobileMode, setMobileMode] = useState<'dictate' | 'briefing'>('dictate');
+
   // Recording / STT states
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -277,19 +278,49 @@ export const AiVoiceAssistantPanel: React.FC<AiVoiceAssistantPanelProps> = ({
   };
 
   return (
-    <div className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col">
-      <VnptBrandBanner
-        imageSrc={VNPT_AI_BANNER_IMAGE}
-        imageAlt="Trợ lý Giọng nói AI VNPT hai chiều"
-        eyebrow="AI Giọng Nói Hai Chiều · Speech-to-Text & Text-to-Speech"
-        title="Ghi âm nói nhanh để tạo hợp đồng & Nghe bản tin KPI mỗi sáng"
-        subtitle="Nói trực tiếp thông tin khách hàng để AI chép thành văn bản tách đơn tự động, hoặc nghe bản tin tổng hợp doanh thu, công nợ (chỉ tính thuê bao đã xuất hóa đơn) bằng giọng đọc tiếng Việt."
-        compact
-      />
+    <div className="p-3 sm:p-5 space-y-3.5 flex-1 flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Trợ lý Giọng nói AI</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Đọc nhanh thông tin để tạo hợp đồng hoặc nghe bản tin KPI &amp; công nợ trong ngày.
+          </p>
+        </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1">
+        {/* Clean 2-tab switcher on Mobile / Tablet */}
+        <div className="grid grid-cols-2 lg:hidden p-0.5 rounded-lg bg-slate-100 border border-slate-200 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setMobileMode('dictate')}
+            className={`h-9 px-3 rounded-md text-xs font-semibold transition cursor-pointer ${
+              mobileMode === 'dictate'
+                ? 'bg-white text-[#005aab] shadow-2xs'
+                : 'text-slate-600'
+            }`}
+          >
+            Ghi âm tạo đơn
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMode('briefing')}
+            className={`h-9 px-3 rounded-md text-xs font-semibold transition cursor-pointer ${
+              mobileMode === 'briefing'
+                ? 'bg-white text-[#005aab] shadow-2xs'
+                : 'text-slate-600'
+            }`}
+          >
+            Nghe bản tin KPI
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 flex-1">
         {/* Left: Voice Dictation -> Auto Fill Intake (6 cols) */}
-        <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-4 flex flex-col gap-3.5">
+        <div
+          className={`lg:col-span-6 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 flex-col gap-3.5 ${
+            mobileMode === 'dictate' ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
             <div>
               <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -389,7 +420,11 @@ export const AiVoiceAssistantPanel: React.FC<AiVoiceAssistantPanelProps> = ({
         </div>
 
         {/* Right: Executive Audio KPI Briefing (6 cols) */}
-        <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-4 flex flex-col gap-3.5">
+        <div
+          className={`lg:col-span-6 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 flex-col gap-3.5 ${
+            mobileMode === 'briefing' ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
           <div className="pb-2.5 border-b border-slate-100">
             <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
               <Volume2 className="w-4 h-4 text-[#005aab]" />

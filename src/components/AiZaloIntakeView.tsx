@@ -36,6 +36,7 @@ import {
   UserCheck,
   UserPlus,
   Wand2,
+  X,
 } from 'lucide-react';
 import {
   ContractRecord,
@@ -331,7 +332,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   } | null>(null);
   const [manualContractEdited, setManualContractEdited] = useState(false);
   const [telegramPendingCount, setTelegramPendingCount] = useState(0);
-  const [openGroupMenu, setOpenGroupMenu] = useState<'check' | 'sales' | null>(null);
+  const [openGroupMenu, setOpenGroupMenu] = useState<'more' | null>(null);
   const [inlineRecording, setInlineRecording] = useState(false);
   const [inlineTranscribing, setInlineTranscribing] = useState(false);
   const inlineRecorderRef = useRef<MediaRecorder | null>(null);
@@ -912,215 +913,223 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   return (
     <section
       aria-label="Trợ lý AI bóc tách tin nhắn Zalo"
-      className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex-1 flex flex-col"
+      className="bg-white rounded-xl border border-slate-200 shadow-xs flex-1 flex flex-col"
     >
-      {/* Compact Single-Row AI Mode Bar */}
+      {/* Streamlined Single-Row AI Mode Bar (Scrollable primary tabs + 1 unified More menu) */}
       <div
+        ref={aiMenuBarRef}
         {...dashBarEventProps}
-        className="boat-dashboard-bar px-3 sm:px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2"
+        className="boat-dashboard-bar rounded-t-xl px-2.5 sm:px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2"
       >
-        <span aria-hidden="true" className="dash-bar-fx">
-          <span className="dash-bar-sheen" />
-        </span>
-        <div
-          ref={aiMenuBarRef}
-          className="flex flex-wrap items-center gap-1 sm:gap-1.5 flex-1 min-w-0"
-        >
+        <div className="flex items-center gap-1 flex-1 min-w-0">
           <button
             type="button"
             onClick={onBackToRecords}
             title="Quay lại Bảng công việc"
             aria-label="Quay lại Bảng công việc"
-            className="lg:hidden h-8 w-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center cursor-pointer shrink-0"
+            className="lg:hidden h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center cursor-pointer shrink-0"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
 
-          <div className="hidden xl:flex items-center gap-2 pr-2.5 mr-1 border-r border-slate-200 text-xs font-bold text-slate-800 whitespace-nowrap shrink-0">
-            <IllustratedEmblem kind="ai" size={24} rounded="md" />
-            <span>Trợ lý AI</span>
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-1 min-w-0 py-0.5">
+            {[
+              { id: 'zalo' as const, label: 'Bóc tách Zalo', icon: Wand2 },
+              { id: 'posterStudio' as const, label: 'Tạo Poster', icon: Palette },
+              { id: 'companyIntel' as const, label: 'Tra cứu DN', icon: Globe },
+              { id: 'voiceHub' as const, label: 'Giọng nói', icon: Mic },
+              { id: 'quoteAdvisor' as const, label: 'Báo giá', icon: Calculator },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-active={active}
+                  onClick={() => {
+                    setOpenGroupMenu(null);
+                    setActiveTab(tab.id);
+                  }}
+                  className={`h-9 sm:h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition ${
+                    active
+                      ? 'bg-[#005aab] text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
-          {[
-            { id: 'zalo' as const, label: 'Bóc tách Zalo → HĐ', icon: Wand2, tone: 'indigo' as RichBadgeTone },
-            { id: 'telegram' as const, label: 'Bot Telegram', icon: Send, tone: 'sky' as RichBadgeTone, badge: telegramPendingCount },
-            { id: 'templateBuilder' as const, label: 'Tạo Hợp đồng mẫu', icon: FileUp, tone: 'emerald' as RichBadgeTone },
-            { id: 'quoteAdvisor' as const, label: 'Tư vấn Báo giá', icon: Calculator, tone: 'amber' as RichBadgeTone },
-          ].map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                data-active={active}
-                onClick={() => {
-                  setOpenGroupMenu(null);
-                  setActiveTab(tab.id);
-                }}
-                className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-white text-[#005aab] shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                }`}
-              >
-                <RichMenuBadge icon={tab.icon} tone={tab.tone} size="xs" />
-                <span>{tab.label}</span>
-                {typeof tab.badge === 'number' && tab.badge > 0 && (
-                  <span className="ml-0.5 text-[11px] font-bold text-amber-600 tabular-nums">
-                    ({tab.badge})
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-          {/* Grouped Dropdown 1: Check & Reconcile */}
-          {(() => {
-            const checkItems = [
-              { id: 'taxCheck' as const, label: 'Đối soát MST (Thuế)', icon: ShieldAlert, tone: 'rose' as RichBadgeTone },
-              { id: 'reconcile' as const, label: 'Đối soát Chuyển khoản', icon: Landmark, tone: 'emerald' as RichBadgeTone },
-              { id: 'audit' as const, label: 'Kiểm tra chéo hồ sơ', icon: ShieldCheck, tone: 'blue' as RichBadgeTone },
-              { id: 'importDoc' as const, label: 'Đọc HĐ cũ / Biên bản', icon: FileSearch, tone: 'indigo' as RichBadgeTone },
-            ];
-            const activeCheck = checkItems.find((i) => i.id === activeTab);
-            return (
-              <div className="relative">
-                <button
-                  type="button"
-                  data-active={Boolean(activeCheck)}
-                  onClick={() => setOpenGroupMenu((cur) => (cur === 'check' ? null : 'check'))}
-                  aria-expanded={openGroupMenu === 'check'}
-                  aria-haspopup="menu"
-                  className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                    activeCheck
-                      ? 'bg-white text-[#005aab] shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                  }`}
-                >
-                  <RichMenuBadge icon={activeCheck ? activeCheck.icon : ShieldCheck} tone={activeCheck ? activeCheck.tone : 'blue'} size="xs" />
-                  <span>{activeCheck ? activeCheck.label : 'Kiểm tra & Đối soát'}</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-300 ${
-                      openGroupMenu === 'check' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-                {openGroupMenu === 'check' && (
-                  <div
-                    role="menu"
-                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
-                  >
-                    {checkItems.map((item) => {
-                      const isSel = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setActiveTab(item.id);
-                            setOpenGroupMenu(null);
-                          }}
-                          className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center gap-2.5 cursor-pointer ${
-                            isSel
-                              ? 'bg-blue-50 text-[#005aab]'
-                              : 'text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <RichMenuBadge icon={item.icon} tone={item.tone} size="sm" />
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* Grouped Dropdown 2: Sales, Analytics & KPI */}
-          {(() => {
-            const salesItems = [
-              { id: 'posterStudio' as const, label: 'Tạo Poster VNPT AI', icon: Palette, tone: 'blue' as RichBadgeTone },
-              { id: 'companyIntel' as const, label: 'Tra cứu DN (Google Search)', icon: Globe, tone: 'sky' as RichBadgeTone },
-              { id: 'voiceHub' as const, label: 'Trợ lý Giọng nói & Bản tin', icon: Mic, tone: 'rose' as RichBadgeTone },
-              { id: 'industryProposal' as const, label: 'Giải pháp theo ngành', icon: Briefcase, tone: 'indigo' as RichBadgeTone },
-              { id: 'rfqChecklist' as const, label: 'Checklist Công văn / Chào giá', icon: ClipboardList, tone: 'sky' as RichBadgeTone },
-              { id: 'outreach' as const, label: 'Soạn CSKH & Bán chéo', icon: MessageCircle, tone: 'emerald' as RichBadgeTone },
-              { id: 'qa' as const, label: 'Hỏi – đáp số liệu & KPI', icon: MessageSquareText, tone: 'blue' as RichBadgeTone },
-              { id: 'kpiPlan' as const, label: 'Báo cáo & Kế hoạch KPI', icon: Target, tone: 'amber' as RichBadgeTone },
-            ];
-            const activeSales = salesItems.find((i) => i.id === activeTab);
-            return (
-              <div className="relative">
-                <button
-                  type="button"
-                  data-active={Boolean(activeSales)}
-                  onClick={() => setOpenGroupMenu((cur) => (cur === 'sales' ? null : 'sales'))}
-                  aria-expanded={openGroupMenu === 'sales'}
-                  aria-haspopup="menu"
-                  className={`boat-nav-link h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                    activeSales
-                      ? 'bg-white text-[#005aab] shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                  }`}
-                >
-                  <RichMenuBadge icon={activeSales ? activeSales.icon : Briefcase} tone={activeSales ? activeSales.tone : 'indigo'} size="xs" />
-                  <span>{activeSales ? activeSales.label : 'Bán hàng & KPI'}</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-300 ${
-                      openGroupMenu === 'sales' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-                {openGroupMenu === 'sales' && (
-                  <div
-                    role="menu"
-                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 sm:right-0 sm:left-auto mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-40 space-y-0.5"
-                  >
-                    {salesItems.map((item) => {
-                      const isSel = activeTab === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setActiveTab(item.id);
-                            setOpenGroupMenu(null);
-                          }}
-                          className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center gap-2.5 cursor-pointer ${
-                            isSel
-                              ? 'bg-blue-50 text-[#005aab]'
-                              : 'text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <RichMenuBadge icon={item.icon} tone={item.tone} size="sm" />
-                          <span className="truncate">{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
         </div>
 
-        {activeTab === 'zalo' && (
-          <button
-            type="button"
-            onClick={() => {
-              setDraft(createEmptyDraft(services[0] || ''));
-              setAttachedImagePreview(null);
-              setUnmatchedServiceCandidate('');
-              setManualContractEdited(false);
-            }}
-            className="boat-nav-link h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>Làm mới</span>
-          </button>
-        )}
+        {/* Right Controls: Unified Secondary Features Menu + Quick Reset */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {(() => {
+            const docAndCheckItems = [
+              { id: 'telegram' as const, label: 'Bot Telegram', icon: Send, badge: telegramPendingCount },
+              { id: 'templateBuilder' as const, label: 'Tạo Hợp đồng mẫu', icon: FileUp },
+              { id: 'taxCheck' as const, label: 'Đối soát MST (Thuế)', icon: ShieldAlert },
+              { id: 'reconcile' as const, label: 'Đối soát Chuyển khoản', icon: Landmark },
+              { id: 'audit' as const, label: 'Kiểm tra chéo hồ sơ', icon: ShieldCheck },
+              { id: 'importDoc' as const, label: 'Đọc HĐ cũ / Biên bản', icon: FileSearch },
+            ];
+            const salesAndKpiItems = [
+              { id: 'outreach' as const, label: 'Soạn CSKH & Bán chéo', icon: MessageCircle },
+              { id: 'industryProposal' as const, label: 'Giải pháp theo ngành', icon: Briefcase },
+              { id: 'rfqChecklist' as const, label: 'Checklist Công văn / Chào giá', icon: ClipboardList },
+              { id: 'qa' as const, label: 'Hỏi – đáp số liệu & KPI', icon: MessageSquareText },
+              { id: 'kpiPlan' as const, label: 'Báo cáo & Kế hoạch KPI', icon: Target },
+            ];
+            const allExtraItems = [...docAndCheckItems, ...salesAndKpiItems];
+            const activeExtra = allExtraItems.find((i) => i.id === activeTab);
+
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  data-active={Boolean(activeExtra)}
+                  onClick={() => setOpenGroupMenu((cur) => (cur === 'more' ? null : 'more'))}
+                  aria-expanded={openGroupMenu === 'more'}
+                  aria-haspopup="menu"
+                  className={`h-9 sm:h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
+                    activeExtra
+                      ? 'bg-blue-50 border-[#005aab]/40 text-[#005aab]'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="max-w-[110px] sm:max-w-[150px] truncate">
+                    {activeExtra ? activeExtra.label : 'Tính năng khác'}
+                  </span>
+                  {telegramPendingCount > 0 && !activeExtra && (
+                    <span className="text-[11px] font-bold text-amber-600 tabular-nums">
+                      ({telegramPendingCount})
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                      openGroupMenu === 'more' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {openGroupMenu === 'more' && (
+                  <>
+                    <div
+                      className="fixed inset-0 bg-slate-900/35 z-40 sm:hidden"
+                      onClick={() => setOpenGroupMenu(null)}
+                      aria-hidden="true"
+                    />
+                    <div
+                      role="menu"
+                      className="animate-collapse-reveal fixed inset-x-3 top-24 max-h-[72vh] overflow-y-auto sm:inset-auto sm:absolute sm:right-0 sm:top-auto sm:mt-1.5 sm:w-72 sm:max-h-[75vh] rounded-xl bg-white border border-slate-200 shadow-2xl p-2 z-50 space-y-2"
+                    >
+                      <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 sm:hidden">
+                        <span className="text-xs font-bold text-slate-900">Tất cả tính năng AI</span>
+                        <button
+                          type="button"
+                          onClick={() => setOpenGroupMenu(null)}
+                          className="p-1 rounded-md text-slate-400 hover:text-slate-700"
+                          aria-label="Đóng"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div>
+                        <div className="px-2 py-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Hồ sơ &amp; Đối soát
+                        </div>
+                        <div className="space-y-0.5">
+                          {docAndCheckItems.map((item) => {
+                            const Icon = item.icon;
+                            const isSel = activeTab === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setActiveTab(item.id);
+                                  setOpenGroupMenu(null);
+                                }}
+                                className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition ${
+                                  isSel
+                                    ? 'bg-blue-50 text-[#005aab]'
+                                    : 'text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-[#005aab]' : 'text-slate-500'}`} />
+                                  <span className="truncate">{item.label}</span>
+                                </span>
+                                {typeof item.badge === 'number' && item.badge > 0 && (
+                                  <span className="text-[11px] font-bold text-amber-600 tabular-nums">
+                                    {item.badge}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="pt-1.5 border-t border-slate-100">
+                        <div className="px-2 py-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                          Bán hàng &amp; Báo cáo KPI
+                        </div>
+                        <div className="space-y-0.5">
+                          {salesAndKpiItems.map((item) => {
+                            const Icon = item.icon;
+                            const isSel = activeTab === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setActiveTab(item.id);
+                                  setOpenGroupMenu(null);
+                                }}
+                                className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center gap-2 cursor-pointer transition ${
+                                  isSel
+                                    ? 'bg-blue-50 text-[#005aab]'
+                                    : 'text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Icon className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-[#005aab]' : 'text-slate-500'}`} />
+                                <span className="truncate">{item.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
+
+          {activeTab === 'zalo' && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(createEmptyDraft(services[0] || ''));
+                setAttachedImagePreview(null);
+                setUnmatchedServiceCandidate('');
+                setManualContractEdited(false);
+              }}
+              title="Làm mới biểu mẫu"
+              className="h-9 sm:h-8 px-2 sm:px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Làm mới</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div key={activeTab} className="animate-tab-panel flex-1 flex flex-col">
@@ -1322,66 +1331,9 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
         />
       ) : (
       /* Main Split Content: Zalo Intake */
-      <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1">
+      <div className="p-3 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 flex-1">
         {/* LEFT COLUMN: Zalo Message Input */}
         <div className="lg:col-span-5 flex flex-col gap-3">
-          <div className="boat-hero-visual rounded-xl border border-sky-200/80 shadow-2xs aspect-[16/6] bg-[#eef6fd]">
-            <img
-              src={VNPT_AI_BANNER_IMAGE}
-              alt="Minh họa hoạt hình trợ lý AI VNPT"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover object-right"
-            />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#f4f9fe]/95 via-[#f4f9fe]/82 to-transparent" />
-            <div className="absolute inset-0 px-4 py-3 flex items-center justify-between gap-3">
-              <div className="min-w-0 max-w-[68%]">
-                <div className="text-[11px] font-bold text-[#005aab] uppercase tracking-wider">
-                  Trung tâm AI Đa phương tiện VNPT
-                </div>
-                <div className="text-xs sm:text-sm font-bold text-slate-900 leading-snug mt-0.5">
-                  Dán tin Zalo, đọc giọng nói hoặc tải ảnh GPKD / CCCD để AI tự điền
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick-launch bar for new multimodal AI modules */}
-          <div className="grid grid-cols-3 gap-2">
-            <button
-              type="button"
-              onClick={() => setActiveTab('posterStudio')}
-              className="p-2 rounded-lg border border-slate-200 bg-white hover:border-[#005aab]/60 hover:bg-blue-50/50 text-left transition cursor-pointer"
-            >
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#005aab]">
-                <Palette className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Poster VNPT</span>
-              </div>
-              <div className="text-[10px] text-slate-500 mt-0.5 truncate">Tạo ảnh Zalo HD</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('companyIntel')}
-              className="p-2 rounded-lg border border-slate-200 bg-white hover:border-[#005aab]/60 hover:bg-blue-50/50 text-left transition cursor-pointer"
-            >
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#005aab]">
-                <Globe className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Tra cứu DN</span>
-              </div>
-              <div className="text-[10px] text-slate-500 mt-0.5 truncate">Google Search AI</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('voiceHub')}
-              className="p-2 rounded-lg border border-slate-200 bg-white hover:border-[#005aab]/60 hover:bg-blue-50/50 text-left transition cursor-pointer"
-            >
-              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#005aab]">
-                <Mic className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Giọng nói AI</span>
-              </div>
-              <div className="text-[10px] text-slate-500 mt-0.5 truncate">Ghi âm &amp; Đọc KPI</div>
-            </button>
-          </div>
-
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">

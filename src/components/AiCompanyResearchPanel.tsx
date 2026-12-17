@@ -16,7 +16,6 @@ import {
   AiCompanyResearchResult,
   requestAiCompanyResearch,
 } from '../utils/aiMultimodalApi';
-import { VNPT_AI_BANNER_IMAGE, VnptBrandBanner } from './VisualEmblems';
 
 interface AiCompanyResearchPanelProps {
   customerDirectory: CustomerDirectoryItem[];
@@ -105,15 +104,15 @@ export const AiCompanyResearchPanel: React.FC<AiCompanyResearchPanelProps> = ({
   };
 
   return (
-    <div className="p-4 sm:p-5 space-y-4 flex-1 flex flex-col">
-      <VnptBrandBanner
-        imageSrc={VNPT_AI_BANNER_IMAGE}
-        imageAlt="AI Tra cứu doanh nghiệp trực tuyến qua Google Search"
-        eyebrow="Google Search Grounding · Tình Báo Kinh Doanh B2B"
-        title="Tra cứu Doanh nghiệp thời gian thực & Gợi ý Bán chéo dịch vụ VNPT"
-        subtitle="Tìm kiếm thông tin hoạt động, ngành nghề, quy mô thực tế trên Internet kèm đường dẫn nguồn kiểm chứng, sau đó gợi ý gói VNPT bán chéo và kịch bản Zalo sát nhu cầu."
-        compact
-      />
+    <div className="p-3 sm:p-5 space-y-3.5 flex-1 flex flex-col">
+      <div className="pb-2.5 border-b border-slate-100">
+        <h3 className="text-sm font-bold text-slate-900">
+          Tra cứu Doanh nghiệp qua Google Search AI
+        </h3>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Tìm nhanh thông tin ngành nghề, quy mô kèm nguồn kiểm chứng và gợi ý gói VNPT bán chéo.
+        </p>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
         {/* Left Search & Customer Picker (4 cols) */}
@@ -193,7 +192,7 @@ export const AiCompanyResearchPanel: React.FC<AiCompanyResearchPanelProps> = ({
                 placeholder="Lọc theo tên hoặc MST..."
                 className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:border-[#005aab]"
               />
-              <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+              <div className="divide-y divide-slate-100 max-h-44 lg:max-h-64 overflow-y-auto">
                 {quickCustomers.map((cust, idx) => (
                   <button
                     key={cust.id || `${cust.taxId}_${cust.customerName}_${idx}`}
