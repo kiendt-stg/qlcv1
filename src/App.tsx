@@ -5,6 +5,7 @@ import {
   Ban,
   BarChart3,
   BellRing,
+  Bot,
   CalendarCheck,
   CalendarRange,
   Camera,
@@ -80,6 +81,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { RecordAttachmentsModal } from './components/RecordAttachmentsModal';
 import { DraftConversionPrefill, RecordModal } from './components/RecordModal';
 import { RenewalCenterModal } from './components/RenewalCenterModal';
+import { SubAccountChatbotContractsModal } from './components/SubAccountChatbotContractsModal';
 import { ToastContainer } from './components/ToastContainer';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
@@ -200,6 +202,7 @@ import {
   fetchTelegramInbox,
   pushTelegramCatalogContext,
   restorePairedTelegramChats,
+  updateTelegramInboxStatus,
 } from './utils/telegramBotApi';
 import {
   DEFAULT_TAX_RATE_PCT,
@@ -515,7 +518,13 @@ export default function App() {
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
   const [serverSessionReady, setServerSessionReady] = useState(false);
   const activeUserPasswordRef = useRef<string>('');
-  const [routedPersonalContracts, setRoutedPersonalContracts] = useState<TelegramInboxItem[]>([]);
+  const [allSubAccountChatbotItems, setAllSubAccountChatbotItems] = useState<TelegramInboxItem[]>([]);
+  const [chatbotContractsModalOpen, setChatbotContractsModalOpen] = useState(false);
+  const [chatbotContractsLoading, setChatbotContractsLoading] = useState(false);
+  const routedPersonalContracts = useMemo(
+    () => allSubAccountChatbotItems.filter((it) => it.status === 'NEW'),
+    [allSubAccountChatbotItems]
+  );
   const [routedContractBusyId, setRoutedContractBusyId] = useState('');
   const [inProgressRoutedIds, setInProgressRoutedIds] = useState<Record<string, string>>({});
   const [rejectingContractId, setRejectingContractId] = useState('');
@@ -934,7 +943,8 @@ export default function App() {
     setTrashedRecords([]);
     setSavedCustomers([]);
     setPairedTelegramChats([]);
-    setRoutedPersonalContracts([]);
+    setAllSubAccountChatbotItems([]);
+    setChatbotContractsModalOpen(false);
     setInProgressRoutedIds({});
     setRejectingContractId('');
     setRejectReasonDraft('');
@@ -1662,20 +1672,18 @@ export default function App() {
     records,
   ]);
 
-  // Sub-accounts: silently poll ONLY contracts explicitly routed to their exact username
-  useEffect(() => {
-    if (!activeUsername || isAdminUser) {
-      setRoutedPersonalContracts([]);
-      return;
-    }
-    let cancelled = false;
-    const uname = activeUsername.trim().toLowerCase();
-    const loadPersonalRouted = async () => {
-      if (document.visibilityState === 'hidden') return;
+  const refreshSubAccountChatbotItems = useCallback(
+    async (opts?: { showLoading?: boolean }) => {
+      if (!activeUsername || isAdminUser) {
+        setAllSubAccountChatbotItems([]);
+        return;
+      }
+      const uname = activeUsername.trim().toLowerCase();
+      if (opts?.showLoading) setChatbotContractsLoading(true);
       try {
         if (!serverSessionReady && activeUserPasswordRef.current) {
           const reAuth = await establishServerSession(uname, activeUserPasswordRef.current);
-          if (reAuth.ok && !cancelled) {
+          if (reAuth.ok) {
             setServerSessionReady(true);
           } else {
             return;
@@ -1687,42 +1695,51 @@ export default function App() {
         } catch {
           if (!activeUserPasswordRef.current) return;
           const reAuth = await establishServerSession(uname, activeUserPasswordRef.current);
-          if (!reAuth.ok || cancelled) return;
+          if (!reAuth.ok) return;
           setServerSessionReady(true);
           list = await fetchTelegramInbox();
         }
-        if (cancelled) return;
         const mine = list.filter(
-          (it) =>
-            it.status === 'NEW' &&
-            String(it.targetOwnerUsername || '').trim().toLowerCase() === uname
+          (it) => String(it.targetOwnerUsername || '').trim().toLowerCase() === uname
         );
-        setRoutedPersonalContracts(mine);
+        setAllSubAccountChatbotItems(mine);
       } catch {
         // Silent fail — sub-accounts see nothing unless explicitly routed
+      } finally {
+        if (opts?.showLoading) setChatbotContractsLoading(false);
       }
+    },
+    [activeUsername, isAdminUser, serverSessionReady]
+  );
+
+  // Sub-accounts: silently poll ONLY contracts explicitly routed to their exact username
+  useEffect(() => {
+    if (!activeUsername || isAdminUser) {
+      setAllSubAccountChatbotItems([]);
+      return;
+    }
+    const loadIfVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      void refreshSubAccountChatbotItems();
     };
-    void loadPersonalRouted();
-    const timer = window.setInterval(() => {
-      void loadPersonalRouted();
-    }, 8_000);
+    void refreshSubAccountChatbotItems();
+    const timer = window.setInterval(loadIfVisible, 8_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        void loadPersonalRouted();
+        void refreshSubAccountChatbotItems();
       }
     };
     const onFocus = () => {
-      void loadPersonalRouted();
+      void refreshSubAccountChatbotItems();
     };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);
     return () => {
-      cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onFocus);
     };
-  }, [activeUsername, isAdminUser, serverSessionReady]);
+  }, [activeUsername, isAdminUser, refreshSubAccountChatbotItems]);
 
   // Real-time Firestore listener + focus/visibility/online re-sync & 10-minute periodic auto-sync
   useEffect(() => {
@@ -3143,7 +3160,7 @@ export default function App() {
 
   const handleActionRoutedPersonalContract = async (
     item: TelegramInboxItem,
-    mode: 'saveWord' | 'modal' | 'complete' | 'delete' | 'reject',
+    mode: 'saveWord' | 'modal' | 'complete' | 'delete' | 'reject' | 'restore',
     reasonText?: string
   ) => {
     const cleanReason = String(reasonText || '').trim();
@@ -3153,12 +3170,33 @@ export default function App() {
     }
     setRoutedContractBusyId(item.id);
     try {
+      if (mode === 'restore') {
+        const updated = await updateTelegramInboxStatus(item.id, 'NEW', '');
+        setAllSubAccountChatbotItems((prev) =>
+          prev.map((it) => (it.id === updated.id ? updated : it))
+        );
+        showToast('Đã khôi phục yêu cầu về mục Chưa hoàn tất.', 'info');
+        return;
+      }
       if (mode === 'complete' || mode === 'delete' || mode === 'reject') {
         const res = await dismissTelegramInboxItem(item.id, {
           action: mode,
           ...(cleanReason ? { reason: cleanReason } : {}),
         });
-        setRoutedPersonalContracts((prev) => prev.filter((it) => it.id !== item.id));
+        const nextStatus: TelegramInboxItem['status'] =
+          mode === 'complete' ? 'LINKED' : mode === 'reject' ? 'REJECTED' : 'DELETED';
+        setAllSubAccountChatbotItems((prev) =>
+          prev.map((it) =>
+            it.id === item.id
+              ? res.item || {
+                  ...it,
+                  status: nextStatus,
+                  ...(cleanReason ? { dismissedReason: cleanReason } : {}),
+                  dismissedAt: new Date().toISOString(),
+                }
+              : it
+          )
+        );
         setInProgressRoutedIds((prev) => {
           if (!prev[item.id]) return prev;
           const next = { ...prev };
@@ -3179,15 +3217,15 @@ export default function App() {
         } else if (mode === 'reject') {
           showToast(
             res.telegramNotified
-              ? 'Đã từ chối, xóa yêu cầu và gửi lý do về Bot Telegram.'
-              : 'Đã từ chối và xóa yêu cầu hợp đồng.',
+              ? 'Đã từ chối, lưu thống kê và gửi lý do về Bot Telegram.'
+              : 'Đã từ chối và lưu thống kê yêu cầu hợp đồng.',
             'info'
           );
         } else {
           showToast(
             res.telegramNotified
-              ? 'Đã xóa yêu cầu hợp đồng và thông báo về Bot Telegram.'
-              : 'Đã xóa yêu cầu hợp đồng.',
+              ? 'Đã xóa khỏi chờ xử lý và thông báo về Bot Telegram.'
+              : 'Đã xóa khỏi danh sách chờ xử lý.',
             'info'
           );
         }
@@ -3203,7 +3241,8 @@ export default function App() {
       });
       setInProgressRoutedIds((prev) => ({
         ...prev,
-        [item.id]: mode === 'saveWord' ? 'Đã tạo & xuất Word — bấm Đã hoàn thành để đóng' : 'Đang xử lý',
+        [item.id]:
+          mode === 'saveWord' ? 'Đã tạo & xuất Word — bấm Đã hoàn thành để đóng' : 'Đang xử lý',
       }));
       if (mode === 'modal') {
         showToast(
@@ -4835,6 +4874,15 @@ export default function App() {
         onOpenDebtModal={() => setDebtModalOpen(true)}
         onOpenRenewalModal={() => setRenewalModalOpen(true)}
         onOpenPayslipModal={() => setPayslipModalOpen(true)}
+        onOpenChatbotContracts={
+          !isAdminUser
+            ? () => {
+                setChatbotContractsModalOpen(true);
+                void refreshSubAccountChatbotItems({ showLoading: true });
+              }
+            : undefined
+        }
+        chatbotPendingCount={!isAdminUser ? routedPersonalContracts.length : 0}
         onOpenServiceCatalog={() => setCustomOptionModalType('service')}
         onOpenDocStatusCatalog={() => setCustomOptionModalType('docStatus')}
         onOpenApproverSettings={() => setProfileModalState({ open: true, focus: 'approver' })}
@@ -5200,6 +5248,29 @@ export default function App() {
                       <span className="text-xs font-semibold truncate">Sổ Mã hợp đồng</span>
                     </button>
 
+                    {!isAdminUser && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setToolsMenuOpen(false);
+                          setChatbotContractsModalOpen(true);
+                          void refreshSubAccountChatbotItems({ showLoading: true });
+                        }}
+                        className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-blue-50/70 text-slate-700 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <RichMenuBadge icon={Bot} tone="sky" size="sm" />
+                          <span className="text-xs font-semibold truncate">Hợp đồng từ ChatBot</span>
+                        </span>
+                        {routedPersonalContracts.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#005aab] text-white text-[10px] font-bold tabular-nums shrink-0">
+                            {routedPersonalContracts.length}
+                          </span>
+                        )}
+                      </button>
+                    )}
+
                     <div className="my-1 border-t border-slate-100" />
 
                     <button
@@ -5410,6 +5481,15 @@ export default function App() {
           onOpenRenewalModal={() => setRenewalModalOpen(true)}
           onOpenPayslipModal={() => setPayslipModalOpen(true)}
           onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
+          onOpenChatbotContracts={
+            !isAdminUser
+              ? () => {
+                  setChatbotContractsModalOpen(true);
+                  void refreshSubAccountChatbotItems({ showLoading: true });
+                }
+              : undefined
+          }
+          chatbotPendingCount={!isAdminUser ? routedPersonalContracts.length : 0}
           workspaceMenu={workspaceMenu}
           onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
           quotesCount={quotes.length}
@@ -5787,6 +5867,28 @@ export default function App() {
                     <RichMenuBadge icon={Hash} tone="indigo" size="xs" />
                     <span className="text-xs font-semibold truncate">Sổ Mã hợp đồng</span>
                   </button>
+                  {!isAdminUser && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setChatbotContractsModalOpen(true);
+                        void refreshSubAccountChatbotItems({ showLoading: true });
+                      }}
+                      className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-blue-50/70 text-slate-700 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <RichMenuBadge icon={Bot} tone="sky" size="xs" />
+                        <span className="text-xs font-semibold truncate">Hợp đồng từ ChatBot</span>
+                      </span>
+                      {routedPersonalContracts.length > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#005aab] text-white text-[10px] font-bold tabular-nums shrink-0">
+                          {routedPersonalContracts.length}
+                        </span>
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
@@ -5928,6 +6030,27 @@ export default function App() {
                   <RichMenuBadge icon={Hash} tone="indigo" size="xs" />
                   <span>Sổ Mã hợp đồng</span>
                 </button>
+                {!isAdminUser && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setChatbotContractsModalOpen(true);
+                      void refreshSubAccountChatbotItems({ showLoading: true });
+                    }}
+                    className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-blue-50/70 text-slate-700 text-xs font-semibold"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <RichMenuBadge icon={Bot} tone="sky" size="xs" />
+                      <span className="truncate">Hợp đồng từ ChatBot</span>
+                    </span>
+                    {routedPersonalContracts.length > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#005aab] text-white text-[10px] font-bold tabular-nums shrink-0">
+                        {routedPersonalContracts.length}
+                      </span>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={quickInvoiceParsing}
@@ -5979,9 +6102,22 @@ export default function App() {
                   Hợp đồng mới gửi riêng cho tài khoản @{activeUsername} ({routedPersonalContracts.length})
                 </span>
               </div>
-              <span className="text-[11px] text-slate-500 hidden sm:inline">
-                Giữ lại đến khi bạn xác nhận Đã hoàn thành, Từ chối hoặc Xóa
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] text-slate-500 hidden md:inline">
+                  Giữ lại đến khi bạn xác nhận Đã hoàn thành, Từ chối hoặc Xóa
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatbotContractsModalOpen(true);
+                    void refreshSubAccountChatbotItems({ showLoading: true });
+                  }}
+                  className="h-6 px-2 rounded-md bg-white hover:bg-blue-100/70 border border-blue-200 text-[11px] font-semibold text-[#005aab] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Bot className="w-3 h-3" />
+                  <span>Thống kê ({allSubAccountChatbotItems.length})</span>
+                </button>
+              </div>
             </div>
             <div className="space-y-1.5">
               {routedPersonalContracts.slice(0, 5).map((item) => {
@@ -8777,6 +8913,20 @@ export default function App() {
         onExportExcel={handleExportToExcel}
         onOpenProfileModal={() => setProfileModalState({ open: true, focus: 'personal' })}
       />
+
+      {!isAdminUser && (
+        <SubAccountChatbotContractsModal
+          isOpen={chatbotContractsModalOpen}
+          onClose={() => setChatbotContractsModalOpen(false)}
+          username={activeUsername}
+          items={allSubAccountChatbotItems}
+          loading={chatbotContractsLoading}
+          busyItemId={routedContractBusyId}
+          inProgressNotes={inProgressRoutedIds}
+          onRefresh={() => refreshSubAccountChatbotItems({ showLoading: true })}
+          onActionItem={handleActionRoutedPersonalContract}
+        />
+      )}
     </div>
   );
 }

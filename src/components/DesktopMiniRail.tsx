@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BarChart3,
   BellRing,
+  Bot,
   ClipboardList,
   Contact,
   Download,
@@ -54,6 +55,8 @@ interface DesktopMiniRailProps {
   onOpenRenewalModal: () => void;
   onOpenPayslipModal: () => void;
   onOpenCustomerDirectory: () => void;
+  onOpenChatbotContracts?: () => void;
+  chatbotPendingCount?: number;
   workspaceMenu?: WorkspaceMenu;
   onSelectWorkspaceMenu?: (menu: WorkspaceMenu) => void;
   quotesCount?: number;
@@ -189,6 +192,8 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
   onOpenRenewalModal,
   onOpenPayslipModal,
   onOpenCustomerDirectory,
+  onOpenChatbotContracts,
+  chatbotPendingCount = 0,
   workspaceMenu = 'records',
   onSelectWorkspaceMenu,
   quotesCount = 0,
@@ -522,6 +527,23 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                 onShowTooltip={showTooltip}
                 onHideTooltip={hideTooltip}
               />
+              {onOpenChatbotContracts && (
+                <RailNavButton
+                  icon={Bot}
+                  label="HĐ từ ChatBot"
+                  badgeCount={chatbotPendingCount}
+                  badgeTone="blue"
+                  meta={
+                    chatbotPendingCount > 0
+                      ? `${chatbotPendingCount} chưa hoàn tất`
+                      : 'Thống kê HĐ ChatBot'
+                  }
+                  expanded={expanded}
+                  onClick={onOpenChatbotContracts}
+                  onShowTooltip={showTooltip}
+                  onHideTooltip={hideTooltip}
+                />
+              )}
             </>
           )}
         </nav>

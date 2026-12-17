@@ -1372,16 +1372,24 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
                         className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                           it.status === 'LINKED'
                             ? 'bg-emerald-100 text-emerald-700'
-                            : it.status === 'IGNORED'
-                              ? 'bg-slate-100 text-slate-500'
-                              : 'bg-amber-100 text-amber-800'
+                            : it.status === 'REJECTED'
+                              ? 'bg-amber-100 text-amber-800'
+                              : it.status === 'DELETED'
+                                ? 'bg-rose-100 text-rose-700'
+                                : it.status === 'IGNORED'
+                                  ? 'bg-slate-100 text-slate-500'
+                                  : 'bg-sky-100 text-sky-800'
                         }`}
                       >
                         {it.status === 'LINKED'
-                          ? 'Đã tạo HĐ'
-                          : it.status === 'IGNORED'
-                            ? 'Đã ẩn'
-                            : 'Chờ tạo HĐ'}
+                          ? 'Đã hoàn thiện'
+                          : it.status === 'REJECTED'
+                            ? 'Đã từ chối'
+                            : it.status === 'DELETED'
+                              ? 'Đã xóa'
+                              : it.status === 'IGNORED'
+                                ? 'Đã ẩn'
+                                : 'Chờ tạo HĐ'}
                       </span>
                     </div>
 

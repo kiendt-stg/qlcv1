@@ -71,9 +71,12 @@ export interface TelegramInboxItem {
   rawText: string;
   parsed: ParsedZaloMessageData;
   taxLookup: TaxLookupResult | null;
-  status: 'NEW' | 'LINKED' | 'IGNORED';
+  status: 'NEW' | 'LINKED' | 'IGNORED' | 'REJECTED' | 'DELETED';
   linkedContractNote?: string;
   linkedAt?: string;
+  dismissedReason?: string;
+  dismissedAt?: string;
+  dismissedBy?: string;
 }
 
 // Keep server session Bearer token strictly in memory (never in localStorage/sessionStorage)
@@ -419,7 +422,7 @@ export async function syncTelegramInboxNow(): Promise<{
 
 export async function updateTelegramInboxStatus(
   id: string,
-  status: 'NEW' | 'LINKED' | 'IGNORED',
+  status: 'NEW' | 'LINKED' | 'IGNORED' | 'REJECTED' | 'DELETED',
   linkedContractNote?: string
 ): Promise<TelegramInboxItem> {
   const resp = await fetch(`/api/telegram/inbox/${encodeURIComponent(id)}`, {
@@ -451,7 +454,7 @@ export async function deleteTelegramInboxItem(id: string): Promise<void> {
 export async function dismissTelegramInboxItem(
   id: string,
   params: { action: 'complete' | 'reject' | 'delete'; reason?: string }
-): Promise<{ ok: boolean; telegramNotified: boolean }> {
+): Promise<{ ok: boolean; telegramNotified: boolean; item?: TelegramInboxItem }> {
   const resp = await fetch(`/api/telegram/inbox/${encodeURIComponent(id)}/dismiss`, {
     method: 'POST',
     headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -463,6 +466,7 @@ export async function dismissTelegramInboxItem(
   const data = (await resp.json().catch(() => ({}))) as {
     ok?: boolean;
     telegramNotified?: boolean;
+    item?: TelegramInboxItem;
     error?: string;
   };
   if (!resp.ok || !data.ok) {
@@ -478,6 +482,7 @@ export async function dismissTelegramInboxItem(
   return {
     ok: true,
     telegramNotified: Boolean(data.telegramNotified),
+    ...(data.item ? { item: data.item } : {}),
   };
 }
 

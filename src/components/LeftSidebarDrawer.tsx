@@ -5,6 +5,7 @@ import {
   Award,
   BarChart3,
   BellRing,
+  Bot,
   Check,
   ChevronDown,
   ChevronUp,
@@ -107,6 +108,8 @@ interface LeftSidebarDrawerProps {
   onOpenDebtModal: () => void;
   onOpenRenewalModal: () => void;
   onOpenPayslipModal: () => void;
+  onOpenChatbotContracts?: () => void;
+  chatbotPendingCount?: number;
   onOpenServiceCatalog: () => void;
   onOpenDocStatusCatalog: () => void;
   onOpenApproverSettings: () => void;
@@ -170,6 +173,8 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   onOpenDebtModal,
   onOpenRenewalModal,
   onOpenPayslipModal,
+  onOpenChatbotContracts,
+  chatbotPendingCount = 0,
   onOpenServiceCatalog,
   onOpenDocStatusCatalog,
   onOpenApproverSettings,
@@ -772,6 +777,24 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     <span className="truncate max-w-full">Phiếu lương</span>
                   </button>
                 </div>
+
+                {!isAdminUser && onOpenChatbotContracts && (
+                  <button
+                    type="button"
+                    onClick={() => runAction(onOpenChatbotContracts)}
+                    className="w-full mt-1.5 px-2.5 py-2 rounded-md bg-blue-50/70 hover:bg-blue-100/70 border border-blue-200 text-xs font-semibold text-[#005aab] flex items-center justify-between gap-2 cursor-pointer interactive-tile"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <RichMenuBadge icon={Bot} tone="sky" size="xs" />
+                      <span className="truncate">Hợp đồng từ ChatBot</span>
+                    </span>
+                    {chatbotPendingCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#005aab] text-white text-[10px] font-bold tabular-nums shrink-0">
+                        {chatbotPendingCount}
+                      </span>
+                    )}
+                  </button>
+                )}
               </div>
 
               {/* 4. DISPLAY & SORT CONTROLS */}

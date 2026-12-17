@@ -4945,9 +4945,12 @@ async function startServer() {
     rawText: string;
     parsed: ParsedContractIntakeResult;
     taxLookup: ServerTaxLookupResult | null;
-    status: "NEW" | "LINKED" | "IGNORED";
+    status: "NEW" | "LINKED" | "IGNORED" | "REJECTED" | "DELETED";
     linkedContractNote?: string;
     linkedAt?: string;
+    dismissedReason?: string;
+    dismissedAt?: string;
+    dismissedBy?: string;
   }
 
   interface TelegramMorningDigestConfig {
@@ -8296,7 +8299,13 @@ async function startServer() {
       return;
     }
     const nextStatus =
-      status === "LINKED" || status === "IGNORED" || status === "NEW" ? status : undefined;
+      status === "LINKED" ||
+      status === "IGNORED" ||
+      status === "NEW" ||
+      status === "REJECTED" ||
+      status === "DELETED"
+        ? status
+        : undefined;
     if (!nextStatus) {
       res.status(400).json({ error: "Trạng thái cập nhật không hợp lệ." });
       return;
@@ -8308,6 +8317,9 @@ async function startServer() {
         ? { linkedContractNote: String(linkedContractNote).trim().slice(0, 200) }
         : {}),
       ...(nextStatus === "LINKED" ? { linkedAt: new Date().toISOString() } : {}),
+      ...(nextStatus === "NEW"
+        ? { dismissedReason: undefined, dismissedAt: undefined }
+        : {}),
     };
     saveTelegramState();
     res.json({ item: telegramState.items[idx] });
@@ -8360,17 +8372,37 @@ async function startServer() {
       return;
     }
 
+    const nowIso = new Date().toISOString();
+    let updatedItem: TelegramInboxItem;
     if (mode === "complete") {
-      telegramState.items[foundIdx] = {
+      updatedItem = {
         ...found,
         status: "LINKED",
-        linkedAt: new Date().toISOString(),
+        linkedAt: nowIso,
+        dismissedBy: session.username,
         linkedContractNote:
           cleanReason || `Đã xác nhận hoàn thành bởi @${session.username}`,
       };
+    } else if (mode === "reject") {
+      updatedItem = {
+        ...found,
+        status: "REJECTED",
+        dismissedAt: nowIso,
+        dismissedBy: session.username,
+        dismissedReason: cleanReason,
+        linkedContractNote: `Từ chối: ${cleanReason}`,
+      };
     } else {
-      telegramState.items = telegramState.items.filter((it) => it.id !== id);
+      updatedItem = {
+        ...found,
+        status: "DELETED",
+        dismissedAt: nowIso,
+        dismissedBy: session.username,
+        dismissedReason: cleanReason || "Xóa trực tiếp trên phần mềm web",
+        linkedContractNote: cleanReason || `Đã xóa bởi @${session.username}`,
+      };
     }
+    telegramState.items[foundIdx] = updatedItem;
     saveTelegramState();
 
     let telegramNotified = false;
@@ -8456,7 +8488,7 @@ async function startServer() {
       }
     }
 
-    res.json({ ok: true, id, action: mode, telegramNotified });
+    res.json({ ok: true, id, action: mode, item: updatedItem, telegramNotified });
   });
 
   app.post("/api/telegram/webhook-config", async (req, res) => {
