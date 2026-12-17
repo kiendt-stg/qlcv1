@@ -19,7 +19,6 @@ import {
   FileSignature,
   FileText,
   FolderArchive,
-  Globe,
   HardDrive,
   Hash,
   Inbox,
@@ -5821,14 +5820,6 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleOpenAiAssistantTab('companyIntel')}
-                  className="h-7 px-2 rounded-md bg-sky-50 hover:bg-sky-100 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <Globe className="w-3 h-3" />
-                  <span>Tra cứu DN</span>
-                </button>
-                <button
-                  type="button"
                   onClick={() => handleOpenAiAssistantTab('voiceHub')}
                   className="h-7 px-2 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
@@ -5865,14 +5856,6 @@ export default function App() {
                     >
                       <Palette className="w-3 h-3" />
                       <span>Tạo Poster</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAiAssistantTab('companyIntel')}
-                      className="h-7 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                    >
-                      <Globe className="w-3 h-3 text-[#005aab]" />
-                      <span>Tra cứu DN</span>
                     </button>
                     <button
                       type="button"
@@ -6906,15 +6889,15 @@ export default function App() {
                       <td colSpan={25} className="py-10 text-center text-slate-400">
                         <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto px-4">
                           {records.length === 0 ? (
-                            <div className="boat-hero-visual w-full max-w-[210px] aspect-[16/9] rounded-xl border border-slate-200 shadow-xs bg-blue-50">
+                            <div className="boat-hero-visual vnpt-artwork-frame relative w-full max-w-[210px] aspect-[16/9] rounded-xl border border-slate-200 shadow-xs bg-blue-50">
                               <img
                                 src={VNPT_LOGIN_BANNER_IMAGE}
                                 alt="Bắt đầu quản lý hợp đồng VNPT"
                                 referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
+                                className="vnpt-artwork-img w-full h-full object-cover"
                               />
                               <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#003a73]/80 via-transparent to-transparent" />
-                              <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                              <div className="absolute z-10 bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
                                 <span className="text-[11px] font-semibold text-white drop-shadow">
                                   Sổ theo dõi dịch vụ số VNPT
                                 </span>
@@ -7443,15 +7426,15 @@ export default function App() {
               {filteredRecords.length === 0 ? (
                 <div className="col-span-full bg-white rounded-lg border border-slate-200 p-8 text-center flex flex-col items-center gap-3">
                   {records.length === 0 ? (
-                    <div className="boat-hero-visual w-full max-w-[280px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
+                    <div className="boat-hero-visual vnpt-artwork-frame relative w-full max-w-[280px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
                       <img
                         src={VNPT_LOGIN_BANNER_IMAGE}
                         alt="Bắt đầu quản lý hợp đồng VNPT"
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+                        className="vnpt-artwork-img w-full h-full object-cover"
                       />
                       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#003a73]/80 via-transparent to-transparent" />
-                      <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                      <div className="absolute z-10 bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-white drop-shadow">
                           Sổ theo dõi dịch vụ số VNPT
                         </span>

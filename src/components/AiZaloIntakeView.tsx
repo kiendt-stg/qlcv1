@@ -15,7 +15,6 @@ import {
   FileSearch,
   FileSignature,
   FileUp,
-  Globe,
   ImagePlus,
   Landmark,
   Loader2,
@@ -90,7 +89,6 @@ import {
   ApplyTaxFixPayload,
 } from './AiTaxCrossCheckPanel';
 import { AiPosterStudioPanel } from './AiPosterStudioPanel';
-import { AiCompanyResearchPanel } from './AiCompanyResearchPanel';
 import { AiVoiceAssistantPanel } from './AiVoiceAssistantPanel';
 import { requestAiVoiceTranscribe } from '../utils/aiMultimodalApi';
 import { IllustratedEmblem, RichMenuBadge, VNPT_AI_BANNER_IMAGE } from './VisualEmblems';
@@ -101,7 +99,6 @@ export type AiHubTab =
   | 'zalo'
   | 'telegram'
   | 'posterStudio'
-  | 'companyIntel'
   | 'voiceHub'
   | 'templateBuilder'
   | 'taxCheck'
@@ -936,7 +933,6 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
             {[
               { id: 'zalo' as const, label: 'Bóc tách Zalo', icon: Wand2 },
               { id: 'posterStudio' as const, label: 'Tạo Poster', icon: Palette },
-              { id: 'companyIntel' as const, label: 'Tra cứu DN', icon: Globe },
               { id: 'voiceHub' as const, label: 'Giọng nói', icon: Mic },
               { id: 'quoteAdvisor' as const, label: 'Báo giá', icon: Calculator },
             ].map((tab) => {
@@ -1301,13 +1297,6 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           senderName={senderName}
           senderPhone={senderPhone}
           unitName={unitName}
-          showToast={showToast}
-        />
-      ) : activeTab === 'companyIntel' ? (
-        <AiCompanyResearchPanel
-          customerDirectory={customerDirectory}
-          services={services}
-          senderName={senderName}
           showToast={showToast}
         />
       ) : activeTab === 'voiceHub' ? (

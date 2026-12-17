@@ -464,7 +464,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {/* Top Brand Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1.5 shrink-0 shadow-2xs">
+              <div className="vnpt-logo-light-box w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1.5 shrink-0 shadow-2xs">
                 <VnptLogo />
               </div>
               <div className="min-w-0">
@@ -486,23 +486,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           {/* Main Visual Hero + Compact 2x2 Minimalist Feature Grid */}
           <div className="my-5 space-y-4">
             {/* Clean Flat Cartoon Office Hero Banner */}
-            <div className="relative rounded-xl overflow-hidden border border-sky-200/80 bg-[#e8f4fe] aspect-[21/9] max-h-[220px] w-full">
+            <div className="vnpt-artwork-frame relative rounded-xl overflow-hidden border border-sky-200/80 bg-[#e8f4fe] aspect-[21/9] max-h-[220px] w-full">
               <img
                 src={VNPT_LOGIN_BANNER_IMAGE}
                 alt="Minh họa hoạt hình đội ngũ và văn phòng VNPT"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover object-right select-none"
+                className="vnpt-artwork-img w-full h-full object-cover object-right select-none"
               />
               <div
-                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#eff7fe]/95 via-[#eff7fe]/78 to-transparent"
+                className="vnpt-auth-hero-scrim pointer-events-none absolute inset-0 bg-gradient-to-r from-[#eff7fe]/95 via-[#eff7fe]/78 to-transparent"
                 aria-hidden="true"
               />
-              <div className="absolute inset-0 p-4 sm:p-5 flex flex-col justify-center max-w-[60%]">
+              <div className="absolute inset-0 z-10 p-4 sm:p-5 flex flex-col justify-center max-w-[64%]">
                 <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#005aab]">
                   Điều hành kinh doanh &amp; hợp đồng VNPT
                 </div>
                 <h2 className="text-sm sm:text-lg font-extrabold text-slate-900 leading-snug mt-1">
-                  Quản lý thuê bao, xuất hợp đồng Word, đối soát công nợ &amp; Trợ lý AI
+                  Hợp đồng Word, Báo giá, Google Drive, VietQR &amp; Trợ lý AI Đa phương tiện
                 </h2>
               </div>
             </div>
@@ -515,10 +515,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 leading-snug">
-                    Trợ lý AI Đa phương tiện
+                    Trợ lý AI Đa phương tiện &amp; Bot Telegram
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                    Đọc tin Zalo, chụp CCCD/GPKD, tạo Poster VNPT, tra cứu DN &amp; đọc bản tin giọng nói.
+                    Bóc tách Zalo, chụp CCCD/GPKD &amp; hóa đơn XML/PDF, tạo Poster VNPT, Trợ lý giọng nói và nhận đơn qua Telegram.
                   </p>
                 </div>
               </div>
@@ -529,10 +529,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 leading-snug">
-                    Xuất Hợp đồng Word &amp; Kho mẫu
+                    Kho mẫu Word, Báo giá &amp; Google Drive
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                    Lưu sẵn phôi chuẩn từng dịch vụ, tự trộn thông tin Bên A và lưu lịch sử hợp đồng.
+                    AI tự gắn biến phôi hợp đồng Word, xuất nhanh theo dịch vụ, tạo Báo giá chuẩn và lưu thẳng vào Drive VNPT.
                   </p>
                 </div>
               </div>
@@ -543,10 +543,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 leading-snug">
-                    Sổ Thuê bao &amp; VietQR thu tiền
+                    Sổ Công việc, Đối soát &amp; VietQR thu tiền
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                    Theo dõi hóa đơn, tính doanh thu sau xuất hóa đơn và tạo mã VietQR đối soát tức thì.
+                    Lọc nhóm dịch vụ VNPT, đối soát chuyển khoản &amp; MST Thuế, tạo mã VietQR tức thì và nhập/xuất Excel linh hoạt.
                   </p>
                 </div>
               </div>
@@ -557,10 +557,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 leading-snug">
-                    Phiếu lương A4 &amp; Nhắc gia hạn
+                    Phiếu lương A4, Nhắc gia hạn &amp; Giao diện tối
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                    Tự tính đơn giá, hoa hồng theo kỳ lương, cảnh báo hợp đồng sắp hết hạn và KPI.
+                    Tính hoa hồng theo kỳ, in Phiếu lương A4, cảnh báo gia hạn, biểu đồ KPI, thanh menu thu gọn và chế độ Sáng/Tối.
                   </p>
                 </div>
               </div>
@@ -591,12 +591,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   key={item.title}
                   className="rounded-xl overflow-hidden border border-slate-200 bg-white flex flex-col"
                 >
-                  <div className="aspect-[16/10] bg-slate-100 overflow-hidden">
+                  <div className="vnpt-artwork-frame relative aspect-[16/10] bg-slate-100 overflow-hidden">
                     <img
                       src={item.src}
                       alt={item.title}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover select-none"
+                      className="vnpt-artwork-img w-full h-full object-cover select-none"
                     />
                   </div>
                   <div className="px-2.5 py-2 border-t border-slate-100">
@@ -621,7 +621,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         {/* Right Full-Height Authentication Panel (5 cols on desktop, appears first on mobile) */}
         <div className="order-1 lg:order-2 lg:col-span-5 bg-white flex flex-col justify-between">
           {/* Top Compact Cartoon Accent Banner */}
-          <div className="relative h-32 sm:h-36 w-full overflow-hidden bg-[#eef6fd] border-b border-slate-200 shrink-0">
+          <div className="vnpt-artwork-frame relative h-32 sm:h-36 w-full overflow-hidden bg-[#eef6fd] border-b border-slate-200 shrink-0">
             <img
               src={tab === 'login' ? VNPT_AI_BANNER_IMAGE : VNPT_CONTRACTS_BANNER_IMAGE}
               alt={
@@ -630,15 +630,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   : 'Minh họa hoạt hình hồ sơ và hợp đồng VNPT'
               }
               referrerPolicy="no-referrer"
-              className="w-full h-full object-cover object-right select-none"
+              className="vnpt-artwork-img w-full h-full object-cover object-right select-none"
             />
             <div
-              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white/95 via-white/82 to-white/10"
+              className="vnpt-auth-accent-scrim pointer-events-none absolute inset-0 bg-gradient-to-r from-white/95 via-white/82 to-white/10"
               aria-hidden="true"
             />
-            <div className="absolute inset-0 px-6 sm:px-8 py-4 flex flex-col justify-between">
+            <div className="absolute inset-0 z-10 px-6 sm:px-8 py-4 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 bg-white border border-slate-200/90 rounded-lg px-2.5 py-1 shadow-2xs">
+                <div className="vnpt-logo-light-box inline-flex items-center gap-1.5 bg-white border border-slate-200/90 rounded-lg px-2.5 py-1 shadow-2xs">
                   <div className="w-4 h-4 flex items-center justify-center shrink-0">
                     <VnptLogo />
                   </div>

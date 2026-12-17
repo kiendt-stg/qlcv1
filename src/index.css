@@ -1305,6 +1305,65 @@ body.dark-theme {
   box-shadow: 0 -4px 16px rgba(2, 6, 23, 0.55) !important;
 }
 
+/* Dark-Theme Harmonization for VNPT Brand Banners & Flat-Cartoon Illustrations */
+.dark-theme .vnpt-brand-banner {
+  background: linear-gradient(90deg, #0d182b 0%, #111c30 62%, #0e2240 100%) !important;
+  border-color: rgba(96, 165, 250, 0.26) !important;
+  color: #f1f5f9 !important;
+}
+
+.dark-theme .vnpt-artwork-frame {
+  background-color: #0c172b !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+}
+
+.dark-theme .vnpt-artwork-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(11, 18, 32, 0.24) 0%,
+    rgba(15, 23, 42, 0.14) 60%,
+    rgba(11, 18, 32, 0.28) 100%
+  );
+}
+
+.dark-theme .vnpt-artwork-img {
+  filter: brightness(0.8) contrast(1.06) saturate(0.92);
+}
+
+.dark-theme .vnpt-auth-hero-scrim {
+  background: linear-gradient(
+    90deg,
+    rgba(15, 23, 42, 0.96) 0%,
+    rgba(15, 23, 42, 0.82) 55%,
+    rgba(15, 23, 42, 0.2) 100%
+  ) !important;
+}
+
+.dark-theme .vnpt-auth-accent-scrim {
+  background: linear-gradient(
+    90deg,
+    rgba(17, 24, 39, 0.96) 0%,
+    rgba(17, 24, 39, 0.84) 58%,
+    rgba(17, 24, 39, 0.22) 100%
+  ) !important;
+}
+
+.dark-theme .vnpt-logo-light-box {
+  background-color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.85) !important;
+}
+.dark-theme .vnpt-logo-light-box svg[aria-label="Logo VNPT"] g,
+.dark-theme .vnpt-logo-light-box svg[aria-label="Logo VNPT"] text {
+  fill: #005aab !important;
+}
+.dark-theme .vnpt-logo-light-box .text-\[\#005aab\] {
+  color: #005aab !important;
+}
+
 .dark-theme section.bg-white,
 .dark-theme footer.bg-white,
 .dark-theme nav.bg-white,

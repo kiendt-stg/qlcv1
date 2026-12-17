@@ -157,18 +157,18 @@ export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
   if (slim) {
     return (
       <div
-        className={`relative overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#f4f9fe] via-white to-[#eef6fd] text-slate-900 shadow-2xs flex items-stretch min-h-[60px] sm:min-h-[66px] ${className}`}
+        className={`vnpt-brand-banner relative overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#f4f9fe] via-white to-[#eef6fd] text-slate-900 shadow-2xs flex items-stretch min-h-[60px] sm:min-h-[66px] ${className}`}
       >
         <div className="flex-1 min-w-0 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {!imgFailed && (
-              <div className="sm:hidden w-20 h-12 rounded-lg overflow-hidden border border-sky-200/80 bg-sky-50 shrink-0">
+              <div className="vnpt-artwork-frame relative sm:hidden w-20 h-12 rounded-lg overflow-hidden border border-sky-200/80 bg-sky-50 shrink-0">
                 <img
                   src={imageSrc}
                   alt={imageAlt}
                   referrerPolicy="no-referrer"
                   onError={() => setImgFailed(true)}
-                  className="w-full h-full object-cover object-center select-none"
+                  className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
                 />
               </div>
             )}
@@ -192,13 +192,13 @@ export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
         </div>
 
         {!imgFailed && (
-          <div className="hidden sm:block relative w-40 md:w-52 lg:w-64 shrink-0 overflow-hidden bg-[#edf6fd] border-l border-sky-100/90">
+          <div className="vnpt-artwork-frame hidden sm:block relative w-40 md:w-52 lg:w-64 shrink-0 overflow-hidden bg-[#edf6fd] border-l border-sky-100/90">
             <img
               src={imageSrc}
               alt={imageAlt}
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
-              className="w-full h-full object-cover object-center select-none"
+              className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
             />
           </div>
         )}
@@ -208,7 +208,7 @@ export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
 
   return (
     <div
-      className={`relative overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#f4f9fe] via-white to-[#edf6fd] text-slate-900 shadow-2xs flex items-stretch ${
+      className={`vnpt-brand-banner relative overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#f4f9fe] via-white to-[#edf6fd] text-slate-900 shadow-2xs flex items-stretch ${
         compact ? 'min-h-[68px]' : 'min-h-[88px] sm:min-h-[96px]'
       } ${className}`}
     >
@@ -234,13 +234,13 @@ export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
       </div>
 
       {!imgFailed && (
-        <div className="hidden sm:block relative w-44 md:w-56 lg:w-72 shrink-0 overflow-hidden bg-[#edf6fd] border-l border-sky-100">
+        <div className="vnpt-artwork-frame hidden sm:block relative w-44 md:w-56 lg:w-72 shrink-0 overflow-hidden bg-[#edf6fd] border-l border-sky-100">
           <img
             src={imageSrc}
             alt={imageAlt}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover object-center select-none"
+            className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
           />
         </div>
       )}
@@ -284,11 +284,11 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
               title={`${pillar.title} — ${pillar.subtitle}`}
               className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-150 cursor-pointer bg-white min-w-[244px] w-[76vw] max-w-[280px] shrink-0 snap-start md:w-auto md:min-w-0 md:max-w-none h-[62px] sm:h-[66px] flex items-stretch ${
                 isSelected
-                  ? 'border-[#005aab] bg-blue-50/35 ring-1 ring-[#005aab]/25 shadow-2xs'
+                  ? 'border-[#005aab] bg-blue-50 ring-1 ring-[#005aab]/25 shadow-2xs'
                   : 'border-slate-200 hover:border-sky-300 hover:shadow-2xs'
               }`}
             >
-              <div className="w-[104px] sm:w-[116px] h-full shrink-0 overflow-hidden bg-sky-50 border-r border-slate-100">
+              <div className="vnpt-artwork-frame relative w-[104px] sm:w-[116px] h-full shrink-0 overflow-hidden bg-sky-50 border-r border-slate-100">
                 {!failedIds[pillar.id] && (
                   <img
                     src={pillar.image}
@@ -301,7 +301,7 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
                         [pillar.id]: true,
                       }))
                     }
-                    className="w-full h-full object-cover object-center transition-transform duration-200 group-hover:scale-105 select-none"
+                    className="vnpt-artwork-img w-full h-full object-cover object-center transition-transform duration-200 group-hover:scale-105 select-none"
                   />
                 )}
               </div>
@@ -347,7 +347,7 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
             }`}
           >
             <div className="flex items-stretch h-full">
-              <div className="relative w-20 sm:w-24 shrink-0 overflow-hidden bg-slate-100 border-r border-slate-100">
+              <div className="vnpt-artwork-frame relative w-20 sm:w-24 shrink-0 overflow-hidden bg-slate-100 border-r border-slate-100">
                 {!failedIds[pillar.id] && (
                   <img
                     src={pillar.image}
@@ -360,7 +360,7 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
                         [pillar.id]: true,
                       }))
                     }
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 select-none"
+                    className="vnpt-artwork-img w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 select-none"
                   />
                 )}
               </div>

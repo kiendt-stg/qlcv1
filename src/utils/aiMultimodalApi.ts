@@ -1,30 +1,3 @@
-export interface AiCompanyResearchCitation {
-  url: string;
-  title: string;
-}
-
-export interface AiCompanyRecommendedService {
-  serviceName: string;
-  priority: 'HIGH' | 'MEDIUM';
-  reason: string;
-  suggestedPitch: string;
-}
-
-export interface AiCompanyResearchResult {
-  companyName: string;
-  taxIdFound: string;
-  industry: string;
-  location: string;
-  scaleEstimate: string;
-  summary: string;
-  digitalSignals: string[];
-  recommendedServices: AiCompanyRecommendedService[];
-  zaloOutreachScript: string;
-  callOpeningScript: string;
-  citations: AiCompanyResearchCitation[];
-  rawFallbackMarkdown?: string;
-}
-
 export interface AiPosterCopyResult {
   badgeText: string;
   headline: string;
@@ -58,16 +31,6 @@ async function postAiJson<T>(url: string, body: Record<string, unknown>): Promis
     );
   }
   return data as T;
-}
-
-export async function requestAiCompanyResearch(params: {
-  query: string;
-  taxId?: string;
-  existingServices?: string[];
-  availableServices?: string[];
-  senderName?: string;
-}): Promise<AiCompanyResearchResult> {
-  return postAiJson<AiCompanyResearchResult>('/api/ai/company-research', params);
 }
 
 export async function requestAiPosterCopy(params: {
