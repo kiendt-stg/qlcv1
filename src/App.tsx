@@ -513,6 +513,7 @@ export default function App() {
   const [dashboardTargetDraft, setDashboardTargetDraft] = useState('');
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
   const [serverSessionReady, setServerSessionReady] = useState(false);
+  const activeUserPasswordRef = useRef<string>('');
   const [routedPersonalContracts, setRoutedPersonalContracts] = useState<TelegramInboxItem[]>([]);
   const [routedContractBusyId, setRoutedContractBusyId] = useState('');
   const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>(() => {
@@ -931,6 +932,7 @@ export default function App() {
     setPairedTelegramChats([]);
     setRoutedPersonalContracts([]);
     setServerSessionReady(false);
+    activeUserPasswordRef.current = '';
     clearServerSession();
     telegramReconciledKeyRef.current = '';
     setQuotes([]);
@@ -1388,7 +1390,9 @@ export default function App() {
           : [];
       setPairedTelegramChats(initialPairedChats);
 
-      const serverSess = await establishServerSession(uname, String(userData.password || ''));
+      const rawUserPassword = String(userData.password || '');
+      activeUserPasswordRef.current = rawUserPassword;
+      const serverSess = await establishServerSession(uname, rawUserPassword);
       setServerSessionReady(serverSess.ok);
 
       if (adminFlag && serverSess.ok && initialPairedChats.length > 0) {
@@ -1653,17 +1657,34 @@ export default function App() {
 
   // Sub-accounts: silently poll ONLY contracts explicitly routed to their exact username
   useEffect(() => {
-    if (!activeUsername || isAdminUser || !serverSessionReady) {
+    if (!activeUsername || isAdminUser) {
       setRoutedPersonalContracts([]);
       return;
     }
     let cancelled = false;
+    const uname = activeUsername.trim().toLowerCase();
     const loadPersonalRouted = async () => {
       if (document.visibilityState === 'hidden') return;
       try {
-        const list = await fetchTelegramInbox();
+        if (!serverSessionReady && activeUserPasswordRef.current) {
+          const reAuth = await establishServerSession(uname, activeUserPasswordRef.current);
+          if (reAuth.ok && !cancelled) {
+            setServerSessionReady(true);
+          } else {
+            return;
+          }
+        }
+        let list: TelegramInboxItem[];
+        try {
+          list = await fetchTelegramInbox();
+        } catch {
+          if (!activeUserPasswordRef.current) return;
+          const reAuth = await establishServerSession(uname, activeUserPasswordRef.current);
+          if (!reAuth.ok || cancelled) return;
+          setServerSessionReady(true);
+          list = await fetchTelegramInbox();
+        }
         if (cancelled) return;
-        const uname = activeUsername.trim().toLowerCase();
         const mine = list.filter(
           (it) =>
             it.status === 'NEW' &&
@@ -1677,17 +1698,22 @@ export default function App() {
     void loadPersonalRouted();
     const timer = window.setInterval(() => {
       void loadPersonalRouted();
-    }, 15_000);
+    }, 8_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void loadPersonalRouted();
       }
     };
+    const onFocus = () => {
+      void loadPersonalRouted();
+    };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
     };
   }, [activeUsername, isAdminUser, serverSessionReady]);
 
@@ -3032,7 +3058,28 @@ export default function App() {
   const buildDraftFromRoutedItem = (item: TelegramInboxItem): AiIntakeFormDraft => {
     const p = item.parsed;
     const tax = item.taxLookup;
-    const resolvedTax = (p.taxId || tax?.taxId || '').trim();
+    const normalizeLoose = (s: string) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const parsedTax = (p.taxId || tax?.taxId || '').trim();
+    const parsedTaxDigits = parsedTax.replace(/[\s-]+/g, '').toLowerCase();
+    const parsedLooseName = normalizeLoose(p.customerName || tax?.customerName || '');
+    const matchedSaved = savedCustomers.find((c) => {
+      const cTax = String(c.taxId || '').replace(/[\s-]+/g, '').toLowerCase();
+      if (parsedTaxDigits && cTax && parsedTaxDigits === cTax) return true;
+      if (!parsedLooseName || parsedLooseName.length < 3) return false;
+      const cName = normalizeLoose(c.customerName || '');
+      if (!cName) return false;
+      return cName === parsedLooseName || cName.includes(parsedLooseName) || parsedLooseName.includes(cName);
+    });
+
+    const resolvedTax = (parsedTax || matchedSaved?.taxId || '').trim();
     const resolvedSvcs =
       Array.isArray(p.services) && p.services.length > 0
         ? p.services
@@ -3042,28 +3089,34 @@ export default function App() {
             ? [services[0]]
             : [];
     const cleanTaxDigits = resolvedTax.replace(/[\s-]+/g, '');
+    const existingContractCount = resolvedTax
+      ? records.filter(
+          (r) => String(r.taxId || '').replace(/[\s-]+/g, '').toLowerCase() === cleanTaxDigits.toLowerCase()
+        ).length
+      : 0;
     return {
       zaloRawText: item.rawText || '',
       aiSummaryNote: p.summaryNote || '',
-      customerMatchMode: tax?.found ? 'NEW_TAX_FOUND' : 'NEW_MANUAL',
-      existingContractCount: 0,
+      customerMatchMode: matchedSaved ? 'EXISTING' : tax?.found ? 'NEW_TAX_FOUND' : 'NEW_MANUAL',
+      existingContractCount,
       taxId: resolvedTax,
-      customerName: (p.customerName || tax?.customerName || '').trim(),
-      customerAddress: (p.customerAddress || tax?.address || '').trim(),
-      representativeName: (p.representativeName || tax?.representativeName || '').trim(),
-      representativeTitle: (p.representativeTitle || '').trim(),
-      representativeIdCard: (p.representativeIdCard || '').trim(),
-      representativeIdDate: '',
-      representativeIdPlace: '',
-      customerPhone: (p.phone || '').trim(),
-      customerEmail: (p.email || '').trim(),
-      customerCategory: /^\d{12}$/.test(cleanTaxDigits) ? 'INDIVIDUAL' : 'ORG',
-      handoverContactName: (p.handoverContactName || '').trim(),
-      handoverContactTitle: '',
-      handoverContactIdCard: '',
-      handoverContactIdDate: '',
-      handoverContactPhone: (p.handoverContactPhone || '').trim(),
-      handoverContactEmail: '',
+      customerName: (matchedSaved?.customerName || p.customerName || tax?.customerName || '').trim(),
+      customerAddress: (p.customerAddress || tax?.address || matchedSaved?.customerAddress || '').trim(),
+      representativeName: (p.representativeName || tax?.representativeName || matchedSaved?.representativeName || '').trim(),
+      representativeTitle: (p.representativeTitle || matchedSaved?.representativeTitle || '').trim(),
+      representativeIdCard: (p.representativeIdCard || matchedSaved?.representativeIdCard || '').trim(),
+      representativeIdDate: (matchedSaved?.representativeIdDate || '').trim(),
+      representativeIdPlace: (matchedSaved?.representativeIdPlace || '').trim(),
+      customerPhone: (p.phone || matchedSaved?.customerPhone || '').trim(),
+      customerEmail: (p.email || matchedSaved?.customerEmail || '').trim(),
+      customerCategory:
+        matchedSaved?.customerCategory || (/^\d{12}$/.test(cleanTaxDigits) ? 'INDIVIDUAL' : 'ORG'),
+      handoverContactName: (p.handoverContactName || matchedSaved?.handoverContactName || '').trim(),
+      handoverContactTitle: (matchedSaved?.handoverContactTitle || '').trim(),
+      handoverContactIdCard: (matchedSaved?.handoverContactIdCard || '').trim(),
+      handoverContactIdDate: (matchedSaved?.handoverContactIdDate || '').trim(),
+      handoverContactPhone: (p.handoverContactPhone || matchedSaved?.handoverContactPhone || '').trim(),
+      handoverContactEmail: (matchedSaved?.handoverContactEmail || '').trim(),
       services: resolvedSvcs,
       registrationType: p.registrationType === 'RENEW' ? 'RENEW' : 'NEW',
       packageName: (p.packageName || '').trim(),
@@ -5862,6 +5915,104 @@ export default function App() {
         </div>
 
         <div key={workspaceMenu} className="animate-tab-panel flex-1 flex flex-col gap-2">
+        {/* PERSONAL ROUTED CONTRACTS BANNER (Visible across all tabs to a sub-account ONLY when explicitly targeted) */}
+        {!isAdminUser && routedPersonalContracts.length > 0 && (
+          <section className="shrink-0 rounded-xl border border-blue-200 bg-blue-50/90 p-3 space-y-2 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#005aab]">
+                <Inbox className="w-4 h-4 shrink-0" />
+                <span>
+                  Hợp đồng mới gửi riêng cho tài khoản @{activeUsername} ({routedPersonalContracts.length})
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-500 hidden sm:inline">
+                Chỉ hiển thị riêng cho tài khoản của bạn
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {routedPersonalContracts.slice(0, 5).map((item) => {
+                const custName =
+                  item.parsed.customerName ||
+                  item.taxLookup?.customerName ||
+                  item.parsed.taxId ||
+                  'Khách hàng mới';
+                const svcLabel =
+                  item.parsed.services.join(', ') || item.parsed.serviceName || 'Dịch vụ VNPT';
+                const busy = routedContractBusyId === item.id;
+                const isHighlighted = initialTelegramItemId && initialTelegramItemId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded-lg border bg-white px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                      isHighlighted ? 'border-[#005aab] ring-1 ring-[#005aab]/30' : 'border-blue-100'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="font-bold text-slate-900 truncate">{custName}</span>
+                        {item.parsed.taxId && (
+                          <span className="font-mono text-[11px] text-slate-500">
+                            MST: {item.parsed.taxId}
+                          </span>
+                        )}
+                        <span className="text-[#005aab] font-semibold">• {svcLabel}</span>
+                        {item.parsed.packageName && (
+                          <span className="text-slate-600 font-medium">
+                            ({item.parsed.packageName})
+                          </span>
+                        )}
+                        {item.parsed.feePreTax > 0 && (
+                          <span className="font-bold text-emerald-700 tabular-nums">
+                            • {formatVND(item.parsed.feePreTax)}
+                          </span>
+                        )}
+                      </div>
+                      {item.parsed.summaryNote && (
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {item.parsed.summaryNote}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleActionRoutedPersonalContract(item, 'saveWord')}
+                        className="h-7 px-2.5 rounded-md btn-primary-vnpt text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {busy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <FileSignature className="w-3 h-3" />
+                        )}
+                        <span>Tạo &amp; Xuất Word</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleActionRoutedPersonalContract(item, 'modal')}
+                        className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <PlusCircle className="w-3 h-3" />
+                        <span>Mở form đầy đủ</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleActionRoutedPersonalContract(item, 'ignore')}
+                        title="Ẩn đề xuất này"
+                        className="h-7 px-2 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-500 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Ẩn</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
         {workspaceMenu === 'aiAssistant' ? (
           <AiZaloIntakeView
             records={records}
@@ -5958,100 +6109,6 @@ export default function App() {
           />
         ) : (
           <>
-        {/* PERSONAL ROUTED CONTRACTS BANNER (Only visible to a sub-account when explicitly targeted) */}
-        {!isAdminUser && routedPersonalContracts.length > 0 && (
-          <section className="shrink-0 rounded-xl border border-blue-200 bg-blue-50/80 p-3 space-y-2 shadow-2xs">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#005aab]">
-                <Inbox className="w-4 h-4 shrink-0" />
-                <span>
-                  Hợp đồng mới gửi riêng cho tài khoản @{activeUsername} ({routedPersonalContracts.length})
-                </span>
-              </div>
-              <span className="text-[11px] text-slate-500 hidden sm:inline">
-                Chỉ hiển thị riêng cho tài khoản của bạn
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              {routedPersonalContracts.slice(0, 3).map((item) => {
-                const custName =
-                  item.parsed.customerName ||
-                  item.taxLookup?.customerName ||
-                  item.parsed.taxId ||
-                  'Khách hàng mới';
-                const svcLabel =
-                  item.parsed.services.join(', ') || item.parsed.serviceName || 'Dịch vụ VNPT';
-                const busy = routedContractBusyId === item.id;
-                const isHighlighted = initialTelegramItemId && initialTelegramItemId === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={`rounded-lg border bg-white px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                      isHighlighted ? 'border-[#005aab] ring-1 ring-[#005aab]/30' : 'border-blue-100'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="font-bold text-slate-900 truncate">{custName}</span>
-                        {item.parsed.taxId && (
-                          <span className="font-mono text-[11px] text-slate-500">
-                            MST: {item.parsed.taxId}
-                          </span>
-                        )}
-                        <span className="text-[#005aab] font-semibold">• {svcLabel}</span>
-                        {item.parsed.feePreTax > 0 && (
-                          <span className="font-bold text-emerald-700 tabular-nums">
-                            • {formatVND(item.parsed.feePreTax)}
-                          </span>
-                        )}
-                      </div>
-                      {item.parsed.summaryNote && (
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                          {item.parsed.summaryNote}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleActionRoutedPersonalContract(item, 'saveWord')}
-                        className="h-7 px-2.5 rounded-md btn-primary-vnpt text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      >
-                        {busy ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <FileSignature className="w-3 h-3" />
-                        )}
-                        <span>Tạo &amp; Xuất Word</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleActionRoutedPersonalContract(item, 'modal')}
-                        className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      >
-                        <PlusCircle className="w-3 h-3" />
-                        <span>Mở form đầy đủ</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleActionRoutedPersonalContract(item, 'ignore')}
-                        title="Ẩn đề xuất này"
-                        className="h-7 px-2 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-500 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                      >
-                        <X className="w-3 h-3" />
-                        <span>Ẩn</span>
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
         {/* 0. SLIM VNPT DIGITAL BRAND STRIP & SERVICE PILLARS */}
         <section className="shrink-0 space-y-1.5">
           {vnptBannerCollapsed ? (

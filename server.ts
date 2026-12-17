@@ -4728,9 +4728,28 @@ async function startServer() {
   });
 
   // ==================== SERVER SESSION AUTH & RBAC ====================
-  const APP_SESSION_SECRET =
-    (process.env.SESSION_SECRET || "").trim() || crypto.randomBytes(32).toString("hex");
+  const resolveServerSessionSecret = (): string => {
+    const envSecret = (process.env.SESSION_SECRET || "").trim();
+    if (envSecret) return envSecret;
+    const secretFile = path.join(os.tmpdir(), "vnpt-app-session-secret.key");
+    try {
+      if (fs.existsSync(secretFile)) {
+        const stored = fs.readFileSync(secretFile, "utf-8").trim();
+        if (stored.length >= 32) return stored;
+      }
+      const generated = crypto.randomBytes(32).toString("hex");
+      fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+      return generated;
+    } catch {
+      return crypto.randomBytes(32).toString("hex");
+    }
+  };
+  const APP_SESSION_SECRET = resolveServerSessionSecret();
   const APP_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+  const MORNING_DIGEST_DEFAULT_OWNER =
+    String(process.env.TELEGRAM_MORNING_DIGEST_USER || "kiendt.stg")
+      .trim()
+      .toLowerCase() || "kiendt.stg";
   const authFailuresByKey = new Map<string, number[]>();
 
   interface VerifiedAppSession {
@@ -5837,15 +5856,21 @@ async function startServer() {
       }
 
       if (cbData === "q:digest_now") {
-        if (!projectData) {
+        const digestProject = await resolveProjectDataForTelegramChat(
+          cqChatId,
+          MORNING_DIGEST_DEFAULT_OWNER
+        );
+        if (!digestProject) {
           await sendTelegramMessage(
             botToken,
             cqChatId,
-            "⚠️ Chưa đồng bộ được dữ liệu dự án để tạo bản tin nhắc việc."
+            `⚠️ Chưa đồng bộ được dữ liệu dự án của tài khoản <b>@${escapeTelegramHtml(
+              MORNING_DIGEST_DEFAULT_OWNER
+            )}</b> để tạo bản tin nhắc việc.`
           );
           return null;
         }
-        const digest = buildMorningDigestReply(projectData, appBaseUrl);
+        const digest = buildMorningDigestReply(digestProject, appBaseUrl);
         await sendTelegramMessage(botToken, cqChatId, digest.html, {
           replyMarkup: digest.replyMarkup,
         });
@@ -6229,6 +6254,16 @@ async function startServer() {
     let effectiveCmdArg = cmdArg;
     let effectiveTextWithoutTarget = rawTextOrCaption;
 
+    const COMMON_NON_USERNAME_TOKENS = new Set([
+      "tao", "lap", "lam", "xem", "gui", "cho", "bao", "cong", "hop", "khach",
+      "doanh", "luong", "tim", "nhac", "hi", "hello", "hey", "ok", "okay",
+      "chao", "cam", "anh", "chi", "em", "moi", "gia", "mst", "cccd", "sdt",
+      "vnpt", "hoa", "don", "hd", "ca", "bhxh", "fiber", "hddt", "menu",
+      "help", "start", "test", "on", "off", "now", "ngay", "hom", "thang",
+      "quy", "nam", "top", "danh", "ba", "tra", "cuu", "xuat", "file", "word",
+      "qr", "unc", "so", "tien", "thu", "no", "han", "giahan", "capmoi",
+    ]);
+
     const extractFromTextOrArg = async (input: string, allowBareLeadingUsername: boolean) => {
       const parsedUser = extractExplicitTargetUser(input, botUnameForMention);
       if (parsedUser.hadExplicitSyntax && parsedUser.explicitUsername) {
@@ -6247,10 +6282,18 @@ async function startServer() {
         };
       }
       if (allowBareLeadingUsername && input) {
-        const firstTokMatch = input.match(/^@?([a-zA-Z][a-zA-Z0-9._-]{1,48})(?:\s+([\s\S]*))?$/);
+        // 1. Bare leading username: "kiendt.stg tạo hợp đồng...", "kiendt.stg: ...", "kiendt.stg - ..."
+        const firstTokMatch = input.match(
+          /^@?([a-zA-Z][a-zA-Z0-9._-]{1,48})(?:(?:\s*[:,\-–]\s*|\s+)([\s\S]*))?$/
+        );
         if (firstTokMatch) {
           const cand = String(firstTokMatch[1] || "").trim().toLowerCase();
-          if (cand && cand !== botUnameForMention.toLowerCase() && !/^\d+$/.test(cand)) {
+          if (
+            cand &&
+            cand !== botUnameForMention.toLowerCase() &&
+            !/^\d+$/.test(cand) &&
+            !COMMON_NON_USERNAME_TOKENS.has(cand)
+          ) {
             const check = await verifyAccountExistsInFirestore(cand);
             if (check.exists) {
               return {
@@ -6259,6 +6302,35 @@ async function startServer() {
                 cleaned: String(firstTokMatch[2] || "").trim(),
               };
             }
+          }
+        }
+
+        // 2. Inline bare username after action/preposition: "tạo hợp đồng kiendt.stg ...", "tạo hợp đồng cho kiendt.stg ...", "doanh thu của kiendt.stg"
+        const inlineBareRegex =
+          /(?:^|[\s,;(])(?:(?:t[aạ]o|l[aậ]p|l[aà]m)\s+(?:h[oợ]p\s*[đd][oồ]ng|h[đd])\s+(?:(?:cho|v[ềe]|c[ủu]a)\s+)?|(?:g[ửu]i|chuy[ểe]n)\s+(?:(?:cho|v[ềe])\s+)?|(?:cho|c[ủu]a|v[ềe])\s+)@?([a-zA-Z][a-zA-Z0-9._-]{1,48})\b/gi;
+        let m: RegExpExecArray | null;
+        while ((m = inlineBareRegex.exec(input)) !== null) {
+          const cand = String(m[1] || "").trim().toLowerCase();
+          if (
+            !cand ||
+            cand === botUnameForMention.toLowerCase() ||
+            /^\d+$/.test(cand) ||
+            COMMON_NON_USERNAME_TOKENS.has(cand)
+          ) {
+            continue;
+          }
+          const check = await verifyAccountExistsInFirestore(cand);
+          if (check.exists) {
+            const escapedCand = cand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const cleaned = input
+              .replace(new RegExp(`(?:\\b(?:cho|v[ềe]|c[ủu]a)\\s+)?@?${escapedCand}\\b`, "i"), " ")
+              .replace(/\s{2,}/g, " ")
+              .trim();
+            return {
+              notFoundUsername: "",
+              resolvedUsername: cand,
+              cleaned,
+            };
           }
         }
       }
@@ -6292,6 +6364,8 @@ async function startServer() {
       "/luukh",
       "/savekh",
       "/recent",
+      "/nhacviec",
+      "/digest",
     ]);
 
     if (cleanCmd.startsWith("/")) {
@@ -6314,14 +6388,14 @@ async function startServer() {
         }
       }
     } else if (rawTextOrCaption) {
-      const extracted = await extractFromTextOrArg(rawTextOrCaption, false);
+      const extracted = await extractFromTextOrArg(rawTextOrCaption, true);
       if (extracted.notFoundUsername) {
         await sendTelegramMessage(
           botToken,
           chatId,
           `⚠️ Không tìm thấy tài khoản <b>${escapeTelegramHtml(
             extracted.notFoundUsername
-          )}</b> trên hệ thống.\nVui lòng kiểm tra lại đúng tên đăng nhập (VD: <code>tài khoản kiendt.stg tạo hợp đồng ...</code>).`,
+          )}</b> trên hệ thống.\nVui lòng kiểm tra lại đúng tên đăng nhập (VD: <code>kiendt.stg tạo hợp đồng ...</code>).`,
           { replyToMessageId: msg.message_id }
         );
         return null;
@@ -6626,10 +6700,10 @@ async function startServer() {
     }
 
     if (cleanCmd === "/nhacviec" || cleanCmd === "/digest") {
-      const argLower = cmdArg.toLowerCase();
-      const projectForCfg = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
-      const ownerForCfg =
-        projectForCfg?.ownerUsername || telegramState.activeOwnerUsername || "admin";
+      const argLower = effectiveCmdArg.toLowerCase();
+      const digestTargetOwner = explicitTargetUsername || MORNING_DIGEST_DEFAULT_OWNER;
+      const projectForCfg = await resolveProjectDataForTelegramChat(chatId, digestTargetOwner);
+      const ownerForCfg = MORNING_DIGEST_DEFAULT_OWNER;
       const remoteCfg = ownerForCfg
         ? await fetchMorningDigestConfigFromFirestore(ownerForCfg).catch(() => null)
         : null;
@@ -6640,7 +6714,9 @@ async function startServer() {
           await sendTelegramMessage(
             botToken,
             chatId,
-            "⚠️ Chưa tìm thấy dữ liệu dự án để tạo bản tin nhắc việc.",
+            `⚠️ Chưa tìm thấy dữ liệu dự án của tài khoản <b>@${escapeTelegramHtml(
+              digestTargetOwner
+            )}</b> để tạo bản tin nhắc việc.`,
             { replyToMessageId: msg.message_id }
           );
           return null;
@@ -7028,7 +7104,7 @@ async function startServer() {
         );
         const joinedVoice = [effectiveTextWithoutTarget, transcript].filter(Boolean).join(" ").trim();
         if (!explicitTargetUsername) {
-          const voiceUserCheck = await extractFromTextOrArg(joinedVoice, false);
+          const voiceUserCheck = await extractFromTextOrArg(joinedVoice, true);
           if (voiceUserCheck.notFoundUsername) {
             await sendTelegramMessage(
               botToken,
@@ -7386,6 +7462,60 @@ async function startServer() {
         String(pairedForChat?.ownerUsername || "").trim().toLowerCase() ||
         "admin";
 
+      // Auto-enrich existing customer details from the target user's savedCustomers directory
+      if (resolvedTargetOwner && (parsed.taxId || parsed.customerName)) {
+        const ownerDoc = await fetchFullUserDocFromFirestore(resolvedTargetOwner).catch(() => null);
+        if (ownerDoc && Array.isArray(ownerDoc.data.savedCustomers)) {
+          const normalizeLoose = (s: string) =>
+            String(s || "")
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+              .replace(/đ/g, "d")
+              .replace(/Đ/g, "D")
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, " ")
+              .trim();
+          const normTax = String(parsed.taxId || "").replace(/[\s-]+/g, "").toLowerCase();
+          const normName = normalizeLoose(parsed.customerName || "");
+          const savedList = ownerDoc.data.savedCustomers as Array<Record<string, unknown>>;
+          const matchedCust = savedList.find((c) => {
+            const cTax = String(c?.taxId || "").replace(/[\s-]+/g, "").toLowerCase();
+            if (normTax && cTax && normTax === cTax) return true;
+            if (!normName || normName.length < 3) return false;
+            const cName = normalizeLoose(String(c?.customerName || ""));
+            if (!cName) return false;
+            return cName === normName || cName.includes(normName) || normName.includes(cName);
+          });
+          if (matchedCust) {
+            if (!parsed.taxId && matchedCust.taxId) parsed.taxId = String(matchedCust.taxId).trim();
+            if (matchedCust.customerName) {
+              const savedName = String(matchedCust.customerName).trim();
+              if (!parsed.customerName || savedName.length >= parsed.customerName.length) {
+                parsed.customerName = savedName;
+              }
+            }
+            if (!parsed.customerAddress && matchedCust.customerAddress) {
+              parsed.customerAddress = String(matchedCust.customerAddress).trim();
+            }
+            if (!parsed.representativeName && matchedCust.representativeName) {
+              parsed.representativeName = String(matchedCust.representativeName).trim();
+            }
+            if (!parsed.representativeTitle && matchedCust.representativeTitle) {
+              parsed.representativeTitle = String(matchedCust.representativeTitle).trim();
+            }
+            if (!parsed.representativeIdCard && matchedCust.representativeIdCard) {
+              parsed.representativeIdCard = String(matchedCust.representativeIdCard).trim();
+            }
+            if (!parsed.phone && matchedCust.customerPhone) {
+              parsed.phone = String(matchedCust.customerPhone).trim();
+            }
+            if (!parsed.email && matchedCust.customerEmail) {
+              parsed.email = String(matchedCust.customerEmail).trim();
+            }
+          }
+        }
+      }
+
       const itemId = `tg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
       const item: TelegramInboxItem = {
         id: itemId,
@@ -7581,15 +7711,13 @@ async function startServer() {
       const activeOwner =
         telegramState.activeOwnerUsername ||
         String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
-        "";
+        MORNING_DIGEST_DEFAULT_OWNER;
       const cachedProject = activeOwner ? telegramState.workspaceCache?.[activeOwner] : undefined;
-      if (activeOwner) {
-        const remoteDigest = await fetchMorningDigestConfigFromFirestore(activeOwner).catch(
-          () => null
-        );
-        if (remoteDigest) {
-          telegramState.morningDigest = sanitizeMorningDigestConfig(remoteDigest);
-        }
+      const remoteDigest = await fetchMorningDigestConfigFromFirestore(
+        MORNING_DIGEST_DEFAULT_OWNER
+      ).catch(() => null);
+      if (remoteDigest) {
+        telegramState.morningDigest = sanitizeMorningDigestConfig(remoteDigest);
       }
 
       res.json({
@@ -7668,12 +7796,9 @@ async function startServer() {
       let digestCfg = sanitizeMorningDigestConfig(telegramState.morningDigest);
       const nowInfo = getVietnamNowInfo();
 
-      const activeOwnerHint =
-        telegramState.activeOwnerUsername ||
-        String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
-        "admin";
-      if (!forceTestNow && activeOwnerHint) {
-        const remoteCfg = await fetchMorningDigestConfigFromFirestore(activeOwnerHint).catch(
+      const digestTargetOwner = MORNING_DIGEST_DEFAULT_OWNER;
+      if (!forceTestNow && digestTargetOwner) {
+        const remoteCfg = await fetchMorningDigestConfigFromFirestore(digestTargetOwner).catch(
           () => null
         );
         if (remoteCfg) {
@@ -7694,8 +7819,18 @@ async function startServer() {
       }
 
       const chatIds = new Set<string>();
-      for (const pc of telegramState.pairedChats) chatIds.add(pc.chatId);
+      for (const pc of telegramState.pairedChats) {
+        const pairedOwner = String(pc.ownerUsername || "").trim().toLowerCase();
+        if (!pairedOwner || pairedOwner === "admin" || pairedOwner === digestTargetOwner) {
+          chatIds.add(pc.chatId);
+        }
+      }
       for (const envId of getTelegramAllowedEnvChatIds()) chatIds.add(envId);
+
+      // Morning 8:00 AM daily briefing ONLY reports data for MORNING_DIGEST_DEFAULT_OWNER (kiendt.stg).
+      // Other accounts are queried on-demand by Admin when explicitly called.
+      const digestProjectData = await resolveProjectDataForTelegramChat("", digestTargetOwner);
+      if (!digestProjectData) return 0;
 
       let sentCount = 0;
       for (const cid of chatIds) {
@@ -7708,12 +7843,9 @@ async function startServer() {
           }
         }
 
-        const projectData = await resolveProjectDataForTelegramChat(cid);
-        if (!projectData) continue;
-
         if (!forceTestNow) {
           const claimRes = await claimMorningDigestSlotInFirestore({
-            username: projectData.ownerUsername,
+            username: digestTargetOwner,
             chatId: cid,
             todayISO: nowInfo.todayISO,
             dayOfWeek: nowInfo.dayOfWeek,
@@ -7740,7 +7872,7 @@ async function startServer() {
           saveTelegramState();
         }
 
-        const digestReply = buildMorningDigestReply(projectData, appBaseUrl);
+        const digestReply = buildMorningDigestReply(digestProjectData, appBaseUrl);
         await sendTelegramMessage(botToken, cid, digestReply.html, {
           replyMarkup: digestReply.replyMarkup,
         });
@@ -7773,10 +7905,7 @@ async function startServer() {
       telegramState.morningDigest = nextCfg;
       saveTelegramState();
 
-      const ownerForCfg =
-        telegramState.activeOwnerUsername ||
-        String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
-        "admin";
+      const ownerForCfg = MORNING_DIGEST_DEFAULT_OWNER;
       if (ownerForCfg) {
         const synced = await saveMorningDigestConfigToFirestore(ownerForCfg, {
           enabled: nextCfg.enabled,

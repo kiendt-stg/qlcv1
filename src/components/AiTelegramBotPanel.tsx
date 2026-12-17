@@ -700,7 +700,7 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
               <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                 Chỉ Admin được cấu hình bot; các tài khoản con tự động ẩn mục Telegram. Để gửi hợp đồng đích danh về đúng nhân viên, nhắn:{' '}
                 <code className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[11px] font-semibold text-[#005aab]">
-                  tài khoản kiendt.stg tạo hợp đồng ...
+                  kiendt.stg tạo hợp đồng ...
                 </code>{' '}
                 hoặc{' '}
                 <code className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[11px] font-semibold text-[#005aab]">
@@ -1160,10 +1160,10 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
               </div>
               <div>
                 <h4 className="text-xs font-bold text-slate-900">
-                  Bản tin nhắc việc tự động buổi sáng (Thứ 2 – Thứ 7)
+                  Bản tin nhắc việc tự động buổi sáng (08:00 · tài khoản @kiendt.stg)
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  Tự động tổng hợp % KPI, Top 3 HĐ sắp hết hạn, Top 3 công nợ &amp; hồ sơ chưa xuất HĐ gửi về Telegram.
+                  Chỉ tự động thông báo dữ liệu của tài khoản <strong>@kiendt.stg</strong> lúc 08:00 mỗi ngày. Các tài khoản khác Admin gọi trực tiếp khi cần tra cứu.
                 </p>
               </div>
             </div>

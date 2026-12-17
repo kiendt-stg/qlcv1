@@ -1911,13 +1911,16 @@ export function buildMorningDigestReply(
 
   const html =
     `☀️ <b>BẢN TIN NHẮC VIỆC BUỔI SÁNG (${nowInfo.todayVN})</b>\n` +
-    `👤 ${escapeHtmlServer(projectData.displayName)} • KPI tháng: <b>${kpiPct}%</b> (${formatVnd(
+    `👤 ${escapeHtmlServer(projectData.displayName)} (<code>@${escapeHtmlServer(
+      projectData.ownerUsername
+    )}</code>) • KPI tháng: <b>${kpiPct}%</b> (${formatVnd(
       monthPreTax
     )} / ${formatVnd(target)} • ${monthCount} HĐ)\n\n` +
     `⏰ <b>Ưu tiên gọi gia hạn (${expiring.length} HS):</b>\n${expLines}\n\n` +
     `⏳ <b>Công nợ lâu nhất (${unpaid.length} HS • ${formatVnd(unpaidTotal)}):</b>\n${debtLines}\n\n` +
     `🧾 Chưa xuất hóa đơn: <b>${unbilledCount}</b> hồ sơ\n` +
-    `<i>Dùng /congno hoặc /hethan để lấy QR thu tiền, soạn tin nhắc hoặc gạch nợ 1 chạm.</i>`;
+    `<i>Dùng /congno hoặc /hethan để lấy QR thu tiền, soạn tin nhắc hoặc gạch nợ 1 chạm.\n` +
+    `Tra cứu tài khoản khác: nhắn kèm tên tài khoản (VD: ten_user doanh thu tháng này).</i>`;
 
   return {
     html,
