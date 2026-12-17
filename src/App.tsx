@@ -191,9 +191,14 @@ import {
   WorkspaceMenu,
 } from './types';
 import {
+  TelegramInboxItem,
+  clearServerSession,
+  establishServerSession,
   fetchTelegramBotStatus,
+  fetchTelegramInbox,
   pushTelegramCatalogContext,
   restorePairedTelegramChats,
+  updateTelegramInboxStatus,
 } from './utils/telegramBotApi';
 import {
   DEFAULT_TAX_RATE_PCT,
@@ -507,10 +512,13 @@ export default function App() {
   const [dashboardTargetEditOpen, setDashboardTargetEditOpen] = useState(false);
   const [dashboardTargetDraft, setDashboardTargetDraft] = useState('');
   const [adminPortalTab, setAdminPortalTab] = useState<AdminPortalTab>('members');
+  const [serverSessionReady, setServerSessionReady] = useState(false);
+  const [routedPersonalContracts, setRoutedPersonalContracts] = useState<TelegramInboxItem[]>([]);
+  const [routedContractBusyId, setRoutedContractBusyId] = useState('');
   const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenu>(() => {
     try {
       const p = new URLSearchParams(window.location.search);
-      if (p.get('tab') === 'ai' || p.get('aiTab') || p.get('tgItem')) {
+      if (p.get('tab') === 'ai' || p.get('aiTab')) {
         return 'aiAssistant';
       }
     } catch {
@@ -522,7 +530,7 @@ export default function App() {
     try {
       const p = new URLSearchParams(window.location.search);
       const aiTab = p.get('aiTab');
-      if (aiTab === 'telegram' || p.get('tgItem')) return 'telegram';
+      if (aiTab === 'telegram') return 'telegram';
       if (
         aiTab === 'zalo' ||
         aiTab === 'templateBuilder' ||
@@ -921,6 +929,10 @@ export default function App() {
     setTrashedRecords([]);
     setSavedCustomers([]);
     setPairedTelegramChats([]);
+    setRoutedPersonalContracts([]);
+    setServerSessionReady(false);
+    clearServerSession();
+    telegramReconciledKeyRef.current = '';
     setQuotes([]);
     setGeneratedContracts([]);
     setWordTemplates([]);
@@ -1370,12 +1382,20 @@ export default function App() {
       safeStorage.setItem(`vnpt_rev_target_v1_${uname}`, String(resolvedTarget));
       safeStorage.setItem('vnpt_rev_target_v1_default', String(resolvedTarget));
       setGoogleClientId(userData.googleClientId || '');
-      const initialPairedChats = Array.isArray(userData.pairedTelegramChats)
-        ? userData.pairedTelegramChats
-        : [];
+      const initialPairedChats =
+        adminFlag && Array.isArray(userData.pairedTelegramChats)
+          ? userData.pairedTelegramChats
+          : [];
       setPairedTelegramChats(initialPairedChats);
-      if (initialPairedChats.length > 0) {
+
+      const serverSess = await establishServerSession(uname, String(userData.password || ''));
+      setServerSessionReady(serverSess.ok);
+
+      if (adminFlag && serverSess.ok && initialPairedChats.length > 0) {
         void restorePairedTelegramChats(initialPairedChats, uname).catch(() => undefined);
+      }
+      if (!adminFlag) {
+        setAiHubInitialTab((cur) => (cur === 'telegram' ? 'zalo' : cur));
       }
       setSelectedPeriod('ALL');
       setIdleLogoutNotice('');
@@ -1552,7 +1572,7 @@ export default function App() {
   const telegramReconciledKeyRef = useRef('');
 
   useEffect(() => {
-    if (!activeUsername || isViewingMember) return;
+    if (!activeUsername || !isAdminUser || isViewingMember || !serverSessionReady) return;
     const currentKey = `${activeUsername}:${pairedTelegramChats
       .map((c) => c.chatId)
       .sort()
@@ -1604,10 +1624,10 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeUsername, isViewingMember, pairedTelegramChats, executeCloudMutation]);
+  }, [activeUsername, isAdminUser, isViewingMember, serverSessionReady, pairedTelegramChats, executeCloudMutation]);
 
   useEffect(() => {
-    if (!targetUsername) return;
+    if (!targetUsername || !serverSessionReady) return;
     const timer = window.setTimeout(() => {
       void pushTelegramCatalogContext({
         availableServices: services,
@@ -1622,6 +1642,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [
     targetUsername,
+    serverSessionReady,
     targetProfile.displayName,
     services,
     quotes,
@@ -1629,6 +1650,46 @@ export default function App() {
     selectedPeriod,
     records,
   ]);
+
+  // Sub-accounts: silently poll ONLY contracts explicitly routed to their exact username
+  useEffect(() => {
+    if (!activeUsername || isAdminUser || !serverSessionReady) {
+      setRoutedPersonalContracts([]);
+      return;
+    }
+    let cancelled = false;
+    const loadPersonalRouted = async () => {
+      if (document.visibilityState === 'hidden') return;
+      try {
+        const list = await fetchTelegramInbox();
+        if (cancelled) return;
+        const uname = activeUsername.trim().toLowerCase();
+        const mine = list.filter(
+          (it) =>
+            it.status === 'NEW' &&
+            String(it.targetOwnerUsername || '').trim().toLowerCase() === uname
+        );
+        setRoutedPersonalContracts(mine);
+      } catch {
+        // Silent fail — sub-accounts see nothing unless explicitly routed
+      }
+    };
+    void loadPersonalRouted();
+    const timer = window.setInterval(() => {
+      void loadPersonalRouted();
+    }, 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadPersonalRouted();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [activeUsername, isAdminUser, serverSessionReady]);
 
   // Real-time Firestore listener + focus/visibility/online re-sync & 10-minute periodic auto-sync
   useEffect(() => {
@@ -2962,9 +3023,92 @@ export default function App() {
   };
 
   const handleOpenAiAssistantTab = (tab: AiHubTab = 'zalo') => {
-    setAiHubInitialTab(tab);
+    const safeTab: AiHubTab = !isAdminUser && tab === 'telegram' ? 'zalo' : tab;
+    setAiHubInitialTab(safeTab);
     setAiHubTabRequestKey((k) => k + 1);
     setWorkspaceMenu('aiAssistant');
+  };
+
+  const buildDraftFromRoutedItem = (item: TelegramInboxItem): AiIntakeFormDraft => {
+    const p = item.parsed;
+    const tax = item.taxLookup;
+    const resolvedTax = (p.taxId || tax?.taxId || '').trim();
+    const resolvedSvcs =
+      Array.isArray(p.services) && p.services.length > 0
+        ? p.services
+        : p.serviceName
+          ? [p.serviceName]
+          : services[0]
+            ? [services[0]]
+            : [];
+    const cleanTaxDigits = resolvedTax.replace(/[\s-]+/g, '');
+    return {
+      zaloRawText: item.rawText || '',
+      aiSummaryNote: p.summaryNote || '',
+      customerMatchMode: tax?.found ? 'NEW_TAX_FOUND' : 'NEW_MANUAL',
+      existingContractCount: 0,
+      taxId: resolvedTax,
+      customerName: (p.customerName || tax?.customerName || '').trim(),
+      customerAddress: (p.customerAddress || tax?.address || '').trim(),
+      representativeName: (p.representativeName || tax?.representativeName || '').trim(),
+      representativeTitle: (p.representativeTitle || '').trim(),
+      representativeIdCard: (p.representativeIdCard || '').trim(),
+      representativeIdDate: '',
+      representativeIdPlace: '',
+      customerPhone: (p.phone || '').trim(),
+      customerEmail: (p.email || '').trim(),
+      customerCategory: /^\d{12}$/.test(cleanTaxDigits) ? 'INDIVIDUAL' : 'ORG',
+      handoverContactName: (p.handoverContactName || '').trim(),
+      handoverContactTitle: '',
+      handoverContactIdCard: '',
+      handoverContactIdDate: '',
+      handoverContactPhone: (p.handoverContactPhone || '').trim(),
+      handoverContactEmail: '',
+      services: resolvedSvcs,
+      registrationType: p.registrationType === 'RENEW' ? 'RENEW' : 'NEW',
+      packageName: (p.packageName || '').trim(),
+      cycleMonths: String(p.cycleMonths || 12),
+      serviceQty: String(p.serviceQty || 1),
+      feePreTax: String(Math.max(0, Math.round(Number(p.feePreTax) || 0))),
+      taxRatePct: String(DEFAULT_TAX_RATE_PCT),
+      serviceTaxOverride: '',
+      equipmentFee: String(Math.max(0, Math.round(Number(p.equipmentFee) || 0))),
+      equipmentQty: String(Math.max(0, Math.round(Number(p.equipmentQty) || 0))),
+      contractDate: getTodayISODate(),
+      contractNumber: '',
+      note: (p.note || p.summaryNote || '').trim(),
+      saveToCustomerDirectory: true,
+    };
+  };
+
+  const handleActionRoutedPersonalContract = async (
+    item: TelegramInboxItem,
+    mode: 'saveWord' | 'modal' | 'ignore'
+  ) => {
+    setRoutedContractBusyId(item.id);
+    try {
+      if (mode === 'ignore') {
+        await updateTelegramInboxStatus(item.id, 'IGNORED');
+        setRoutedPersonalContracts((prev) => prev.filter((it) => it.id !== item.id));
+        showToast('Đã ẩn đề xuất hợp đồng này.', 'info');
+        return;
+      }
+      const draft = buildDraftFromRoutedItem(item);
+      await handleAiCreateWorkRecord(draft, {
+        openFullModal: mode === 'modal',
+        openWordExportAfterSave: mode === 'saveWord',
+      });
+      await updateTelegramInboxStatus(
+        item.id,
+        'LINKED',
+        mode === 'saveWord' ? 'Đã tạo công việc & xuất Word' : 'Đã mở form tạo hợp đồng'
+      ).catch(() => undefined);
+      setRoutedPersonalContracts((prev) => prev.filter((it) => it.id !== item.id));
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể xử lý hợp đồng này.', 'error');
+    } finally {
+      setRoutedContractBusyId('');
+    }
   };
 
   const handleApplyTaxFix = async (
@@ -5227,6 +5371,14 @@ export default function App() {
               adminUsername={activeUsername}
               activeTab={adminPortalTab}
               onTabChange={setAdminPortalTab}
+              savedPairedTelegramChats={pairedTelegramChats}
+              onSavePairedTelegramChats={async (nextChats) => {
+                setPairedTelegramChats(nextChats);
+                await executeCloudMutation({
+                  type: 'updateFields',
+                  fields: { pairedTelegramChats: nextChats },
+                });
+              }}
               onInspectMember={handleInspectMember}
               onRequestConfirm={requestConfirm}
               showToast={showToast}
@@ -5719,17 +5871,22 @@ export default function App() {
             quotes={quotes}
             wordTemplates={wordTemplates}
             ownerUsername={targetUsername}
-            initialTab={aiHubInitialTab}
+            isAdminUser={isAdminUser}
+            initialTab={isAdminUser ? aiHubInitialTab : aiHubInitialTab === 'telegram' ? 'zalo' : aiHubInitialTab}
             initialTabRequestKey={aiHubTabRequestKey}
-            initialTelegramItemId={initialTelegramItemId}
-            savedPairedTelegramChats={pairedTelegramChats}
-            onSavePairedTelegramChats={async (nextChats) => {
-              setPairedTelegramChats(nextChats);
-              await executeCloudMutation({
-                type: 'updateFields',
-                fields: { pairedTelegramChats: nextChats },
-              });
-            }}
+            initialTelegramItemId={isAdminUser ? initialTelegramItemId : ''}
+            savedPairedTelegramChats={isAdminUser ? pairedTelegramChats : []}
+            onSavePairedTelegramChats={
+              isAdminUser
+                ? async (nextChats) => {
+                    setPairedTelegramChats(nextChats);
+                    await executeCloudMutation({
+                      type: 'updateFields',
+                      fields: { pairedTelegramChats: nextChats },
+                    });
+                  }
+                : undefined
+            }
             lockedPeriods={lockedPeriods}
             selectedPeriod={selectedPeriod}
             monthlyTarget={monthlyTarget}
@@ -5801,6 +5958,100 @@ export default function App() {
           />
         ) : (
           <>
+        {/* PERSONAL ROUTED CONTRACTS BANNER (Only visible to a sub-account when explicitly targeted) */}
+        {!isAdminUser && routedPersonalContracts.length > 0 && (
+          <section className="shrink-0 rounded-xl border border-blue-200 bg-blue-50/80 p-3 space-y-2 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#005aab]">
+                <Inbox className="w-4 h-4 shrink-0" />
+                <span>
+                  Hợp đồng mới gửi riêng cho tài khoản @{activeUsername} ({routedPersonalContracts.length})
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-500 hidden sm:inline">
+                Chỉ hiển thị riêng cho tài khoản của bạn
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {routedPersonalContracts.slice(0, 3).map((item) => {
+                const custName =
+                  item.parsed.customerName ||
+                  item.taxLookup?.customerName ||
+                  item.parsed.taxId ||
+                  'Khách hàng mới';
+                const svcLabel =
+                  item.parsed.services.join(', ') || item.parsed.serviceName || 'Dịch vụ VNPT';
+                const busy = routedContractBusyId === item.id;
+                const isHighlighted = initialTelegramItemId && initialTelegramItemId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded-lg border bg-white px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                      isHighlighted ? 'border-[#005aab] ring-1 ring-[#005aab]/30' : 'border-blue-100'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="font-bold text-slate-900 truncate">{custName}</span>
+                        {item.parsed.taxId && (
+                          <span className="font-mono text-[11px] text-slate-500">
+                            MST: {item.parsed.taxId}
+                          </span>
+                        )}
+                        <span className="text-[#005aab] font-semibold">• {svcLabel}</span>
+                        {item.parsed.feePreTax > 0 && (
+                          <span className="font-bold text-emerald-700 tabular-nums">
+                            • {formatVND(item.parsed.feePreTax)}
+                          </span>
+                        )}
+                      </div>
+                      {item.parsed.summaryNote && (
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {item.parsed.summaryNote}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleActionRoutedPersonalContract(item, 'saveWord')}
+                        className="h-7 px-2.5 rounded-md btn-primary-vnpt text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        {busy ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <FileSignature className="w-3 h-3" />
+                        )}
+                        <span>Tạo &amp; Xuất Word</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleActionRoutedPersonalContract(item, 'modal')}
+                        className="h-7 px-2.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <PlusCircle className="w-3 h-3" />
+                        <span>Mở form đầy đủ</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleActionRoutedPersonalContract(item, 'ignore')}
+                        title="Ẩn đề xuất này"
+                        className="h-7 px-2 rounded-md border border-slate-200 hover:bg-slate-100 text-slate-500 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Ẩn</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* 0. SLIM VNPT DIGITAL BRAND STRIP & SERVICE PILLARS */}
         <section className="shrink-0 space-y-1.5">
           {vnptBannerCollapsed ? (

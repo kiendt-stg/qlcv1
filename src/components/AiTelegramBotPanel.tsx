@@ -44,6 +44,7 @@ import {
   TelegramBotStatus,
   TelegramInboxItem,
   TelegramPresetQuestion,
+  assignPairedTelegramChatOwner,
   configureTelegramWebhook,
   deleteTelegramInboxItem,
   fetchTelegramBotStatus,
@@ -59,6 +60,8 @@ import {
 } from '../utils/telegramBotApi';
 
 interface AiTelegramBotPanelProps {
+  isAdminUser?: boolean;
+  availableMembers?: Array<{ username: string; displayName: string }>;
   ownerUsername?: string;
   ownerDisplayName?: string;
   records?: ContractRecord[];
@@ -70,16 +73,16 @@ interface AiTelegramBotPanelProps {
   initialSelectedItemId?: string;
   savedPairedChats?: PairedTelegramChatEntry[];
   onSavePairedChats?: (chats: PairedTelegramChatEntry[]) => Promise<void> | void;
-  onLinkToZaloDraft: (
+  onLinkToZaloDraft?: (
     item: TelegramInboxItem,
     matchedCustomer: CustomerDirectoryItem | null
   ) => void;
-  onCreateWorkFromTelegram: (
+  onCreateWorkFromTelegram?: (
     item: TelegramInboxItem,
     matchedCustomer: CustomerDirectoryItem | null,
     options: { openFullModal: boolean; openWordExportAfterSave: boolean }
   ) => Promise<void> | void;
-  onExportDraftFromTelegram: (
+  onExportDraftFromTelegram?: (
     item: TelegramInboxItem,
     matchedCustomer: CustomerDirectoryItem | null
   ) => Promise<void> | void;
@@ -122,6 +125,8 @@ function sourceKindLabel(kind: TelegramInboxItem['sourceKind']): string {
 }
 
 export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
+  isAdminUser = false,
+  availableMembers = [],
   ownerUsername = '',
   ownerDisplayName = '',
   records = [],
@@ -157,8 +162,14 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'NEW' | 'LINKED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(initialSelectedItemId || '');
+  const [assigningChatId, setAssigningChatId] = useState('');
 
   const loadAll = useCallback(async (forceStatusRefresh = false) => {
+    if (!isAdminUser) {
+      setStatusLoading(false);
+      setInboxLoading(false);
+      return;
+    }
     try {
       let [st, list] = await Promise.all([
         fetchTelegramBotStatus(forceStatusRefresh),
@@ -217,7 +228,7 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
       setStatusLoading(false);
       setInboxLoading(false);
     }
-  }, [initialSelectedItemId, onSavePairedChats, ownerUsername, savedPairedChats, showToast]);
+  }, [isAdminUser, initialSelectedItemId, onSavePairedChats, ownerUsername, savedPairedChats, showToast]);
 
   useEffect(() => {
     void loadAll(false);
@@ -230,6 +241,7 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
   }, [initialSelectedItemId]);
 
   useEffect(() => {
+    if (!isAdminUser) return;
     void pushTelegramCatalogContext({
       availableServices: services,
       quotes,
@@ -239,10 +251,10 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
       selectedPeriod,
       records,
     });
-  }, [services, quotes, ownerUsername, ownerDisplayName, monthlyTarget, selectedPeriod, records]);
+  }, [isAdminUser, services, quotes, ownerUsername, ownerDisplayName, monthlyTarget, selectedPeriod, records]);
 
   useEffect(() => {
-    if (!status?.configured) return;
+    if (!isAdminUser || !status?.configured) return;
     const timer = window.setInterval(() => {
       void fetchTelegramInbox()
         .then((list) => {
@@ -251,7 +263,7 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
         .catch(() => undefined);
     }, 6000);
     return () => window.clearInterval(timer);
-  }, [status?.configured]);
+  }, [isAdminUser, status?.configured]);
 
   const handleSyncNow = async () => {
     if (syncing) return;
@@ -310,6 +322,27 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
       showToast('Đã ngắt kết nối chat Telegram này.', 'info');
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Không thể ngắt kết nối.', 'error');
+    }
+  };
+
+  const handleAssignChatOwner = async (chatId: string, nextOwner: string) => {
+    setAssigningChatId(chatId);
+    try {
+      const nextPaired = await assignPairedTelegramChatOwner(chatId, nextOwner);
+      setStatus((prev) => (prev ? { ...prev, pairedChats: nextPaired } : prev));
+      if (onSavePairedChats) {
+        await onSavePairedChats(nextPaired);
+      }
+      showToast(
+        nextOwner
+          ? `Đã gán mặc định chat này cho tài khoản @${nextOwner}.`
+          : 'Đã chuyển chat về chế độ gọi đích danh theo tài khoản.',
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể gán tài khoản.', 'error');
+    } finally {
+      setAssigningChatId('');
     }
   };
 
@@ -538,6 +571,10 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
   ) => {
     const matched = findCustomerMatch(item);
     if (action === 'zalo') {
+      if (!onLinkToZaloDraft) {
+        showToast('Mở hồ sơ tài khoản nhận để thao tác tạo hợp đồng trên biểu mẫu.', 'info');
+        return;
+      }
       await markLinkedLocally(item, 'Đã chuyển sang Form bóc tách');
       onLinkToZaloDraft(item, matched);
       return;
@@ -546,8 +583,16 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
     setCreatingId(item.id);
     try {
       if (action === 'exportDraft') {
+        if (!onExportDraftFromTelegram) {
+          showToast('Vui lòng truy cập tài khoản nhận để xuất Word hợp đồng.', 'info');
+          return;
+        }
         await onExportDraftFromTelegram(item, matched);
         await markLinkedLocally(item, 'Đã mở xuất Word hợp đồng nháp');
+        return;
+      }
+      if (!onCreateWorkFromTelegram) {
+        showToast('Vui lòng truy cập tài khoản nhận để tạo hợp đồng.', 'info');
         return;
       }
       await onCreateWorkFromTelegram(item, matched, {
@@ -592,6 +637,20 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
     [items]
   );
 
+  if (!isAdminUser) {
+    return (
+      <div className="p-8 flex flex-col items-center justify-center text-center gap-2 text-slate-600">
+        <ShieldCheck className="w-8 h-8 text-slate-400" />
+        <h3 className="text-sm font-bold text-slate-800">
+          Khu vực cấu hình Bot Telegram chỉ dành cho Quản trị viên (Admin)
+        </h3>
+        <p className="text-xs text-slate-500 max-w-md">
+          Tài khoản thành viên không thể xem hoặc thay đổi cấu hình Bot Telegram. Khi có hợp đồng được gửi đích danh cho tài khoản của bạn, hệ thống sẽ tự động hiển thị thông báo ngay tại Bảng công việc.
+        </p>
+      </div>
+    );
+  }
+
   if (statusLoading) {
     return (
       <div className="p-8 flex items-center justify-center gap-2 text-xs font-medium text-slate-500">
@@ -613,7 +672,7 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-bold text-slate-900">
-                  Bot Telegram Nhận Hợp Đồng Tự Động
+                  Quản trị Bot Telegram (Chỉ Admin)
                 </h3>
                 {status?.configured && !status.error ? (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10.5px] font-bold inline-flex items-center gap-1">
@@ -639,7 +698,15 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                Nhắn bắt đầu bằng <strong className="text-slate-800">&ldquo;tạo hợp đồng ...&rdquo;</strong>, lệnh <code className="px-1 py-0.5 rounded bg-slate-100 font-mono text-[11px] text-[#005aab]">/taohd ...</code> hoặc gửi ảnh GPKD/CCCD, file PDF/Word — Bot tự bóc tách thông tin, tra MST thuế và trả link tạo hợp đồng. Tin nhắn hỏi đáp thông thường sẽ không tạo hợp đồng.
+                Chỉ Admin được cấu hình bot; các tài khoản con tự động ẩn mục Telegram. Để gửi hợp đồng đích danh về đúng nhân viên, nhắn:{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[11px] font-semibold text-[#005aab]">
+                  tài khoản kiendt.stg tạo hợp đồng ...
+                </code>{' '}
+                hoặc{' '}
+                <code className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-mono text-[11px] font-semibold text-[#005aab]">
+                  /taohd kiendt.stg ...
+                </code>{' '}
+                — chỉ đúng tài khoản đó mới nhìn thấy trên phần mềm.
               </p>
             </div>
           </div>
@@ -828,7 +895,7 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
                   {status.pairedChats.map((c) => (
                     <span
                       key={c.chatId}
-                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700"
+                      className="inline-flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700"
                     >
                       <span className="font-semibold">{c.title}</span>
                       <button
@@ -840,6 +907,28 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
                         <span>{c.chatId}</span>
                         <Copy className="w-2.5 h-2.5" />
                       </button>
+                      {availableMembers.length > 0 && (
+                        <select
+                          value={c.ownerUsername || ''}
+                          disabled={assigningChatId === c.chatId}
+                          onChange={(e) => void handleAssignChatOwner(c.chatId, e.target.value)}
+                          title="Gán tài khoản mặc định cho chat này (để trống = chỉ nhận khi gọi đích danh tên tài khoản)"
+                          className="h-5 px-1 rounded border border-slate-300 bg-white text-[10px] font-medium text-slate-700"
+                        >
+                          <option value="">Theo lệnh gọi user</option>
+                          <option value="admin">@admin</option>
+                          {availableMembers.map((m) => (
+                            <option key={m.username} value={m.username}>
+                              @{m.username}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {availableMembers.length === 0 && c.ownerUsername && (
+                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#005aab] font-mono text-[10px] font-semibold">
+                          @{c.ownerUsername}
+                        </span>
+                      )}
                       <button
                         type="button"
                         onClick={() => void handleUnpairChat(c.chatId)}
@@ -1311,14 +1400,17 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 text-[10.5px] text-slate-400">
-                      <span className="inline-flex items-center gap-1 truncate">
+                      <span className="inline-flex items-center gap-1.5 truncate">
                         {it.sourceKind === 'PHOTO' ? (
-                          <FileImage className="w-3 h-3 text-indigo-500" />
+                          <FileImage className="w-3 h-3 text-indigo-500 shrink-0" />
                         ) : (
-                          <FileText className="w-3 h-3 text-sky-500" />
+                          <FileText className="w-3 h-3 text-sky-500 shrink-0" />
                         )}
-                        <span>
+                        <span className="truncate">
                           {sourceKindLabel(it.sourceKind)} • {it.senderName}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#005aab] font-mono font-semibold text-[10px] shrink-0">
+                          → @{it.targetOwnerUsername || 'admin'}
                         </span>
                       </span>
                       <span className="shrink-0">{formatTimeShort(it.receivedAt)}</span>
@@ -1363,11 +1455,16 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
                       </span>
                     ) : null}
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Gửi từ <strong>{selectedItem.senderName}</strong>{' '}
-                    {selectedItem.senderUsername && `(${selectedItem.senderUsername})`} •{' '}
-                    {formatTimeShort(selectedItem.receivedAt)}
-                    {selectedItem.fileName ? ` • Tệp: ${selectedItem.fileName}` : ''}
+                  <p className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <span>
+                      Gửi từ <strong>{selectedItem.senderName}</strong>{' '}
+                      {selectedItem.senderUsername && `(${selectedItem.senderUsername})`} •{' '}
+                      {formatTimeShort(selectedItem.receivedAt)}
+                      {selectedItem.fileName ? ` • Tệp: ${selectedItem.fileName}` : ''}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#005aab] font-mono font-semibold text-[10.5px]">
+                      Tài khoản nhận: @{selectedItem.targetOwnerUsername || 'admin'}
+                    </span>
                   </p>
                 </div>
 

@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -45,6 +46,7 @@ import {
   AuditActionCategory,
   AuditLogEntry,
   ContractRecord,
+  PairedTelegramChatEntry,
   ToastType,
   UserAccountData,
 } from '../types';
@@ -66,6 +68,7 @@ import {
   parseRecordServices,
 } from '../utils/formatters';
 import { AdminPortalTab } from './LeftSidebarDrawer';
+import { AiTelegramBotPanel } from './AiTelegramBotPanel';
 
 const AUDIT_CATEGORY_META: Record<
   AuditActionCategory,
@@ -106,6 +109,8 @@ interface AdminDashboardProps {
   adminUsername: string;
   activeTab?: AdminPortalTab;
   onTabChange?: (tab: AdminPortalTab) => void;
+  savedPairedTelegramChats?: PairedTelegramChatEntry[];
+  onSavePairedTelegramChats?: (chats: PairedTelegramChatEntry[]) => Promise<void> | void;
   onInspectMember: (member: UserAccountData) => Promise<void>;
   onRequestConfirm: (title: string, message: string, onOk: () => Promise<void> | void) => void;
   showToast: (msg: string, type?: ToastType) => void;
@@ -120,6 +125,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   adminUsername,
   activeTab: controlledActiveTab,
   onTabChange,
+  savedPairedTelegramChats = [],
+  onSavePairedTelegramChats,
   onInspectMember,
   onRequestConfirm,
   showToast,
@@ -1582,33 +1589,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <History className="w-3.5 h-3.5" />
               <span>Nhật ký ({allAuditLogs.length})</span>
             </button>
+
+            <button
+              type="button"
+              data-active={activeTab === 'telegramBot'}
+              onClick={() => setActiveTab('telegramBot')}
+              className={`boat-nav-link h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'telegramBot'
+                  ? 'bg-white text-[#005aab] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+              }`}
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Bot Telegram</span>
+            </button>
           </div>
 
-          <div className="relative w-full xl:w-72 shrink-0">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                activeTab === 'auditLogs'
-                  ? 'Tìm khách hàng, hành động, người thao tác...'
-                  : activeTab === 'teamAlerts'
-                    ? 'Tìm khách hàng, MST, nhân viên...'
-                    : 'Tìm tên nhân viên, @username, mã NV...'
-              }
-              className="w-full h-8 pl-8 pr-7 rounded-md border border-slate-300 bg-white text-xs text-slate-800"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+          {activeTab !== 'telegramBot' && (
+            <div className="relative w-full xl:w-72 shrink-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  activeTab === 'auditLogs'
+                    ? 'Tìm khách hàng, hành động, người thao tác...'
+                    : activeTab === 'teamAlerts'
+                      ? 'Tìm khách hàng, MST, nhân viên...'
+                      : 'Tìm tên nhân viên, @username, mã NV...'
+                }
+                className="w-full h-8 pl-8 pr-7 rounded-md border border-slate-300 bg-white text-xs text-slate-800"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div key={activeTab} className="animate-tab-panel flex-1 flex flex-col">
@@ -2990,6 +3013,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB 6: ADMIN-ONLY TELEGRAM BOT MANAGEMENT */}
+        {activeTab === 'telegramBot' && (
+          <AiTelegramBotPanel
+            isAdminUser={true}
+            availableMembers={activeSubAccounts.map((m) => ({
+              username: m.username,
+              displayName: m.displayName || m.username,
+            }))}
+            ownerUsername={adminUsername}
+            ownerDisplayName={adminDisplayName}
+            services={DEFAULT_SERVICES}
+            quotes={[]}
+            customerDirectory={[]}
+            savedPairedChats={savedPairedTelegramChats}
+            onSavePairedChats={onSavePairedTelegramChats}
+            showToast={showToast}
+          />
         )}
         </div>
       </section>

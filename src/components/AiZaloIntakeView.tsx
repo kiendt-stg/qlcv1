@@ -158,6 +158,7 @@ interface AiZaloIntakeViewProps {
   quotes: QuoteTemplateMeta[];
   wordTemplates?: CustomWordTemplateMeta[];
   ownerUsername: string;
+  isAdminUser?: boolean;
   initialTab?: AiHubTab;
   initialTabRequestKey?: number;
   initialTelegramItemId?: string;
@@ -284,6 +285,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   quotes,
   wordTemplates = [],
   ownerUsername,
+  isAdminUser = false,
   initialTab = 'zalo',
   initialTabRequestKey = 0,
   initialTelegramItemId = '',
@@ -313,7 +315,9 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   onApplyTaxFix,
   showToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<AiHubTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<AiHubTab>(
+    !isAdminUser && initialTab === 'telegram' ? 'zalo' : initialTab
+  );
   const [draft, setDraft] = useState<AiIntakeFormDraft>(() => createEmptyDraft(services[0] || ''));
   const [analyzing, setAnalyzing] = useState(false);
   const [taxLookingUp, setTaxLookingUp] = useState(false);
@@ -408,8 +412,14 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   };
 
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab, initialTabRequestKey]);
+    setActiveTab(!isAdminUser && initialTab === 'telegram' ? 'zalo' : initialTab);
+  }, [initialTab, initialTabRequestKey, isAdminUser]);
+
+  useEffect(() => {
+    if (!isAdminUser && activeTab === 'telegram') {
+      setActiveTab('zalo');
+    }
+  }, [isAdminUser, activeTab]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -429,10 +439,14 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!isAdminUser) {
+      setTelegramPendingCount(0);
+      return;
+    }
     void fetchTelegramBotStatus(false)
       .then((st) => setTelegramPendingCount(st.pendingCount || 0))
       .catch(() => undefined);
-  }, [activeTab]);
+  }, [activeTab, isAdminUser]);
 
   useEffect(() => {
     if (activeTab !== 'zalo') return;
@@ -965,7 +979,9 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           {(() => {
             const docAndCheckItems = [
-              { id: 'telegram' as const, label: 'Bot Telegram', icon: Send, badge: telegramPendingCount },
+              ...(isAdminUser
+                ? [{ id: 'telegram' as const, label: 'Bot Telegram', icon: Send, badge: telegramPendingCount }]
+                : []),
               { id: 'templateBuilder' as const, label: 'Tạo Hợp đồng mẫu', icon: FileUp },
               { id: 'taxCheck' as const, label: 'Đối soát MST (Thuế)', icon: ShieldAlert },
               { id: 'reconcile' as const, label: 'Đối soát Chuyển khoản', icon: Landmark },
@@ -999,7 +1015,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                   <span className="max-w-[110px] sm:max-w-[150px] truncate">
                     {activeExtra ? activeExtra.label : 'Tính năng khác'}
                   </span>
-                  {telegramPendingCount > 0 && !activeExtra && (
+                  {isAdminUser && telegramPendingCount > 0 && !activeExtra && (
                     <span className="text-[11px] font-bold text-amber-600 tabular-nums">
                       ({telegramPendingCount})
                     </span>
@@ -1129,8 +1145,9 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
       </div>
 
       <div key={activeTab} className="animate-tab-panel flex-1 flex flex-col">
-      {activeTab === 'telegram' ? (
+      {isAdminUser && activeTab === 'telegram' ? (
         <AiTelegramBotPanel
+          isAdminUser={isAdminUser}
           ownerUsername={ownerUsername}
           ownerDisplayName={senderName}
           records={records}

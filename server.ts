@@ -4727,6 +4727,181 @@ async function startServer() {
     }
   });
 
+  // ==================== SERVER SESSION AUTH & RBAC ====================
+  const APP_SESSION_SECRET =
+    (process.env.SESSION_SECRET || "").trim() || crypto.randomBytes(32).toString("hex");
+  const APP_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+  const authFailuresByKey = new Map<string, number[]>();
+
+  interface VerifiedAppSession {
+    username: string;
+    isAdmin: boolean;
+  }
+
+  function safeTimingEqualString(a: string, b: string): boolean {
+    const aBuf = Buffer.from(a, "utf-8");
+    const bBuf = Buffer.from(b, "utf-8");
+    if (aBuf.length !== bBuf.length) {
+      crypto.timingSafeEqual(aBuf, aBuf);
+      return false;
+    }
+    return crypto.timingSafeEqual(aBuf, bBuf);
+  }
+
+  function signAppSessionToken(
+    username: string,
+    isAdmin: boolean
+  ): { token: string; expiresAt: string } {
+    const now = Date.now();
+    const exp = now + APP_SESSION_TTL_MS;
+    const payloadB64 = Buffer.from(
+      JSON.stringify({ u: username, a: isAdmin, iat: now, exp }),
+      "utf-8"
+    ).toString("base64url");
+    const sig = crypto
+      .createHmac("sha256", APP_SESSION_SECRET)
+      .update(payloadB64)
+      .digest("base64url");
+    return {
+      token: `${payloadB64}.${sig}`,
+      expiresAt: new Date(exp).toISOString(),
+    };
+  }
+
+  function verifyAppSessionToken(rawToken: string): VerifiedAppSession | null {
+    const trimmed = String(rawToken || "").trim();
+    const dotIdx = trimmed.indexOf(".");
+    if (dotIdx <= 0 || dotIdx >= trimmed.length - 1) return null;
+    const payloadB64 = trimmed.slice(0, dotIdx);
+    const sig = trimmed.slice(dotIdx + 1);
+    const expectedSig = crypto
+      .createHmac("sha256", APP_SESSION_SECRET)
+      .update(payloadB64)
+      .digest("base64url");
+    if (!safeTimingEqualString(sig, expectedSig)) return null;
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(payloadB64, "base64url").toString("utf-8")
+      ) as { u?: string; a?: boolean; exp?: number };
+      const u = String(parsed.u || "").trim().toLowerCase();
+      if (!/^[a-z0-9._-]{1,64}$/.test(u)) return null;
+      if (!parsed.exp || Date.now() > Number(parsed.exp)) return null;
+      return { username: u, isAdmin: Boolean(parsed.a) };
+    } catch {
+      return null;
+    }
+  }
+
+  function extractAppSession(req: express.Request): VerifiedAppSession | null {
+    const authHeader = String(req.headers.authorization || "").trim();
+    if (!authHeader.toLowerCase().startsWith("bearer ")) return null;
+    return verifyAppSessionToken(authHeader.slice(7).trim());
+  }
+
+  function requireAppSession(
+    req: express.Request,
+    res: express.Response
+  ): VerifiedAppSession | null {
+    const session = extractAppSession(req);
+    if (!session) {
+      res.status(401).json({
+        error: "Phiên đăng nhập chưa được xác thực hoặc đã hết hạn. Vui lòng đăng nhập lại.",
+      });
+      return null;
+    }
+    return session;
+  }
+
+  function requireAdminSession(
+    req: express.Request,
+    res: express.Response
+  ): VerifiedAppSession | null {
+    const session = requireAppSession(req, res);
+    if (!session) return null;
+    if (!session.isAdmin) {
+      res.status(403).json({
+        error: "Chỉ tài khoản Admin mới có quyền quản lý hoặc thay đổi cấu hình Bot Telegram.",
+      });
+      return null;
+    }
+    return session;
+  }
+
+  app.post("/api/auth/session", async (req, res) => {
+    try {
+      const { username, password } = (req.body || {}) as {
+        username?: string;
+        password?: string;
+      };
+      const uname = String(username || "").trim().toLowerCase();
+      const pwd = String(password || "");
+      if (!/^[a-z0-9._-]{1,64}$/.test(uname) || !pwd) {
+        res.status(400).json({ error: "Thông tin đăng nhập không hợp lệ." });
+        return;
+      }
+
+      const clientIp =
+        String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown")
+          .split(",")[0]
+          .trim() || "unknown";
+      const rateKey = `${clientIp}:${uname}`;
+      const now = Date.now();
+      const recentFails = (authFailuresByKey.get(rateKey) || []).filter(
+        (ts) => now - ts < 5 * 60 * 1000
+      );
+      if (recentFails.length >= 20) {
+        res.status(429).json({
+          error: "Quá nhiều lần xác thực thất bại. Vui lòng thử lại sau 5 phút.",
+        });
+        return;
+      }
+
+      const doc = await fetchFullUserDocFromFirestore(uname);
+      if (!doc || !doc.data || doc.data.deletedAt) {
+        authFailuresByKey.set(rateKey, [...recentFails, now]);
+        res.status(401).json({ error: "Tài khoản không tồn tại hoặc đã bị xóa." });
+        return;
+      }
+
+      const lockedUntilMs =
+        uname === "admin" && doc.data.lockedUntil
+          ? new Date(String(doc.data.lockedUntil)).getTime()
+          : 0;
+      const adminCooldownExpired =
+        uname === "admin" &&
+        Boolean(doc.data.isLocked) &&
+        Number.isFinite(lockedUntilMs) &&
+        lockedUntilMs > 0 &&
+        now >= lockedUntilMs;
+
+      if (doc.data.isLocked && !adminCooldownExpired) {
+        res.status(403).json({ error: "Tài khoản đang bị tạm khóa." });
+        return;
+      }
+
+      const storedPassword = String(doc.data.password || "");
+      if (!storedPassword || !safeTimingEqualString(pwd, storedPassword)) {
+        authFailuresByKey.set(rateKey, [...recentFails, now]);
+        res.status(401).json({ error: "Mật khẩu không chính xác." });
+        return;
+      }
+
+      authFailuresByKey.delete(rateKey);
+      const isAdmin = uname === "admin" || String(doc.data.role || "").toLowerCase() === "admin";
+      const issued = signAppSessionToken(uname, isAdmin);
+      res.json({
+        ok: true,
+        username: uname,
+        isAdmin,
+        token: issued.token,
+        expiresAt: issued.expiresAt,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Không thể khởi tạo phiên xác thực.";
+      res.status(500).json({ error: msg });
+    }
+  });
+
   // ==================== TELEGRAM BOT INTEGRATION ====================
   interface PairedTelegramChat {
     chatId: string;
@@ -4744,6 +4919,7 @@ async function startServer() {
     chatTitle: string;
     senderName: string;
     senderUsername: string;
+    targetOwnerUsername?: string;
     receivedAt: string;
     sourceKind: "TEXT" | "PHOTO" | "PDF" | "DOCX" | "TEXT_FILE";
     fileName?: string;
@@ -5396,9 +5572,123 @@ async function startServer() {
     return cachedBotMeta;
   }
 
+  const telegramAccountCache = new Map<
+    string,
+    { exists: boolean; displayName: string; isAdmin: boolean; expiresAt: number }
+  >();
+
+  async function verifyAccountExistsInFirestore(
+    rawUsername: string
+  ): Promise<{ exists: boolean; displayName: string; isAdmin: boolean }> {
+    const uname = String(rawUsername || "").trim().toLowerCase();
+    if (!/^[a-z0-9._-]{1,64}$/.test(uname)) {
+      return { exists: false, displayName: "", isAdmin: false };
+    }
+    const cached = telegramAccountCache.get(uname);
+    if (cached && cached.expiresAt > Date.now()) {
+      return {
+        exists: cached.exists,
+        displayName: cached.displayName,
+        isAdmin: cached.isAdmin,
+      };
+    }
+    const doc = await fetchFullUserDocFromFirestore(uname).catch(() => null);
+    const exists = Boolean(doc && doc.data && !doc.data.deletedAt);
+    const displayName = exists ? String(doc?.data?.displayName || uname).trim() : "";
+    const isAdmin =
+      exists && (uname === "admin" || String(doc?.data?.role || "").toLowerCase() === "admin");
+    telegramAccountCache.set(uname, {
+      exists,
+      displayName,
+      isAdmin,
+      expiresAt: Date.now() + 60_000,
+    });
+    if (telegramAccountCache.size > 300) {
+      const oldest = telegramAccountCache.keys().next().value;
+      if (typeof oldest === "string") telegramAccountCache.delete(oldest);
+    }
+    return { exists, displayName, isAdmin };
+  }
+
+  function extractExplicitTargetUser(
+    rawText: string,
+    botUsername = ""
+  ): { explicitUsername: string; cleanedText: string; hadExplicitSyntax: boolean } {
+    const text = String(rawText || "").trim();
+    if (!text) {
+      return { explicitUsername: "", cleanedText: "", hadExplicitSyntax: false };
+    }
+    const cleanBotUname = botUsername.trim().replace(/^@/, "").toLowerCase();
+
+    // 1. Leading explicit keyword syntax: "tài khoản kiendt.stg tạo hợp đồng...", "user kiendt.stg ...", "gửi cho tài khoản kiendt.stg ..."
+    const leadingKeywordMatch = text.match(
+      /^(?:(?:g[ửu]i|chuy[ểe]n)\s+(?:v[ềe]\s+|cho\s+)?|cho\s+)?(?:t[àa]i\s*kho[ảa]n|tk|user|username|nh[âa]n\s*vi[êe]n|nv)\s*[:\-]?\s*@?([a-zA-Z0-9][a-zA-Z0-9._-]{1,48})\b(?:\s*[:,\-–]\s*|\s+)?([\s\S]*)$/i
+    );
+    if (leadingKeywordMatch) {
+      const candidate = String(leadingKeywordMatch[1] || "").trim().toLowerCase();
+      if (candidate && candidate !== cleanBotUname && !/^\d{9,14}$/.test(candidate)) {
+        return {
+          explicitUsername: candidate,
+          cleanedText: String(leadingKeywordMatch[2] || "").trim(),
+          hadExplicitSyntax: true,
+        };
+      }
+    }
+
+    // 2. Leading @username syntax: "@kiendt.stg tạo hợp đồng..."
+    const leadingAtMatch = text.match(/^@([a-zA-Z0-9][a-zA-Z0-9._-]{1,48})\b(?:\s*[:,\-–]\s*|\s+)?([\s\S]*)$/i);
+    if (leadingAtMatch) {
+      const candidate = String(leadingAtMatch[1] || "").trim().toLowerCase();
+      if (candidate && candidate !== cleanBotUname && !/^\d{9,14}$/.test(candidate)) {
+        return {
+          explicitUsername: candidate,
+          cleanedText: String(leadingAtMatch[2] || "").trim(),
+          hadExplicitSyntax: true,
+        };
+      }
+    }
+
+    // 3. Inline explicit keyword syntax: "tạo hợp đồng cho tài khoản kiendt.stg Công ty ABC..."
+    const inlineKeywordMatch = text.match(
+      /(?:^|[\s,;(])(?:(?:g[ửu]i|chuy[ểe]n)\s+(?:v[ềe]\s+|cho\s+)?|(?:c[ủu]a|cho|v[ềe])\s+)?(?:t[àa]i\s*kho[ảa]n|user|username)\s*[:\-]?\s*@?([a-zA-Z0-9][a-zA-Z0-9._-]{1,48})\b/i
+    );
+    if (inlineKeywordMatch) {
+      const candidate = String(inlineKeywordMatch[1] || "").trim().toLowerCase();
+      if (candidate && candidate !== cleanBotUname && !/^\d{9,14}$/.test(candidate)) {
+        const cleaned = text
+          .replace(inlineKeywordMatch[0], " ")
+          .replace(/\s{2,}/g, " ")
+          .trim();
+        return {
+          explicitUsername: candidate,
+          cleanedText: cleaned,
+          hadExplicitSyntax: true,
+        };
+      }
+    }
+
+    return { explicitUsername: "", cleanedText: text, hadExplicitSyntax: false };
+  }
+
+  function isAdminTelegramChat(chatId: string): boolean {
+    if (getTelegramAllowedEnvChatIds().has(chatId)) return true;
+    const paired = telegramState.pairedChats.find((c) => c.chatId === chatId);
+    if (!paired) return false;
+    const assigned = String(paired.ownerUsername || "").trim().toLowerCase();
+    return !assigned || assigned === "admin";
+  }
+
   async function resolveProjectDataForTelegramChat(
-    chatId: string
+    chatId: string,
+    overrideOwnerUsername?: string
   ): Promise<ProjectWorkspaceData | null> {
+    const cleanOverride = String(overrideOwnerUsername || "").trim().toLowerCase();
+    if (/^[a-z0-9._-]{1,64}$/.test(cleanOverride)) {
+      const fromFirestore = await fetchUserProjectFromFirestore(cleanOverride);
+      if (fromFirestore) return fromFirestore;
+      return telegramState.workspaceCache?.[cleanOverride] || null;
+    }
+
     const paired = telegramState.pairedChats.find((c) => c.chatId === chatId);
     const envOwner = String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase();
     let owner =
@@ -5412,14 +5702,6 @@ async function startServer() {
     }
 
     if (!owner) return null;
-
-    if (owner !== telegramState.activeOwnerUsername || (paired && !paired.ownerUsername)) {
-      telegramState.activeOwnerUsername = owner;
-      if (paired && !paired.ownerUsername) {
-        paired.ownerUsername = owner;
-      }
-      saveTelegramState();
-    }
 
     const fromFirestore = await fetchUserProjectFromFirestore(owner);
     if (fromFirestore) return fromFirestore;
@@ -5528,7 +5810,7 @@ async function startServer() {
       const appBaseUrl = appBaseUrlHint || resolveAppPublicBaseUrl();
       const projectData = await resolveProjectDataForTelegramChat(cqChatId);
       const ownerForChat =
-        projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+        projectData?.ownerUsername || telegramState.activeOwnerUsername || "admin";
 
       if (cbData === "act:cancel") {
         await sendTelegramMessage(botToken, cqChatId, "✖️ Đã hủy thao tác.");
@@ -5594,11 +5876,17 @@ async function startServer() {
       if (cbData.startsWith("w:")) {
         const itemId = cbData.slice(2);
         const foundItem = telegramState.items.find((it) => it.id === itemId);
-        if (!foundItem) {
+        const itemOwner = String(foundItem?.targetOwnerUsername || "admin").toLowerCase();
+        const canAccessItem =
+          Boolean(foundItem) &&
+          (isAdminTelegramChat(cqChatId) ||
+            foundItem!.chatId === cqChatId ||
+            itemOwner === ownerForChat.toLowerCase());
+        if (!foundItem || !canAccessItem) {
           await sendTelegramMessage(
             botToken,
             cqChatId,
-            "⚠️ Yêu cầu hợp đồng này không còn trong danh sách gần đây. Hãy dùng <code>/xuatword tên_KH</code> để tạo lại file Word."
+            "⚠️ Yêu cầu hợp đồng này không còn trong danh sách gần đây hoặc không thuộc tài khoản này."
           );
           return null;
         }
@@ -5608,7 +5896,7 @@ async function startServer() {
         }).catch(() => undefined);
         const draft = draftFromTelegramInboxItem(foundItem);
         const docRes = await generateTelegramContractDocx({
-          ownerUsername: ownerForChat,
+          ownerUsername: foundItem.targetOwnerUsername || ownerForChat,
           draft,
         });
         await sendTelegramDocument(
@@ -5618,6 +5906,8 @@ async function startServer() {
           docRes.fileName,
           `📄 <b>Hợp đồng Word (.docx)</b>\n• Khách hàng: <b>${escapeTelegramHtml(
             draft.customerName || draft.taxId || "Khách hàng"
+          )}</b>\n• Tài khoản nhận: <b>@${escapeTelegramHtml(
+            foundItem.targetOwnerUsername || "admin"
           )}</b>\n• Mẫu sử dụng: <i>${escapeTelegramHtml(docRes.templateName)}</i>`
         );
         return null;
@@ -5829,18 +6119,18 @@ async function startServer() {
         `• Trạng thái quyền: ${authorized ? "✅ <b>Đã kết nối</b>" : "⏳ <b>Chưa ghép nối</b>"}\n\n` +
         `<b>Bạn có thể làm gì ngay tại đây?</b>\n` +
         (authorized
-          ? `1. <b>Hỏi số liệu &amp; giọng nói (Voice):</b> Nhắn tự nhiên hoặc gửi Voice note hỏi doanh thu, KPI, công nợ, hết hạn... hoặc bấm <code>/menu</code>.\n` +
-            `2. <b>Công cụ nghiệp vụ 1 chạm:</b>\n` +
+          ? `1. <b>Gọi đích danh tài khoản nhận:</b> Bắt đầu bằng <code>tài khoản ten_user ...</code> (VD: <code>tài khoản kiendt.stg tạo hợp đồng CKS 3 năm cho Công ty ABC</code> hoặc <code>/taohd kiendt.stg ...</code>) — Bot chỉ gửi về đúng tài khoản đó.\n` +
+            `2. <b>Hỏi số liệu &amp; giọng nói (Voice):</b> Nhắn tự nhiên, gọi kèm tên tài khoản (VD: <code>tài khoản kiendt.stg doanh thu tháng này</code>) hoặc bấm <code>/menu</code>.\n` +
+            `3. <b>Công cụ nghiệp vụ 1 chạm:</b>\n` +
             `   • <code>/baogia [từ khóa]</code> — Tra bảng giá gói cước VNPT.\n` +
             `   • <code>/qr [tên/MST/số tiền]</code> — Tạo ảnh mã VietQR thu tiền.\n` +
             `   • <code>/xuatword [tên/MST]</code> — Xuất &amp; gửi file Word (.docx) hợp đồng.\n` +
             `   • <code>/nhackh [tên/MST]</code> — Soạn mẫu tin nhắn Zalo nhắc nợ / gia hạn.\n` +
             `   • <code>/luukh [ảnh GPKD/CCCD hoặc chữ]</code> — Lưu khách hàng vào Danh bạ.\n` +
-            `   • <code>/nhacviec [on|off|08:00|test]</code> — Bản tin nhắc việc buổi sáng.\n` +
+            `   • <code>/nhacviec [test]</code> — Bản tin nhắc việc buổi sáng (chỉ Admin thay đổi lịch).\n` +
             `   • <b>Gửi ảnh UNC / Hóa đơn</b> kèm chữ <i>"đối soát"</i> hoặc <i>"đã thu"</i> để gạch nợ 1 chạm.\n` +
-            `3. <b>Tạo hợp đồng tự động:</b> CHỈ khi nhắn bắt đầu bằng <code>tạo hợp đồng ...</code>, lệnh <code>/taohd ...</code>, hoặc gửi ảnh GPKD/CCCD, PDF, Word.\n` +
             `4. Tra MST thuế: <code>/mst 1801234567</code> • Xem 3 tin tạo HĐ gần nhất: <code>/recent</code>.`
-          : `1. Mở app → <b>Trợ lý AI → Bot Telegram</b> → bấm <b>Tạo mã ghép nối</b>.\n` +
+          : `1. Đăng nhập tài khoản <b>Admin</b> trên phần mềm → mở <b>Bot Telegram</b> → bấm <b>Tạo mã ghép nối</b>.\n` +
             `2. Gửi lệnh <code>/link MÃ_GHÉP_NỐI</code> tại đây để cấp quyền sử dụng lâu dài.`);
       await sendTelegramMessage(botToken, chatId, helpMsg, {
         replyToMessageId: msg.message_id,
@@ -5933,6 +6223,115 @@ async function startServer() {
       return null;
     }
 
+    // Resolve explicit target account called in the message (e.g. "tài khoản kiendt.stg tạo hợp đồng ..." or "/taohd kiendt.stg ...")
+    const botUnameForMention = cachedBotMeta?.username || "";
+    let explicitTargetUsername = "";
+    let effectiveCmdArg = cmdArg;
+    let effectiveTextWithoutTarget = rawTextOrCaption;
+
+    const extractFromTextOrArg = async (input: string, allowBareLeadingUsername: boolean) => {
+      const parsedUser = extractExplicitTargetUser(input, botUnameForMention);
+      if (parsedUser.hadExplicitSyntax && parsedUser.explicitUsername) {
+        const check = await verifyAccountExistsInFirestore(parsedUser.explicitUsername);
+        if (!check.exists) {
+          return {
+            notFoundUsername: parsedUser.explicitUsername,
+            resolvedUsername: "",
+            cleaned: parsedUser.cleanedText,
+          };
+        }
+        return {
+          notFoundUsername: "",
+          resolvedUsername: parsedUser.explicitUsername,
+          cleaned: parsedUser.cleanedText,
+        };
+      }
+      if (allowBareLeadingUsername && input) {
+        const firstTokMatch = input.match(/^@?([a-zA-Z][a-zA-Z0-9._-]{1,48})(?:\s+([\s\S]*))?$/);
+        if (firstTokMatch) {
+          const cand = String(firstTokMatch[1] || "").trim().toLowerCase();
+          if (cand && cand !== botUnameForMention.toLowerCase() && !/^\d+$/.test(cand)) {
+            const check = await verifyAccountExistsInFirestore(cand);
+            if (check.exists) {
+              return {
+                notFoundUsername: "",
+                resolvedUsername: cand,
+                cleaned: String(firstTokMatch[2] || "").trim(),
+              };
+            }
+          }
+        }
+      }
+      return { notFoundUsername: "", resolvedUsername: "", cleaned: input };
+    };
+
+    const commandsSupportingLeadingUser = new Set([
+      "/taohd",
+      "/taohopdong",
+      "/hopdong",
+      "/doanhthu",
+      "/kpi",
+      "/homnay",
+      "/thangtruoc",
+      "/congno",
+      "/chuaxuathd",
+      "/hethan",
+      "/topkh",
+      "/luong",
+      "/dichvu",
+      "/hdgannhat",
+      "/tim",
+      "/search",
+      "/qr",
+      "/xuatword",
+      "/word",
+      "/fileword",
+      "/nhackh",
+      "/tinnhan",
+      "/nhac",
+      "/luukh",
+      "/savekh",
+      "/recent",
+    ]);
+
+    if (cleanCmd.startsWith("/")) {
+      if (commandsSupportingLeadingUser.has(cleanCmd) && cmdArg) {
+        const extracted = await extractFromTextOrArg(cmdArg, true);
+        if (extracted.notFoundUsername) {
+          await sendTelegramMessage(
+            botToken,
+            chatId,
+            `⚠️ Không tìm thấy tài khoản <b>${escapeTelegramHtml(
+              extracted.notFoundUsername
+            )}</b> trên hệ thống.\nVui lòng kiểm tra lại đúng tên đăng nhập trước khi gửi.`,
+            { replyToMessageId: msg.message_id }
+          );
+          return null;
+        }
+        if (extracted.resolvedUsername) {
+          explicitTargetUsername = extracted.resolvedUsername;
+          effectiveCmdArg = extracted.cleaned;
+        }
+      }
+    } else if (rawTextOrCaption) {
+      const extracted = await extractFromTextOrArg(rawTextOrCaption, false);
+      if (extracted.notFoundUsername) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          `⚠️ Không tìm thấy tài khoản <b>${escapeTelegramHtml(
+            extracted.notFoundUsername
+          )}</b> trên hệ thống.\nVui lòng kiểm tra lại đúng tên đăng nhập (VD: <code>tài khoản kiendt.stg tạo hợp đồng ...</code>).`,
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+      if (extracted.resolvedUsername) {
+        explicitTargetUsername = extracted.resolvedUsername;
+        effectiveTextWithoutTarget = extracted.cleaned;
+      }
+    }
+
     const commandPresetMap: Record<string, string> = {
       "/doanhthu": "revenue_now",
       "/kpi": "kpi_month",
@@ -5956,7 +6355,7 @@ async function startServer() {
       cleanCmd === "/mau" ||
       cleanCmd === "/templates"
     ) {
-      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
       const menuReply = buildMenuIntroReply(projectData, appBaseUrl);
       await sendTelegramMessage(botToken, chatId, menuReply.html, {
         replyToMessageId: msg.message_id,
@@ -5970,19 +6369,23 @@ async function startServer() {
         chat_id: chatId,
         action: "typing",
       }).catch(() => undefined);
-      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
       if (!projectData) {
         await sendTelegramMessage(
           botToken,
           chatId,
-          "⚠️ Chưa tìm thấy dữ liệu dự án liên kết với Telegram này. Vui lòng mở lại web app 1 lần để đồng bộ tự động.",
+          explicitTargetUsername
+            ? `⚠️ Chưa tìm thấy dữ liệu dự án của tài khoản <b>@${escapeTelegramHtml(
+                explicitTargetUsername
+              )}</b>.`
+            : "⚠️ Chưa tìm thấy dữ liệu dự án liên kết với Telegram này. Hãy gọi đích danh tài khoản (VD: <code>/doanhthu kiendt.stg</code>) hoặc để Admin gán tài khoản cho chat.",
           { replyToMessageId: msg.message_id }
         );
         return null;
       }
       const presetReply = formatPresetTelegramReply(commandPresetMap[cleanCmd], projectData, {
         appBaseUrl,
-        searchQuery: cmdArg,
+        searchQuery: effectiveCmdArg,
         registerAction: (act) =>
           registerTelegramAction({ ...act, ownerUsername: projectData.ownerUsername }),
       });
@@ -5998,11 +6401,14 @@ async function startServer() {
         chat_id: chatId,
         action: "typing",
       }).catch(() => undefined);
-      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
       const ownerUname =
-        projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+        explicitTargetUsername ||
+        projectData?.ownerUsername ||
+        telegramState.activeOwnerUsername ||
+        "admin";
       const quoteReply = await formatTelegramQuoteReply({
-        query: cmdArg,
+        query: effectiveCmdArg,
         ownerUsername: ownerUname,
         memoryPackages: telegramCatalogContext.quotePackagesSummary,
         appBaseUrl,
@@ -6014,12 +6420,13 @@ async function startServer() {
     }
 
     if (cleanCmd === "/qr") {
-      if (!cmdArg) {
+      if (!effectiveCmdArg) {
         await sendTelegramMessage(
           botToken,
           chatId,
           `💳 <b>TẠO ẢNH VIETQR THU TIỀN NHANH</b>\n` +
             `• Theo khách hàng/MST: <code>/qr Công ty ABC</code> hoặc <code>/qr 1801234567</code>\n` +
+            `• Theo tài khoản cụ thể: <code>/qr kiendt.stg Công ty ABC</code>\n` +
             `• Theo số tiền trực tiếp: <code>/qr 1500000 Gia hạn CKS</code>`,
           { replyToMessageId: msg.message_id }
         );
@@ -6029,14 +6436,14 @@ async function startServer() {
         chat_id: chatId,
         action: "upload_photo",
       }).catch(() => undefined);
-      const projectData = await resolveProjectDataForTelegramChat(chatId);
-      const rawAmtMatch = cmdArg.match(/^(\d[\d.,]{2,})(?:\s+(.*))?$/);
+      const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
+      const rawAmtMatch = effectiveCmdArg.match(/^(\d[\d.,]{2,})(?:\s+(.*))?$/);
       const parsedNumericStr = rawAmtMatch ? rawAmtMatch[1].replace(/[.,]/g, "") : "";
       const looksLikeTaxId = /^\d{10}(?:\d{3})?$/.test(parsedNumericStr);
 
       let matchedRec: CompactContractRecord | undefined;
       if (projectData && (looksLikeTaxId || !rawAmtMatch)) {
-        const hits = findMatchingRecordsForQuery(projectData.records, cmdArg);
+        const hits = findMatchingRecordsForQuery(projectData.records, effectiveCmdArg);
         matchedRec =
           hits.find((r) => Boolean(r.invoiceDate?.trim()) && !r.paymentDate?.trim()) || hits[0];
       }
@@ -6081,9 +6488,9 @@ async function startServer() {
         botToken,
         chatId,
         `🔎 Không tìm thấy hồ sơ khớp với <b>"${escapeTelegramHtml(
-          cmdArg
+          effectiveCmdArg
         )}"</b>. Bạn có thể gõ kèm số tiền, ví dụ: <code>/qr 1500000 ${escapeTelegramHtml(
-          cmdArg.slice(0, 30)
+          effectiveCmdArg.slice(0, 30)
         )}</code>.`,
         { replyToMessageId: msg.message_id }
       );
@@ -6091,11 +6498,11 @@ async function startServer() {
     }
 
     if (cleanCmd === "/xuatword" || cleanCmd === "/word" || cleanCmd === "/fileword") {
-      if (!cmdArg) {
+      if (!effectiveCmdArg) {
         await sendTelegramMessage(
           botToken,
           chatId,
-          `📄 <b>XUẤT FILE WORD HỢP ĐỒNG (.DOCX)</b>\nGõ <code>/xuatword tên_khách_hàng</code> hoặc <code>/xuatword mã_số_thuế</code> để xuất và tải ngay file Word chuẩn mẫu của bạn.`,
+          `📄 <b>XUẤT FILE WORD HỢP ĐỒNG (.DOCX)</b>\nGõ <code>/xuatword tên_khách_hàng</code> hoặc <code>/xuatword ten_user tên_khách_hàng</code> để xuất và tải ngay file Word chuẩn mẫu.`,
           { replyToMessageId: msg.message_id }
         );
         return null;
@@ -6104,10 +6511,13 @@ async function startServer() {
         chat_id: chatId,
         action: "upload_document",
       }).catch(() => undefined);
-      const projectData = await resolveProjectDataForTelegramChat(chatId);
+      const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
       const ownerUname =
-        projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
-      const hits = projectData ? findMatchingRecordsForQuery(projectData.records, cmdArg) : [];
+        explicitTargetUsername ||
+        projectData?.ownerUsername ||
+        telegramState.activeOwnerUsername ||
+        "admin";
+      const hits = projectData ? findMatchingRecordsForQuery(projectData.records, effectiveCmdArg) : [];
       if (hits.length > 0) {
         const primary = hits[0];
         const draft = await draftFromCompactRecord(primary, ownerUname);
@@ -6142,16 +6552,23 @@ async function startServer() {
         return null;
       }
 
-      // Check Telegram inbox items too
-      const normQ = normalizeLooseTextServer(cmdArg);
-      const inboxMatch = telegramState.items.find((it) =>
-        normalizeLooseTextServer(
+      const normQ = normalizeLooseTextServer(effectiveCmdArg);
+      const inboxMatch = telegramState.items.find((it) => {
+        const itemOwner = String(it.targetOwnerUsername || "admin").toLowerCase();
+        if (explicitTargetUsername && itemOwner !== explicitTargetUsername) return false;
+        if (!explicitTargetUsername && !isAdminTelegramChat(chatId) && itemOwner !== ownerUname.toLowerCase()) {
+          return false;
+        }
+        return normalizeLooseTextServer(
           `${it.parsed.customerName} ${it.parsed.taxId} ${it.taxLookup?.customerName || ""}`
-        ).includes(normQ)
-      );
+        ).includes(normQ);
+      });
       if (inboxMatch) {
         const draft = draftFromTelegramInboxItem(inboxMatch);
-        const docRes = await generateTelegramContractDocx({ ownerUsername: ownerUname, draft });
+        const docRes = await generateTelegramContractDocx({
+          ownerUsername: inboxMatch.targetOwnerUsername || ownerUname,
+          draft,
+        });
         await sendTelegramDocument(
           botToken,
           chatId,
@@ -6168,29 +6585,29 @@ async function startServer() {
       await sendTelegramMessage(
         botToken,
         chatId,
-        `🔎 Không tìm thấy hợp đồng khớp với <b>"${escapeTelegramHtml(cmdArg)}"</b> để xuất Word.`,
+        `🔎 Không tìm thấy hợp đồng khớp với <b>"${escapeTelegramHtml(effectiveCmdArg)}"</b> để xuất Word.`,
         { replyToMessageId: msg.message_id }
       );
       return null;
     }
 
     if (cleanCmd === "/nhackh" || cleanCmd === "/tinnhan" || cleanCmd === "/nhac") {
-      if (!cmdArg) {
+      if (!effectiveCmdArg) {
         await sendTelegramMessage(
           botToken,
           chatId,
-          `✉️ <b>SOẠN TIN NHẮC GỬI KHÁCH HÀNG</b>\nGõ <code>/nhackh tên_khách_hàng</code> hoặc <code>/nhackh MST</code> — Bot tự nhận diện đang còn công nợ hay sắp gia hạn để soạn mẫu tin nhắn copy gửi Zalo.`,
+          `✉️ <b>SOẠN TIN NHẮC GỬI KHÁCH HÀNG</b>\nGõ <code>/nhackh tên_khách_hàng</code> hoặc <code>/nhackh ten_user tên_khách_hàng</code> — Bot tự nhận diện đang còn công nợ hay sắp gia hạn để soạn mẫu tin nhắn copy gửi Zalo.`,
           { replyToMessageId: msg.message_id }
         );
         return null;
       }
-      const projectData = await resolveProjectDataForTelegramChat(chatId);
-      const hits = projectData ? findMatchingRecordsForQuery(projectData.records, cmdArg) : [];
+      const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
+      const hits = projectData ? findMatchingRecordsForQuery(projectData.records, effectiveCmdArg) : [];
       if (hits.length === 0) {
         await sendTelegramMessage(
           botToken,
           chatId,
-          `🔎 Không tìm thấy hồ sơ khớp với <b>"${escapeTelegramHtml(cmdArg)}"</b>.`,
+          `🔎 Không tìm thấy hồ sơ khớp với <b>"${escapeTelegramHtml(effectiveCmdArg)}"</b>.`,
           { replyToMessageId: msg.message_id }
         );
         return null;
@@ -6210,9 +6627,9 @@ async function startServer() {
 
     if (cleanCmd === "/nhacviec" || cleanCmd === "/digest") {
       const argLower = cmdArg.toLowerCase();
-      const projectForCfg = await resolveProjectDataForTelegramChat(chatId);
+      const projectForCfg = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
       const ownerForCfg =
-        projectForCfg?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+        projectForCfg?.ownerUsername || telegramState.activeOwnerUsername || "admin";
       const remoteCfg = ownerForCfg
         ? await fetchMorningDigestConfigFromFirestore(ownerForCfg).catch(() => null)
         : null;
@@ -6236,6 +6653,25 @@ async function startServer() {
         return null;
       }
 
+      const wantsConfigChange =
+        argLower === "off" ||
+        argLower === "tat" ||
+        argLower === "tắt" ||
+        argLower === "on" ||
+        argLower === "bat" ||
+        argLower === "bật" ||
+        /^(\d{1,2})[:hH](\d{2})$/.test(argLower);
+
+      if (wantsConfigChange && !isAdminTelegramChat(chatId)) {
+        await sendTelegramMessage(
+          botToken,
+          chatId,
+          "🔒 Chỉ tài khoản <b>Admin</b> mới có quyền bật/tắt hoặc thay đổi lịch cấu hình Bot Telegram.",
+          { replyToMessageId: msg.message_id }
+        );
+        return null;
+      }
+
       if (argLower === "off" || argLower === "tat" || argLower === "tắt") {
         digestCfg.enabled = false;
         telegramState.morningDigest = digestCfg;
@@ -6248,7 +6684,7 @@ async function startServer() {
         await sendTelegramMessage(
           botToken,
           chatId,
-          "🔕 Đã <b>tắt</b> bản tin nhắc việc tự động buổi sáng. Bạn có thể bật lại bất cứ lúc nào bằng <code>/nhacviec on</code>.",
+          "🔕 Đã <b>tắt</b> bản tin nhắc việc tự động buổi sáng. Admin có thể bật lại bằng <code>/nhacviec on</code>.",
           { replyToMessageId: msg.message_id }
         );
         return null;
@@ -6311,8 +6747,9 @@ async function startServer() {
         `☀️ <b>CÀI ĐẶT NHẮC VIỆC BUỔI SÁNG</b>\n` +
           `• Trạng thái: ${digestCfg.enabled ? "✅ <b>Đang bật</b>" : "🔕 <b>Đang tắt</b>"}\n` +
           `• Lịch gửi: <b>1 tin/ngày lúc ${hh}:${mm}</b> (chỉ Thứ 2 – Thứ 6, giờ VN)\n\n` +
-          `• Đổi giờ: <code>/nhacviec 08:00</code>\n` +
-          `• Bật / Tắt: <code>/nhacviec on</code> hoặc <code>/nhacviec off</code>\n` +
+          (isAdminTelegramChat(chatId)
+            ? `• Đổi giờ: <code>/nhacviec 08:00</code>\n• Bật / Tắt: <code>/nhacviec on</code> hoặc <code>/nhacviec off</code>\n`
+            : `<i>(Chỉ Admin được phép chỉnh lịch nhắc việc)</i>\n`) +
           `• Xem ngay thử nghiệm: <code>/nhacviec test</code>`,
         { replyToMessageId: msg.message_id }
       );
@@ -6355,12 +6792,23 @@ async function startServer() {
     }
 
     if (cleanCmd === "/recent") {
-      const recent = telegramState.items.filter((it) => it.chatId === chatId).slice(0, 3);
+      const recent = telegramState.items
+        .filter((it) => {
+          if (explicitTargetUsername) {
+            return String(it.targetOwnerUsername || "admin").toLowerCase() === explicitTargetUsername;
+          }
+          return it.chatId === chatId;
+        })
+        .slice(0, 3);
       if (recent.length === 0) {
         await sendTelegramMessage(
           botToken,
           chatId,
-          "📭 Chưa có hợp đồng nào được gửi từ chat này.",
+          explicitTargetUsername
+            ? `📭 Chưa có hợp đồng nào gửi riêng cho tài khoản <b>@${escapeTelegramHtml(
+                explicitTargetUsername
+              )}</b>.`
+            : "📭 Chưa có hợp đồng nào được gửi từ chat này.",
           { replyToMessageId: msg.message_id }
         );
         return null;
@@ -6368,12 +6816,19 @@ async function startServer() {
       const lines = recent.map((it, idx) => {
         const name = it.parsed.customerName || it.taxLookup?.customerName || "Chưa rõ tên KH";
         const svc = it.parsed.services.join(", ") || it.parsed.serviceName || "Chưa rõ DV";
+        const targetAcc = it.targetOwnerUsername || "admin";
         const statusLabel =
           it.status === "LINKED" ? "✅ Đã tạo HĐ" : it.status === "IGNORED" ? "Ẩn" : "⏳ Chờ tạo HĐ";
-        const linkLine = appBaseUrl ? `\n   🔗 ${appBaseUrl}/?tab=ai&aiTab=telegram&tgItem=${it.id}` : "";
+        const linkLine = appBaseUrl
+          ? targetAcc === "admin"
+            ? `\n   🔗 ${appBaseUrl}/?tab=ai&aiTab=telegram&tgItem=${it.id}`
+            : `\n   🔗 ${appBaseUrl}/?tgItem=${it.id}`
+          : "";
         return `${idx + 1}. <b>${escapeTelegramHtml(name)}</b> (${escapeTelegramHtml(
           it.parsed.taxId || "Chưa rõ MST"
-        )})\n   • ${escapeTelegramHtml(svc)} — ${statusLabel}${escapeTelegramHtml(linkLine)}`;
+        )})\n   • Tài khoản nhận: <b>@${escapeTelegramHtml(targetAcc)}</b>\n   • ${escapeTelegramHtml(
+          svc
+        )} — ${statusLabel}${escapeTelegramHtml(linkLine)}`;
       });
       await sendTelegramMessage(
         botToken,
@@ -6385,13 +6840,13 @@ async function startServer() {
     }
 
     if (cleanCmd === "/taohd" || cleanCmd === "/taohopdong" || cleanCmd === "/hopdong") {
-      if (!cmdArg) {
+      if (!effectiveCmdArg) {
         await sendTelegramMessage(
           botToken,
           chatId,
-          `📝 Để tạo hợp đồng mới, hãy nhắn theo 1 trong 2 cách:\n` +
-            `• Gửi kèm nội dung sau lệnh: <code>/taohd Tạo hợp đồng CKS 3 năm cho Công ty ABC MST 1801234567 SĐT 0912345678</code>\n` +
-            `• Hoặc nhắn tự nhiên bắt đầu bằng <b>"tạo hợp đồng ..."</b> / gửi ảnh GPKD, CCCD, PDF, Word.`,
+          `📝 Để tạo hợp đồng mới gửi riêng cho tài khoản:\n` +
+            `• <code>/taohd kiendt.stg CKS 3 năm cho Công ty ABC MST 1801234567 SĐT 0912345678</code>\n` +
+            `• Hoặc nhắn tự nhiên: <code>tài khoản kiendt.stg tạo hợp đồng ...</code> (hoặc gửi ảnh GPKD/CCCD kèm chú thích <code>tài khoản kiendt.stg</code>).`,
           { replyToMessageId: msg.message_id }
         );
         return null;
@@ -6424,13 +6879,13 @@ async function startServer() {
         );
         return null;
       }
-      if (!cmdArg && !hasPhoto && !hasDoc) {
+      if (!effectiveCmdArg && !hasPhoto && !hasDoc) {
         await sendTelegramMessage(
           botToken,
           chatId,
           `📇 <b>LƯU KHÁCH HÀNG VÀO DANH BẠ</b>\n` +
-            `• Gửi ảnh GPKD / CCCD kèm chú thích <code>/luukh</code>\n` +
-            `• Hoặc nhắn: <code>/luukh Công ty TNHH ABC MST 1801234567 SĐT 0912345678</code>`,
+            `• Gửi ảnh GPKD / CCCD kèm chú thích <code>/luukh ten_user</code>\n` +
+            `• Hoặc nhắn: <code>/luukh kiendt.stg Công ty TNHH ABC MST 1801234567 SĐT 0912345678</code>`,
           { replyToMessageId: msg.message_id }
         );
         return null;
@@ -6439,7 +6894,7 @@ async function startServer() {
       try {
         let base64Data = "";
         let mimeType = "";
-        let cardText = cmdArg;
+        let cardText = effectiveCmdArg;
 
         if (hasPhoto && msg.photo) {
           const sortedPhotos = [...msg.photo].sort(
@@ -6492,9 +6947,12 @@ async function startServer() {
           }
         }
 
-        const projectData = await resolveProjectDataForTelegramChat(chatId);
+        const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
         const ownerUname =
-          projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+          explicitTargetUsername ||
+          projectData?.ownerUsername ||
+          telegramState.activeOwnerUsername ||
+          "admin";
         const saved = await upsertSavedCustomerInFirestore(ownerUname, profile);
         if (!saved.ok) {
           await sendTelegramMessage(
@@ -6536,7 +6994,7 @@ async function startServer() {
     }
 
     // Feature 4: Voice Note / Audio transcription -> strict Q&A / Quote / Explicit Contract routing
-    let effectiveTextInput = rawTextOrCaption;
+    let effectiveTextInput = effectiveTextWithoutTarget;
     let voiceTranscriptEcho = "";
     if (!hasPhoto && !hasDoc && hasVoice && voiceOrAudio) {
       if (!ai) {
@@ -6568,7 +7026,29 @@ async function startServer() {
           dlVoice.buffer.toString("base64"),
           dlVoice.mimeType
         );
-        effectiveTextInput = [rawTextOrCaption, transcript].filter(Boolean).join(" ").trim();
+        const joinedVoice = [effectiveTextWithoutTarget, transcript].filter(Boolean).join(" ").trim();
+        if (!explicitTargetUsername) {
+          const voiceUserCheck = await extractFromTextOrArg(joinedVoice, false);
+          if (voiceUserCheck.notFoundUsername) {
+            await sendTelegramMessage(
+              botToken,
+              chatId,
+              `🎤 <i>Nghe được: "${escapeTelegramHtml(transcript)}"</i>\n\n⚠️ Không tìm thấy tài khoản <b>${escapeTelegramHtml(
+                voiceUserCheck.notFoundUsername
+              )}</b> trên hệ thống.`,
+              { replyToMessageId: msg.message_id }
+            );
+            return null;
+          }
+          if (voiceUserCheck.resolvedUsername) {
+            explicitTargetUsername = voiceUserCheck.resolvedUsername;
+            effectiveTextInput = voiceUserCheck.cleaned;
+          } else {
+            effectiveTextInput = joinedVoice;
+          }
+        } else {
+          effectiveTextInput = joinedVoice;
+        }
         voiceTranscriptEcho = `🎤 <i>Nghe được: "${escapeTelegramHtml(transcript)}"</i>\n\n`;
       } catch (voiceErr: unknown) {
         const errMsg = voiceErr instanceof Error ? voiceErr.message : "Lỗi nhận dạng giọng nói";
@@ -6583,7 +7063,10 @@ async function startServer() {
     }
 
     const isExplicitCreateCmd =
-      cleanCmd === "/taohd" || cleanCmd === "/taohopdong" || cleanCmd === "/hopdong";
+      cleanCmd === "/taohd" ||
+      cleanCmd === "/taohopdong" ||
+      cleanCmd === "/hopdong" ||
+      /^(?:t[aạ]o|l[aậ]p|l[aà]m)\s+(?:h[oợ]p\s*[đd][oồ]ng|h[đd])\b/i.test(effectiveTextInput);
 
     if (!hasPhoto && !hasDoc && effectiveTextInput && !isExplicitCreateCmd) {
       const intentRes = await classifyTelegramTextIntent(effectiveTextInput, ai);
@@ -6592,9 +7075,9 @@ async function startServer() {
           botToken,
           chatId,
           `${voiceTranscriptEcho}👋 <b>Chào ${escapeTelegramHtml(senderName)}!</b>\n` +
-            `• Để hỏi số liệu dự án (doanh thu, KPI, công nợ, hết hạn, tìm khách hàng...): cứ nhắn hoặc gửi ghi âm câu hỏi tự nhiên.\n` +
+            `• Để hỏi số liệu dự án: nhắn tự nhiên (hoặc kèm tên tài khoản: <code>tài khoản kiendt.stg doanh thu tháng này</code>).\n` +
             `• Để tra bảng giá: gõ <code>/baogia [từ khóa]</code> • Tạo QR thu tiền: <code>/qr [tên/MST]</code>.\n` +
-            `• Để <b>tạo hợp đồng mới</b>: hãy nói hoặc nhắn rõ <code>tạo hợp đồng ...</code> hoặc <code>/taohd ...</code> (hoặc gửi ảnh/PDF/Word).\n` +
+            `• Để <b>tạo hợp đồng gửi riêng cho 1 tài khoản</b>: nhắn <code>tài khoản ten_user tạo hợp đồng ...</code> hoặc <code>/taohd ten_user ...</code> (chỉ đúng tài khoản đó mới thấy).\n` +
             `<i>(Tin nhắn chào hỏi hoặc hỏi đáp thông thường sẽ không tự tạo hợp đồng.)</i>`,
           {
             replyToMessageId: msg.message_id,
@@ -6605,9 +7088,12 @@ async function startServer() {
       }
 
       if (intentRes.intent === "QUOTE_LOOKUP") {
-        const projectData = await resolveProjectDataForTelegramChat(chatId);
+        const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
         const ownerUname =
-          projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+          explicitTargetUsername ||
+          projectData?.ownerUsername ||
+          telegramState.activeOwnerUsername ||
+          "admin";
         const quoteReply = await formatTelegramQuoteReply({
           query: intentRes.searchQuery || effectiveTextInput,
           ownerUsername: ownerUname,
@@ -6622,12 +7108,16 @@ async function startServer() {
 
       if (intentRes.intent === "PROJECT_QUERY") {
         try {
-          const projectData = await resolveProjectDataForTelegramChat(chatId);
+          const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
           if (!projectData) {
             await sendTelegramMessage(
               botToken,
               chatId,
-              `${voiceTranscriptEcho}⚠️ Chưa tìm thấy dữ liệu dự án để trả lời. Vui lòng mở web app một lần để tự động đồng bộ.`,
+              explicitTargetUsername
+                ? `${voiceTranscriptEcho}⚠️ Chưa tìm thấy dữ liệu dự án của tài khoản <b>@${escapeTelegramHtml(
+                    explicitTargetUsername
+                  )}</b>.`
+                : `${voiceTranscriptEcho}⚠️ Chưa tìm thấy dữ liệu dự án để trả lời. Hãy gọi kèm tài khoản (VD: <code>tài khoản kiendt.stg doanh thu tháng này</code>).`,
               { replyToMessageId: msg.message_id }
             );
             return null;
@@ -6682,7 +7172,10 @@ async function startServer() {
     let dataUrl = "";
     let mimeType = "";
     let rawBase64Only = "";
-    let combinedMessageText = isExplicitCreateCmd ? cmdArg : effectiveTextInput;
+    let combinedMessageText =
+      cleanCmd === "/taohd" || cleanCmd === "/taohopdong" || cleanCmd === "/hopdong"
+        ? effectiveCmdArg
+        : effectiveTextInput;
 
     try {
       if (hasPhoto && msg.photo) {
@@ -6784,9 +7277,12 @@ async function startServer() {
           text: combinedMessageText,
           ...(rawBase64Only ? { base64Data: rawBase64Only, mimeType } : {}),
         });
-        const projectData = await resolveProjectDataForTelegramChat(chatId);
+        const projectData = await resolveProjectDataForTelegramChat(chatId, explicitTargetUsername);
         const ownerUname =
-          projectData?.ownerUsername || telegramState.activeOwnerUsername || "kiendt.stg";
+          explicitTargetUsername ||
+          projectData?.ownerUsername ||
+          telegramState.activeOwnerUsername ||
+          "admin";
         const matches = projectData
           ? matchReceiptToProjectRecords(extracted, projectData.records)
           : [];
@@ -6884,6 +7380,12 @@ async function startServer() {
         }
       }
 
+      const pairedForChat = telegramState.pairedChats.find((c) => c.chatId === chatId);
+      const resolvedTargetOwner =
+        explicitTargetUsername ||
+        String(pairedForChat?.ownerUsername || "").trim().toLowerCase() ||
+        "admin";
+
       const itemId = `tg_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
       const item: TelegramInboxItem = {
         id: itemId,
@@ -6893,6 +7395,7 @@ async function startServer() {
         chatTitle,
         senderName,
         senderUsername,
+        targetOwnerUsername: resolvedTargetOwner,
         receivedAt: new Date((msg.date || Math.floor(Date.now() / 1000)) * 1000).toISOString(),
         sourceKind,
         ...(fileName ? { fileName } : {}),
@@ -6906,7 +7409,9 @@ async function startServer() {
       saveTelegramState();
 
       const deepLinkUrl = appBaseUrl
-        ? `${appBaseUrl}/?tab=ai&aiTab=telegram&tgItem=${encodeURIComponent(item.id)}`
+        ? resolvedTargetOwner === "admin"
+          ? `${appBaseUrl}/?tab=ai&aiTab=telegram&tgItem=${encodeURIComponent(item.id)}`
+          : `${appBaseUrl}/?tgItem=${encodeURIComponent(item.id)}`
         : "";
 
       const displayCustomer =
@@ -6917,8 +7422,16 @@ async function startServer() {
           : parsed.serviceName || "(Chưa rõ dịch vụ)";
       const regLabel = parsed.registrationType === "RENEW" ? "Gia hạn" : "Cấp mới";
 
+      const ownerRoutingLine =
+        resolvedTargetOwner === "admin"
+          ? `• Tài khoản nhận: <b>@admin</b> <i>(chưa chỉ định tài khoản con — nhắn <code>tài khoản ten_user tạo hợp đồng ...</code> để gửi riêng)</i>\n`
+          : `• Tài khoản nhận: <b>@${escapeTelegramHtml(
+              resolvedTargetOwner
+            )}</b> <i>(chỉ tài khoản này và Admin nhìn thấy trên phần mềm)</i>\n`;
+
       const replyHtml =
         `✅ <b>Đã nhận &amp; bóc tách thông tin hợp đồng</b>\n` +
+        ownerRoutingLine +
         `• Khách hàng: <b>${escapeTelegramHtml(displayCustomer)}</b>\n` +
         `• MST/CCCD: <code>${escapeTelegramHtml(parsed.taxId || "Chưa có")}</code>` +
         (taxLookup?.found ? " <i>(Đã đối chiếu Thuế)</i>" : "") +
@@ -6946,12 +7459,16 @@ async function startServer() {
           ? `\n📝 <i>${escapeTelegramHtml(parsed.summaryNote)}</i>\n`
           : "") +
         (deepLinkUrl
-          ? `\n🔗 <b>Link tạo hợp đồng ngay:</b>\n${escapeTelegramHtml(deepLinkUrl)}`
-          : `\n💡 Mở <b>Trợ lý AI → Bot Telegram</b> trên phần mềm để bấm link tạo hợp đồng.`);
+          ? `\n🔗 <b>Link mở hợp đồng cho @${escapeTelegramHtml(resolvedTargetOwner)}:</b>\n${escapeTelegramHtml(
+              deepLinkUrl
+            )}`
+          : `\n💡 Tài khoản <b>@${escapeTelegramHtml(
+              resolvedTargetOwner
+            )}</b> đăng nhập phần mềm để nhận và tạo hợp đồng này.`);
 
       const intakeButtons: Array<{ text: string; url?: string; callback_data?: string }> = [];
       if (deepLinkUrl && /^https:\/\//i.test(deepLinkUrl)) {
-        intakeButtons.push({ text: "📄 Link Tạo Hợp đồng VNPT", url: deepLinkUrl });
+        intakeButtons.push({ text: "📄 Mở Hợp đồng trên Phần mềm", url: deepLinkUrl });
       }
       intakeButtons.push({
         text: "📥 Tải file Word HĐ (.docx)",
@@ -7025,6 +7542,7 @@ async function startServer() {
   }
 
   app.get("/api/telegram/status", async (req, res) => {
+    if (!requireAdminSession(req, res)) return;
     try {
       const botToken = getTelegramBotToken();
       const appBaseUrl = resolveAppPublicBaseUrl(req);
@@ -7153,7 +7671,7 @@ async function startServer() {
       const activeOwnerHint =
         telegramState.activeOwnerUsername ||
         String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
-        "kiendt.stg";
+        "admin";
       if (!forceTestNow && activeOwnerHint) {
         const remoteCfg = await fetchMorningDigestConfigFromFirestore(activeOwnerHint).catch(
           () => null
@@ -7237,6 +7755,7 @@ async function startServer() {
   }
 
   app.post("/api/telegram/digest-config", async (req, res) => {
+    if (!requireAdminSession(req, res)) return;
     try {
       const { enabled, hourVN, minuteVN, testNow } = (req.body || {}) as {
         enabled?: boolean;
@@ -7257,7 +7776,7 @@ async function startServer() {
       const ownerForCfg =
         telegramState.activeOwnerUsername ||
         String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
-        "kiendt.stg";
+        "admin";
       if (ownerForCfg) {
         const synced = await saveMorningDigestConfigToFirestore(ownerForCfg, {
           enabled: nextCfg.enabled,
@@ -7300,6 +7819,9 @@ async function startServer() {
   });
 
   app.post("/api/telegram/context", (req, res) => {
+    const session = requireAppSession(req, res);
+    if (!session) return;
+
     const {
       ownerUsername,
       displayName,
@@ -7321,22 +7843,29 @@ async function startServer() {
     const cleanServices = Array.isArray(availableServices)
       ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
       : [];
-    if (cleanServices.length > 0) {
-      telegramCatalogContext.availableServices = cleanServices;
-    }
-    if (Array.isArray(quotePackagesSummary)) {
-      telegramCatalogContext.quotePackagesSummary = quotePackagesSummary
-        .filter((q) => q && q.packageName)
-        .slice(0, 80);
+
+    // Only Admin may update global catalog context and default activeOwnerUsername
+    if (session.isAdmin) {
+      if (cleanServices.length > 0) {
+        telegramCatalogContext.availableServices = cleanServices;
+      }
+      if (Array.isArray(quotePackagesSummary)) {
+        telegramCatalogContext.quotePackagesSummary = quotePackagesSummary
+          .filter((q) => q && q.packageName)
+          .slice(0, 80);
+      }
     }
 
-    const cleanOwner = String(ownerUsername || "").trim().toLowerCase();
+    const requestedOwner = String(ownerUsername || "").trim().toLowerCase();
+    const cleanOwner = session.isAdmin
+      ? /^[a-z0-9._-]{1,64}$/.test(requestedOwner)
+        ? requestedOwner
+        : session.username
+      : session.username;
+
     if (/^[a-z0-9._-]{1,64}$/.test(cleanOwner)) {
-      telegramState.activeOwnerUsername = cleanOwner;
-      for (const pc of telegramState.pairedChats) {
-        if (!pc.ownerUsername) {
-          pc.ownerUsername = cleanOwner;
-        }
+      if (session.isAdmin) {
+        telegramState.activeOwnerUsername = cleanOwner;
       }
       if (Array.isArray(records)) {
         const sanitizedRecords: CompactContractRecord[] = records
@@ -7365,7 +7894,7 @@ async function startServer() {
 
     res.json({
       ok: true,
-      ownerUsername: cleanOwner || telegramState.activeOwnerUsername || "",
+      ownerUsername: cleanOwner,
       recordCount: cleanOwner
         ? telegramState.workspaceCache?.[cleanOwner]?.records.length || 0
         : 0,
@@ -7373,6 +7902,7 @@ async function startServer() {
   });
 
   app.post("/api/telegram/send-preset", async (req, res) => {
+    if (!requireAdminSession(req, res)) return;
     try {
       const botToken = getTelegramBotToken();
       if (!botToken) {
@@ -7473,7 +8003,8 @@ async function startServer() {
     }
   });
 
-  app.post("/api/telegram/pairing-code", (_req, res) => {
+  app.post("/api/telegram/pairing-code", (req, res) => {
+    if (!requireAdminSession(req, res)) return;
     const botToken = getTelegramBotToken();
     if (!botToken) {
       res.status(503).json({
@@ -7495,7 +8026,31 @@ async function startServer() {
     });
   });
 
+  app.patch("/api/telegram/paired-chats/:chatId", (req, res) => {
+    if (!requireAdminSession(req, res)) return;
+    const chatId = String(req.params.chatId || "").trim();
+    const { ownerUsername } = (req.body || {}) as { ownerUsername?: string };
+    const cleanOwner = String(ownerUsername || "").trim().toLowerCase();
+    if (cleanOwner && !/^[a-z0-9._-]{1,64}$/.test(cleanOwner)) {
+      res.status(400).json({ error: "Tên tài khoản gán mặc định không hợp lệ." });
+      return;
+    }
+    const chat = telegramState.pairedChats.find((c) => c.chatId === chatId);
+    if (!chat) {
+      res.status(404).json({ error: "Không tìm thấy chat Telegram đã ghép nối." });
+      return;
+    }
+    if (cleanOwner) {
+      chat.ownerUsername = cleanOwner;
+    } else {
+      delete chat.ownerUsername;
+    }
+    saveTelegramState();
+    res.json({ pairedChats: telegramState.pairedChats });
+  });
+
   app.delete("/api/telegram/paired-chats/:chatId", (req, res) => {
+    if (!requireAdminSession(req, res)) return;
     const chatId = String(req.params.chatId || "").trim();
     telegramState.pairedChats = telegramState.pairedChats.filter((c) => c.chatId !== chatId);
     saveTelegramState();
@@ -7503,12 +8058,14 @@ async function startServer() {
   });
 
   app.post("/api/telegram/restore-paired-chats", (req, res) => {
+    if (!requireAdminSession(req, res)) return;
     const { chats, ownerUsername } = (req.body || {}) as {
       chats?: Array<{
         chatId?: string;
         title?: string;
         username?: string;
         pairedAt?: string;
+        ownerUsername?: string;
       }>;
       ownerUsername?: string;
     };
@@ -7523,6 +8080,8 @@ async function startServer() {
     for (const item of incoming) {
       const chatId = String(item?.chatId || "").trim();
       if (!/^-?\d{3,24}$/.test(chatId)) continue;
+      const itemOwnerRaw = String(item?.ownerUsername || "").trim().toLowerCase();
+      const itemOwner = /^[a-z0-9._-]{1,64}$/.test(itemOwnerRaw) ? itemOwnerRaw : "";
       const existing = telegramState.pairedChats.find((c) => c.chatId === chatId);
       if (!existing) {
         telegramState.pairedChats.push({
@@ -7530,11 +8089,11 @@ async function startServer() {
           title: String(item?.title || `Chat ${chatId}`).trim().slice(0, 120),
           username: String(item?.username || "").trim().slice(0, 80),
           pairedAt: String(item?.pairedAt || new Date().toISOString()).trim(),
-          ...(validOwner ? { ownerUsername: validOwner } : {}),
+          ...(itemOwner ? { ownerUsername: itemOwner } : {}),
         });
         added += 1;
-      } else if (validOwner && !existing.ownerUsername) {
-        existing.ownerUsername = validOwner;
+      } else if (itemOwner && !existing.ownerUsername) {
+        existing.ownerUsername = itemOwner;
         updatedOwner = true;
       }
     }
@@ -7544,11 +8103,29 @@ async function startServer() {
     res.json({ pairedChats: telegramState.pairedChats, added });
   });
 
-  app.get("/api/telegram/inbox", (_req, res) => {
-    res.json({ items: telegramState.items });
+  app.get("/api/telegram/inbox", (req, res) => {
+    const session = requireAppSession(req, res);
+    if (!session) return;
+    if (session.isAdmin) {
+      const filterOwner = String(req.query.owner || "").trim().toLowerCase();
+      const items =
+        filterOwner && /^[a-z0-9._-]{1,64}$/.test(filterOwner)
+          ? telegramState.items.filter(
+              (it) => String(it.targetOwnerUsername || "admin").toLowerCase() === filterOwner
+            )
+          : telegramState.items;
+      res.json({ items });
+      return;
+    }
+    // Sub-accounts ONLY see items explicitly routed to their exact username
+    const scopedItems = telegramState.items.filter(
+      (it) => String(it.targetOwnerUsername || "").trim().toLowerCase() === session.username
+    );
+    res.json({ items: scopedItems });
   });
 
   app.post("/api/telegram/sync", async (req, res) => {
+    if (!requireAdminSession(req, res)) return;
     try {
       const botToken = getTelegramBotToken();
       if (!botToken) {
@@ -7572,6 +8149,8 @@ async function startServer() {
   });
 
   app.patch("/api/telegram/inbox/:id", (req, res) => {
+    const session = requireAppSession(req, res);
+    if (!session) return;
     const id = String(req.params.id || "").trim();
     const { status, linkedContractNote } = (req.body || {}) as {
       status?: string;
@@ -7580,6 +8159,11 @@ async function startServer() {
     const idx = telegramState.items.findIndex((it) => it.id === id);
     if (idx < 0) {
       res.status(404).json({ error: "Không tìm thấy tin nhắn Telegram này." });
+      return;
+    }
+    const itemOwner = String(telegramState.items[idx].targetOwnerUsername || "").trim().toLowerCase();
+    if (!session.isAdmin && itemOwner !== session.username) {
+      res.status(403).json({ error: "Bạn không có quyền thao tác với mục này." });
       return;
     }
     const nextStatus =
@@ -7601,13 +8185,26 @@ async function startServer() {
   });
 
   app.delete("/api/telegram/inbox/:id", (req, res) => {
+    const session = requireAppSession(req, res);
+    if (!session) return;
     const id = String(req.params.id || "").trim();
+    const found = telegramState.items.find((it) => it.id === id);
+    if (!found) {
+      res.status(404).json({ error: "Không tìm thấy tin nhắn Telegram này." });
+      return;
+    }
+    const itemOwner = String(found.targetOwnerUsername || "").trim().toLowerCase();
+    if (!session.isAdmin && itemOwner !== session.username) {
+      res.status(403).json({ error: "Bạn không có quyền xóa mục này." });
+      return;
+    }
     telegramState.items = telegramState.items.filter((it) => it.id !== id);
     saveTelegramState();
     res.json({ ok: true });
   });
 
   app.post("/api/telegram/webhook-config", async (req, res) => {
+    if (!requireAdminSession(req, res)) return;
     try {
       const botToken = getTelegramBotToken();
       if (!botToken) {

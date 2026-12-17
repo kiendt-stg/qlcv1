@@ -104,6 +104,7 @@ export interface PairedTelegramChatEntry {
   title: string;
   username: string;
   pairedAt: string;
+  ownerUsername?: string;
 }
 
 export interface UserAccountData extends UserProfile {

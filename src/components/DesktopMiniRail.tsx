@@ -23,6 +23,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Sparkles,
   Trash2,
   Trophy,
@@ -370,6 +371,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                   { id: 'teamAlerts' as AdminPortalTab, label: 'Cảnh báo công nợ', icon: AlertTriangle },
                   { id: 'deleted' as AdminPortalTab, label: 'Khôi phục (12h)', icon: RotateCcw },
                   { id: 'auditLogs' as AdminPortalTab, label: 'Nhật ký thao tác', icon: History },
+                  { id: 'telegramBot' as AdminPortalTab, label: 'Bot Telegram', icon: Send },
                 ] as const
               ).map((item) => (
                 <RailNavButton

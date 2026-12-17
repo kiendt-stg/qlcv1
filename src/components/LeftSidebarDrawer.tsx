@@ -33,6 +33,7 @@ import {
   ReceiptText,
   RefreshCw,
   RotateCcw,
+  Send,
   Sparkles,
   Table2,
   Target,
@@ -57,7 +58,13 @@ import { VnptLogo } from './VnptLogo';
 import { StatusBucketKey } from './WorkspaceDashboardCharts';
 import { IllustratedEmblem, RichMenuBadge } from './VisualEmblems';
 
-export type AdminPortalTab = 'members' | 'teamStats' | 'teamAlerts' | 'deleted' | 'auditLogs';
+export type AdminPortalTab =
+  | 'members'
+  | 'teamStats'
+  | 'teamAlerts'
+  | 'deleted'
+  | 'auditLogs'
+  | 'telegramBot';
 type DrawerTab = 'workspace' | 'tools';
 
 interface LeftSidebarDrawerProps {
@@ -343,6 +350,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     { id: 'teamAlerts' as AdminPortalTab, label: 'Cảnh báo Công nợ & Gia hạn', icon: AlertTriangle },
                     { id: 'deleted' as AdminPortalTab, label: 'Khôi phục tài khoản (12h)', icon: RotateCcw },
                     { id: 'auditLogs' as AdminPortalTab, label: 'Nhật ký thao tác', icon: History },
+                    { id: 'telegramBot' as AdminPortalTab, label: 'Bot Telegram (Admin)', icon: Send },
                   ] as const
                 ).map((item) => {
                   const Icon = item.icon;

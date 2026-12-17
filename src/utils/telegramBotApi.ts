@@ -8,6 +8,7 @@ export interface PairedTelegramChat {
   title: string;
   username: string;
   pairedAt: string;
+  ownerUsername?: string;
 }
 
 export interface TelegramPresetQuestion {
@@ -63,6 +64,7 @@ export interface TelegramInboxItem {
   chatTitle: string;
   senderName: string;
   senderUsername: string;
+  targetOwnerUsername?: string;
   receivedAt: string;
   sourceKind: 'TEXT' | 'PHOTO' | 'PDF' | 'DOCX' | 'TEXT_FILE';
   fileName?: string;
@@ -74,8 +76,80 @@ export interface TelegramInboxItem {
   linkedAt?: string;
 }
 
+// Keep server session Bearer token strictly in memory (never in localStorage/sessionStorage)
+let inMemoryServerSessionToken = '';
+let inMemoryServerSessionUser = '';
+let inMemoryServerSessionIsAdmin = false;
+
+export function clearServerSession(): void {
+  inMemoryServerSessionToken = '';
+  inMemoryServerSessionUser = '';
+  inMemoryServerSessionIsAdmin = false;
+}
+
+export function hasServerSession(): boolean {
+  return Boolean(inMemoryServerSessionToken);
+}
+
+export function getServerSessionInfo(): { username: string; isAdmin: boolean } | null {
+  if (!inMemoryServerSessionToken || !inMemoryServerSessionUser) return null;
+  return {
+    username: inMemoryServerSessionUser,
+    isAdmin: inMemoryServerSessionIsAdmin,
+  };
+}
+
+export async function establishServerSession(
+  username: string,
+  password: string
+): Promise<{ ok: boolean; username: string; isAdmin: boolean }> {
+  const uname = String(username || '').trim().toLowerCase();
+  const pwd = String(password || '');
+  if (!uname || !pwd) {
+    clearServerSession();
+    return { ok: false, username: '', isAdmin: false };
+  }
+  try {
+    const resp = await fetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: uname, password: pwd }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      token?: string;
+      username?: string;
+      isAdmin?: boolean;
+    };
+    if (!resp.ok || !data.ok || !data.token) {
+      clearServerSession();
+      return { ok: false, username: '', isAdmin: false };
+    }
+    inMemoryServerSessionToken = String(data.token);
+    inMemoryServerSessionUser = String(data.username || uname).toLowerCase();
+    inMemoryServerSessionIsAdmin = Boolean(data.isAdmin);
+    return {
+      ok: true,
+      username: inMemoryServerSessionUser,
+      isAdmin: inMemoryServerSessionIsAdmin,
+    };
+  } catch {
+    return { ok: false, username: '', isAdmin: false };
+  }
+}
+
+function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  if (inMemoryServerSessionToken) {
+    headers.Authorization = `Bearer ${inMemoryServerSessionToken}`;
+  }
+  return headers;
+}
+
 export async function fetchTelegramBotStatus(forceRefresh = false): Promise<TelegramBotStatus> {
-  const resp = await fetch(`/api/telegram/status${forceRefresh ? '?refresh=1' : ''}`);
+  const resp = await fetch(`/api/telegram/status${forceRefresh ? '?refresh=1' : ''}`, {
+    headers: buildAuthHeaders(),
+  });
   const data = (await resp.json().catch(() => ({}))) as Partial<TelegramBotStatus> & {
     error?: string;
   };
@@ -118,6 +192,7 @@ export async function pushTelegramCatalogContext(params: {
   selectedPeriod?: string;
   records?: ContractRecord[];
 }): Promise<{ ok?: boolean; ownerUsername?: string; recordCount?: number } | undefined> {
+  if (!inMemoryServerSessionToken) return undefined;
   const quotePackagesSummary = params.quotes
     .flatMap((q) => {
       const pkgs = getQuotePackages(q);
@@ -167,7 +242,7 @@ export async function pushTelegramCatalogContext(params: {
 
   const resp = await fetch('/api/telegram/context', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       availableServices: params.availableServices,
       quotePackagesSummary,
@@ -191,7 +266,10 @@ export async function generateTelegramPairingCode(): Promise<{
   code: string;
   expiresAt: string;
 }> {
-  const resp = await fetch('/api/telegram/pairing-code', { method: 'POST' });
+  const resp = await fetch('/api/telegram/pairing-code', {
+    method: 'POST',
+    headers: buildAuthHeaders(),
+  });
   const data = (await resp.json().catch(() => ({}))) as {
     code?: string;
     expiresAt?: string;
@@ -206,11 +284,31 @@ export async function generateTelegramPairingCode(): Promise<{
   };
 }
 
+export async function assignPairedTelegramChatOwner(
+  chatId: string,
+  ownerUsername: string
+): Promise<PairedTelegramChat[]> {
+  const resp = await fetch(`/api/telegram/paired-chats/${encodeURIComponent(chatId)}`, {
+    method: 'PATCH',
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ ownerUsername: ownerUsername.trim().toLowerCase() }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    pairedChats?: PairedTelegramChat[];
+    error?: string;
+  };
+  if (!resp.ok) {
+    throw new Error(data.error || 'Không thể gán tài khoản cho chat Telegram.');
+  }
+  return Array.isArray(data.pairedChats) ? data.pairedChats : [];
+}
+
 export async function removePairedTelegramChat(
   chatId: string
 ): Promise<PairedTelegramChat[]> {
   const resp = await fetch(`/api/telegram/paired-chats/${encodeURIComponent(chatId)}`, {
     method: 'DELETE',
+    headers: buildAuthHeaders(),
   });
   const data = (await resp.json().catch(() => ({}))) as {
     pairedChats?: PairedTelegramChat[];
@@ -227,9 +325,10 @@ export async function restorePairedTelegramChats(
   ownerUsername?: string
 ): Promise<PairedTelegramChat[]> {
   if (!Array.isArray(chats) || chats.length === 0) return [];
+  if (!inMemoryServerSessionToken) return [];
   const resp = await fetch('/api/telegram/restore-paired-chats', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({
       chats,
       ...(ownerUsername ? { ownerUsername } : {}),
@@ -249,7 +348,7 @@ export async function sendTelegramPresetOrQuestion(params: {
 }): Promise<{ ok: boolean; sentCount: number; previewText: string }> {
   const resp = await fetch('/api/telegram/send-preset', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(params),
   });
   const data = (await resp.json().catch(() => ({}))) as {
@@ -268,8 +367,12 @@ export async function sendTelegramPresetOrQuestion(params: {
   };
 }
 
-export async function fetchTelegramInbox(): Promise<TelegramInboxItem[]> {
-  const resp = await fetch('/api/telegram/inbox');
+export async function fetchTelegramInbox(ownerFilter?: string): Promise<TelegramInboxItem[]> {
+  if (!inMemoryServerSessionToken) return [];
+  const qs = ownerFilter ? `?owner=${encodeURIComponent(ownerFilter)}` : '';
+  const resp = await fetch(`/api/telegram/inbox${qs}`, {
+    headers: buildAuthHeaders(),
+  });
   const data = (await resp.json().catch(() => ({}))) as {
     items?: TelegramInboxItem[];
     error?: string;
@@ -288,7 +391,10 @@ export async function syncTelegramInboxNow(): Promise<{
   pairedChats: PairedTelegramChat[];
   lastSyncAt: string;
 }> {
-  const resp = await fetch('/api/telegram/sync', { method: 'POST' });
+  const resp = await fetch('/api/telegram/sync', {
+    method: 'POST',
+    headers: buildAuthHeaders(),
+  });
   const data = (await resp.json().catch(() => ({}))) as {
     synced?: boolean;
     newCount?: number;
@@ -318,7 +424,7 @@ export async function updateTelegramInboxStatus(
 ): Promise<TelegramInboxItem> {
   const resp = await fetch(`/api/telegram/inbox/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ status, linkedContractNote }),
   });
   const data = (await resp.json().catch(() => ({}))) as {
@@ -334,6 +440,7 @@ export async function updateTelegramInboxStatus(
 export async function deleteTelegramInboxItem(id: string): Promise<void> {
   const resp = await fetch(`/api/telegram/inbox/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+    headers: buildAuthHeaders(),
   });
   if (!resp.ok) {
     const data = (await resp.json().catch(() => ({}))) as { error?: string };
@@ -347,7 +454,7 @@ export async function configureTelegramWebhook(enable: boolean): Promise<{
 }> {
   const resp = await fetch('/api/telegram/webhook-config', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ enable }),
   });
   const data = (await resp.json().catch(() => ({}))) as {
@@ -372,7 +479,7 @@ export async function updateTelegramDigestConfig(params: {
 }): Promise<{ ok: boolean; morningDigest: TelegramMorningDigestConfig; sentCount: number }> {
   const resp = await fetch('/api/telegram/digest-config', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(params),
   });
   const data = (await resp.json().catch(() => ({}))) as {
