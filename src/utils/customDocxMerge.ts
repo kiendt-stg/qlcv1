@@ -19,10 +19,12 @@ import {
   computeRecordMetrics,
   computeRenewalInfo,
   formatDateVN,
+  formatQtyVN,
   formatVND,
   normalizeUnitHeader,
   numberToVietnameseCurrencyWords,
   parseRecordServices,
+  parseVnIntegerInput,
 } from './formatters';
 import { sanitizeVietQrText, SHB_BANK_QR_CONFIG } from './vietqr';
 import type { WordExportFormValues, WordTemplateKind } from './docxExport';
@@ -151,12 +153,15 @@ export function buildWordMergeData(
       ? `${form.locationName ? `${form.locationName}, ` : ''}ngày ${day} tháng ${month} năm ${year}`
       : dateVN;
 
-  const totalPreTax = m.feePreTax + m.equipFeePreTax;
-  const totalVat = m.feeAfterTax - totalPreTax;
-  const serviceVat = m.serviceAfterTax - m.feePreTax;
+  const svcQty = parseVnIntegerInput(form.serviceQty ?? m.serviceQty ?? record.serviceQty, 1, 1);
+  const svcUnitPreTax = m.unitFeePreTax;
+  const svcFeePreTaxTotal = Math.round(svcUnitPreTax * svcQty);
+  const serviceAfterTaxTotal = Math.round(svcFeePreTaxTotal * 1.08);
+  const serviceVat = serviceAfterTaxTotal - svcFeePreTaxTotal;
   const equipVat = m.equipAfterTax - m.equipFeePreTax;
-  const svcQty = Math.max(1, Math.round(Number(form.serviceQty ?? record.serviceQty ?? 1) || 1));
-  const svcUnitPreTax = Math.round(m.feePreTax / svcQty);
+  const totalPreTax = svcFeePreTaxTotal + m.equipFeePreTax;
+  const feeAfterTaxTotal = serviceAfterTaxTotal + m.equipAfterTax;
+  const totalVat = feeAfterTaxTotal - totalPreTax;
   const equipUnitPreTax =
     m.equipFeePreTax > 0 ? Math.round(m.equipFeePreTax / (m.equipQty || 1)) : 0;
 
@@ -177,9 +182,9 @@ export function buildWordMergeData(
       dvt: Number(record.cycleMonths) > 0 ? `${record.cycleMonths} tháng` : 'Gói',
       so_luong: svcQty,
       don_gia: formatNumberNoUnit(svcUnitPreTax),
-      thanh_tien: formatNumberNoUnit(m.feePreTax),
+      thanh_tien: formatNumberNoUnit(svcFeePreTaxTotal),
       tien_vat: formatNumberNoUnit(serviceVat),
-      cong: formatNumberNoUnit(m.serviceAfterTax),
+      cong: formatNumberNoUnit(serviceAfterTaxTotal),
       ghi_chu: record.paymentCode || '',
     },
   ];
@@ -203,7 +208,7 @@ export function buildWordMergeData(
     }`,
     50
   );
-  const moneyWords = numberToVietnameseCurrencyWords(m.feeAfterTax);
+  const moneyWords = numberToVietnameseCurrencyWords(feeAfterTaxTotal);
   const customerNameRaw = (form.customerName || record.customerName || '').trim();
   const cycleText = Number(record.cycleMonths) > 0 ? `${record.cycleMonths} tháng` : 'Theo gói cước';
 
@@ -375,8 +380,8 @@ export function buildWordMergeData(
     ma_thanh_toan: record.paymentCode || '',
     chu_ky: cycleText,
     so_thang: Number(record.cycleMonths) || 0,
-    so_luong_dv: svcQty,
-    so_luong: svcQty,
+    so_luong_dv: formatQtyVN(svcQty),
+    so_luong: formatQtyVN(svcQty),
     don_gia_dv: formatVND(svcUnitPreTax),
     don_gia_dv_so: formatNumberNoUnit(svcUnitPreTax),
     don_gia: formatNumberNoUnit(svcUnitPreTax),
@@ -387,18 +392,18 @@ export function buildWordMergeData(
     ghi_chu_hd: record.note || '',
 
     // Tài chính & hóa đơn
-    tien_truoc_thue: formatVND(m.feePreTax),
-    tien_truoc_thue_so: formatNumberNoUnit(m.feePreTax),
-    phi_dv: formatVND(m.feePreTax),
-    phi_dich_vu: formatVND(m.feePreTax),
+    tien_truoc_thue: formatVND(svcFeePreTaxTotal),
+    tien_truoc_thue_so: formatNumberNoUnit(svcFeePreTaxTotal),
+    phi_dv: formatVND(svcFeePreTaxTotal),
+    phi_dich_vu: formatVND(svcFeePreTaxTotal),
     phi_thiet_bi: m.equipFeePreTax > 0 ? formatVND(m.equipFeePreTax) : '',
     phi_thiet_bi_so: m.equipFeePreTax > 0 ? formatNumberNoUnit(m.equipFeePreTax) : '',
     don_gia_tb_so: m.equipFeePreTax > 0 ? formatNumberNoUnit(equipUnitPreTax) : '',
     so_luong_thiet_bi: m.equipQty > 0 ? m.equipQty : '',
     tien_vat_dv: formatVND(serviceVat),
     tien_vat_dv_so: formatNumberNoUnit(serviceVat),
-    tong_dv_sau_thue: formatVND(m.serviceAfterTax),
-    tong_dv_sau_thue_so: formatNumberNoUnit(m.serviceAfterTax),
+    tong_dv_sau_thue: formatVND(serviceAfterTaxTotal),
+    tong_dv_sau_thue_so: formatNumberNoUnit(serviceAfterTaxTotal),
     tien_vat_tb: m.equipFeePreTax > 0 ? formatVND(equipVat) : '',
     tien_vat_tb_so: m.equipFeePreTax > 0 ? formatNumberNoUnit(equipVat) : '',
     tong_tb_sau_thue: m.equipFeePreTax > 0 ? formatVND(m.equipAfterTax) : '',
@@ -410,10 +415,10 @@ export function buildWordMergeData(
     tien_vat_so: formatNumberNoUnit(totalVat),
     vat: formatVND(totalVat),
     thue_vat: formatVND(totalVat),
-    tong_sau_thue: formatVND(m.feeAfterTax),
-    tong_sau_thue_so: formatNumberNoUnit(m.feeAfterTax),
-    tong_tien: formatVND(m.feeAfterTax),
-    thanh_tien: formatVND(m.feeAfterTax),
+    tong_sau_thue: formatVND(feeAfterTaxTotal),
+    tong_sau_thue_so: formatNumberNoUnit(feeAfterTaxTotal),
+    tong_tien: formatVND(feeAfterTaxTotal),
+    thanh_tien: formatVND(feeAfterTaxTotal),
     tien_bang_chu: moneyWords,
     bang_chu: moneyWords,
     so_hoa_don: record.invoiceNo || '',

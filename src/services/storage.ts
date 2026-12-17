@@ -312,6 +312,11 @@ function describeRecordDiff(prev: ContractRecord, next: ContractRecord): {
   if (Number(prev.feePreTax || 0) !== Number(next.feePreTax || 0)) {
     changes.push(`Phí DV: ${formatVND(prev.feePreTax)} → ${formatVND(next.feePreTax)}`);
   }
+  const prevSvcQty = Math.max(1, Math.round(Number(prev.serviceQty || 1)));
+  const nextSvcQty = Math.max(1, Math.round(Number(next.serviceQty || 1)));
+  if (prevSvcQty !== nextSvcQty) {
+    changes.push(`SL DV: ${prevSvcQty.toLocaleString('vi-VN')} → ${nextSvcQty.toLocaleString('vi-VN')}`);
+  }
   if (Number(prev.equipmentFee || 0) !== Number(next.equipmentFee || 0)) {
     changes.push(`Phí TB: ${formatVND(prev.equipmentFee)} → ${formatVND(next.equipmentFee)}`);
   }

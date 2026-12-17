@@ -135,6 +135,8 @@ export interface UserAccountData extends UserProfile {
 }
 
 export interface RecordMetrics {
+  unitFeePreTax: number;
+  serviceQty: number;
   feePreTax: number;
   equipFeePreTax: number;
   equipQty: number;
@@ -186,6 +188,7 @@ export interface KpiMetricConfig {
 
 export interface KpiTotals {
   count: number;
+  totalServiceQty: number;
   totalFeePreTax: number;
   totalFeeAfterTax: number;
   totalEquipFeePreTax: number;

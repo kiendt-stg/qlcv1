@@ -15,6 +15,7 @@ import {
   computeRecordMetrics,
   computeRenewalInfo,
   formatDateVN,
+  formatQtyVN,
   formatVND,
   getTodayISODate,
   normalizeUnitHeader,
@@ -495,8 +496,14 @@ export const PaymentNoticeModal: React.FC<PaymentNoticeModalProps> = ({
                         Gói cước: {record.packageName}
                       </div>
                     )}
+                    {metrics.serviceQty > 1 && (
+                      <div className="text-[10px] text-slate-600 tabular-nums">
+                        Đơn giá: {formatVND(metrics.unitFeePreTax)} × {formatQtyVN(metrics.serviceQty)}
+                      </div>
+                    )}
                   </td>
                   <td className="border border-slate-300 px-2 py-2 text-center">
+                    {metrics.serviceQty > 1 ? `${formatQtyVN(metrics.serviceQty)} × ` : ''}
                     {Number(record.cycleMonths) > 0 ? `${record.cycleMonths} tháng` : '1 gói'}
                   </td>
                   <td className="border border-slate-300 px-2.5 py-2 text-right">

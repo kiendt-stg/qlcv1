@@ -19,8 +19,10 @@ import {
 } from '../types';
 import {
   buildCustomerDirectory,
+  formatQtyVN,
   formatVND,
   getTodayISODate,
+  parseVnIntegerInput,
 } from '../utils/formatters';
 import { parseOldContractDocumentWithAi } from '../utils/aiWorkspaceTools';
 
@@ -264,6 +266,8 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
   };
 
   const feeNum = Math.max(0, Number(draft.feePreTax) || 0);
+  const svcQtyNum = parseVnIntegerInput(draft.serviceQty, 1, 1);
+  const subtotalPreTax = Math.round(feeNum * svcQtyNum);
   const equipNum = Math.max(0, Number(draft.equipmentFee) || 0);
 
   return (
@@ -649,7 +653,7 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                 Phí DV trước thuế
@@ -661,6 +665,27 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, feePreTax: e.target.value }))
                 }
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs tabular-nums focus:outline-none focus:border-[#005aab]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                SL dịch vụ
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={draft.serviceQty}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, serviceQty: e.target.value }))
+                }
+                onBlur={() =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    serviceQty: formatQtyVN(parseVnIntegerInput(prev.serviceQty, 1, 1)),
+                  }))
+                }
+                placeholder="VD: 1, 20.000, 100.000"
                 className="w-full h-9 px-2.5 rounded-lg border border-slate-300 text-xs tabular-nums focus:outline-none focus:border-[#005aab]"
               />
             </div>
@@ -719,7 +744,8 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
               <span>Đồng thời lưu / cập nhật thông tin vào Danh bạ khách hàng</span>
             </label>
             <span className="font-semibold text-slate-900 tabular-nums">
-              Tổng sau VAT (8%): {formatVND(Math.round((feeNum + equipNum) * 1.08))}
+              Đơn giá trước thuế: {formatVND(subtotalPreTax)} · Tổng sau VAT (8%):{' '}
+              {formatVND(Math.round((subtotalPreTax + equipNum) * 1.08))}
             </span>
           </div>
         </div>

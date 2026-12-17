@@ -21,6 +21,7 @@ import {
   computeRecordMetrics,
   formatDateVN,
   formatPeriodLabel,
+  formatQtyVN,
   formatVND,
   getTodayISODate,
   getYearMonth,
@@ -268,7 +269,10 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             'Mã thuê bao': rec.subscriberCode,
             'Khách hàng': rec.customerName,
             'Dịch vụ': parseRecordServices(rec).join(', '),
-            'Phí DV trước thuế': m.feePreTax,
+            'Phí DV trước thuế': m.unitFeePreTax,
+            'SL dịch vụ': m.serviceQty,
+            'Đơn giá trước thuế': m.feePreTax,
+            'Tổng tiền sau thuế (8%)': m.serviceAfterTax,
             '% Lương ĐG': m.unitSalaryPct,
             'Lương đơn giá': m.unitSalaryAmount,
             'Ngày thanh toán': rec.paymentDate ? formatDateVN(rec.paymentDate) : '',
@@ -289,6 +293,9 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
       { wch: 28 },
       { wch: 24 },
       { wch: 18 },
+      { wch: 11 },
+      { wch: 18 },
+      { wch: 20 },
       { wch: 10 },
       { wch: 16 },
       { wch: 14 },
@@ -791,8 +798,11 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                     <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[115px]">
                       Dịch vụ
                     </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                      SL DV
+                    </th>
                     <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
-                      Phí DV trước thuế
+                      Đơn giá trước thuế
                     </th>
                     <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
                       % ĐG
@@ -812,7 +822,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 <tbody className="divide-y divide-slate-200">
                   {newInPeriod.length === 0 ? (
                     <tr>
-                      <td colSpan={13} className="py-4 text-center text-slate-400 italic">
+                      <td colSpan={14} className="py-4 text-center text-slate-400 italic">
                         Không có hợp đồng xuất hóa đơn trong kỳ này.
                       </td>
                     </tr>
@@ -840,6 +850,9 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                         <td className="px-1.5 py-1.5 border-r border-slate-300 min-w-[115px]">
                           {parseRecordServices(rec).join(', ')}
                         </td>
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap font-semibold">
+                          {formatQtyVN(m.serviceQty)}
+                        </td>
                         <td className="px-1.5 py-1.5 text-right border-r border-slate-300 whitespace-nowrap">
                           {formatVND(m.feePreTax)}
                         </td>
@@ -864,7 +877,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 </tbody>
                 <tfoot className="bg-slate-50 font-bold border-t border-slate-300">
                   <tr>
-                    <td colSpan={7} className="px-2 py-2 text-right border-r border-slate-300">
+                    <td colSpan={8} className="px-2 py-2 text-right border-r border-slate-300">
                       Cộng mục I ({newInPeriod.length} HĐ):
                     </td>
                     <td className="px-1.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">
@@ -919,8 +932,11 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                     <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[120px]">
                       Dịch vụ
                     </th>
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                      SL DV
+                    </th>
                     <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
-                      Phí DV trước thuế
+                      Đơn giá trước thuế
                     </th>
                     <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
                       Ngày TT
@@ -936,7 +952,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 <tbody className="divide-y divide-slate-200">
                   {priorPaidInPeriod.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="py-4 text-center text-slate-400 italic">
+                      <td colSpan={12} className="py-4 text-center text-slate-400 italic">
                         Không có hợp đồng kỳ trước thanh toán trong kỳ này.
                       </td>
                     </tr>
@@ -964,6 +980,9 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                         <td className="px-1.5 py-1.5 border-r border-slate-300 min-w-[120px]">
                           {parseRecordServices(rec).join(', ')}
                         </td>
+                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap font-semibold">
+                          {formatQtyVN(m.serviceQty)}
+                        </td>
                         <td className="px-1.5 py-1.5 text-right border-r border-slate-300 whitespace-nowrap">
                           {formatVND(m.feePreTax)}
                         </td>
@@ -982,7 +1001,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 </tbody>
                 <tfoot className="bg-slate-50 font-bold border-t border-slate-300">
                   <tr>
-                    <td colSpan={7} className="px-2 py-2 text-right border-r border-slate-300">
+                    <td colSpan={8} className="px-2 py-2 text-right border-r border-slate-300">
                       Cộng mục II ({priorPaidInPeriod.length} HĐ):
                     </td>
                     <td className="px-1.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">

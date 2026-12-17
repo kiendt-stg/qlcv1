@@ -41,12 +41,14 @@ import {
   buildCustomerDirectory,
   formatDateVN,
   formatPeriodLabel,
+  formatQtyVN,
   formatVND,
   getTodayISODate,
   getYearMonth,
   isPeriodLocked,
   parseRecordServices,
   parseVNDateInputToISO,
+  parseVnIntegerInput,
   suggestNextContractNumber,
 } from '../utils/formatters';
 import {
@@ -433,7 +435,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       );
 
       setCycleMonths(String(Number(editingRecord.cycleMonths) >= 0 ? Number(editingRecord.cycleMonths) : 12));
-      setServiceQty(String(Math.max(1, Math.round(Number(editingRecord.serviceQty) || 1))));
+      setServiceQty(formatQtyVN(parseVnIntegerInput(editingRecord.serviceQty, 1, 1)));
       setPackageName(editingRecord.packageName || '');
       setFeePreTax(String(Number(editingRecord.feePreTax) || 0));
       setEquipmentFee(String(Number(editingRecord.equipmentFee) || 0));
@@ -624,7 +626,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
             : 12
         )
       );
-      setServiceQty(String(Math.max(1, Math.round(Number(prefillDraft.serviceQty) || 1))));
+      setServiceQty(formatQtyVN(parseVnIntegerInput(prefillDraft.serviceQty, 1, 1)));
       setPackageName(prefillDraft.packageName || '');
       setFeePreTax(
         prefillDraft.feePreTax && prefillDraft.feePreTax > 0 ? String(prefillDraft.feePreTax) : ''
@@ -1850,7 +1852,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       ...(handoverContactIdCard.trim() ? { handoverContactIdCard: handoverContactIdCard.trim() } : {}),
       ...(handoverContactIdDate.trim() ? { handoverContactIdDate: handoverContactIdDate.trim() } : {}),
       cycleMonths: Math.max(0, Math.round(Number(cycleMonths) || 0)),
-      serviceQty: Math.max(1, Math.round(Number(serviceQty) || 1)),
+      serviceQty: parseVnIntegerInput(serviceQty, 1, 1),
       packageName: packageName.trim(),
       feePreTax: feeVal,
       equipmentFee: Math.max(0, Number(equipmentFee) || 0),
@@ -1877,21 +1879,23 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const hasValidPayment = Boolean(paymentDateISO);
 
   const numericFeePreTax = Math.max(0, Number(feePreTax) || 0);
+  const numericServiceQty = parseVnIntegerInput(serviceQty, 1, 1);
+  const liveSubtotalPreTax = Math.round(numericFeePreTax * numericServiceQty);
   const numericEquipFee = Math.max(0, Number(equipmentFee) || 0);
   const numericEquipQty = Math.max(0, Math.round(Number(equipmentQty) || 0));
   const hasEquipmentValues = numericEquipFee > 0 || numericEquipQty > 0;
   const equipmentExpanded = showEquipmentFields || hasEquipmentValues;
 
-  const liveServiceAfterTax = Math.round(numericFeePreTax * 1.08);
+  const liveServiceAfterTax = Math.round(liveSubtotalPreTax * 1.08);
   const liveEquipAfterTax = Math.round(numericEquipFee * 1.08);
   const liveTotalAfterTax = liveServiceAfterTax + liveEquipAfterTax;
   const numericUnitPct = Math.max(0, Number(unitSalaryPct) || 0);
   const numericCommPct = Math.max(0, Number(commissionPct) || 0);
   const liveUnitSalary = hasValidInvoice
-    ? Math.round((numericFeePreTax * numericUnitPct) / 100)
+    ? Math.round((liveSubtotalPreTax * numericUnitPct) / 100)
     : 0;
   const liveCommission = hasValidPayment
-    ? Math.round((numericFeePreTax * numericCommPct) / 100)
+    ? Math.round((liveSubtotalPreTax * numericCommPct) / 100)
     : 0;
   const liveNetIncome = liveUnitSalary + liveCommission;
 
@@ -3224,18 +3228,21 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium"
                   />
                 </div>
-                <div className="sm:col-span-2">
+                <div className="sm:col-span-3">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">SL dịch vụ</label>
                   <input
-                    type="number"
-                    min={1}
-                    step={1}
+                    type="text"
+                    inputMode="numeric"
                     value={serviceQty}
                     onChange={(e) => setServiceQty(e.target.value)}
+                    onBlur={() =>
+                      setServiceQty(formatQtyVN(parseVnIntegerInput(serviceQty, 1, 1)))
+                    }
+                    placeholder="VD: 1, 20.000, 100.000"
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold tabular-nums text-slate-800"
                   />
                 </div>
-                <div className="sm:col-span-5">
+                <div className="sm:col-span-4">
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label className="block text-xs font-semibold text-slate-700">
                       Chu kỳ (Tháng)
@@ -3290,11 +3297,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     {numericFeePreTax > 0 ? (
                       <>
                         <span className="font-semibold text-slate-800">
-                          {formatVND(numericFeePreTax)}
+                          Đơn giá trước thuế{numericServiceQty > 1 ? ` (×${formatQtyVN(numericServiceQty)})` : ''}:{' '}
+                          {formatVND(liveSubtotalPreTax)}
                         </span>
                         <span className="text-slate-400">·</span>
                         <span className="text-[#005aab] font-semibold">
-                          Sau VAT 8%: {formatVND(liveServiceAfterTax)}
+                          Tổng tiền sau thuế (8%): {formatVND(liveServiceAfterTax)}
                         </span>
                       </>
                     ) : (

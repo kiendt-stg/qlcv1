@@ -42,8 +42,10 @@ import {
 } from '../types';
 import {
   buildCustomerDirectory,
+  formatQtyVN,
   formatVND,
   getTodayISODate,
+  parseVnIntegerInput,
   suggestNextContractNumber,
 } from '../utils/formatters';
 import { ParsedZaloMessageData, parseZaloMessageWithAi } from '../utils/aiZaloParser';
@@ -796,9 +798,11 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
     });
   };
 
+  const svcQtyNum = parseVnIntegerInput(draft.serviceQty, 1, 1);
   const feePreTaxNum = Math.max(0, Number(draft.feePreTax) || 0);
+  const subtotalPreTax = Math.round(feePreTaxNum * svcQtyNum);
   const equipFeeNum = Math.max(0, Number(draft.equipmentFee) || 0);
-  const totalAfterTax = Math.round((feePreTaxNum + equipFeeNum) * 1.08);
+  const totalAfterTax = Math.round((subtotalPreTax + equipFeeNum) * 1.08);
 
   return (
     <section
@@ -1848,7 +1852,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                 />
               </div>
 
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-3">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Ngày lập HĐ
                 </label>
@@ -1874,7 +1878,29 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                 />
               </div>
 
-              <div className="sm:col-span-8">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  SL dịch vụ
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={draft.serviceQty}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, serviceQty: e.target.value }))
+                  }
+                  onBlur={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      serviceQty: formatQtyVN(parseVnIntegerInput(prev.serviceQty, 1, 1)),
+                    }))
+                  }
+                  placeholder="VD: 1, 20.000, 100.000"
+                  className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums"
+                />
+              </div>
+
+              <div className="sm:col-span-7">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Số hợp đồng gợi ý tự động
                 </label>
@@ -1931,9 +1957,16 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
 
           {/* Action Footer */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
-            <div className="text-xs text-slate-600 tabular-nums">
-              <span>Tổng sau thuế (8%): </span>
-              <strong className="text-slate-900">{formatVND(totalAfterTax)}</strong>
+            <div className="text-xs text-slate-600 tabular-nums flex flex-wrap items-center gap-x-2">
+              <span>
+                Đơn giá trước thuế:{' '}
+                <strong className="text-slate-900">{formatVND(subtotalPreTax)}</strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                Tổng tiền sau thuế (8%):{' '}
+                <strong className="text-[#005aab]">{formatVND(totalAfterTax)}</strong>
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

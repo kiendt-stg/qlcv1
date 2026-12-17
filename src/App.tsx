@@ -195,6 +195,7 @@ import {
   formatCompactMoney,
   formatDateVN,
   formatPeriodLabel,
+  formatQtyVN,
   formatVND,
   getTodayISODate,
   getYearMonth,
@@ -204,6 +205,7 @@ import {
   parseRecordServices,
   parseTargetMoneyInput,
   parseVNDateInputToISO,
+  parseVnIntegerInput,
   suggestNextContractNumber,
 } from './utils/formatters';
 import { ParsedEInvoiceData, parseEInvoiceFile } from './utils/invoiceParser';
@@ -309,6 +311,11 @@ const InlineTextCell: React.FC<InlineTextCellProps> = ({
 interface InlineNumberCellProps {
   value: number;
   disabled?: boolean;
+  min?: number;
+  max?: number;
+  step?: number | string;
+  formatThousands?: boolean;
+  title?: string;
   className?: string;
   onCommit: (nextVal: string) => void;
 }
@@ -316,33 +323,58 @@ interface InlineNumberCellProps {
 const InlineNumberCell: React.FC<InlineNumberCellProps> = ({
   value,
   disabled,
+  min = 0,
+  max = 100,
+  step = '0.5',
+  formatThousands = false,
+  title,
   className = '',
   onCommit,
 }) => {
-  const [draft, setDraft] = useState(String(value));
+  const [draft, setDraft] = useState(
+    formatThousands ? formatQtyVN(value) : String(value)
+  );
   const isFocusedRef = useRef(false);
 
   useEffect(() => {
     if (!isFocusedRef.current) {
-      setDraft(String(value));
+      setDraft(formatThousands ? formatQtyVN(value) : String(value));
     }
-  }, [value]);
+  }, [value, formatThousands]);
 
   return (
     <input
-      type="number"
-      step="0.5"
-      min={0}
-      max={100}
+      type={formatThousands ? 'text' : 'number'}
+      inputMode={formatThousands ? 'numeric' : undefined}
+      step={formatThousands ? undefined : step}
+      min={formatThousands ? undefined : min}
+      max={formatThousands ? undefined : max}
+      title={title}
       value={draft}
       disabled={disabled}
-      onFocus={() => {
+      onFocus={(e) => {
         isFocusedRef.current = true;
+        if (formatThousands) {
+          e.currentTarget.select();
+        }
       }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {
         isFocusedRef.current = false;
-        if (draft !== String(value)) {
+        if (formatThousands) {
+          const parsed = parseVnIntegerInput(draft, -1, 0);
+          if (parsed < min) {
+            setDraft(formatQtyVN(value));
+            if (draft.trim() !== '' && draft.trim() !== formatQtyVN(value)) {
+              onCommit(draft);
+            }
+          } else {
+            setDraft(formatQtyVN(parsed));
+            if (parsed !== value) {
+              onCommit(String(parsed));
+            }
+          }
+        } else if (draft !== String(value)) {
           onCommit(draft);
         }
       }}
@@ -1748,6 +1780,7 @@ export default function App() {
   const totals: KpiTotals = useMemo(() => {
     const t: KpiTotals = {
       count: filteredRecords.length,
+      totalServiceQty: 0,
       totalFeePreTax: 0,
       totalFeeAfterTax: 0,
       totalEquipFeePreTax: 0,
@@ -1762,6 +1795,7 @@ export default function App() {
 
     filteredRecords.forEach((rec) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
+      t.totalServiceQty += m.serviceQty;
       t.totalFeePreTax += m.feePreTax;
       t.totalFeeAfterTax += m.serviceAfterTax;
       t.totalEquipFeePreTax += m.equipFeePreTax;
@@ -1897,15 +1931,25 @@ export default function App() {
       field === 'unitSalaryPct' ||
       field === 'commissionPct' ||
       field === 'feePreTax' ||
+      field === 'serviceQty' ||
       field === 'equipmentFee' ||
       field === 'equipmentQty'
     ) {
-      const numVal = Number(rawValue);
-      if (field === 'feePreTax' && (!Number.isFinite(numVal) || numVal <= 0)) {
-        showToast('Phí DV trước thuế phải lớn hơn 0.', 'error');
-        return;
+      if (field === 'serviceQty') {
+        const parsedQty = parseVnIntegerInput(rawValue, -1, 0);
+        if (parsedQty < 1) {
+          showToast('Số lượng dịch vụ phải tối thiểu là 1.', 'error');
+          return;
+        }
+        updated.serviceQty = parsedQty;
+      } else {
+        const numVal = Number(rawValue);
+        if (field === 'feePreTax' && (!Number.isFinite(numVal) || numVal <= 0)) {
+          showToast('Phí DV trước thuế phải lớn hơn 0.', 'error');
+          return;
+        }
+        updated[field] = Math.max(0, Number.isFinite(numVal) ? numVal : 0);
       }
-      updated[field] = Math.max(0, Number.isFinite(numVal) ? numVal : 0);
     } else if (field === 'docStatus' || field === 'invoiceNo') {
       updated[field] = rawValue.trim();
     }
@@ -2512,7 +2556,7 @@ export default function App() {
     handoverContactPhone: draft.handoverContactPhone.trim() || undefined,
     handoverContactEmail: draft.handoverContactEmail.trim() || undefined,
     services: draft.services,
-    serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+    serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
     packageName: draft.packageName.trim() || undefined,
     cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
     feePreTax: Math.max(0, Number(draft.feePreTax) || 0),
@@ -2612,7 +2656,7 @@ export default function App() {
           ? { handoverContactEmail: draft.handoverContactEmail.trim() }
           : {}),
         cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
-        serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+        serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
         packageName: draft.packageName.trim(),
         feePreTax: feeVal,
         equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
@@ -2710,7 +2754,7 @@ export default function App() {
       handoverContactEmail: draft.handoverContactEmail.trim(),
       service: svcs.join(', '),
       services: svcs,
-      serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+      serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
       packageName: draft.packageName.trim(),
       cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
       feePreTax: Math.max(0, Number(draft.feePreTax) || 0),
@@ -2987,7 +3031,7 @@ export default function App() {
           ? { handoverContactEmail: draft.handoverContactEmail.trim() }
           : {}),
         cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
-        serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+        serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
         packageName: draft.packageName.trim(),
         feePreTax: feeVal,
         equipmentFee: Math.max(0, Number(draft.equipmentFee) || 0),
@@ -3042,7 +3086,7 @@ export default function App() {
       handoverContactPhone: draft.handoverContactPhone.trim() || undefined,
       handoverContactEmail: draft.handoverContactEmail.trim() || undefined,
       services: draft.services,
-      serviceQty: Math.max(1, Math.round(Number(draft.serviceQty) || 1)),
+      serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
       packageName: draft.packageName.trim() || undefined,
       cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
       feePreTax: feeVal,
@@ -3846,6 +3890,7 @@ export default function App() {
         ChuKyThang: 12,
         GoiCuoc: 'CA-1 năm',
         PhiDV_TruocThue: 1200000,
+        SoLuongDichVu: 1,
         PhiThietBi: 0,
         SoLuongThietBi: 0,
         NgayXuatHD: '',
@@ -3916,6 +3961,11 @@ export default function App() {
               Number(row['ChuKyThang'] || row['Chu kỳ'] || 12) || 0
             ),
             packageName: String(row['GoiCuoc'] || row['Gói cước'] || '').trim(),
+            serviceQty: parseVnIntegerInput(
+              String(row['SoLuongDichVu'] || row['SL dịch vụ'] || row['SL DV'] || '1'),
+              1,
+              1
+            ),
             feePreTax,
             equipmentFee: Math.max(
               0,
@@ -6371,6 +6421,24 @@ export default function App() {
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right">
                       Phí DV trước thuế
                     </th>
+                    <th
+                      title="Số lượng dịch vụ khách hàng sử dụng (có thể nhấn để sửa trực tiếp)"
+                      className="px-2 py-2.5 font-semibold border-r border-slate-700 text-center"
+                    >
+                      SL dịch vụ
+                    </th>
+                    <th
+                      title="Đơn giá trước thuế = Phí DV trước thuế × SL dịch vụ"
+                      className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right"
+                    >
+                      Đơn giá trước thuế
+                    </th>
+                    <th
+                      title="Tổng tiền sau thuế = Đơn giá trước thuế + 8% thuế GTGT"
+                      className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right"
+                    >
+                      Tổng tiền sau thuế
+                    </th>
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-700 text-right">
                       Phí thiết bị
                     </th>
@@ -6406,7 +6474,7 @@ export default function App() {
                 <tbody className="divide-y divide-slate-200">
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={22} className="py-10 text-center text-slate-400">
+                      <td colSpan={25} className="py-10 text-center text-slate-400">
                         <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto px-4">
                           {records.length === 0 ? (
                             <div className="boat-hero-visual w-full max-w-[300px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
@@ -6619,10 +6687,38 @@ export default function App() {
                           >
                             <div className="line-clamp-2">{rec.packageName || '-'}</div>
                           </td>
-                          <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200 tabular-nums">
+                            {formatVND(m.unitFeePreTax)}
+                          </td>
+                          <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
+                            <InlineNumberCell
+                              value={m.serviceQty}
+                              min={1}
+                              max={100000000}
+                              step={1}
+                              formatThousands
+                              disabled={locked}
+                              title={locked ? 'Kỳ đã chốt sổ' : 'Nhập số lượng dịch vụ khách hàng sử dụng (VD: 20.000 hoặc 100.000)'}
+                              onCommit={(val) =>
+                                handleInlineFieldUpdate(rec.id, 'serviceQty', val)
+                              }
+                              className="cell-input w-[90px] min-w-[82px] text-center font-semibold tabular-nums"
+                            />
+                          </td>
+                          <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200 tabular-nums">
                             {formatVND(m.feePreTax)}
                           </td>
-                          <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200">
+                          <td className="px-2 py-2 2xl:px-2.5 text-right whitespace-nowrap border-r border-slate-200 tabular-nums">
+                            <div className="font-bold text-[#005aab]">
+                              {formatVND(m.serviceAfterTax)}
+                            </div>
+                            {m.equipFeePreTax > 0 && (
+                              <div className="text-[10px] font-medium text-slate-500 mt-0.5">
+                                Gồm TB: {formatVND(m.feeAfterTax)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200 tabular-nums">
                             {formatVND(m.equipFeePreTax)}
                           </td>
                           <td className="px-2 py-2 text-center font-medium border-r border-slate-200">
@@ -6825,14 +6921,23 @@ export default function App() {
                     >
                       Tổng cộng ({totals.count} hợp đồng hiển thị):
                     </td>
+                    <td className="px-2.5 py-2.5 text-right text-slate-400 whitespace-nowrap border-r border-slate-700">
+                      —
+                    </td>
+                    <td className="px-2 py-2.5 text-center text-sky-300 border-r border-slate-700">
+                      {formatQtyVN(totals.totalServiceQty)}
+                    </td>
                     <td className="px-2.5 py-2.5 text-right text-amber-300 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.totalFeePreTax)}
+                    </td>
+                    <td className="px-2.5 py-2.5 text-right text-sky-300 whitespace-nowrap border-r border-slate-700">
+                      {formatVND(totals.totalFeeAfterTax)}
                     </td>
                     <td className="px-2.5 py-2.5 text-right text-slate-200 whitespace-nowrap border-r border-slate-700">
                       {formatVND(totals.totalEquipFeePreTax)}
                     </td>
                     <td className="px-2 py-2.5 text-center text-sky-300 border-r border-slate-700">
-                      {totals.totalEquipQty}
+                      {formatQtyVN(totals.totalEquipQty)}
                     </td>
                     <td
                       colSpan={6}
@@ -7113,17 +7218,31 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Compact 2-Column Financial Row */}
-                      <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-slate-100 text-[11px] tabular-nums">
+                      {/* Compact Financial Row */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2.5 border-t border-slate-100 text-[11px] tabular-nums">
                         <div>
-                          <div className="text-[10.5px] text-slate-500">Phí DV trước thuế</div>
-                          <div className="font-semibold text-[13px] text-slate-900 mt-0.5">
+                          <div className="text-[10.5px] text-slate-500">
+                            Phí DV trước thuế (SL: {formatQtyVN(m.serviceQty)})
+                          </div>
+                          <div className="font-semibold text-[12.5px] text-slate-800 mt-0.5">
+                            {formatVND(m.unitFeePreTax)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10.5px] text-slate-500">Đơn giá trước thuế</div>
+                          <div className="font-semibold text-[12.5px] text-slate-900 mt-0.5">
                             {formatVND(m.feePreTax)}
                           </div>
                         </div>
                         <div>
+                          <div className="text-[10.5px] text-slate-500">Tổng tiền sau thuế (8%)</div>
+                          <div className="font-bold text-[12.5px] text-[#005aab] mt-0.5">
+                            {formatVND(m.serviceAfterTax)}
+                          </div>
+                        </div>
+                        <div>
                           <div className="text-[10.5px] text-slate-500">Lương ĐG + Hoa hồng</div>
-                          <div className="font-semibold text-[13px] text-emerald-700 mt-0.5">
+                          <div className="font-semibold text-[12.5px] text-emerald-700 mt-0.5">
                             {formatVND(m.netIncomeAmount)}
                           </div>
                         </div>
@@ -7287,8 +7406,9 @@ export default function App() {
             <div className="bg-slate-900 text-white rounded-lg p-3.5 text-xs tabular-nums">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  Tổng: <strong>{totals.count} HĐ</strong> · DT trước thuế:{' '}
-                  <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong>
+                  Tổng: <strong>{totals.count} HĐ</strong> ({formatQtyVN(totals.totalServiceQty)} SL) · Trước thuế:{' '}
+                  <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong> · Sau thuế:{' '}
+                  <strong className="text-sky-300">{formatVND(totals.totalFeeAfterTax)}</strong>
                 </span>
                 <span>
                   Thực nhận:{' '}

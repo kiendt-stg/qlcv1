@@ -39,11 +39,13 @@ import {
   computeRecordMetrics,
   computeRenewalInfo,
   formatDateVN,
+  formatQtyVN,
   formatVND,
   getTodayISODate,
   normalizeUnitHeader,
   numberToVietnameseCurrencyWords,
   parseRecordServices,
+  parseVnIntegerInput,
   suggestNextContractNumber,
 } from '../utils/formatters';
 import type {
@@ -317,7 +319,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       services: cleanSvcs,
       packageName: draftPackageName.trim(),
       cycleMonths: Math.max(0, Math.round(Number(draftCycleMonths) || 0)),
-      serviceQty: Math.max(1, Math.round(Number(serviceQty) || 1)),
+      serviceQty: parseVnIntegerInput(serviceQty, 1, 1),
       feePreTax: Math.max(0, Number(draftFeePreTax) || 0),
       equipmentFee: Math.max(0, Number(draftEquipmentFee) || 0),
       equipmentQty: Math.max(0, Math.round(Number(draftEquipmentQty) || 0)),
@@ -460,7 +462,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           Number(record.equipmentFee) > 0
       )
     );
-    setServiceQty(String(Math.max(1, Math.round(Number(record.serviceQty) || 1))));
+    setServiceQty(formatQtyVN(parseVnIntegerInput(record.serviceQty, 1, 1)));
     setDraftServices(initialDraftSvcs);
     setDraftPackageName(record.packageName || '');
     setDraftCycleMonths(String(Number(record.cycleMonths) >= 0 ? Number(record.cycleMonths) : 12));
@@ -774,7 +776,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       setWordPreviewLoading(true);
       setWordPreviewError('');
       try {
-        const parsedQty = Math.max(1, Math.round(Number(serviceQty) || 1));
+        const parsedQty = parseVnIntegerInput(serviceQty, 1, 1);
         const liveFormValues: WordExportFormValues = {
           templateKind,
           documentNumber: documentNumber.trim() || '01/2026/VNPT',
@@ -897,7 +899,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
   if (!open || !record || !metrics) return null;
 
-  const parsedServiceQty = Math.max(1, Math.round(Number(serviceQty) || 1));
+  const parsedServiceQty = parseVnIntegerInput(serviceQty, 1, 1);
 
   const formValues: WordExportFormValues = {
     templateKind,
@@ -2262,21 +2264,27 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                       Số lượng dịch vụ (trên bảng cước)
                     </label>
                     <input
-                      type="number"
-                      min={1}
-                      step={1}
+                      type="text"
+                      inputMode="numeric"
                       value={serviceQty}
                       onChange={(e) => setServiceQty(e.target.value)}
+                      onBlur={() =>
+                        setServiceQty(formatQtyVN(parseVnIntegerInput(serviceQty, 1, 1)))
+                      }
+                      placeholder="VD: 1, 20.000, 100.000"
                       className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-semibold tabular-nums"
                     />
                   </div>
                   <div className="flex items-end pb-1 text-[11px] text-slate-600 tabular-nums">
                     <span>
-                      Đơn giá chia đều:{' '}
+                      Đơn giá trước thuế:{' '}
                       <strong className="text-slate-900">
-                        {formatVND(Math.round(metrics.feePreTax / parsedServiceQty))}
+                        {formatVND(Math.round(metrics.unitFeePreTax * parsedServiceQty))}
                       </strong>{' '}
-                      / gói
+                      ({formatVND(metrics.unitFeePreTax)} × {formatQtyVN(parsedServiceQty)}) · Sau thuế 8%:{' '}
+                      <strong className="text-[#005aab]">
+                        {formatVND(Math.round(metrics.unitFeePreTax * parsedServiceQty * 1.08))}
+                      </strong>
                     </span>
                   </div>
 

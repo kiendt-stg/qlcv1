@@ -19,6 +19,7 @@ import {
   computeRenewalInfo,
   formatDateVN,
   formatPeriodLabel,
+  formatQtyVN,
   formatVND,
   getTodayISODate,
   getYearMonth,
@@ -397,11 +398,24 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
               <div>
                 <dt className="text-[11px] text-slate-500">Phí DV trước thuế</dt>
+                <dd className="font-semibold text-slate-900">{formatVND(m.unitFeePreTax)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">SL dịch vụ</dt>
+                <dd className="font-semibold text-slate-900">{formatQtyVN(m.serviceQty)}</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Đơn giá trước thuế (×SL)</dt>
                 <dd className="font-semibold text-slate-900">{formatVND(m.feePreTax)}</dd>
               </div>
               <div>
-                <dt className="text-[11px] text-slate-500">Tổng sau thuế (8%)</dt>
-                <dd className="font-semibold text-[#005aab]">{formatVND(m.feeAfterTax)}</dd>
+                <dt className="text-[11px] text-slate-500">Tổng tiền sau thuế (8%)</dt>
+                <dd className="font-semibold text-[#005aab]">{formatVND(m.serviceAfterTax)}</dd>
+                {m.equipFeePreTax > 0 && (
+                  <div className="text-[10px] text-slate-500">
+                    Gồm thiết bị: {formatVND(m.feeAfterTax)}
+                  </div>
+                )}
               </div>
               <div>
                 <dt className="text-[11px] text-slate-500">

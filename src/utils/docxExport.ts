@@ -17,10 +17,12 @@ import {
   computeRecordMetrics,
   computeRenewalInfo,
   formatDateVN,
+  formatQtyVN,
   formatVND,
   normalizeUnitHeader,
   numberToVietnameseCurrencyWords,
   parseRecordServices,
+  parseVnIntegerInput,
 } from './formatters';
 import { sanitizeVietQrText, SHB_BANK_QR_CONFIG } from './vietqr';
 import { buildGeneratedDocxFileName } from './generatedContractStore';
@@ -193,12 +195,15 @@ function buildLineItemsTable(record: ContractRecord, serviceQtyOverride?: number
   const services = parseRecordServices(record);
   const serviceTitle =
     services.length > 0 ? services.join(', ') : 'Dịch vụ Viễn thông - CNTT VNPT';
-  const serviceVat = m.serviceAfterTax - m.feePreTax;
+  const svcQty = parseVnIntegerInput(serviceQtyOverride ?? m.serviceQty ?? record.serviceQty, 1, 1);
+  const svcUnit = m.unitFeePreTax;
+  const svcPreTaxTotal = Math.round(svcUnit * svcQty);
+  const svcAfterTaxTotal = Math.round(svcPreTaxTotal * 1.08);
+  const serviceVat = svcAfterTaxTotal - svcPreTaxTotal;
   const equipVat = m.equipAfterTax - m.equipFeePreTax;
-  const totalPreTax = m.feePreTax + m.equipFeePreTax;
+  const totalPreTax = svcPreTaxTotal + m.equipFeePreTax;
   const totalVat = serviceVat + equipVat;
-  const svcQty = Math.max(1, Math.round(Number(serviceQtyOverride ?? record.serviceQty ?? 1) || 1));
-  const svcUnit = Math.round(m.feePreTax / svcQty);
+  const totalAfterTax = svcAfterTaxTotal + m.equipAfterTax;
 
   const headerCell = (label: string, widthPct: number, align: (typeof AlignmentType)[keyof typeof AlignmentType]) =>
     new TableCell({
@@ -245,16 +250,16 @@ function buildLineItemsTable(record: ContractRecord, serviceQtyOverride?: number
         ),
         dataCell(
           r(
-            `${svcQty > 1 ? `${svcQty} × ` : ''}${
+            `${svcQty > 1 ? `${formatQtyVN(svcQty)} × ` : ''}${
               Number(record.cycleMonths) > 0 ? `${record.cycleMonths} tháng` : '1 gói'
             }`,
             { size: 22 }
           ),
           AlignmentType.CENTER
         ),
-        dataCell(r(formatVND(m.feePreTax), { size: 22 }), AlignmentType.RIGHT),
+        dataCell(r(formatVND(svcPreTaxTotal), { size: 22 }), AlignmentType.RIGHT),
         dataCell(r(formatVND(serviceVat), { size: 22 }), AlignmentType.RIGHT),
-        dataCell(r(formatVND(m.serviceAfterTax), { bold: true, size: 22 }), AlignmentType.RIGHT),
+        dataCell(r(formatVND(svcAfterTaxTotal), { bold: true, size: 22 }), AlignmentType.RIGHT),
       ],
     }),
   ];
@@ -298,7 +303,7 @@ function buildLineItemsTable(record: ContractRecord, serviceQtyOverride?: number
         dataCell(r(formatVND(totalPreTax), { bold: true, size: 22 }), AlignmentType.RIGHT),
         dataCell(r(formatVND(totalVat), { bold: true, size: 22 }), AlignmentType.RIGHT),
         dataCell(
-          r(formatVND(m.feeAfterTax), { bold: true, size: 23, color: VNPT_BLUE }),
+          r(formatVND(totalAfterTax), { bold: true, size: 23, color: VNPT_BLUE }),
           AlignmentType.RIGHT
         ),
       ],

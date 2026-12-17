@@ -83,6 +83,27 @@ export function formatVND(amount: number | string | undefined | null): string {
   return num.toLocaleString('vi-VN') + ' ₫';
 }
 
+export function parseVnIntegerInput(
+  rawVal: string | number | undefined | null,
+  fallback = 1,
+  min = 1
+): number {
+  if (typeof rawVal === 'number') {
+    return Number.isFinite(rawVal) ? Math.max(min, Math.round(rawVal)) : fallback;
+  }
+  const str = String(rawVal ?? '').trim();
+  if (!str) return fallback;
+  const digitsOnly = str.replace(/[\s.,_]/g, '');
+  if (!/^-?\d+$/.test(digitsOnly)) return fallback;
+  const parsed = Number(digitsOnly);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.round(parsed));
+}
+
+export function formatQtyVN(qty: number | string | undefined | null): string {
+  return parseVnIntegerInput(qty, 0, 0).toLocaleString('vi-VN');
+}
+
 export function parseTargetMoneyInput(raw: string): number | null {
   const trimmed = String(raw || '').trim().toLowerCase();
   if (!trimmed) return null;
@@ -338,7 +359,9 @@ export function numberToVietnameseCurrencyWords(amount: number): string {
 }
 
 export function computeRecordMetrics(rec: ContractRecord, selectedPeriod: string): RecordMetrics {
-  const feePreTax = Number(rec.feePreTax) || 0;
+  const unitFeePreTax = Number(rec.feePreTax) || 0;
+  const serviceQty = parseVnIntegerInput(rec.serviceQty, 1, 1);
+  const feePreTax = Math.round(unitFeePreTax * serviceQty);
   const equipFeePreTax = Number(rec.equipmentFee) || 0;
   const equipQty = Number(rec.equipmentQty) || 0;
 
@@ -402,6 +425,8 @@ export function computeRecordMetrics(rec: ContractRecord, selectedPeriod: string
   }
 
   return {
+    unitFeePreTax,
+    serviceQty,
     feePreTax,
     equipFeePreTax,
     equipQty,
