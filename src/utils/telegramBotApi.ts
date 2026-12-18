@@ -52,6 +52,15 @@ export interface TelegramCustomVariable {
   description: string;
 }
 
+export interface TelegramPeriodicReportConfig {
+  weeklyEnabled: boolean;
+  monthlyEnabled: boolean;
+  hourVN: number;
+  minuteVN: number;
+  lastWeeklySentKey?: string;
+  lastMonthlySentKey?: string;
+}
+
 export interface TelegramBotStatus {
   configured: boolean;
   botUsername: string;
@@ -72,6 +81,7 @@ export interface TelegramBotStatus {
   customVariables?: TelegramCustomVariable[];
   projectSync?: TelegramProjectSyncInfo | null;
   morningDigest?: TelegramMorningDigestConfig;
+  periodicReport?: TelegramPeriodicReportConfig;
   error?: string;
 }
 
@@ -203,6 +213,12 @@ export async function fetchTelegramBotStatus(forceRefresh = false): Promise<Tele
     customVariables: Array.isArray(data.customVariables) ? data.customVariables : [],
     projectSync: data.projectSync || null,
     morningDigest: data.morningDigest || { enabled: true, hourVN: 8, minuteVN: 0 },
+    periodicReport: data.periodicReport || {
+      weeklyEnabled: true,
+      monthlyEnabled: true,
+      hourVN: 17,
+      minuteVN: 0,
+    },
     ...(data.error ? { error: String(data.error) } : {}),
   };
 }
@@ -625,5 +641,41 @@ export async function testTelegramCustomPreset(
     previewText: String(data.previewText || ''),
     sentCount: Number(data.sentCount) || 0,
     ownerUsername: String(data.ownerUsername || ''),
+  };
+}
+
+export async function updateTelegramPeriodicReportConfig(params: {
+  weeklyEnabled?: boolean;
+  monthlyEnabled?: boolean;
+  hourVN?: number;
+  minuteVN?: number;
+  testType?: 'weekly' | 'monthly' | 'debt' | 'chatbot';
+  previewOnly?: boolean;
+}): Promise<{
+  ok: boolean;
+  periodicReport: TelegramPeriodicReportConfig;
+  sentCount: number;
+  previewText: string;
+}> {
+  const resp = await fetch('/api/telegram/periodic-report-config', {
+    method: 'POST',
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(params),
+  });
+  const data = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    periodicReport?: TelegramPeriodicReportConfig;
+    sentCount?: number;
+    previewText?: string;
+    error?: string;
+  };
+  if (!resp.ok || !data.ok || !data.periodicReport) {
+    throw new Error(data.error || 'Không thể cập nhật báo cáo định kỳ Telegram.');
+  }
+  return {
+    ok: true,
+    periodicReport: data.periodicReport,
+    sentCount: Number(data.sentCount) || 0,
+    previewText: String(data.previewText || ''),
   };
 }

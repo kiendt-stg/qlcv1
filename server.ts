@@ -36,6 +36,7 @@ import {
   formatTelegramQuoteReply,
   generateTelegramContractDocx,
   generateTelegramVietQrPhoto,
+  listAllActiveMemberDocsFromFirestore,
   matchReceiptToProjectRecords,
   parseCustomerCardWithGemini,
   parsePaymentOrInvoiceReceiptWithGemini,
@@ -4971,6 +4972,15 @@ async function startServer() {
     updatedAt: string;
   }
 
+  interface TelegramPeriodicReportConfig {
+    weeklyEnabled: boolean;
+    monthlyEnabled: boolean;
+    hourVN: number;
+    minuteVN: number;
+    lastWeeklySentKey: string;
+    lastMonthlySentKey: string;
+  }
+
   interface TelegramPersistedState {
     updateOffset: number;
     pairedChats: PairedTelegramChat[];
@@ -4978,7 +4988,23 @@ async function startServer() {
     activeOwnerUsername?: string;
     workspaceCache?: Record<string, ProjectWorkspaceData>;
     morningDigest?: TelegramMorningDigestConfig;
+    periodicReport?: TelegramPeriodicReportConfig;
     customPresets?: TelegramCustomPreset[];
+  }
+
+  function sanitizePeriodicReportConfig(
+    raw?: Partial<TelegramPeriodicReportConfig>
+  ): TelegramPeriodicReportConfig {
+    const h = Number(raw?.hourVN);
+    const m = Number(raw?.minuteVN);
+    return {
+      weeklyEnabled: raw?.weeklyEnabled !== false,
+      monthlyEnabled: raw?.monthlyEnabled !== false,
+      hourVN: Number.isFinite(h) && h >= 0 && h <= 23 ? Math.floor(h) : 17,
+      minuteVN: Number.isFinite(m) && m >= 0 && m <= 59 ? Math.floor(m) : 0,
+      lastWeeklySentKey: String(raw?.lastWeeklySentKey || "").trim(),
+      lastMonthlySentKey: String(raw?.lastMonthlySentKey || "").trim(),
+    };
   }
 
   const TELEGRAM_CUSTOM_VARIABLES = [
@@ -5206,6 +5232,7 @@ async function startServer() {
               ? parsed.workspaceCache
               : {},
           morningDigest: sanitizeMorningDigestConfig(parsed.morningDigest),
+          periodicReport: sanitizePeriodicReportConfig(parsed.periodicReport),
           customPresets: sanitizeCustomTelegramPresets(parsed.customPresets),
         };
       }
@@ -5220,6 +5247,7 @@ async function startServer() {
       ...(envOwner ? { activeOwnerUsername: envOwner } : {}),
       workspaceCache: {},
       morningDigest: sanitizeMorningDigestConfig(),
+      periodicReport: sanitizePeriodicReportConfig(),
       customPresets: DEFAULT_CUSTOM_TELEGRAM_PRESETS.map((p) => ({ ...p })),
     };
   }
@@ -5238,6 +5266,7 @@ async function startServer() {
             : {}),
           ...(telegramState.workspaceCache ? { workspaceCache: telegramState.workspaceCache } : {}),
           ...(telegramState.morningDigest ? { morningDigest: telegramState.morningDigest } : {}),
+          periodicReport: sanitizePeriodicReportConfig(telegramState.periodicReport),
           customPresets: sanitizeCustomTelegramPresets(telegramState.customPresets),
         },
         null,
@@ -6981,6 +7010,65 @@ async function startServer() {
       }
     }
 
+    // Admin Team Overview, Debt Ranking & Pending ChatBot Lookup (Commands + Natural Vietnamese)
+    if (!hasInlinePhoto && !hasInlineDoc && (cleanCmd || effectiveTextWithoutTarget)) {
+      const rawQueryLower = (effectiveTextWithoutTarget || "").toLowerCase();
+      let teamMode: "all" | "debt" | "chatbot" | "weekly" | "monthly" | null = null;
+      if (cleanCmd === "/tonghop" || cleanCmd === "/toanto") {
+        teamMode = "all";
+      } else if (cleanCmd === "/baocaotuan" || cleanCmd === "/tuan") {
+        teamMode = "weekly";
+      } else if (cleanCmd === "/baocaothang" || cleanCmd === "/thang") {
+        teamMode = "monthly";
+      } else if (cleanCmd === "/congno_nhom" || cleanCmd === "/tondong") {
+        teamMode = "debt";
+      } else if (cleanCmd === "/chatbot_ton" || cleanCmd === "/chatbot") {
+        teamMode = "chatbot";
+      } else if (!cleanCmd && rawQueryLower) {
+        if (
+          /(?:ai\s+(?:đang\s+)?(?:c[òo]n|n[ợo]|c[óo]).*(?:c[ôo]ng\s*n[ợo]|n[ợo]\s*nhi[ềe]u)|c[ôo]ng\s*n[ợo]\s+(?:c[áa]c\s*t[àa]i\s*kho[ảa]n|to[àa]n\s*(?:t[ổo]|nh[óo]m)|nh[âa]n\s*vi[êe]n))/i.test(
+            rawQueryLower
+          )
+        ) {
+          teamMode = "debt";
+        } else if (
+          /(?:(?:ai|t[àa]i\s*kho[ảa]n\s*n[àa]o|nh[âa]n\s*vi[êe]n\s*n[àa]o).*(?:chatbot|chat\s*bot|bot\s*tele).*(?:ch[ưu]a\s*x[ửu]\s*l[ýy]|t[ồo]n|ch[ưu]a\s*xong|c[òo]n)|(?:h[ợo]p\s*[đd][ồo]ng|h[đd])\s*(?:t[ừu]\s*)?(?:chatbot|chat\s*bot)\s*(?:ch[ưu]a\s*x[ửu]\s*l[ýy]|t[ồo]n\s*[đd][ọo]ng|c[áa]c\s*t[àa]i\s*kho[ảa]n))/i.test(
+            rawQueryLower
+          )
+        ) {
+          teamMode = "chatbot";
+        } else if (
+          /(?:b[áa]o\s*c[áa]o\s*(?:t[ổo]ng\s*h[ợo]p\s*)?cu[ốo]i\s*tu[ầa]n|b[áa]o\s*c[áa]o\s*tu[ầa]n)/i.test(
+            rawQueryLower
+          )
+        ) {
+          teamMode = "weekly";
+        } else if (
+          /(?:b[áa]o\s*c[áa]o\s*(?:t[ổo]ng\s*h[ợo]p\s*)?cu[ốo]i\s*th[áa]ng|t[ổo]ng\s*k[ếe]t\s*cu[ốo]i\s*th[áa]ng)/i.test(
+            rawQueryLower
+          )
+        ) {
+          teamMode = "monthly";
+        } else if (
+          /(?:t[ổo]ng\s*h[ợo]p\s+(?:to[àa]n\s*(?:t[ổo]|nh[óo]m)|c[áa]c\s*t[àa]i\s*kho[ảa]n|nh[âa]n\s*vi[êe]n))/i.test(
+            rawQueryLower
+          )
+        ) {
+          teamMode = "all";
+        }
+      }
+
+      if (teamMode) {
+        await callTelegramApi(botToken, "sendChatAction", {
+          chat_id: chatId,
+          action: "typing",
+        }).catch(() => undefined);
+        const reportHtml = await buildAdminTeamSummaryHtml(teamMode);
+        await sendTelegramLongHtml(chatId, reportHtml, msg.message_id);
+        return null;
+      }
+    }
+
     if (commandPresetMap[cleanCmd]) {
       await callTelegramApi(botToken, "sendChatAction", {
         chat_id: chatId,
@@ -8292,6 +8380,7 @@ async function startServer() {
           customVariables: TELEGRAM_CUSTOM_VARIABLES,
           projectSync: null,
           morningDigest: sanitizeMorningDigestConfig(telegramState.morningDigest),
+          periodicReport: sanitizePeriodicReportConfig(telegramState.periodicReport),
         });
         return;
       }
@@ -8336,6 +8425,7 @@ async function startServer() {
         customPresets: sanitizeCustomTelegramPresets(telegramState.customPresets),
         customVariables: TELEGRAM_CUSTOM_VARIABLES,
         morningDigest: sanitizeMorningDigestConfig(telegramState.morningDigest),
+        periodicReport: sanitizePeriodicReportConfig(telegramState.periodicReport),
         projectSync: cachedProject
           ? {
               ownerUsername: cachedProject.ownerUsername,
@@ -8542,6 +8632,381 @@ async function startServer() {
       res.json({ ok: true, morningDigest: telegramState.morningDigest, sentCount });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Không thể cập nhật lịch nhắc việc.";
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  async function buildAdminTeamSummaryHtml(
+    mode: "all" | "debt" | "chatbot" | "weekly" | "monthly"
+  ): Promise<string> {
+    const nowInfo = getVietnamNowInfo();
+    const currentYm = nowInfo.currentMonth;
+    const members = await listAllActiveMemberDocsFromFirestore();
+
+    const fmtMoney = (n: number) =>
+      `${Math.round(n || 0).toLocaleString("vi-VN")} đ`;
+
+    const chatbotByOwner = new Map<
+      string,
+      { pending: number; linked: number; rejected: number; latestPending: string[] }
+    >();
+    for (const item of telegramState.items) {
+      const owner = String(item.targetOwnerUsername || "").trim().toLowerCase();
+      if (!owner) continue;
+      const cur = chatbotByOwner.get(owner) || {
+        pending: 0,
+        linked: 0,
+        rejected: 0,
+        latestPending: [],
+      };
+      if (item.status === "NEW") {
+        cur.pending += 1;
+        const cname = String(item.parsed?.customerName || item.rawText || "").trim().slice(0, 38);
+        if (cname && cur.latestPending.length < 3) cur.latestPending.push(cname);
+      } else if (item.status === "LINKED") {
+        cur.linked += 1;
+      } else if (item.status === "REJECTED" || item.status === "DELETED") {
+        cur.rejected += 1;
+      }
+      chatbotByOwner.set(owner, cur);
+    }
+
+    const memberStats = members.map((m) => {
+      let monthRevPreTax = 0;
+      let monthContracts = 0;
+      let unpaidCount = 0;
+      let unpaidAmount = 0;
+      let unbilledCount = 0;
+      let weekRevPreTax = 0;
+      let weekContracts = 0;
+
+      // Compute 7-day rolling window ISO string in VN
+      const todayDate = new Date(`${nowInfo.todayISO}T00:00:00Z`);
+      const sevenDaysAgo = new Date(todayDate.getTime() - 6 * 86400_000)
+        .toISOString()
+        .slice(0, 10);
+
+      for (const raw of m.records) {
+        const cDate = String(raw?.contractDate || "").slice(0, 10);
+        const iDate = String(raw?.invoiceDate || "").slice(0, 10);
+        const pDate = String(raw?.paymentDate || "").slice(0, 10);
+        const qty = Math.max(1, Number(raw?.serviceQty) || 1);
+        const unitPre = Number(raw?.feePreTax) || 0;
+        const preTax = unitPre * qty;
+        const equip = (Number(raw?.equipmentFee) || 0) * Math.max(1, Number(raw?.equipmentQty) || 1);
+        const taxRate = Number(raw?.taxRatePct ?? 10);
+        const afterTax =
+          Number(raw?.feeAfterTax) || Math.round((preTax + equip) * (1 + (Number.isFinite(taxRate) ? taxRate : 10) / 100));
+
+        const ym = (iDate || cDate).slice(0, 7);
+        if (ym === currentYm) {
+          monthRevPreTax += preTax;
+          monthContracts += 1;
+        }
+        if ((iDate || cDate) >= sevenDaysAgo && (iDate || cDate) <= nowInfo.todayISO) {
+          weekRevPreTax += preTax;
+          weekContracts += 1;
+        }
+        if (!iDate) {
+          unbilledCount += 1;
+        } else if (!pDate) {
+          unpaidCount += 1;
+          unpaidAmount += afterTax;
+        }
+      }
+
+      const cb = chatbotByOwner.get(m.username) || {
+        pending: 0,
+        linked: 0,
+        rejected: 0,
+        latestPending: [],
+      };
+      const kpiPct = m.monthlyTarget > 0 ? Math.round((monthRevPreTax / m.monthlyTarget) * 100) : 0;
+
+      return {
+        username: m.username,
+        displayName: m.displayName,
+        monthlyTarget: m.monthlyTarget,
+        monthRevPreTax,
+        monthContracts,
+        weekRevPreTax,
+        weekContracts,
+        kpiPct,
+        unpaidCount,
+        unpaidAmount,
+        unbilledCount,
+        cbPending: cb.pending,
+        cbLinked: cb.linked,
+        cbRejected: cb.rejected,
+        cbLatestPending: cb.latestPending,
+      };
+    });
+
+    // Also include any routed owners that exist in chatbot items even if not in members list
+    for (const [owner, cb] of chatbotByOwner.entries()) {
+      if (!memberStats.some((x) => x.username === owner)) {
+        memberStats.push({
+          username: owner,
+          displayName: owner,
+          monthlyTarget: 0,
+          monthRevPreTax: 0,
+          monthContracts: 0,
+          weekRevPreTax: 0,
+          weekContracts: 0,
+          kpiPct: 0,
+          unpaidCount: 0,
+          unpaidAmount: 0,
+          unbilledCount: 0,
+          cbPending: cb.pending,
+          cbLinked: cb.linked,
+          cbRejected: cb.rejected,
+          cbLatestPending: cb.latestPending,
+        });
+      }
+    }
+
+    const totalMonthRev = memberStats.reduce((s, x) => s + x.monthRevPreTax, 0);
+    const totalWeekRev = memberStats.reduce((s, x) => s + x.weekRevPreTax, 0);
+    const totalUnpaidAmt = memberStats.reduce((s, x) => s + x.unpaidAmount, 0);
+    const totalUnpaidCnt = memberStats.reduce((s, x) => s + x.unpaidCount, 0);
+    const totalUnbilledCnt = memberStats.reduce((s, x) => s + x.unbilledCount, 0);
+    const totalCbPending = memberStats.reduce((s, x) => s + x.cbPending, 0);
+
+    if (mode === "debt") {
+      const ranked = memberStats
+        .filter((x) => x.unpaidCount > 0 || x.unbilledCount > 0)
+        .sort((a, b) => b.unpaidAmount - a.unpaidAmount || b.unbilledCount - a.unbilledCount);
+      const lines = [
+        `💰 <b>TỔNG HỢP CÔNG NỢ TOÀN NHÓM (${escapeTelegramHtml(nowInfo.todayVN)})</b>`,
+        `• Tổng công nợ chưa thu: <b>${escapeTelegramHtml(fmtMoney(totalUnpaidAmt))}</b> (${totalUnpaidCnt} HĐ)`,
+        `• Tổng HĐ chưa xuất hóa đơn: <b>${totalUnbilledCnt} HĐ</b>`,
+        "",
+      ];
+      if (ranked.length === 0) {
+        lines.push("✅ Tuyệt vời! Không có tài khoản nào tồn đọng công nợ hoặc chưa xuất hóa đơn.");
+      } else {
+        ranked.forEach((m, idx) => {
+          lines.push(
+            `${idx + 1}. <b>${escapeTelegramHtml(m.displayName)}</b> (<code>@${escapeTelegramHtml(
+              m.username
+            )}</code>)\n   • Nợ chưa thu: <b>${escapeTelegramHtml(fmtMoney(m.unpaidAmount))}</b> (${
+              m.unpaidCount
+            } HĐ) • Chưa XHĐ: <b>${m.unbilledCount}</b>`
+          );
+        });
+      }
+      return lines.join("\n");
+    }
+
+    if (mode === "chatbot") {
+      const ranked = memberStats
+        .filter((x) => x.cbPending > 0 || x.cbLinked > 0 || x.cbRejected > 0)
+        .sort((a, b) => b.cbPending - a.cbPending);
+      const lines = [
+        `🤖 <b>TÌNH HÌNH HỢP ĐỒNG TỪ CHATBOT (${escapeTelegramHtml(nowInfo.todayVN)})</b>`,
+        `• Tổng yêu cầu chờ xử lý toàn nhóm: <b>${totalCbPending} yêu cầu</b>`,
+        "",
+      ];
+      if (ranked.length === 0) {
+        lines.push("✅ Hiện chưa có yêu cầu hợp đồng nào tồn đọng từ ChatBot.");
+      } else {
+        ranked.forEach((m, idx) => {
+          const sample =
+            m.cbLatestPending.length > 0
+              ? `\n   • Đang chờ: <i>${escapeTelegramHtml(m.cbLatestPending.join("; "))}</i>`
+              : "";
+          lines.push(
+            `${idx + 1}. <b>${escapeTelegramHtml(m.displayName)}</b> (<code>@${escapeTelegramHtml(
+              m.username
+            )}</code>)\n   • Chưa xử lý: <b>${m.cbPending}</b> • Đã xong: ${m.cbLinked} • Từ chối/Xóa: ${
+              m.cbRejected
+            }${sample}`
+          );
+        });
+      }
+      return lines.join("\n");
+    }
+
+    const titleMap: Record<"all" | "weekly" | "monthly", string> = {
+      weekly: `📅 <b>BÁO CÁO TỔNG HỢP CUỐI TUẦN (${escapeTelegramHtml(nowInfo.todayVN)})</b>`,
+      monthly: `🏁 <b>BÁO CÁO TỔNG KẾT CUỐI THÁNG ${escapeTelegramHtml(currentYm)}</b>`,
+      all: `📊 <b>TỔNG HỢP HOẠT ĐỘNG TOÀN NHÓM (${escapeTelegramHtml(nowInfo.todayVN)})</b>`,
+    };
+
+    const lines = [
+      titleMap[mode],
+      mode === "weekly"
+        ? `• Doanh thu 7 ngày qua: <b>${escapeTelegramHtml(fmtMoney(totalWeekRev))}</b>`
+        : `• Doanh thu tháng ${escapeTelegramHtml(currentYm)}: <b>${escapeTelegramHtml(
+            fmtMoney(totalMonthRev)
+          )}</b>`,
+      `• Lũy kế tháng ${escapeTelegramHtml(currentYm)}: <b>${escapeTelegramHtml(
+        fmtMoney(totalMonthRev)
+      )}</b>`,
+      `• Công nợ chưa thu: <b>${escapeTelegramHtml(fmtMoney(totalUnpaidAmt))}</b> (${totalUnpaidCnt} HĐ) • Chưa XHĐ: <b>${totalUnbilledCnt}</b>`,
+      `• Hợp đồng từ ChatBot chờ xử lý: <b>${totalCbPending} yêu cầu</b>`,
+      "",
+      `<b>Chi tiết từng tài khoản (${memberStats.length}):</b>`,
+    ];
+
+    const sortedMembers = [...memberStats].sort((a, b) => b.monthRevPreTax - a.monthRevPreTax);
+    sortedMembers.forEach((m, idx) => {
+      const kpiText = m.monthlyTarget > 0 ? ` (${m.kpiPct}% KPI)` : "";
+      lines.push(
+        `${idx + 1}. <b>${escapeTelegramHtml(m.displayName)}</b> (<code>@${escapeTelegramHtml(
+          m.username
+        )}</code>)\n   • Tháng: <b>${escapeTelegramHtml(fmtMoney(m.monthRevPreTax))}</b>${kpiText} (${
+          m.monthContracts
+        } HĐ)` +
+          `\n   • Công nợ: <b>${escapeTelegramHtml(fmtMoney(m.unpaidAmount))}</b> (${
+            m.unpaidCount
+          }) • Chưa XHĐ: ${m.unbilledCount} • ChatBot chờ: <b>${m.cbPending}</b>`
+      );
+    });
+
+    lines.push(
+      "",
+      "💡 <i>Gõ /congno_nhom để xem xếp hạng nợ, /chatbot_ton để xem HĐ ChatBot chưa xử lý.</i>"
+    );
+    return lines.join("\n");
+  }
+
+  let isDispatchingPeriodicReport = false;
+  async function dispatchPeriodicReportsToChats(params: {
+    botToken: string;
+    forceType?: "weekly" | "monthly" | "debt" | "chatbot";
+  }): Promise<{ sentCount: number; previewText: string }> {
+    const { botToken, forceType } = params;
+    if (!forceType && isDispatchingPeriodicReport) return { sentCount: 0, previewText: "" };
+    if (!forceType) isDispatchingPeriodicReport = true;
+
+    try {
+      const cfg = sanitizePeriodicReportConfig(telegramState.periodicReport);
+      const nowInfo = getVietnamNowInfo();
+      const [hStr, mStr] = nowInfo.timeVN.split(":");
+      const nowMins = (Number(hStr) || 0) * 60 + (Number(mStr) || 0);
+      const targetMins = cfg.hourVN * 60 + cfg.minuteVN;
+
+      const isLastDayOfMonth = nowInfo.dayOfMonth >= nowInfo.daysInMonth;
+      const isFriday = nowInfo.dayOfWeek === 5;
+
+      const modesToSend: Array<"weekly" | "monthly" | "debt" | "chatbot"> = [];
+      if (forceType) {
+        modesToSend.push(forceType);
+      } else if (nowMins >= targetMins && nowMins < targetMins + 30) {
+        if (cfg.weeklyEnabled && isFriday && cfg.lastWeeklySentKey !== nowInfo.todayISO) {
+          modesToSend.push("weekly");
+        }
+        if (cfg.monthlyEnabled && isLastDayOfMonth && cfg.lastMonthlySentKey !== nowInfo.currentMonth) {
+          modesToSend.push("monthly");
+        }
+      }
+
+      if (modesToSend.length === 0) return { sentCount: 0, previewText: "" };
+
+      const chatIds = new Set<string>();
+      for (const pc of telegramState.pairedChats) {
+        const pairedOwner = String(pc.ownerUsername || "").trim().toLowerCase();
+        if (!pairedOwner || pairedOwner === "admin" || pairedOwner === MORNING_DIGEST_DEFAULT_OWNER) {
+          chatIds.add(pc.chatId);
+        }
+      }
+      for (const envId of getTelegramAllowedEnvChatIds()) chatIds.add(envId);
+
+      let sentCount = 0;
+      let lastPreview = "";
+      for (const mode of modesToSend) {
+        const html = await buildAdminTeamSummaryHtml(mode);
+        lastPreview = html.replace(/<[^>]+>/g, "");
+        if (!forceType) {
+          if (mode === "weekly") cfg.lastWeeklySentKey = nowInfo.todayISO;
+          if (mode === "monthly") cfg.lastMonthlySentKey = nowInfo.currentMonth;
+          telegramState.periodicReport = cfg;
+          saveTelegramState();
+        }
+        const chunks: string[] = [];
+        let buf = "";
+        for (const line of html.split("\n")) {
+          if ((buf + (buf ? "\n" : "") + line).length > 3700 && buf) {
+            chunks.push(buf);
+            buf = line;
+          } else {
+            buf = buf ? `${buf}\n${line}` : line;
+          }
+        }
+        if (buf) chunks.push(buf);
+        for (const cid of chatIds) {
+          for (const chunk of chunks) {
+            await sendTelegramMessage(botToken, cid, chunk);
+          }
+          sentCount += 1;
+        }
+      }
+      return { sentCount, previewText: lastPreview };
+    } finally {
+      if (!forceType) isDispatchingPeriodicReport = false;
+    }
+  }
+
+  app.post("/api/telegram/periodic-report-config", async (req, res) => {
+    if (!requireAdminSession(req, res)) return;
+    try {
+      const { weeklyEnabled, monthlyEnabled, hourVN, minuteVN, testType, previewOnly } =
+        (req.body || {}) as {
+          weeklyEnabled?: boolean;
+          monthlyEnabled?: boolean;
+          hourVN?: number;
+          minuteVN?: number;
+          testType?: "weekly" | "monthly" | "debt" | "chatbot";
+          previewOnly?: boolean;
+        };
+
+      const current = sanitizePeriodicReportConfig(telegramState.periodicReport);
+      const nextCfg = sanitizePeriodicReportConfig({
+        ...current,
+        ...(typeof weeklyEnabled === "boolean" ? { weeklyEnabled } : {}),
+        ...(typeof monthlyEnabled === "boolean" ? { monthlyEnabled } : {}),
+        ...(hourVN !== undefined ? { hourVN: Number(hourVN) } : {}),
+        ...(minuteVN !== undefined ? { minuteVN: Number(minuteVN) } : {}),
+      });
+      telegramState.periodicReport = nextCfg;
+      saveTelegramState();
+
+      let sentCount = 0;
+      let previewText = "";
+      if (testType) {
+        if (previewOnly) {
+          const html = await buildAdminTeamSummaryHtml(testType);
+          previewText = html.replace(/<[^>]+>/g, "");
+        } else {
+          const botToken = getTelegramBotToken();
+          if (!botToken) {
+            res.status(503).json({
+              error: "Chưa cấu hình TELEGRAM_BOT_TOKEN trong Settings > Secrets.",
+            });
+            return;
+          }
+          const result = await dispatchPeriodicReportsToChats({ botToken, forceType: testType });
+          sentCount = result.sentCount;
+          previewText = result.previewText;
+          if (sentCount === 0) {
+            res.status(400).json({
+              error: "Chưa có đoạn chat Telegram nào được ghép nối để gửi báo cáo.",
+            });
+            return;
+          }
+        }
+      }
+
+      res.json({
+        ok: true,
+        periodicReport: telegramState.periodicReport,
+        sentCount,
+        previewText,
+      });
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Không thể cập nhật lịch báo cáo định kỳ.";
       res.status(500).json({ error: msg });
     }
   });
@@ -9537,6 +10002,7 @@ async function startServer() {
         const botToken = getTelegramBotToken();
         if (botToken) {
           await dispatchMorningDigestToChats({ botToken, forceTestNow: false });
+          await dispatchPeriodicReportsToChats({ botToken });
         }
       } catch {
         // Non-fatal; retry next minute

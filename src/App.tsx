@@ -83,6 +83,7 @@ import { DraftConversionPrefill, RecordModal } from './components/RecordModal';
 import { RenewalCenterModal } from './components/RenewalCenterModal';
 import { SubAccountChatbotContractsModal } from './components/SubAccountChatbotContractsModal';
 import { ToastContainer } from './components/ToastContainer';
+import { TodayFocusStrip } from './components/TodayFocusStrip';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
 import {
@@ -496,6 +497,9 @@ export default function App() {
   const [flashedKpiId, setFlashedKpiId] = useState<KpiMetricId | null>(null);
   const kpiFlashTimerRef = useRef<number | null>(null);
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+  const [todayFocusCollapsed, setTodayFocusCollapsed] = useState<boolean>(
+    () => safeStorage.getItem('vnpt_today_focus_collapsed_v1') === 'true'
+  );
 
   // Filters
   const [selectedPeriod, setSelectedPeriod] = useState('ALL');
@@ -5512,7 +5516,7 @@ export default function App() {
       {/* MAIN DASHBOARD & TABLE CONTENT */}
       <main
         className={`flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 pt-3 sm:py-3.5 ${
-          isAdminPortalMode ? 'pb-4' : 'pb-24 sm:pb-4'
+          isAdminPortalMode ? 'pb-4' : 'pb-20 md:pb-4'
         } gap-3`}
       >
         {isRestoringSession && !activeUsername ? (
@@ -6375,6 +6379,9 @@ export default function App() {
         ) : workspaceMenu === 'quotes' ? (
           <QuotesView
             targetUsername={targetUsername}
+            targetProfile={targetProfile}
+            records={records}
+            savedCustomers={savedCustomers}
             services={services}
             quotes={quotes}
             loading={quotesLoading}
@@ -6544,6 +6551,47 @@ export default function App() {
             </div>
           )}
         </section>
+
+        {/* 0.5 TODAY FOCUS STRIP ("Hôm nay cần làm gì?") */}
+        <TodayFocusStrip
+          records={records}
+          collapsed={todayFocusCollapsed}
+          onToggleCollapse={() => {
+            setTodayFocusCollapsed((prev) => {
+              const next = !prev;
+              safeStorage.setItem('vnpt_today_focus_collapsed_v1', String(next));
+              return next;
+            });
+          }}
+          activeInvoiceFilter={filterInvoiceStatus}
+          activePaymentFilter={filterPaymentStatus}
+          pendingChatbotCount={routedPersonalContracts.length}
+          isAdminUser={isAdminUser}
+          onFilterUnbilled={() => {
+            if (filterInvoiceStatus === 'UNBILLED') {
+              setFilterInvoiceStatus('ALL');
+            } else {
+              setSelectedPeriod('ALL');
+              setFilterInvoiceStatus('UNBILLED');
+              setFilterPaymentStatus('ALL');
+            }
+          }}
+          onFilterUnpaid={() => {
+            if (filterInvoiceStatus === 'BILLED' && filterPaymentStatus === 'UNPAID') {
+              setFilterInvoiceStatus('ALL');
+              setFilterPaymentStatus('ALL');
+            } else {
+              setSelectedPeriod('ALL');
+              setFilterInvoiceStatus('BILLED');
+              setFilterPaymentStatus('UNPAID');
+            }
+          }}
+          onOpenDebtModal={() => setDebtModalOpen(true)}
+          onOpenRenewalModal={() => setRenewalModalOpen(true)}
+          onOpenChatbotContracts={
+            !isAdminUser ? () => setChatbotContractsModalOpen(true) : undefined
+          }
+        />
 
         {/* 1. KPI SUMMARY LEDGER STRIP */}
         <section className="relative bg-white rounded-lg border border-slate-200 shrink-0 shadow-xs">
@@ -8487,81 +8535,107 @@ export default function App() {
       </div>
 
       {/* MOBILE THUMB-ZONE STICKY BOTTOM ACTION BAR (Employees / Member Inspection Only) */}
-      {Boolean(activeUsername && !isAdminPortalMode) && (
-        <nav
-          aria-label="Thanh tác vụ nhanh trên điện thoại"
-          className="sm:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
-        >
-          <div className="grid grid-cols-5 items-center h-14 px-1">
-            <button
-              type="button"
-              onClick={() => setDebtModalOpen(true)}
-              className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-            >
-              <PieChart className="w-5 h-5 text-amber-600" />
-              <span>Công nợ</span>
-            </button>
+      {Boolean(activeUsername && !isAdminPortalMode) && (() => {
+        const mobileUnpaidCount = records.filter(
+          (r) => Boolean(r.invoiceDate) && !r.paymentDate
+        ).length;
+        return (
+          <nav
+            aria-label="Thanh tác vụ nhanh trên điện thoại"
+            className="md:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
+          >
+            <div className="grid grid-cols-5 items-center h-14 px-1">
+              <button
+                type="button"
+                onClick={() => setDebtModalOpen(true)}
+                className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
+              >
+                <PieChart className="w-5 h-5 text-amber-600" />
+                <span>Công nợ</span>
+                {mobileUnpaidCount > 0 && (
+                  <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {mobileUnpaidCount > 99 ? '99+' : mobileUnpaidCount}
+                  </span>
+                )}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setPayslipModalOpen(true)}
-              className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-            >
-              <FileCheck2 className="w-5 h-5 text-emerald-600" />
-              <span>Phiếu lương</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setCustomerDirModalOpen(true)}
+                className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
+              >
+                <Search className="w-5 h-5 text-sky-600" />
+                <span>Tìm KH/MST</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setEditingRecord(null);
-                setRecordModalOpen(true);
-              }}
-              className="flex flex-col items-center justify-center cursor-pointer"
-            >
-              <span className="w-10 h-10 rounded-lg btn-primary-vnpt flex items-center justify-center transition">
-                <PlusCircle className="w-5 h-5" />
-              </span>
-            </button>
-
-            <button
-              ref={mobileFilterTriggerRef}
-              type="button"
-              onClick={() => {
-                if (workspaceMenu !== 'records') {
-                  setWorkspaceMenu('records');
-                  setFilterPopoverOpen(true);
-                } else {
-                  setFilterPopoverOpen((v) => !v);
-                }
-              }}
-              className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-            >
-              <SlidersHorizontal className="w-5 h-5 text-[#005aab]" />
-              <span>Bộ lọc</span>
-              {activeFilterCount > 0 && (
-                <span className="absolute top-1.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                  {activeFilterCount}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRecord(null);
+                  setPrefillCustomerForModal(null);
+                  setPrefillInvoiceForModal(null);
+                  setPrefillDraftForModal(null);
+                  setPrefillQuoteForModal(null);
+                  setRecordModalOpen(true);
+                }}
+                aria-label="Thêm hợp đồng mới"
+                className="flex flex-col items-center justify-center cursor-pointer"
+              >
+                <span className="w-10 h-10 rounded-xl btn-primary-vnpt flex items-center justify-center shadow-sm transition">
+                  <PlusCircle className="w-5 h-5" />
                 </span>
-              )}
-            </button>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setTrashModalOpen(true)}
-              className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-rose-600 text-[10px] font-semibold cursor-pointer"
-            >
-              <Trash2 className="w-5 h-5 text-rose-600" />
-              <span>Thùng rác</span>
-              {activeTrashCount > 0 && (
-                <span className="absolute top-1.5 right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                  {activeTrashCount}
-                </span>
+              {!isAdminUser ? (
+                <button
+                  type="button"
+                  onClick={() => setChatbotContractsModalOpen(true)}
+                  className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
+                >
+                  <Bot className="w-5 h-5 text-[#005aab]" />
+                  <span>HĐ ChatBot</span>
+                  {routedPersonalContracts.length > 0 && (
+                    <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {routedPersonalContracts.length}
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleOpenAiAssistantTab('telegram')}
+                  className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
+                >
+                  <Bot className="w-5 h-5 text-[#005aab]" />
+                  <span>Bot Tele</span>
+                </button>
               )}
-            </button>
-          </div>
-        </nav>
-      )}
+
+              <button
+                ref={mobileFilterTriggerRef}
+                type="button"
+                onClick={() => {
+                  if (workspaceMenu !== 'records') {
+                    setWorkspaceMenu('records');
+                    setFilterPopoverOpen(true);
+                  } else {
+                    setFilterPopoverOpen((v) => !v);
+                  }
+                }}
+                className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
+              >
+                <SlidersHorizontal className="w-5 h-5 text-emerald-600" />
+                <span>Bộ lọc</span>
+                {activeFilterCount > 0 && (
+                  <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </nav>
+        );
+      })()}
 
       {/* MODALS */}
       <RecordModal

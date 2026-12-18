@@ -21,7 +21,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ToastType } from '../types';
+import { ContractRecord, SavedCustomerEntry, ToastType, UserProfile } from '../types';
+import { QuotePdfBuilderModal } from './QuotePdfBuilderModal';
 import {
   IllustratedEmblem,
   VNPT_CONTRACTS_BANNER_IMAGE,
@@ -46,6 +47,9 @@ import {
 
 interface QuotesViewProps {
   targetUsername: string;
+  targetProfile?: UserProfile;
+  records?: ContractRecord[];
+  savedCustomers?: SavedCustomerEntry[];
   services: string[];
   quotes: QuoteTemplateMeta[];
   loading: boolean;
@@ -126,6 +130,9 @@ const ACCEPTED_QUOTE_EXTENSIONS =
 
 export const QuotesView: React.FC<QuotesViewProps> = ({
   targetUsername,
+  targetProfile,
+  records = [],
+  savedCustomers = [],
   services,
   quotes,
   loading,
@@ -135,6 +142,11 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   showToast,
 }) => {
   const [searchKw, setSearchKw] = useState('');
+  const [pdfBuilderState, setPdfBuilderState] = useState<{
+    open: boolean;
+    quote: QuoteTemplateMeta | null;
+    pkg: QuotePackageItem | null;
+  }>({ open: false, quote: null, pkg: null });
   const [serviceFilter, setServiceFilter] = useState('ALL_FILTER');
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('ALL');
 
@@ -612,14 +624,24 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onBackToRecords}
-          className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto whitespace-nowrap"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Quay lại Bảng công việc</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setPdfBuilderState({ open: true, quote: null, pkg: null })}
+            className="h-8 px-3 rounded-md bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+          >
+            <ReceiptText className="w-3.5 h-3.5" />
+            <span>Tạo Báo Giá PDF</span>
+          </button>
+          <button
+            type="button"
+            onClick={onBackToRecords}
+            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Quay lại Bảng công việc</span>
+          </button>
+        </div>
       </div>
 
       {/* VNPT Brand Visual Header & Service Pillars */}
@@ -1236,6 +1258,22 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
 
                             <button
                               type="button"
+                              onClick={() =>
+                                setPdfBuilderState({
+                                  open: true,
+                                  quote: q,
+                                  pkg: quotePackages[0] || null,
+                                })
+                              }
+                              title="Tạo file Báo giá PDF có logo VNPT từ mẫu này để gửi khách"
+                              className="h-8 px-2.5 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
+                            >
+                              <ReceiptText className="w-3.5 h-3.5" />
+                              <span>Báo giá PDF</span>
+                            </button>
+
+                            <button
+                              type="button"
                               disabled={busy}
                               onClick={() => void handleReParseQuote(q)}
                               title="Cho AI đọc lại file để bóc tách danh sách gói cước"
@@ -1469,6 +1507,18 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
           </div>
         </div>
       )}
+      <QuotePdfBuilderModal
+        open={pdfBuilderState.open}
+        onClose={() => setPdfBuilderState({ open: false, quote: null, pkg: null })}
+        quotes={quotes}
+        initialQuote={pdfBuilderState.quote}
+        initialPackage={pdfBuilderState.pkg}
+        targetUsername={targetUsername}
+        targetProfile={targetProfile}
+        records={records}
+        savedCustomers={savedCustomers}
+        showToast={showToast}
+      />
     </section>
   );
 };

@@ -65,6 +65,7 @@ import {
   testTelegramCustomPreset,
   updateTelegramDigestConfig,
   updateTelegramInboxStatus,
+  updateTelegramPeriodicReportConfig,
 } from '../utils/telegramBotApi';
 
 interface AiTelegramBotPanelProps {
@@ -167,6 +168,13 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
   const [creatingId, setCreatingId] = useState('');
   const [digestBusy, setDigestBusy] = useState(false);
   const [digestTimeInput, setDigestTimeInput] = useState('08:00');
+  const [periodicBusy, setPeriodicBusy] = useState(false);
+  const [periodicActionBusy, setPeriodicActionBusy] = useState('');
+  const [periodicTimeInput, setPeriodicTimeInput] = useState('17:00');
+  const [periodicPreview, setPeriodicPreview] = useState<{
+    title: string;
+    text: string;
+  } | null>(null);
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'NEW' | 'LINKED'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(initialSelectedItemId || '');
@@ -236,6 +244,13 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
         setDigestTimeInput(
           `${String(st.morningDigest.hourVN).padStart(2, '0')}:${String(
             st.morningDigest.minuteVN
+          ).padStart(2, '0')}`
+        );
+      }
+      if (st.periodicReport) {
+        setPeriodicTimeInput(
+          `${String(st.periodicReport.hourVN).padStart(2, '0')}:${String(
+            st.periodicReport.minuteVN
           ).padStart(2, '0')}`
         );
       }
@@ -701,6 +716,67 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
       );
     } finally {
       setTestingCustomId('');
+    }
+  };
+
+  const handleSavePeriodicReport = async (opts: {
+    weeklyEnabled?: boolean;
+    monthlyEnabled?: boolean;
+    timeStr?: string;
+    testType?: 'weekly' | 'monthly' | 'debt' | 'chatbot';
+    previewOnly?: boolean;
+  }) => {
+    const busyTag = opts.testType
+      ? `${opts.testType}:${opts.previewOnly ? 'preview' : 'send'}`
+      : 'config';
+    setPeriodicBusy(true);
+    setPeriodicActionBusy(busyTag);
+    try {
+      let hourVN: number | undefined;
+      let minuteVN: number | undefined;
+      if (opts.timeStr && /^\d{1,2}:\d{2}$/.test(opts.timeStr)) {
+        const [h, m] = opts.timeStr.split(':').map(Number);
+        hourVN = h;
+        minuteVN = m;
+      }
+      const res = await updateTelegramPeriodicReportConfig({
+        ...(typeof opts.weeklyEnabled === 'boolean' ? { weeklyEnabled: opts.weeklyEnabled } : {}),
+        ...(typeof opts.monthlyEnabled === 'boolean'
+          ? { monthlyEnabled: opts.monthlyEnabled }
+          : {}),
+        ...(hourVN !== undefined ? { hourVN } : {}),
+        ...(minuteVN !== undefined ? { minuteVN } : {}),
+        ...(opts.testType ? { testType: opts.testType } : {}),
+        ...(opts.previewOnly ? { previewOnly: true } : {}),
+      });
+      setStatus((prev) => (prev ? { ...prev, periodicReport: res.periodicReport } : prev));
+      setPeriodicTimeInput(
+        `${String(res.periodicReport.hourVN).padStart(2, '0')}:${String(
+          res.periodicReport.minuteVN
+        ).padStart(2, '0')}`
+      );
+      if (opts.testType && res.previewText) {
+        const titleMap: Record<'weekly' | 'monthly' | 'debt' | 'chatbot', string> = {
+          weekly: 'Báo cáo tổng hợp cuối tuần',
+          monthly: 'Báo cáo tổng kết cuối tháng',
+          debt: 'Tra cứu công nợ toàn nhóm',
+          chatbot: 'Tra cứu HĐ từ ChatBot chưa xử lý',
+        };
+        setPeriodicPreview({ title: titleMap[opts.testType], text: res.previewText });
+      }
+      if (opts.testType && !opts.previewOnly) {
+        showToast(`Đã gửi báo cáo lên ${res.sentCount} đoạn chat Telegram!`, 'success');
+      } else if (!opts.testType) {
+        showToast('Đã lưu cấu hình báo cáo tự động cuối tuần / cuối tháng.', 'success');
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể xử lý báo cáo tổng hợp Telegram.',
+        'error'
+      );
+    } finally {
+      setPeriodicBusy(false);
+      setPeriodicActionBusy('');
     }
   };
 
@@ -1823,6 +1899,135 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
                 <span>Gửi thử bản tin</span>
               </button>
             </div>
+          </div>
+
+          {/* Admin Weekly / Monthly Auto Reports & Instant Team Debt / ChatBot Lookup */}
+          <div className="rounded-xl border border-blue-200/80 bg-sky-50/40 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h5 className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                  <BarChart3 className="w-3.5 h-3.5 text-[#005aab]" />
+                  <span>Báo cáo Tổng hợp Cuối tuần / Cuối tháng &amp; Tra cứu Toàn nhóm (Admin)</span>
+                </h5>
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  Tự động tổng hợp doanh thu, công nợ &amp; tồn đọng ChatBot của toàn bộ tài khoản con vào chiều <strong>Thứ 6</strong> và <strong>Ngày cuối tháng</strong>. Trên Telegram, Admin có thể gõ{' '}
+                  <code className="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10.5px] text-[#005aab]">
+                    /tonghop
+                  </code>
+                  ,{' '}
+                  <code className="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10.5px] text-[#005aab]">
+                    /congno_nhom
+                  </code>
+                  ,{' '}
+                  <code className="px-1 py-0.5 rounded bg-white border border-slate-200 font-mono text-[10.5px] text-[#005aab]">
+                    /chatbot_ton
+                  </code>{' '}
+                  hoặc nhắn tự nhiên: <em>&ldquo;ai đang còn nhiều công nợ&rdquo;</em>,{' '}
+                  <em>&ldquo;ai còn hợp đồng từ chatbot chưa xử lý&rdquo;</em>.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <label className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={periodicBusy}
+                    checked={Boolean(status.periodicReport?.weeklyEnabled ?? true)}
+                    onChange={(e) =>
+                      void handleSavePeriodicReport({ weeklyEnabled: e.target.checked })
+                    }
+                    className="rounded border-slate-300 text-[#005aab] focus:ring-[#005aab]"
+                  />
+                  <span>Cuối tuần (T6)</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={periodicBusy}
+                    checked={Boolean(status.periodicReport?.monthlyEnabled ?? true)}
+                    onChange={(e) =>
+                      void handleSavePeriodicReport({ monthlyEnabled: e.target.checked })
+                    }
+                    className="rounded border-slate-300 text-[#005aab] focus:ring-[#005aab]"
+                  />
+                  <span>Cuối tháng</span>
+                </label>
+                <input
+                  type="time"
+                  value={periodicTimeInput}
+                  disabled={periodicBusy}
+                  onChange={(e) => setPeriodicTimeInput(e.target.value)}
+                  onBlur={(e) => void handleSavePeriodicReport({ timeStr: e.target.value })}
+                  className="h-7 px-2 rounded-lg border border-slate-300 bg-white text-[11px] font-mono text-slate-800"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { type: 'debt' as const, label: 'Tra công nợ toàn nhóm' },
+                  { type: 'chatbot' as const, label: 'Tra HĐ ChatBot tồn đọng' },
+                  { type: 'weekly' as const, label: 'Báo cáo cuối tuần' },
+                  { type: 'monthly' as const, label: 'Báo cáo cuối tháng' },
+                ]
+              ).map((btn) => (
+                <div key={btn.type} className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden shadow-2xs">
+                  <button
+                    type="button"
+                    disabled={periodicBusy}
+                    onClick={() =>
+                      void handleSavePeriodicReport({ testType: btn.type, previewOnly: true })
+                    }
+                    className="h-7 px-2.5 hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title="Xem trước ngay trên Web"
+                  >
+                    {periodicActionBusy === `${btn.type}:preview` ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Eye className="w-3 h-3 text-slate-500" />
+                    )}
+                    <span>{btn.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!hasAuthorizedChats || periodicBusy}
+                    onClick={() =>
+                      void handleSavePeriodicReport({ testType: btn.type, previewOnly: false })
+                    }
+                    className="h-7 px-2 border-l border-slate-200 bg-sky-50 hover:bg-sky-100 text-[#005aab] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    title="Gửi báo cáo này lên Telegram ngay"
+                  >
+                    {periodicActionBusy === `${btn.type}:send` ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Send className="w-3 h-3" />
+                    )}
+                    <span>Tele</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {periodicPreview && (
+              <div className="rounded-lg bg-slate-900 text-slate-100 p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-700/80">
+                  <span className="text-[11px] font-bold text-sky-300">
+                    {periodicPreview.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPeriodicPreview(null)}
+                    className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <pre className="text-[11px] leading-relaxed whitespace-pre-wrap font-sans max-h-60 overflow-y-auto text-slate-100">
+                  {periodicPreview.text}
+                </pre>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px]">

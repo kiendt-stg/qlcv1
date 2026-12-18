@@ -327,6 +327,66 @@ export async function fetchFullUserDocFromFirestore(username: string): Promise<{
   }
 }
 
+export interface ActiveMemberFirestoreSummary {
+  username: string;
+  displayName: string;
+  monthlyTarget: number;
+  records: Array<Record<string, unknown>>;
+}
+
+export async function listAllActiveMemberDocsFromFirestore(): Promise<
+  ActiveMemberFirestoreSummary[]
+> {
+  try {
+    const resp = await fetch(`${FIRESTORE_USERS_URL}?pageSize=100`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!resp.ok) return [];
+    const json = (await resp.json().catch(() => null)) as {
+      documents?: FirestoreRestDoc[];
+    } | null;
+    const docs = Array.isArray(json?.documents) ? json.documents : [];
+    const out: ActiveMemberFirestoreSummary[] = [];
+
+    for (const d of docs) {
+      if (!d?.fields || !d.name) continue;
+      const segs = d.name.split("/");
+      const rawUsername = decodeURIComponent(segs[segs.length - 1] || "")
+        .trim()
+        .toLowerCase();
+      if (!rawUsername || rawUsername === "admin") continue;
+
+      const decoded = decodeFirestoreFields(d.fields);
+      if (decoded.deletedAt) continue;
+      if (String(decoded.role || "").toLowerCase() === "admin") continue;
+
+      const profile =
+        decoded.profile && typeof decoded.profile === "object"
+          ? (decoded.profile as Record<string, unknown>)
+          : {};
+      const displayName =
+        String(profile.displayName || decoded.displayName || rawUsername).trim() || rawUsername;
+      const monthlyTarget = Number(decoded.monthlyTarget) || 0;
+      const records = Array.isArray(decoded.records)
+        ? (decoded.records as Array<Record<string, unknown>>)
+        : [];
+
+      out.push({
+        username: rawUsername,
+        displayName,
+        monthlyTarget,
+        records,
+      });
+    }
+
+    return out.sort((a, b) => a.username.localeCompare(b.username));
+  } catch {
+    return [];
+  }
+}
+
 async function patchUserFieldsToFirestore(
   username: string,
   fieldsToPatch: Record<string, unknown>,
