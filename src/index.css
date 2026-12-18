@@ -321,8 +321,11 @@
   }
 }
 
-.boat-dashboard-bar {
+:where(.boat-dashboard-bar) {
   position: relative;
+}
+
+.boat-dashboard-bar {
   transition:
     box-shadow 300ms var(--boat-ease-out),
     border-color 260ms var(--boat-ease-out),
@@ -827,6 +830,9 @@
 
 /* Light Mode Authoritative VNPT Corporate Surfaces */
 header.workspace-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
   background-color: #004b93;
   border-bottom: 1px solid #003a73;
   box-shadow: 0 2px 8px rgba(0, 42, 92, 0.16);

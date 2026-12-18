@@ -239,6 +239,8 @@ function normalizeUserAccount(uname: string, raw?: Partial<UserAccountData> | nu
     approverTitle: data.approverTitle || 'Xác nhận của Quản lý / Kế toán',
     approverJobTitle: data.approverJobTitle || '',
     approverName: data.approverName || '',
+    preparerSignatureDataUrl: data.preparerSignatureDataUrl || '',
+    preparerSignatureSigned: Boolean(data.preparerSignatureSigned),
   });
 
   return {
@@ -575,6 +577,18 @@ function buildMutationAuditEntry(
       }
       if (keys.length === 1 && keys[0] === 'unitHeader') {
         return mk('config', 'Cập nhật tiêu đề đơn vị', String(mutation.fields.unitHeader || ''));
+      }
+      if (keys.every((k) => k === 'preparerSignatureDataUrl' || k === 'preparerSignatureSigned')) {
+        const signed = mutation.fields.preparerSignatureSigned;
+        const hasImg = Boolean(mutation.fields.preparerSignatureDataUrl);
+        if (keys.includes('preparerSignatureDataUrl') && !hasImg) {
+          return mk('account', 'Xóa chữ ký người lập phiếu', `Đã gỡ chữ ký cá nhân khỏi @${base.username}`);
+        }
+        return mk(
+          'account',
+          signed ? 'Ký người lập phiếu' : 'Cập nhật chữ ký người lập phiếu',
+          `Cập nhật chữ ký Người lập phiếu (${base.displayName || base.username})`
+        );
       }
       return mk(
         'account',
@@ -1615,6 +1629,8 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
           approverTitle: data.approverTitle || 'Xác nhận của Quản lý / Kế toán',
           approverJobTitle: data.approverJobTitle || '',
           approverName: data.approverName || '',
+          preparerSignatureDataUrl: data.preparerSignatureDataUrl || '',
+          preparerSignatureSigned: Boolean(data.preparerSignatureSigned),
           lastActiveAt: data.lastActiveAt || '',
           sessionStartedAt: data.sessionStartedAt || '',
           failedLoginAttempts: Number(data.failedLoginAttempts) || 0,
@@ -1662,6 +1678,8 @@ export async function listAllAdminMembers(): Promise<UserAccountData[]> {
         approverTitle: data.approverTitle || 'Xác nhận của Quản lý / Kế toán',
         approverJobTitle: data.approverJobTitle || '',
         approverName: data.approverName || '',
+        preparerSignatureDataUrl: data.preparerSignatureDataUrl || '',
+        preparerSignatureSigned: Boolean(data.preparerSignatureSigned),
         lastActiveAt: data.lastActiveAt || '',
         sessionStartedAt: data.sessionStartedAt || '',
         failedLoginAttempts: Number(data.failedLoginAttempts) || 0,

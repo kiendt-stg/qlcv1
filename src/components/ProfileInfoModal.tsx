@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { IdCard, Info, Save, Stamp, User, X } from 'lucide-react';
+import { IdCard, Info, PenTool, Save, Stamp, Trash2, Upload, User, X } from 'lucide-react';
 import { DEFAULT_UNIT_HEADER } from '../constants';
 import { UserProfile } from '../types';
 import { isValidPhoneVN, normalizePhoneVN, normalizeUnitHeader } from '../utils/formatters';
+import { SignaturePadModal } from './SignaturePadModal';
 
 interface ProfileInfoModalProps {
   open: boolean;
@@ -32,6 +33,9 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
   const [approverTitle, setApproverTitle] = useState('Xác nhận của Quản lý / Kế toán');
   const [approverJobTitle, setApproverJobTitle] = useState('');
   const [approverName, setApproverName] = useState('');
+  const [preparerSignatureDataUrl, setPreparerSignatureDataUrl] = useState('');
+  const [preparerSignatureSigned, setPreparerSignatureSigned] = useState(false);
+  const [sigPadOpen, setSigPadOpen] = useState(false);
   const [phoneError, setPhoneError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -56,6 +60,9 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
     setApproverTitle(targetProfile.approverTitle || 'Xác nhận của Quản lý / Kế toán');
     setApproverJobTitle(targetProfile.approverJobTitle || '');
     setApproverName(targetProfile.approverName || '');
+    setPreparerSignatureDataUrl(targetProfile.preparerSignatureDataUrl || '');
+    setPreparerSignatureSigned(Boolean(targetProfile.preparerSignatureSigned));
+    setSigPadOpen(false);
     setPhoneError('');
 
     setTimeout(() => {
@@ -90,6 +97,8 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
         approverTitle: approverTitle.trim() || 'Xác nhận của Quản lý / Kế toán',
         approverJobTitle: approverJobTitle.trim(),
         approverName: approverName.trim(),
+        preparerSignatureDataUrl: preparerSignatureDataUrl.trim(),
+        preparerSignatureSigned: preparerSignatureDataUrl.trim() ? preparerSignatureSigned : false,
       });
     } finally {
       setSaving(false);
@@ -205,6 +214,64 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-blue-800 bg-white"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Chữ ký Người lập phiếu (Phiếu lương)
+                </label>
+                <div className="p-3 rounded-xl border border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  {preparerSignatureDataUrl ? (
+                    <div className="flex items-center gap-3">
+                      <div className="w-28 h-14 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center p-1 overflow-hidden shrink-0">
+                        <img
+                          src={preparerSignatureDataUrl}
+                          alt="Chữ ký người lập phiếu"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={preparerSignatureSigned}
+                          onChange={(e) => setPreparerSignatureSigned(e.target.checked)}
+                          className="rounded border-slate-300 text-emerald-600"
+                        />
+                        <span>Ký sẵn vào mục Người lập phiếu</span>
+                      </label>
+                    </div>
+                  ) : (
+                    <span className="text-xs text-slate-500">
+                      Chưa tải chữ ký cá nhân. Tải ảnh chữ ký hoặc ký tay trực tiếp.
+                    </span>
+                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setSigPadOpen(true)}
+                      className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {preparerSignatureDataUrl ? (
+                        <PenTool className="w-3.5 h-3.5" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>{preparerSignatureDataUrl ? 'Đổi chữ ký' : 'Add chữ ký'}</span>
+                    </button>
+                    {preparerSignatureDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreparerSignatureDataUrl('');
+                          setPreparerSignatureSigned(false);
+                        }}
+                        className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 cursor-pointer"
+                        title="Xóa chữ ký"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -280,6 +347,22 @@ export const ProfileInfoModal: React.FC<ProfileInfoModalProps> = ({
           </div>
         </form>
       </div>
+
+      <SignaturePadModal
+        open={sigPadOpen}
+        targetDisplayName={displayName.trim() || targetUsername}
+        currentSignatureDataUrl={preparerSignatureDataUrl}
+        isCurrentlySigned={preparerSignatureSigned}
+        onClose={() => setSigPadOpen(false)}
+        onSaveSignature={async (dataUrl, signNow) => {
+          setPreparerSignatureDataUrl(dataUrl);
+          setPreparerSignatureSigned(signNow);
+        }}
+        onDeleteSignature={async () => {
+          setPreparerSignatureDataUrl('');
+          setPreparerSignatureSigned(false);
+        }}
+      />
     </div>
   );
 };

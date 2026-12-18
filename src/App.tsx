@@ -1068,6 +1068,8 @@ export default function App() {
         approverTitle: remoteData.approverTitle || 'Xác nhận của Quản lý / Kế toán',
         approverJobTitle: remoteData.approverJobTitle || '',
         approverName: remoteData.approverName || '',
+        preparerSignatureDataUrl: remoteData.preparerSignatureDataUrl || '',
+        preparerSignatureSigned: Boolean(remoteData.preparerSignatureSigned),
       });
 
       const curProfileName = currentlyViewingMember
@@ -1097,6 +1099,8 @@ export default function App() {
           approverTitle: curProfile.approverTitle,
           approverJobTitle: curProfile.approverJobTitle,
           approverName: curProfile.approverName,
+          preparerSignatureDataUrl: curProfile.preparerSignatureDataUrl || '',
+          preparerSignatureSigned: Boolean(curProfile.preparerSignatureSigned),
         },
       });
       const nextSnapshot = JSON.stringify({
@@ -1119,6 +1123,8 @@ export default function App() {
           approverTitle: nextProfile.approverTitle,
           approverJobTitle: nextProfile.approverJobTitle,
           approverName: nextProfile.approverName,
+          preparerSignatureDataUrl: nextProfile.preparerSignatureDataUrl || '',
+          preparerSignatureSigned: Boolean(nextProfile.preparerSignatureSigned),
         },
       });
 
@@ -1366,6 +1372,8 @@ export default function App() {
         approverTitle: userData.approverTitle || 'Xác nhận của Quản lý / Kế toán',
         approverJobTitle: userData.approverJobTitle || '',
         approverName: userData.approverName || '',
+        preparerSignatureDataUrl: userData.preparerSignatureDataUrl || '',
+        preparerSignatureSigned: Boolean(userData.preparerSignatureSigned),
       });
 
       const sortedRecs = (Array.isArray(userData.records) ? userData.records : [])
@@ -4194,6 +4202,38 @@ export default function App() {
     showToast('Đã cập nhật tên đơn vị trên phiếu lương!', 'success');
   };
 
+  const handleSavePreparerSignature = async (patch: {
+    preparerSignatureDataUrl?: string;
+    preparerSignatureSigned?: boolean;
+  }) => {
+    const fields: Partial<UserAccountData> = {};
+    if (patch.preparerSignatureDataUrl !== undefined) {
+      fields.preparerSignatureDataUrl = patch.preparerSignatureDataUrl;
+    }
+    if (patch.preparerSignatureSigned !== undefined) {
+      fields.preparerSignatureSigned = Boolean(patch.preparerSignatureSigned);
+    }
+    if (Object.keys(fields).length === 0) return;
+
+    if (isViewingMember) {
+      setViewedMemberProfile((prev) => ({ ...prev, ...fields }));
+    } else {
+      setActiveUserProfile((prev) => ({ ...prev, ...fields }));
+    }
+
+    await executeCloudMutation({ type: 'updateFields', fields });
+
+    if (patch.preparerSignatureDataUrl === '') {
+      showToast('Đã xóa chữ ký Người lập phiếu.', 'info');
+    } else if (patch.preparerSignatureSigned === true) {
+      showToast('Đã ký chữ ký vào mục Người lập phiếu!', 'success');
+    } else if (patch.preparerSignatureSigned === false && patch.preparerSignatureDataUrl === undefined) {
+      showToast('Đã bỏ ký khỏi phiếu lương (vẫn giữ chữ ký đã lưu).', 'info');
+    } else {
+      showToast('Đã lưu chữ ký Người lập phiếu!', 'success');
+    }
+  };
+
   const handleSaveProfile = async (updated: UserProfile) => {
     const cleanProfile = createDefaultProfile(updated);
     const displayName = updated.displayName || targetUsername;
@@ -4222,6 +4262,8 @@ export default function App() {
         approverTitle: cleanProfile.approverTitle,
         approverJobTitle: cleanProfile.approverJobTitle,
         approverName: cleanProfile.approverName,
+        preparerSignatureDataUrl: cleanProfile.preparerSignatureDataUrl || '',
+        preparerSignatureSigned: Boolean(cleanProfile.preparerSignatureSigned),
       },
     });
 
@@ -4243,6 +4285,8 @@ export default function App() {
         approverTitle: member.approverTitle || 'Xác nhận của Quản lý / Kế toán',
         approverJobTitle: member.approverJobTitle || '',
         approverName: member.approverName || '',
+        preparerSignatureDataUrl: member.preparerSignatureDataUrl || '',
+        preparerSignatureSigned: Boolean(member.preparerSignatureSigned),
       })
     );
 
@@ -5641,7 +5685,7 @@ export default function App() {
           onChange={handleQuickInvoiceFileImport}
           className="hidden"
         />
-        <div ref={mobileToolsMenuRef} className="lg:hidden shrink-0">
+        <div ref={mobileToolsMenuRef} className="lg:hidden sticky top-14 z-20 shrink-0">
         <nav
           aria-label="Menu điều hướng nhanh trên màn hình nhỏ"
           {...dashBarEventProps}
@@ -8802,6 +8846,7 @@ export default function App() {
         onClose={() => setPayslipModalOpen(false)}
         onToggleLockPeriod={handleToggleLockPeriod}
         onSaveInlineUnitHeader={handleSaveInlineUnitHeader}
+        onSavePreparerSignature={handleSavePreparerSignature}
         onOpenProfileModal={(focusSection) =>
           setProfileModalState({ open: true, focus: focusSection || 'personal' })
         }

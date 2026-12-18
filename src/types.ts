@@ -75,6 +75,8 @@ export interface UserProfile {
   approverTitle: string;
   approverJobTitle: string;
   approverName: string;
+  preparerSignatureDataUrl?: string;
+  preparerSignatureSigned?: boolean;
 }
 
 export type AuditActionCategory =

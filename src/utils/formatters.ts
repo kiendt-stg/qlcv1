@@ -75,6 +75,8 @@ export function createDefaultProfile(overrides: Partial<UserProfile> = {}): User
     ...overrides,
     phoneNumber: normalizePhoneVN(overrides.phoneNumber),
     unitHeader: normalizeUnitHeader(overrides.unitHeader),
+    preparerSignatureDataUrl: String(overrides.preparerSignatureDataUrl || '').trim(),
+    preparerSignatureSigned: Boolean(overrides.preparerSignatureSigned),
   };
 }
 

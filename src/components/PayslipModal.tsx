@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
+  Check,
   FileCheck2,
   FileSpreadsheet,
   Loader2,
   Lock,
+  PenTool,
   Pencil,
   Printer,
   Unlock,
+  Upload,
   UserCog,
   X,
 } from 'lucide-react';
@@ -30,6 +33,7 @@ import {
   numberToVietnameseCurrencyWords,
   parseRecordServices,
 } from '../utils/formatters';
+import { SignaturePadModal } from './SignaturePadModal';
 import { VnptLogo } from './VnptLogo';
 import { IllustratedEmblem } from './VisualEmblems';
 
@@ -135,6 +139,10 @@ interface PayslipModalProps {
   onClose: () => void;
   onToggleLockPeriod: (ym: string) => Promise<void>;
   onSaveInlineUnitHeader: (unitHeader: string) => Promise<void>;
+  onSavePreparerSignature: (patch: {
+    preparerSignatureDataUrl?: string;
+    preparerSignatureSigned?: boolean;
+  }) => Promise<void>;
   onOpenProfileModal: (focusSection?: 'personal' | 'approver') => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
@@ -149,6 +157,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
   onClose,
   onToggleLockPeriod,
   onSaveInlineUnitHeader,
+  onSavePreparerSignature,
   onOpenProfileModal,
   showToast,
 }) => {
@@ -172,6 +181,8 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
   const [unitEditorOpen, setUnitEditorOpen] = useState(false);
   const [unitDraft, setUnitDraft] = useState('');
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [sigModalOpen, setSigModalOpen] = useState(false);
+  const [updatingSig, setUpdatingSig] = useState(false);
   const unitInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -1245,7 +1256,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             className="relative z-[5] grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-8 pt-3 text-center text-xs"
           >
             <div className="space-y-1 relative">
-              <div className="no-print mb-1">
+              <div className="no-print mb-1.5 flex flex-wrap items-center justify-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => onOpenProfileModal('personal')}
@@ -1254,13 +1265,87 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                   <Pencil className="w-2.5 h-2.5" />
                   <span>Sửa người lập phiếu</span>
                 </button>
+                <button
+                  type="button"
+                  disabled={updatingSig}
+                  onClick={() => setSigModalOpen(true)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold transition cursor-pointer disabled:opacity-60"
+                >
+                  <Upload className="w-2.5 h-2.5" />
+                  <span>
+                    {targetProfile.preparerSignatureDataUrl ? 'Đổi chữ ký' : 'Add chữ ký'}
+                  </span>
+                </button>
+                {targetProfile.preparerSignatureDataUrl && (
+                  <button
+                    type="button"
+                    disabled={updatingSig}
+                    onClick={async () => {
+                      setUpdatingSig(true);
+                      try {
+                        await onSavePreparerSignature({
+                          preparerSignatureSigned: !targetProfile.preparerSignatureSigned,
+                        });
+                      } finally {
+                        setUpdatingSig(false);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold transition cursor-pointer disabled:opacity-60 ${
+                      targetProfile.preparerSignatureSigned
+                        ? 'bg-emerald-50 hover:bg-amber-50 text-emerald-700 hover:text-amber-700 border-emerald-200 hover:border-amber-300'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs'
+                    }`}
+                    title={
+                      targetProfile.preparerSignatureSigned
+                        ? 'Nhấn để bỏ chữ ký khỏi phiếu lương'
+                        : 'Ký chữ ký đã lưu vào mục Người lập phiếu'
+                    }
+                  >
+                    {targetProfile.preparerSignatureSigned ? (
+                      <>
+                        <Check className="w-2.5 h-2.5" />
+                        <span>Đã ký · Bỏ ký</span>
+                      </>
+                    ) : (
+                      <>
+                        <PenTool className="w-2.5 h-2.5" />
+                        <span>Ký vào phiếu</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
               <div className="font-bold uppercase text-slate-800">Người lập phiếu</div>
               <div className="text-[11px] font-semibold text-slate-600">
                 {targetProfile.jobTitle || ''}
               </div>
               <div className="text-[11px] italic text-slate-500">(Ký và ghi rõ họ tên)</div>
-              <div className="h-12" />
+              <div className="h-16 flex items-center justify-center my-0.5">
+                {targetProfile.preparerSignatureDataUrl && targetProfile.preparerSignatureSigned ? (
+                  <img
+                    src={targetProfile.preparerSignatureDataUrl}
+                    alt={`Chữ ký ${targetProfile.displayName || targetUsername}`}
+                    className="max-h-14 max-w-[180px] object-contain select-none"
+                  />
+                ) : targetProfile.preparerSignatureDataUrl ? (
+                  <button
+                    type="button"
+                    disabled={updatingSig}
+                    onClick={async () => {
+                      setUpdatingSig(true);
+                      try {
+                        await onSavePreparerSignature({ preparerSignatureSigned: true });
+                      } finally {
+                        setUpdatingSig(false);
+                      }
+                    }}
+                    className="no-print px-3 py-1.5 rounded-lg border border-dashed border-emerald-400 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-60"
+                  >
+                    <PenTool className="w-3 h-3" />
+                    <span>Ký vào Người lập phiếu</span>
+                  </button>
+                ) : null}
+              </div>
               <div className="font-bold text-slate-900">
                 {targetProfile.displayName || targetUsername}
               </div>
@@ -1319,6 +1404,26 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           </button>
         </div>
       </div>
+
+      <SignaturePadModal
+        open={sigModalOpen}
+        targetDisplayName={targetProfile.displayName || targetUsername}
+        currentSignatureDataUrl={targetProfile.preparerSignatureDataUrl}
+        isCurrentlySigned={targetProfile.preparerSignatureSigned}
+        onClose={() => setSigModalOpen(false)}
+        onSaveSignature={async (dataUrl, signNow) => {
+          await onSavePreparerSignature({
+            preparerSignatureDataUrl: dataUrl,
+            preparerSignatureSigned: signNow,
+          });
+        }}
+        onDeleteSignature={async () => {
+          await onSavePreparerSignature({
+            preparerSignatureDataUrl: '',
+            preparerSignatureSigned: false,
+          });
+        }}
+      />
     </div>
   );
 };
