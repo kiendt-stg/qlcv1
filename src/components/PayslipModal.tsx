@@ -108,12 +108,12 @@ function paintPayslipCanvasWatermark(
     }
   }
 
-  // Crisp subtle copyright footer on every PDF page
-  const footerFontSize = Math.max(15, Math.round(width * 0.0088));
-  const padX = Math.round(width * 0.015);
-  const footerY = height - Math.max(16, Math.round(footerFontSize * 1.15));
+  // Crisp subtle copyright footer inside dedicated bottom margin band
+  const footerFontSize = Math.max(15, Math.round(width * 0.0082));
+  const padX = Math.round(width * 0.012);
+  const footerY = height - Math.max(12, Math.round(footerFontSize * 0.9));
   ctx.font = `600 ${footerFontSize}px "Be Vietnam Pro", Arial, sans-serif`;
-  ctx.fillStyle = 'rgba(51, 65, 85, 0.72)';
+  ctx.fillStyle = 'rgba(51, 65, 85, 0.78)';
   ctx.textAlign = 'left';
   const footerLeft = info.isCanonicalAuthor
     ? `© Bản quyền: ${info.copyrightText} · Phiếu lương kỳ ${periodLabel}`
@@ -318,38 +318,156 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
     if (!printEl || isExportingPdf) return;
 
     setIsExportingPdf(true);
+    let stagingHost: HTMLDivElement | null = null;
     try {
+      if (document.fonts?.ready) {
+        await document.fonts.ready.catch(() => undefined);
+      }
+
       const watermarkInfo = buildPayslipWatermarkInfo(targetProfile, targetUsername);
       const periodText = formatPeriodLabel(selectedYm);
 
-      const canvas = await html2canvas(printEl, {
+      // Build an unclipped off-screen A4-landscape staging container so narrow viewports,
+      // modal scrolling, or overflow-hidden NEVER crop any table columns or bottom rows.
+      const STAGING_WIDTH_PX = 1380;
+      stagingHost = document.createElement('div');
+      stagingHost.setAttribute('aria-hidden', 'true');
+      stagingHost.style.position = 'fixed';
+      stagingHost.style.left = '-100000px';
+      stagingHost.style.top = '0';
+      stagingHost.style.width = `${STAGING_WIDTH_PX}px`;
+      stagingHost.style.background = '#ffffff';
+      stagingHost.style.zIndex = '-1';
+      stagingHost.style.pointerEvents = 'none';
+      stagingHost.style.overflow = 'visible';
+
+      const clonedArea = printEl.cloneNode(true) as HTMLElement;
+      clonedArea.id = 'payslipPrintAreaPdfStage';
+      clonedArea.style.width = `${STAGING_WIDTH_PX}px`;
+      clonedArea.style.maxWidth = 'none';
+      clonedArea.style.margin = '0';
+      clonedArea.style.border = 'none';
+      clonedArea.style.borderRadius = '0';
+      clonedArea.style.padding = '18px 22px 24px 22px';
+      clonedArea.style.boxShadow = 'none';
+      clonedArea.style.overflow = 'visible';
+      clonedArea.style.background = '#ffffff';
+      clonedArea.style.color = '#0f172a';
+      clonedArea.classList.remove('overflow-hidden', 'mt-4', 'rounded-xl', 'border');
+
+      // Remove interactive/screen-only nodes & DOM watermark (canvas watermark paints cleanly per page)
+      clonedArea.querySelectorAll('.no-print, .payslip-dom-watermark').forEach((node) => {
+        node.remove();
+      });
+
+      // Force full landscape desktop layout regardless of current browser viewport width
+      const headerRow = clonedArea.querySelector<HTMLElement>('[data-pdf-header-row]');
+      if (headerRow) {
+        headerRow.style.display = 'flex';
+        headerRow.style.flexDirection = 'row';
+        headerRow.style.alignItems = 'flex-start';
+        headerRow.style.justifyContent = 'space-between';
+      }
+      const headerMeta = clonedArea.querySelector<HTMLElement>('[data-pdf-header-meta]');
+      if (headerMeta) {
+        headerMeta.style.display = 'flex';
+        headerMeta.style.flexDirection = 'column';
+        headerMeta.style.alignItems = 'flex-end';
+        headerMeta.style.textAlign = 'right';
+      }
+      const staffGrid = clonedArea.querySelector<HTMLElement>('[data-pdf-staff-grid]');
+      if (staffGrid) {
+        staffGrid.style.display = 'grid';
+        staffGrid.style.gridTemplateColumns = '3fr 2fr 2fr 3fr 2fr';
+        staffGrid.style.gap = '8px 20px';
+        Array.from(staffGrid.children).forEach((child) => {
+          (child as HTMLElement).style.gridColumn = 'auto';
+        });
+      }
+      const summaryGrid = clonedArea.querySelector<HTMLElement>('[data-pdf-summary-grid]');
+      if (summaryGrid) {
+        summaryGrid.style.display = 'grid';
+        summaryGrid.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+        summaryGrid.style.gap = '12px';
+      }
+      const signatureGrid = clonedArea.querySelector<HTMLElement>('#payslipSignatureBlock');
+      if (signatureGrid) {
+        signatureGrid.style.display = 'grid';
+        signatureGrid.style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
+        signatureGrid.style.gap = '32px';
+      }
+
+      // Unclip all tables and text so 100% of columns and cell text are visible
+      clonedArea.querySelectorAll<HTMLElement>('.overflow-x-auto').forEach((wrap) => {
+        wrap.style.overflow = 'visible';
+        wrap.style.maxWidth = 'none';
+      });
+      clonedArea.querySelectorAll<HTMLElement>('.truncate').forEach((node) => {
+        node.classList.remove('truncate');
+        node.style.whiteSpace = 'normal';
+        node.style.overflow = 'visible';
+        node.style.textOverflow = 'clip';
+      });
+      clonedArea.querySelectorAll<HTMLTableElement>('table').forEach((tbl) => {
+        tbl.style.width = '100%';
+        tbl.style.minWidth = '0';
+        tbl.style.tableLayout = 'fixed';
+        tbl.style.fontSize = '11px';
+      });
+      clonedArea.querySelectorAll<HTMLElement>('th, td').forEach((cell) => {
+        cell.style.minWidth = '0';
+        if (!cell.classList.contains('payslip-nowrap-num')) {
+          cell.style.whiteSpace = 'normal';
+          cell.style.wordBreak = 'break-word';
+          cell.style.overflowWrap = 'anywhere';
+        } else {
+          cell.style.whiteSpace = 'nowrap';
+        }
+      });
+
+      stagingHost.appendChild(clonedArea);
+      document.body.appendChild(stagingHost);
+
+      // Force layout reflow and measure true unclipped bounds + safe row break positions
+      const totalDomWidth = Math.max(STAGING_WIDTH_PX, Math.ceil(clonedArea.scrollWidth));
+      if (totalDomWidth > STAGING_WIDTH_PX) {
+        stagingHost.style.width = `${totalDomWidth}px`;
+        clonedArea.style.width = `${totalDomWidth}px`;
+      }
+      const stageRect = clonedArea.getBoundingClientRect();
+      const totalDomHeight = Math.max(Math.ceil(clonedArea.scrollHeight), Math.ceil(stageRect.height));
+
+      // Collect safe vertical cut points (bottom of every row, block, and top of signature block)
+      const domBreakPoints = new Set<number>([0, totalDomHeight]);
+      clonedArea
+        .querySelectorAll<HTMLElement>('tr, [data-pdf-block], #payslipSignatureBlock')
+        .forEach((el) => {
+          const r = el.getBoundingClientRect();
+          const relTop = Math.round(r.top - stageRect.top);
+          const relBottom = Math.round(r.bottom - stageRect.top);
+          if (relTop > 0 && relTop < totalDomHeight) domBreakPoints.add(relTop);
+          if (relBottom > 0 && relBottom <= totalDomHeight) domBreakPoints.add(relBottom);
+        });
+      const sigEl = clonedArea.querySelector<HTMLElement>('#payslipSignatureBlock');
+      const sigTopDom = sigEl ? Math.round(sigEl.getBoundingClientRect().top - stageRect.top) : -1;
+      const sigBottomDom = sigEl
+        ? Math.round(sigEl.getBoundingClientRect().bottom - stageRect.top)
+        : -1;
+
+      const canvas = await html2canvas(clonedArea, {
         scale: 2,
+        width: totalDomWidth,
+        height: totalDomHeight,
+        windowWidth: Math.max(1440, totalDomWidth + 40),
+        windowHeight: totalDomHeight + 120,
+        scrollX: 0,
+        scrollY: 0,
         backgroundColor: '#ffffff',
         useCORS: true,
         logging: false,
-        ignoreElements: (node) => node.classList?.contains('no-print'),
         onclone: (clonedDoc) => {
           clonedDoc.documentElement.classList.remove('dark-theme');
           clonedDoc.body.classList.remove('dark-theme');
-          const clonedPrintArea = clonedDoc.getElementById('payslipPrintArea');
-          if (clonedPrintArea) {
-            clonedPrintArea.style.width = '1180px';
-            clonedPrintArea.style.maxWidth = 'none';
-            clonedPrintArea.style.border = 'none';
-            clonedPrintArea.style.borderRadius = '0';
-            clonedPrintArea.style.padding = '12px 16px';
-            clonedPrintArea.style.boxShadow = 'none';
-            clonedPrintArea.querySelectorAll<HTMLElement>('.payslip-dom-watermark').forEach((wm) => {
-              wm.style.display = 'none';
-            });
-            clonedPrintArea.querySelectorAll<HTMLElement>('.overflow-x-auto').forEach((wrap) => {
-              wrap.style.overflow = 'visible';
-            });
-            clonedPrintArea.querySelectorAll<HTMLElement>('.truncate').forEach((node) => {
-              node.classList.remove('truncate');
-              node.style.whiteSpace = 'normal';
-            });
-          }
         },
       });
 
@@ -359,32 +477,86 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
         format: 'a4',
       });
 
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const marginX = 8;
-      const marginY = 8;
-      const contentWidth = pageWidth - marginX * 2;
-      const contentHeight = pageHeight - marginY * 2;
-      const pxPerMm = canvas.width / contentWidth;
-      const maxSliceHeightPx = Math.floor(contentHeight * pxPerMm);
-      const totalPages = Math.max(1, Math.ceil(canvas.height / Math.max(1, maxSliceHeightPx)));
+      const pageWidth = pdf.internal.pageSize.getWidth(); // 297mm
+      const pageHeight = pdf.internal.pageSize.getHeight(); // 210mm
+      const marginX = 7;
+      const marginTop = 6;
+      const marginBottom = 6;
+      const footerBandMm = 7; // Dedicated footer strip so copyright & page no. never overlap text
+      const contentWidthMm = pageWidth - marginX * 2; // 283mm
+      const maxContentHeightMm = pageHeight - marginTop - marginBottom - footerBandMm; // 191mm
 
-      let offsetY = 0;
-      let pageIndex = 0;
+      const pxPerMm = canvas.width / contentWidthMm;
+      const domToCanvasScale = canvas.height / Math.max(1, totalDomHeight);
+      const maxSliceContentPx = Math.floor(maxContentHeightMm * pxPerMm);
+      const footerBandPx = Math.ceil(footerBandMm * pxPerMm);
+      const fullPageCanvasHeightPx = maxSliceContentPx + footerBandPx;
 
-      while (offsetY < canvas.height) {
-        const sliceHeightPx = Math.min(maxSliceHeightPx, canvas.height - offsetY);
-        const sliceCanvas = document.createElement('canvas');
-        sliceCanvas.width = canvas.width;
-        sliceCanvas.height = sliceHeightPx;
-        const ctx = sliceCanvas.getContext('2d');
+      const sortedBreakPx = Array.from(domBreakPoints)
+        .map((y) => Math.round(y * domToCanvasScale))
+        .filter((y) => y >= 0 && y <= canvas.height)
+        .sort((a, b) => a - b);
+
+      const sigTopPx = sigTopDom >= 0 ? Math.round(sigTopDom * domToCanvasScale) : -1;
+      const sigBottomPx = sigBottomDom >= 0 ? Math.round(sigBottomDom * domToCanvasScale) : -1;
+
+      // Compute clean row-aware page slices first so totalPages is exact
+      const slices: Array<{ startY: number; endY: number }> = [];
+      let cursorY = 0;
+      const minSlicePx = Math.floor(maxSliceContentPx * 0.45);
+
+      while (cursorY < canvas.height) {
+        const hardEndY = Math.min(canvas.height, cursorY + maxSliceContentPx);
+        if (hardEndY >= canvas.height) {
+          slices.push({ startY: cursorY, endY: canvas.height });
+          break;
+        }
+
+        // If the signature block would be split across pages, push the entire signature block to next page
+        let chosenEndY = hardEndY;
+        if (
+          sigTopPx > cursorY + minSlicePx &&
+          sigTopPx < hardEndY &&
+          sigBottomPx > hardEndY
+        ) {
+          chosenEndY = sigTopPx;
+        } else {
+          // Snap to the nearest safe row/section boundary <= hardEndY
+          let bestBreak = -1;
+          for (let i = sortedBreakPx.length - 1; i >= 0; i -= 1) {
+            const bp = sortedBreakPx[i];
+            if (bp <= hardEndY && bp >= cursorY + minSlicePx) {
+              bestBreak = bp;
+              break;
+            }
+          }
+          if (bestBreak > cursorY) {
+            chosenEndY = bestBreak;
+          }
+        }
+
+        if (chosenEndY <= cursorY) {
+          chosenEndY = hardEndY;
+        }
+        slices.push({ startY: cursorY, endY: chosenEndY });
+        cursorY = chosenEndY;
+      }
+
+      const totalPages = Math.max(1, slices.length);
+
+      slices.forEach((slice, pageIndex) => {
+        const sliceHeightPx = Math.max(1, slice.endY - slice.startY);
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = canvas.width;
+        pageCanvas.height = fullPageCanvasHeightPx;
+        const ctx = pageCanvas.getContext('2d');
         if (ctx) {
           ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+          ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
           ctx.drawImage(
             canvas,
             0,
-            offsetY,
+            slice.startY,
             canvas.width,
             sliceHeightPx,
             0,
@@ -394,8 +566,8 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           );
           paintPayslipCanvasWatermark(
             ctx,
-            sliceCanvas.width,
-            sliceCanvas.height,
+            pageCanvas.width,
+            pageCanvas.height,
             watermarkInfo,
             pageIndex,
             totalPages,
@@ -403,26 +575,33 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           );
         }
 
-        const imgData = sliceCanvas.toDataURL('image/png');
-        const sliceHeightMm = sliceHeightPx / pxPerMm;
-        if (pageIndex > 0) pdf.addPage();
-        pdf.addImage(imgData, 'PNG', marginX, marginY, contentWidth, sliceHeightMm);
-
-        offsetY += sliceHeightPx;
-        pageIndex += 1;
-      }
+        const imgData = pageCanvas.toDataURL('image/png');
+        if (pageIndex > 0) pdf.addPage('a4', 'landscape');
+        pdf.addImage(
+          imgData,
+          'PNG',
+          marginX,
+          marginTop,
+          contentWidthMm,
+          maxContentHeightMm + footerBandMm
+        );
+      });
 
       const fileName = `PhieuLuong_VNPT_${selectedYm}.pdf`;
       pdf.save(fileName);
       showToast(
         fromPrintFallback
-          ? `Khung xem trước đang chặn lệnh In — đã tự động tải file ${fileName} (A4 ngang).`
-          : `Đã tải file PDF khổ A4 ngang: ${fileName}`,
+          ? `Khung xem trước đang chặn lệnh In — đã tự động tải file ${fileName} (A4 ngang, ${totalPages} trang).`
+          : `Đã xuất đầy đủ file PDF khổ A4 ngang (${totalPages} trang): ${fileName}`,
         'success'
       );
-    } catch {
+    } catch (err) {
+      console.error('exportPayslipToPdf failed:', err);
       showToast('Không thể tạo file PDF. Vui lòng thử lại.', 'error');
     } finally {
+      if (stagingHost && stagingHost.parentNode) {
+        stagingHost.parentNode.removeChild(stagingHost);
+      }
       setIsExportingPdf(false);
     }
   };
@@ -535,15 +714,24 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             <button
               type="button"
               disabled={isExportingPdf}
-              onClick={handlePrintPayslip}
+              onClick={() => void exportPayslipToPdf(false)}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition cursor-pointer"
             >
               {isExportingPdf ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Printer className="w-3.5 h-3.5" />
+                <FileCheck2 className="w-3.5 h-3.5" />
               )}
-              <span>{isExportingPdf ? 'Đang tạo PDF...' : 'In / Lưu PDF (Khổ ngang)'}</span>
+              <span>{isExportingPdf ? 'Đang tạo PDF...' : 'Xuất PDF (A4 ngang)'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={handlePrintPayslip}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-blue-50 disabled:opacity-60 text-blue-700 border border-blue-300 text-xs font-bold shadow-2xs transition cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>In trực tiếp</span>
             </button>
           </div>
         </div>
@@ -573,8 +761,8 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           })()}
 
           {/* Document Header, Title & Compact Landscape Staff Strip */}
-          <div className="relative z-[5] space-y-3 pb-3.5 border-b-2 border-slate-800">
-            <div className="flex flex-col sm:flex-row print:flex-row sm:items-start print:items-start justify-between gap-3">
+          <div data-pdf-block="header" className="relative z-[5] space-y-3 pb-3.5 border-b-2 border-slate-800">
+            <div data-pdf-header-row className="flex flex-col sm:flex-row print:flex-row sm:items-start print:items-start justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-white border border-blue-200 flex items-center justify-center shrink-0 p-1">
                   <VnptLogo />
@@ -637,7 +825,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex sm:flex-col print:flex-col items-center sm:items-end print:items-end justify-between gap-0.5 text-[11px] shrink-0 sm:text-right print:text-right">
+              <div data-pdf-header-meta className="flex sm:flex-col print:flex-col items-center sm:items-end print:items-end justify-between gap-0.5 text-[11px] shrink-0 sm:text-right print:text-right">
                 <div className="text-slate-600">
                   Ngày lập phiếu:{' '}
                   <strong className="text-slate-900">{formatDateVN(getTodayISODate())}</strong>
@@ -673,7 +861,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-12 print:grid-cols-12 gap-x-5 gap-y-2 text-[11px]">
+              <div data-pdf-staff-grid className="grid grid-cols-2 sm:grid-cols-12 print:grid-cols-12 gap-x-5 gap-y-2 text-[11px]">
                 <div className="min-w-0 sm:col-span-3 print:col-span-3">
                   <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                     Họ và tên
@@ -723,8 +911,8 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           </div>
 
           {/* 3 Summary Boxes + Vietnamese Words */}
-          <div className="space-y-2">
-            <div className="grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-3">
+          <div data-pdf-block="summary" className="space-y-2">
+            <div data-pdf-summary-grid className="grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-3">
               <div className="px-3.5 py-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
                   1. Tổng lương đơn giá
@@ -767,9 +955,9 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             </div>
           </div>
 
-          {/* Table 1 — Landscape Wide Columns */}
+          {/* Table 1 — Landscape Proportional Columns (Fits 100% A4 Landscape) */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div data-pdf-block="t1-heading" className="flex items-center justify-between">
               <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
                 I. Hợp đồng xuất hóa đơn trong kỳ ({formatPeriodLabel(selectedYm)})
               </h4>
@@ -778,49 +966,65 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
               </span>
             </div>
             <div className="overflow-x-auto border border-slate-300 rounded-lg">
-              <table className="w-full text-left border-collapse text-[10.5px] print:text-[10px]">
+              <table className="w-full min-w-[1060px] print:min-w-0 table-fixed text-left border-collapse text-[10.5px] print:text-[9.5px]">
+                <colgroup>
+                  <col style={{ width: '2.8%' }} />
+                  <col style={{ width: '6.2%' }} />
+                  <col style={{ width: '6.2%' }} />
+                  <col style={{ width: '7.6%' }} />
+                  <col style={{ width: '8.0%' }} />
+                  <col style={{ width: '17.4%' }} />
+                  <col style={{ width: '10.6%' }} />
+                  <col style={{ width: '3.2%' }} />
+                  <col style={{ width: '8.4%' }} />
+                  <col style={{ width: '3.8%' }} />
+                  <col style={{ width: '7.6%' }} />
+                  <col style={{ width: '6.5%' }} />
+                  <col style={{ width: '3.8%' }} />
+                  <col style={{ width: '7.9%' }} />
+                </colgroup>
                 <thead className="bg-slate-100 text-slate-900 border-b border-slate-300">
                   <tr>
-                    <th className="px-1.5 py-2 font-bold text-center border-r border-slate-300 w-8">
+                    <th className="px-1 py-2 font-bold text-center border-r border-slate-300">
                       STT
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
                       Ngày tạo HĐ
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
                       Ngày xuất HĐ
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
                       Mã thanh toán
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
                       Mã thuê bao
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[230px] w-[26%]">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300">
                       Khách hàng
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[115px]">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300">
                       Dịch vụ
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
-                      SL DV
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                      SL
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
                       Đơn giá trước thuế
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
                       % ĐG
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
                       Lương ĐG
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
                       Ngày TT
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
                       % HH
                     </th>
-                    <th className="px-1.5 py-2 font-bold text-right whitespace-nowrap">Hoa hồng</th>
+                    <th className="px-1 py-2 font-bold text-right leading-tight">Hoa hồng</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -833,46 +1037,46 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                   ) : (
                     newInPeriod.map(({ rec, m }, i) => (
                       <tr key={rec.id}>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
                           {i + 1}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num">
                           {formatDateVN(rec.contractDate)}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap font-medium">
+                        <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num font-medium">
                           {formatDateVN(rec.invoiceDate)}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 border-r border-slate-300 break-words leading-snug">
                           {rec.paymentCode}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap text-slate-700">
+                        <td className="px-1 py-1.5 border-r border-slate-300 text-slate-700 break-words leading-snug">
                           {rec.subscriberCode}
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-300 font-semibold min-w-[230px] leading-snug">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 font-semibold break-words leading-snug">
                           {rec.customerName}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 min-w-[115px]">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 break-words leading-snug">
                           {parseRecordServices(rec).join(', ')}
                         </td>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap font-semibold">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num font-semibold">
                           {formatQtyVN(m.serviceQty)}
                         </td>
-                        <td className="px-1.5 py-1.5 text-right border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-right border-r border-slate-300 payslip-nowrap-num">
                           {formatVND(m.feePreTax)}
                         </td>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
                           {m.unitSalaryPct}%
                         </td>
-                        <td className="px-1.5 py-1.5 text-right font-bold border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-right font-bold border-r border-slate-300 payslip-nowrap-num">
                           {formatVND(m.unitSalaryAmount)}
                         </td>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
                           {rec.paymentDate ? formatDateVN(rec.paymentDate) : 'Chưa TT'}
                         </td>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
                           {m.commissionPct}%
                         </td>
-                        <td className="px-1.5 py-1.5 text-right font-bold whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-right font-bold payslip-nowrap-num">
                           {formatVND(m.commissionAmount)}
                         </td>
                       </tr>
@@ -884,15 +1088,15 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                     <td colSpan={8} className="px-2 py-2 text-right border-r border-slate-300">
                       Cộng mục I ({newInPeriod.length} HĐ):
                     </td>
-                    <td className="px-1.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">
+                    <td className="px-1 py-2 text-right border-r border-slate-300 payslip-nowrap-num">
                       {formatVND(t1Fee)}
                     </td>
-                    <td className="px-1.5 py-2 border-r border-slate-300" />
-                    <td className="px-1.5 py-2 text-right text-indigo-800 border-r border-slate-300 whitespace-nowrap">
+                    <td className="px-1 py-2 border-r border-slate-300" />
+                    <td className="px-1 py-2 text-right text-indigo-800 border-r border-slate-300 payslip-nowrap-num">
                       {formatVND(t1Unit)}
                     </td>
-                    <td colSpan={2} className="px-1.5 py-2 border-r border-slate-300" />
-                    <td className="px-1.5 py-2 text-right text-emerald-800 whitespace-nowrap">
+                    <td colSpan={2} className="px-1 py-2 border-r border-slate-300" />
+                    <td className="px-1 py-2 text-right text-emerald-800 payslip-nowrap-num">
                       {formatVND(t1Comm)}
                     </td>
                   </tr>
@@ -901,9 +1105,9 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
             </div>
           </div>
 
-          {/* Table 2 — Landscape Wide Columns */}
+          {/* Table 2 — Landscape Proportional Columns (Fits 100% A4 Landscape) */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div data-pdf-block="t2-heading" className="flex items-center justify-between">
               <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
                 II. Hợp đồng kỳ trước khách thanh toán trong kỳ ({formatPeriodLabel(selectedYm)})
               </h4>
@@ -912,43 +1116,57 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
               </span>
             </div>
             <div className="overflow-x-auto border border-slate-300 rounded-lg">
-              <table className="w-full text-left border-collapse text-[10.5px] print:text-[10px]">
+              <table className="w-full min-w-[1000px] print:min-w-0 table-fixed text-left border-collapse text-[10.5px] print:text-[9.5px]">
+                <colgroup>
+                  <col style={{ width: '3.0%' }} />
+                  <col style={{ width: '6.5%' }} />
+                  <col style={{ width: '6.8%' }} />
+                  <col style={{ width: '8.5%' }} />
+                  <col style={{ width: '9.0%' }} />
+                  <col style={{ width: '20.5%' }} />
+                  <col style={{ width: '12.5%' }} />
+                  <col style={{ width: '3.5%' }} />
+                  <col style={{ width: '9.2%' }} />
+                  <col style={{ width: '7.0%' }} />
+                  <col style={{ width: '4.3%' }} />
+                  <col style={{ width: '9.2%' }} />
+                </colgroup>
                 <thead className="bg-slate-100 text-slate-900 border-b border-slate-300">
                   <tr>
-                    <th className="px-1.5 py-2 font-bold text-center border-r border-slate-300 w-8">
+                    <th className="px-1 py-2 font-bold text-center border-r border-slate-300">
                       STT
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
                       Kỳ gốc
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
                       Ngày xuất HĐ
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
                       Mã thanh toán
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
                       Mã thuê bao
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[240px] w-[28%]">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300">
                       Khách hàng
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 min-w-[120px]">
+                    <th className="px-1.5 py-2 font-bold border-r border-slate-300">
                       Dịch vụ
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
-                      SL DV
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                      SL
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-right whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
                       Đơn giá trước thuế
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
                       Ngày TT
                     </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300 text-center whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
                       % HH
                     </th>
-                    <th className="px-1.5 py-2 font-bold text-right whitespace-nowrap">
+                    <th className="px-1 py-2 font-bold text-right leading-tight">
                       Hoa hồng thực nhận
                     </th>
                   </tr>
@@ -963,40 +1181,40 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                   ) : (
                     priorPaidInPeriod.map(({ rec, m }, i) => (
                       <tr key={rec.id}>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
                           {i + 1}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap text-slate-600 font-medium">
+                        <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num text-slate-600 font-medium">
                           Kỳ {formatPeriodLabel(m.invoiceMonth || m.contractMonth)}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num">
                           {formatDateVN(rec.invoiceDate || rec.contractDate)}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 border-r border-slate-300 break-words leading-snug">
                           {rec.paymentCode}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 whitespace-nowrap text-slate-700">
+                        <td className="px-1 py-1.5 border-r border-slate-300 text-slate-700 break-words leading-snug">
                           {rec.subscriberCode}
                         </td>
-                        <td className="px-2 py-1.5 border-r border-slate-300 font-semibold min-w-[240px] leading-snug">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 font-semibold break-words leading-snug">
                           {rec.customerName}
                         </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 min-w-[120px]">
+                        <td className="px-1.5 py-1.5 border-r border-slate-300 break-words leading-snug">
                           {parseRecordServices(rec).join(', ')}
                         </td>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap font-semibold">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num font-semibold">
                           {formatQtyVN(m.serviceQty)}
                         </td>
-                        <td className="px-1.5 py-1.5 text-right border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-right border-r border-slate-300 payslip-nowrap-num">
                           {formatVND(m.feePreTax)}
                         </td>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
                           {formatDateVN(rec.paymentDate)}
                         </td>
-                        <td className="px-1.5 py-1.5 text-center border-r border-slate-300 whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
                           {m.commissionPct}%
                         </td>
-                        <td className="px-1.5 py-1.5 text-right font-bold whitespace-nowrap">
+                        <td className="px-1 py-1.5 text-right font-bold payslip-nowrap-num">
                           {formatVND(m.commissionAmount)}
                         </td>
                       </tr>
@@ -1008,11 +1226,11 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
                     <td colSpan={8} className="px-2 py-2 text-right border-r border-slate-300">
                       Cộng mục II ({priorPaidInPeriod.length} HĐ):
                     </td>
-                    <td className="px-1.5 py-2 text-right border-r border-slate-300 whitespace-nowrap">
+                    <td className="px-1 py-2 text-right border-r border-slate-300 payslip-nowrap-num">
                       {formatVND(t2Fee)}
                     </td>
-                    <td colSpan={2} className="px-1.5 py-2 border-r border-slate-300" />
-                    <td className="px-1.5 py-2 text-right text-emerald-800 whitespace-nowrap">
+                    <td colSpan={2} className="px-1 py-2 border-r border-slate-300" />
+                    <td className="px-1 py-2 text-right text-emerald-800 payslip-nowrap-num">
                       {formatVND(t2Comm)}
                     </td>
                   </tr>

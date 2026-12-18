@@ -1140,16 +1140,21 @@ tr.data-row:hover td.sticky-col-stt {
 .dark-theme .qr-light-frame .text-emerald-700 { color: #047857 !important; }
 .dark-theme .qr-light-frame .bg-slate-100 { background-color: #f1f5f9 !important; color: #334155 !important; }
 
+.payslip-nowrap-num {
+  white-space: nowrap;
+}
+
 /* Payslip A4 Landscape Print Styles & Payment Notice A4 Portrait Print Styles */
 @media print {
   @page {
     size: A4 landscape;
-    margin: 10mm 11mm;
+    margin: 7mm 8mm;
   }
   html,
   body {
     background: #ffffff !important;
     height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
   }
   body * {
@@ -1162,7 +1167,13 @@ tr.data-row:hover td.sticky-col-stt {
   }
   body:not([data-print-doc="payment-notice"]) #payslipModal {
     position: absolute !important;
-    inset: 0 !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
     background: #ffffff !important;
     padding: 0 !important;
     margin: 0 !important;
@@ -1175,8 +1186,10 @@ tr.data-row:hover td.sticky-col-stt {
     border: none !important;
     max-width: 100% !important;
     width: 100% !important;
+    height: auto !important;
     padding: 0 !important;
     margin: 0 !important;
+    overflow: visible !important;
   }
 
   body[data-print-doc="payment-notice"] #paymentNoticeModal,
@@ -1186,7 +1199,11 @@ tr.data-row:hover td.sticky-col-stt {
   }
   body[data-print-doc="payment-notice"] #paymentNoticeModal {
     position: absolute !important;
-    inset: 0 !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: auto !important;
+    height: auto !important;
     background: #ffffff !important;
     padding: 0 !important;
     margin: 0 !important;
@@ -1207,7 +1224,12 @@ tr.data-row:hover td.sticky-col-stt {
   }
   #payslipPrintArea,
   #paymentNoticePrintArea {
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    margin: 0 !important;
     border: none !important;
+    border-radius: 0 !important;
     padding: 0 !important;
     box-shadow: none !important;
     color: #0f172a !important;
@@ -1218,8 +1240,31 @@ tr.data-row:hover td.sticky-col-stt {
   #payslipPrintArea .overflow-x-auto,
   #paymentNoticePrintArea .overflow-x-auto {
     overflow: visible !important;
+    max-width: 100% !important;
   }
-  #payslipPrintArea table,
+  #payslipPrintArea .truncate {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+  }
+  #payslipPrintArea table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed !important;
+    font-size: 8.5pt !important;
+    page-break-inside: auto;
+  }
+  #payslipPrintArea th,
+  #payslipPrintArea td {
+    padding: 3px 4px !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    white-space: normal !important;
+  }
+  #payslipPrintArea .payslip-nowrap-num {
+    white-space: nowrap !important;
+    word-break: normal !important;
+  }
   #paymentNoticePrintArea table {
     page-break-inside: auto;
   }
