@@ -31,8 +31,12 @@ import {
   buildCustomerReminderMessage,
   buildMorningDigestReply,
   claimMorningDigestSlotInFirestore,
+  claimPeriodicReportSlotInFirestore,
+  claimTelegramUpdateInFirestore,
+  fetchCustomPresetsFromFirestore,
   fetchFullUserDocFromFirestore,
   fetchMorningDigestConfigFromFirestore,
+  fetchTelegramPollOffsetFromFirestore,
   formatTelegramQuoteReply,
   generateTelegramContractDocx,
   generateTelegramVietQrPhoto,
@@ -40,6 +44,7 @@ import {
   matchReceiptToProjectRecords,
   parseCustomerCardWithGemini,
   parsePaymentOrInvoiceReceiptWithGemini,
+  saveCustomPresetsToFirestore,
   saveMorningDigestConfigToFirestore,
   transcribeTelegramVoiceWithGemini,
   updateRecordBillingOrPaymentInFirestore,
@@ -5297,7 +5302,21 @@ async function startServer() {
   const processedTelegramUpdateIds = new Set<number>(
     telegramState.items.map((it) => it.updateId).filter((n) => Number.isFinite(n) && n > 0)
   );
+  const processedTelegramMsgKeys = new Set<string>();
   const linkFailuresByChat = new Map<string, number[]>();
+  let customPresetsSyncedFromCloud = false;
+
+  async function ensureCustomPresetsSyncedFromFirestore(): Promise<TelegramCustomPreset[]> {
+    if (!customPresetsSyncedFromCloud) {
+      customPresetsSyncedFromCloud = true;
+      const remote = await fetchCustomPresetsFromFirestore().catch(() => null);
+      if (Array.isArray(remote) && remote.length > 0) {
+        telegramState.customPresets = sanitizeCustomTelegramPresets(remote);
+        saveTelegramState();
+      }
+    }
+    return sanitizeCustomTelegramPresets(telegramState.customPresets);
+  }
 
   let telegramCatalogContext: {
     availableServices: string[];
@@ -5959,6 +5978,389 @@ async function startServer() {
     return chunks.join("\n\n").trim();
   }
 
+  interface DirectoryCustomerLite {
+    customerName: string;
+    taxId: string;
+    customerAddress: string;
+    representativeName: string;
+    customerPhone: string;
+  }
+
+  function normalizeLookupTextServer(s: string): string {
+    return String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function levenshteinSmallServer(a: string, b: string): number {
+    if (a === b) return 0;
+    if (!a.length) return b.length;
+    if (!b.length) return a.length;
+    if (Math.abs(a.length - b.length) > 2) return 3;
+    const dp: number[] = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      let prev = dp[0];
+      dp[0] = i;
+      for (let j = 1; j <= b.length; j++) {
+        const temp = dp[j];
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+        prev = temp;
+      }
+    }
+    return dp[b.length];
+  }
+
+  function pushDirectoryCustomer(
+    map: Map<string, DirectoryCustomerLite>,
+    c: Partial<DirectoryCustomerLite>
+  ) {
+    const name = String(c.customerName || "").trim();
+    const tax = String(c.taxId || "").trim();
+    if (!name && !tax) return;
+    const taxKey = tax.replace(/[\s-]+/g, "").toLowerCase();
+    const nameKey = normalizeLookupTextServer(name);
+    const key = taxKey ? `t:${taxKey}` : `n:${nameKey}`;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, {
+        customerName: name || tax,
+        taxId: tax,
+        customerAddress: String(c.customerAddress || "").trim(),
+        representativeName: String(c.representativeName || "").trim(),
+        customerPhone: String(c.customerPhone || "").trim(),
+      });
+    } else {
+      if (!existing.taxId && tax) existing.taxId = tax;
+      if (name.length > existing.customerName.length) existing.customerName = name;
+      if (!existing.customerAddress && c.customerAddress) {
+        existing.customerAddress = String(c.customerAddress).trim();
+      }
+      if (!existing.representativeName && c.representativeName) {
+        existing.representativeName = String(c.representativeName).trim();
+      }
+      if (!existing.customerPhone && c.customerPhone) {
+        existing.customerPhone = String(c.customerPhone).trim();
+      }
+    }
+  }
+
+  async function loadOwnerCustomersForLookup(
+    ownerUsername: string
+  ): Promise<DirectoryCustomerLite[]> {
+    const uname = String(ownerUsername || "").trim().toLowerCase();
+    const map = new Map<string, DirectoryCustomerLite>();
+    const fullDoc = uname ? await fetchFullUserDocFromFirestore(uname).catch(() => null) : null;
+    if (fullDoc?.data) {
+      if (Array.isArray(fullDoc.data.savedCustomers)) {
+        for (const rawC of fullDoc.data.savedCustomers as Array<Record<string, unknown>>) {
+          pushDirectoryCustomer(map, {
+            customerName: String(rawC?.customerName || ""),
+            taxId: String(rawC?.taxId || ""),
+            customerAddress: String(rawC?.customerAddress || ""),
+            representativeName: String(rawC?.representativeName || ""),
+            customerPhone: String(rawC?.customerPhone || ""),
+          });
+        }
+      }
+      if (Array.isArray(fullDoc.data.records)) {
+        for (const rawR of fullDoc.data.records as Array<Record<string, unknown>>) {
+          pushDirectoryCustomer(map, {
+            customerName: String(rawR?.customerName || ""),
+            taxId: String(rawR?.taxId || ""),
+            customerAddress: String(rawR?.customerAddress || ""),
+            representativeName: String(rawR?.representativeName || ""),
+            customerPhone: String(rawR?.customerPhone || ""),
+          });
+        }
+      }
+    }
+    const ws = uname ? telegramState.workspaceCache?.[uname] : undefined;
+    if (ws?.records) {
+      for (const r of ws.records) {
+        pushDirectoryCustomer(map, {
+          customerName: r.customerName,
+          taxId: r.taxId,
+          customerPhone: r.customerPhone,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.customerName.localeCompare(b.customerName, "vi")
+    );
+  }
+
+  async function loadCustomersWithFallback(
+    preferredOwner: string,
+    explicitOwner?: string
+  ): Promise<{ ownerUsername: string; customers: DirectoryCustomerLite[] }> {
+    const cleanExplicit = String(explicitOwner || "").trim().toLowerCase();
+    if (cleanExplicit) {
+      return {
+        ownerUsername: cleanExplicit,
+        customers: await loadOwnerCustomersForLookup(cleanExplicit),
+      };
+    }
+
+    const cleanPreferred =
+      String(preferredOwner || "").trim().toLowerCase() || MORNING_DIGEST_DEFAULT_OWNER;
+    let customers = await loadOwnerCustomersForLookup(cleanPreferred);
+    let effectiveOwner = cleanPreferred;
+
+    if (
+      (customers.length === 0 || (cleanPreferred === "admin" && customers.length <= 1)) &&
+      cleanPreferred !== MORNING_DIGEST_DEFAULT_OWNER
+    ) {
+      const defaultCusts = await loadOwnerCustomersForLookup(MORNING_DIGEST_DEFAULT_OWNER);
+      if (defaultCusts.length > customers.length) {
+        customers = defaultCusts;
+        effectiveOwner = MORNING_DIGEST_DEFAULT_OWNER;
+      }
+    }
+
+    if (customers.length === 0) {
+      const members = await listAllActiveMemberDocsFromFirestore().catch(() => []);
+      const combined = new Map<string, DirectoryCustomerLite>();
+      for (const m of members) {
+        const list = await loadOwnerCustomersForLookup(m.username);
+        for (const c of list) pushDirectoryCustomer(combined, c);
+      }
+      if (combined.size > 0) {
+        customers = Array.from(combined.values()).sort((a, b) =>
+          a.customerName.localeCompare(b.customerName, "vi")
+        );
+        effectiveOwner = "toàn nhóm";
+      }
+    }
+
+    return { ownerUsername: effectiveOwner, customers };
+  }
+
+  function fuzzyMatchCustomersList(
+    customers: DirectoryCustomerLite[],
+    rawQuery: string
+  ): Array<{ customer: DirectoryCustomerLite; score: number }> {
+    const normQ = normalizeLookupTextServer(rawQuery);
+    const qDigits = String(rawQuery || "").replace(/[\s-]+/g, "").toLowerCase();
+    if (!normQ && !qDigits) return [];
+    const qTokens = normQ.split(" ").filter((t) => t.length >= 2);
+
+    const scored: Array<{ customer: DirectoryCustomerLite; score: number }> = [];
+    for (const c of customers) {
+      const cTax = c.taxId.replace(/[\s-]+/g, "").toLowerCase();
+      const cNameNorm = normalizeLookupTextServer(c.customerName);
+      const cNameCompact = cNameNorm.replace(/\s+/g, "");
+      const qCompact = normQ.replace(/\s+/g, "");
+      const cTokens = cNameNorm.split(" ").filter(Boolean);
+
+      let score = 0;
+      if (qDigits.length >= 4 && cTax) {
+        if (cTax === qDigits) score = Math.max(score, 100);
+        else if (cTax.includes(qDigits)) score = Math.max(score, 96);
+      }
+      if (normQ.length >= 2 && cNameNorm) {
+        if (cNameNorm === normQ) score = Math.max(score, 99);
+        else if (cNameNorm.includes(normQ)) score = Math.max(score, 94);
+        else if (qCompact.length >= 4 && cNameCompact.includes(qCompact)) {
+          score = Math.max(score, 90);
+        } else if (qTokens.length > 0) {
+          let matchedTokens = 0;
+          let strongMatches = 0;
+          for (const qt of qTokens) {
+            const exactOrSub = cTokens.some(
+              (ct) => ct === qt || (qt.length >= 3 && ct.includes(qt))
+            );
+            if (exactOrSub) {
+              matchedTokens += 1;
+              strongMatches += 1;
+              continue;
+            }
+            if (qt.length >= 4) {
+              const typoOk = cTokens.some(
+                (ct) => ct.length >= 4 && levenshteinSmallServer(qt, ct) <= 1
+              );
+              if (typoOk) {
+                matchedTokens += 0.85;
+              }
+            }
+          }
+          const ratio = matchedTokens / qTokens.length;
+          if (ratio >= 0.99) {
+            score = Math.max(score, strongMatches === qTokens.length ? 88 : 80);
+          } else if (ratio >= 0.65 && matchedTokens >= 2) {
+            score = Math.max(score, Math.round(62 + ratio * 20));
+          } else if (qTokens.length === 1 && ratio >= 0.8) {
+            score = Math.max(score, 74);
+          }
+        }
+      }
+      if (score >= 60) {
+        scored.push({ customer: c, score });
+      }
+    }
+    scored.sort(
+      (a, b) =>
+        b.score - a.score || a.customer.customerName.localeCompare(b.customer.customerName, "vi")
+    );
+    return scored;
+  }
+
+  function formatCustomerMstResultHtml(
+    customers: DirectoryCustomerLite[],
+    query: string,
+    ownerLabel: string,
+    detailed = false
+  ): string {
+    const cleanQ = String(query || "").trim();
+    if (cleanQ) {
+      const matches = fuzzyMatchCustomersList(customers, cleanQ);
+      if (matches.length === 0) {
+        return (
+          `⚠️ Không tìm thấy khách hàng nào khớp với <b>"${escapeTelegramHtml(
+            cleanQ
+          )}"</b> trong danh bạ (${escapeTelegramHtml(ownerLabel)}).\n` +
+          `💡 Bấm nút <b>DS Mã số thuế (MST)</b> hoặc gõ <code>/mst</code> để xem toàn bộ danh sách khách hàng đã lưu.`
+        );
+      }
+      const top = matches.slice(0, 15);
+      const lines = top.map((m, idx) => {
+        const c = m.customer;
+        const mstStr = c.taxId
+          ? `<code>${escapeTelegramHtml(c.taxId)}</code>`
+          : `<i>(Chưa có MST)</i>`;
+        if (detailed || top.length <= 5) {
+          return (
+            `${idx + 1}. <b>${escapeTelegramHtml(c.customerName)}</b>\n` +
+            `   • MST/CCCD: ${mstStr}` +
+            (c.customerPhone ? ` • SĐT: <code>${escapeTelegramHtml(c.customerPhone)}</code>` : "") +
+            (c.representativeName
+              ? `\n   • Đại diện: ${escapeTelegramHtml(c.representativeName)}`
+              : "") +
+            (c.customerAddress ? `\n   • Đ/c: ${escapeTelegramHtml(c.customerAddress)}` : "")
+          );
+        }
+        return `${idx + 1}. ${mstStr} — <b>${escapeTelegramHtml(c.customerName)}</b>`;
+      });
+      const extra =
+        matches.length > top.length
+          ? `\n<i>... và còn ${matches.length - top.length} kết quả khác, hãy gõ tên cụ thể hơn.</i>`
+          : "";
+      return (
+        `🔎 <b>Tìm thấy ${matches.length} khách hàng khớp "${escapeTelegramHtml(cleanQ)}":</b>\n` +
+        lines.join("\n") +
+        extra
+      );
+    }
+
+    if (customers.length === 0) {
+      return `📭 Danh bạ tài khoản <b>${escapeTelegramHtml(ownerLabel)}</b> chưa có khách hàng nào được lưu.`;
+    }
+    const lines = customers.map((c, idx) => {
+      const mstStr = c.taxId
+        ? `<code>${escapeTelegramHtml(c.taxId)}</code>`
+        : `<i>(Chưa có MST)</i>`;
+      return `${idx + 1}. ${mstStr} — <b>${escapeTelegramHtml(c.customerName)}</b>`;
+    });
+    return (
+      lines.join("\n") +
+      `\n\n💡 <i>Mẹo: Chạm vào mã số thuế để sao chép nhanh, hoặc nhắn <code>mst tên_khách_hàng</code> (gần đúng) để lọc ngay.</i>`
+    );
+  }
+
+  async function sendTelegramLongHtml(
+    botToken: string,
+    targetChatId: string,
+    htmlText: string,
+    replyToMsgId?: number,
+    replyMarkup?: TelegramInlineKeyboardMarkup
+  ) {
+    const MAX_CHUNK = 3700;
+    if (htmlText.length <= MAX_CHUNK) {
+      await sendTelegramMessage(botToken, targetChatId, htmlText, {
+        ...(replyToMsgId ? { replyToMessageId: replyToMsgId } : {}),
+        ...(replyMarkup ? { replyMarkup } : {}),
+      });
+      return;
+    }
+    const rawLines = htmlText.split("\n");
+    const chunks: string[] = [];
+    let current = "";
+    for (const line of rawLines) {
+      const candidate = current ? `${current}\n${line}` : line;
+      if (candidate.length > MAX_CHUNK && current) {
+        chunks.push(current);
+        current = line;
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) chunks.push(current);
+    for (let i = 0; i < chunks.length; i++) {
+      await sendTelegramMessage(botToken, targetChatId, chunks[i], {
+        ...(i === 0 && replyToMsgId ? { replyToMessageId: replyToMsgId } : {}),
+        ...(i === chunks.length - 1 && replyMarkup ? { replyMarkup } : {}),
+      });
+    }
+  }
+
+  async function buildCustomerMstResponseHtml(params: {
+    preferredOwner: string;
+    explicitOwner?: string;
+    queryArg?: string;
+  }): Promise<string> {
+    const cleanQ = String(params.queryArg || "").trim();
+    const { ownerUsername, customers } = await loadCustomersWithFallback(
+      params.preferredOwner,
+      params.explicitOwner
+    );
+    const ownerLabel = ownerUsername.startsWith("@") || ownerUsername === "toàn nhóm"
+      ? ownerUsername
+      : `@${ownerUsername}`;
+
+    if (cleanQ && /^\d{10}(?:\d{3})?$/.test(cleanQ.replace(/[\s-]+/g, ""))) {
+      const localMatches = fuzzyMatchCustomersList(customers, cleanQ);
+      const taxRes = await lookupEnterpriseByTaxServer(cleanQ).catch(() => null);
+      const sections: string[] = [];
+      if (localMatches.length > 0) {
+        sections.push(formatCustomerMstResultHtml(customers, cleanQ, ownerLabel, true));
+      }
+      if (taxRes?.ok) {
+        const p = taxRes.payload;
+        sections.push(
+          `🏛️ <b>Thông tin Thuế doanh nghiệp</b>\n` +
+            `• Tên: <b>${escapeTelegramHtml(p.customerName)}</b>\n` +
+            `• MST: <code>${escapeTelegramHtml(p.taxId)}</code>\n` +
+            (p.address ? `• Địa chỉ: ${escapeTelegramHtml(p.address)}\n` : "") +
+            (p.representativeName ? `• Đại diện: ${escapeTelegramHtml(p.representativeName)}\n` : "") +
+            (p.status ? `• Trạng thái: ${escapeTelegramHtml(p.status)}\n` : "") +
+            `<i>Nguồn: ${escapeTelegramHtml(p.source)}</i>`
+        );
+      }
+      if (sections.length > 0) {
+        return sections.join("\n\n");
+      }
+      if (taxRes && !taxRes.ok) {
+        return `⚠️ ${escapeTelegramHtml(taxRes.error)}`;
+      }
+    }
+
+    if (!cleanQ) {
+      return (
+        `🧾 <b>DANH SÁCH MÃ SỐ THUẾ KHÁCH HÀNG (${escapeTelegramHtml(
+          ownerLabel
+        )} • ${customers.length} KH)</b>\n\n` +
+        formatCustomerMstResultHtml(customers, "", ownerLabel, false)
+      );
+    }
+
+    return formatCustomerMstResultHtml(customers, cleanQ, ownerLabel, false);
+  }
+
   async function processTelegramUpdate(
     botToken: string,
     update: TelegramUpdate,
@@ -5968,15 +6370,40 @@ async function startServer() {
     if (processedTelegramUpdateIds.has(update.update_id)) {
       return null;
     }
+
+    const dedupMsg = update.message || update.channel_post;
+    const dedupKey = update.callback_query
+      ? `cq:${update.callback_query.id}`
+      : dedupMsg?.chat?.id && dedupMsg?.message_id
+        ? `msg:${dedupMsg.chat.id}:${dedupMsg.message_id}`
+        : `upd:${update.update_id}`;
+
+    if (processedTelegramMsgKeys.has(dedupKey)) {
+      return null;
+    }
+
     processedTelegramUpdateIds.add(update.update_id);
     if (processedTelegramUpdateIds.size > 400) {
       const oldest = processedTelegramUpdateIds.values().next().value;
       if (typeof oldest === "number") processedTelegramUpdateIds.delete(oldest);
     }
+    processedTelegramMsgKeys.add(dedupKey);
+    if (processedTelegramMsgKeys.size > 400) {
+      const oldestKey = processedTelegramMsgKeys.values().next().value;
+      if (typeof oldestKey === "string") processedTelegramMsgKeys.delete(oldestKey);
+    }
 
-    if (update.update_id >= telegramState.updateOffset) {
-      telegramState.updateOffset = update.update_id + 1;
+    const claim = await claimTelegramUpdateInFirestore({
+      updateId: update.update_id,
+      dedupKey,
+    });
+    const nextOffset = Math.max(telegramState.updateOffset, claim.nextOffset, update.update_id + 1);
+    if (nextOffset > telegramState.updateOffset) {
+      telegramState.updateOffset = nextOffset;
       saveTelegramState();
+    }
+    if (!claim.claimed) {
+      return null;
     }
 
     if (update.callback_query) {
@@ -6005,6 +6432,24 @@ async function startServer() {
         await sendTelegramMessage(botToken, cqChatId, menuReply.html, {
           replyMarkup: menuReply.replyMarkup,
         });
+        return null;
+      }
+
+      if (cbData === "q:mst_list") {
+        await callTelegramApi(botToken, "sendChatAction", {
+          chat_id: cqChatId,
+          action: "typing",
+        }).catch(() => undefined);
+        const activePresets = await ensureCustomPresetsSyncedFromFirestore();
+        const mstPreset = activePresets.find((p) => p.trigger === "mst" && p.enabled);
+        const preferredOwner =
+          (mstPreset?.defaultOwner || "").trim().toLowerCase() ||
+          (ownerForChat !== "admin" ? ownerForChat : "") ||
+          MORNING_DIGEST_DEFAULT_OWNER;
+        const html = await buildCustomerMstResponseHtml({
+          preferredOwner,
+        });
+        await sendTelegramLongHtml(botToken, cqChatId, html);
         return null;
       }
 
@@ -6318,7 +6763,7 @@ async function startServer() {
             `   • <code>/luukh [ảnh GPKD/CCCD hoặc chữ]</code> — Lưu khách hàng vào Danh bạ.\n` +
             `   • <code>/nhacviec [test]</code> — Bản tin nhắc việc buổi sáng (chỉ Admin thay đổi lịch).\n` +
             `   • <b>Gửi ảnh UNC / Hóa đơn</b> kèm chữ <i>"đối soát"</i> hoặc <i>"đã thu"</i> để gạch nợ 1 chạm.\n` +
-            `4. Tra MST thuế: <code>/mst 1801234567</code> • Xem 3 tin tạo HĐ gần nhất: <code>/recent</code>.`
+            `4. <b>Danh sách MST &amp; tên KH:</b> Bấm nút <b>🧾 DS Mã số thuế (MST)</b> hoặc gõ <code>/mst</code> (hay <code>mst tên_gần_đúng</code>) • <code>/recent</code> xem 3 HĐ gần nhất.`
           : `1. Đăng nhập tài khoản <b>Admin</b> trên phần mềm → mở <b>Bot Telegram</b> → bấm <b>Tạo mã ghép nối</b>.\n` +
             `2. Gửi lệnh <code>/link MÃ_GHÉP_NỐI</code> tại đây để cấp quyền sử dụng lâu dài.`);
       await sendTelegramMessage(botToken, chatId, helpMsg, {
@@ -6530,6 +6975,7 @@ async function startServer() {
       "/recent",
       "/nhacviec",
       "/digest",
+      "/mst",
     ]);
 
     if (cleanCmd.startsWith("/")) {
@@ -6602,292 +7048,18 @@ async function startServer() {
       return null;
     }
 
-    // Check Admin-configured Custom Presets & Variables (e.g. "mst", "/mst", "mst tuyết nga", etc.)
-    const normalizeLookupText = (s: string): string =>
-      String(s || "")
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/đ/g, "d")
-        .replace(/Đ/g, "D")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, " ")
-        .trim();
-
-    const levenshteinSmall = (a: string, b: string): number => {
-      if (a === b) return 0;
-      if (!a.length) return b.length;
-      if (!b.length) return a.length;
-      if (Math.abs(a.length - b.length) > 2) return 3;
-      const dp: number[] = Array.from({ length: b.length + 1 }, (_, j) => j);
-      for (let i = 1; i <= a.length; i++) {
-        let prev = dp[0];
-        dp[0] = i;
-        for (let j = 1; j <= b.length; j++) {
-          const temp = dp[j];
-          const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-          dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
-          prev = temp;
-        }
-      }
-      return dp[b.length];
-    };
-
-    interface DirectoryCustomerLite {
-      customerName: string;
-      taxId: string;
-      customerAddress: string;
-      representativeName: string;
-      customerPhone: string;
-    }
-
-    const loadOwnerCustomersForLookup = async (
-      ownerUsername: string
-    ): Promise<DirectoryCustomerLite[]> => {
-      const uname = String(ownerUsername || "").trim().toLowerCase();
-      const map = new Map<string, DirectoryCustomerLite>();
-      const pushCust = (c: Partial<DirectoryCustomerLite>) => {
-        const name = String(c.customerName || "").trim();
-        const tax = String(c.taxId || "").trim();
-        if (!name && !tax) return;
-        const taxKey = tax.replace(/[\s-]+/g, "").toLowerCase();
-        const nameKey = normalizeLookupText(name);
-        const key = taxKey ? `t:${taxKey}` : `n:${nameKey}`;
-        const existing = map.get(key);
-        if (!existing) {
-          map.set(key, {
-            customerName: name || tax,
-            taxId: tax,
-            customerAddress: String(c.customerAddress || "").trim(),
-            representativeName: String(c.representativeName || "").trim(),
-            customerPhone: String(c.customerPhone || "").trim(),
-          });
-        } else {
-          if (!existing.taxId && tax) existing.taxId = tax;
-          if (name.length > existing.customerName.length) existing.customerName = name;
-          if (!existing.customerAddress && c.customerAddress) {
-            existing.customerAddress = String(c.customerAddress).trim();
-          }
-          if (!existing.representativeName && c.representativeName) {
-            existing.representativeName = String(c.representativeName).trim();
-          }
-          if (!existing.customerPhone && c.customerPhone) {
-            existing.customerPhone = String(c.customerPhone).trim();
-          }
-        }
-      };
-
-      const fullDoc = uname ? await fetchFullUserDocFromFirestore(uname).catch(() => null) : null;
-      if (fullDoc?.data) {
-        if (Array.isArray(fullDoc.data.savedCustomers)) {
-          for (const rawC of fullDoc.data.savedCustomers as Array<Record<string, unknown>>) {
-            pushCust({
-              customerName: String(rawC?.customerName || ""),
-              taxId: String(rawC?.taxId || ""),
-              customerAddress: String(rawC?.customerAddress || ""),
-              representativeName: String(rawC?.representativeName || ""),
-              customerPhone: String(rawC?.customerPhone || ""),
-            });
-          }
-        }
-        if (Array.isArray(fullDoc.data.records)) {
-          for (const rawR of fullDoc.data.records as Array<Record<string, unknown>>) {
-            pushCust({
-              customerName: String(rawR?.customerName || ""),
-              taxId: String(rawR?.taxId || ""),
-              customerAddress: String(rawR?.customerAddress || ""),
-              representativeName: String(rawR?.representativeName || ""),
-              customerPhone: String(rawR?.customerPhone || ""),
-            });
-          }
-        }
-      }
-      const ws = uname ? telegramState.workspaceCache?.[uname] : undefined;
-      if (ws?.records) {
-        for (const r of ws.records) {
-          pushCust({
-            customerName: r.customerName,
-            taxId: r.taxId,
-            customerPhone: r.customerPhone,
-          });
-        }
-      }
-      return Array.from(map.values()).sort((a, b) =>
-        a.customerName.localeCompare(b.customerName, "vi")
-      );
-    };
-
-    const fuzzyMatchCustomersList = (
-      customers: DirectoryCustomerLite[],
-      rawQuery: string
-    ): Array<{ customer: DirectoryCustomerLite; score: number }> => {
-      const normQ = normalizeLookupText(rawQuery);
-      const qDigits = String(rawQuery || "").replace(/[\s-]+/g, "").toLowerCase();
-      if (!normQ && !qDigits) return [];
-      const qTokens = normQ.split(" ").filter((t) => t.length >= 2);
-
-      const scored: Array<{ customer: DirectoryCustomerLite; score: number }> = [];
-      for (const c of customers) {
-        const cTax = c.taxId.replace(/[\s-]+/g, "").toLowerCase();
-        const cNameNorm = normalizeLookupText(c.customerName);
-        const cNameCompact = cNameNorm.replace(/\s+/g, "");
-        const qCompact = normQ.replace(/\s+/g, "");
-        const cTokens = cNameNorm.split(" ").filter(Boolean);
-
-        let score = 0;
-        if (qDigits.length >= 4 && cTax) {
-          if (cTax === qDigits) score = Math.max(score, 100);
-          else if (cTax.includes(qDigits)) score = Math.max(score, 96);
-        }
-        if (normQ.length >= 2 && cNameNorm) {
-          if (cNameNorm === normQ) score = Math.max(score, 99);
-          else if (cNameNorm.includes(normQ)) score = Math.max(score, 94);
-          else if (qCompact.length >= 4 && cNameCompact.includes(qCompact)) {
-            score = Math.max(score, 90);
-          } else if (qTokens.length > 0) {
-            let matchedTokens = 0;
-            let strongMatches = 0;
-            for (const qt of qTokens) {
-              const exactOrSub = cTokens.some(
-                (ct) => ct === qt || (qt.length >= 3 && ct.includes(qt))
-              );
-              if (exactOrSub) {
-                matchedTokens += 1;
-                strongMatches += 1;
-                continue;
-              }
-              if (qt.length >= 4) {
-                const typoOk = cTokens.some(
-                  (ct) => ct.length >= 4 && levenshteinSmall(qt, ct) <= 1
-                );
-                if (typoOk) {
-                  matchedTokens += 0.85;
-                }
-              }
-            }
-            const ratio = matchedTokens / qTokens.length;
-            if (ratio >= 0.99) {
-              score = Math.max(score, strongMatches === qTokens.length ? 88 : 80);
-            } else if (ratio >= 0.65 && matchedTokens >= 2) {
-              score = Math.max(score, Math.round(62 + ratio * 20));
-            } else if (qTokens.length === 1 && ratio >= 0.8) {
-              score = Math.max(score, 74);
-            }
-          }
-        }
-        if (score >= 60) {
-          scored.push({ customer: c, score });
-        }
-      }
-      scored.sort((a, b) => b.score - a.score || a.customer.customerName.localeCompare(b.customer.customerName, "vi"));
-      return scored;
-    };
-
-    const formatCustomerMstResultHtml = (
-      customers: DirectoryCustomerLite[],
-      query: string,
-      ownerLabel: string,
-      detailed = false
-    ): string => {
-      const cleanQ = String(query || "").trim();
-      if (cleanQ) {
-        const matches = fuzzyMatchCustomersList(customers, cleanQ);
-        if (matches.length === 0) {
-          return (
-            `⚠️ Không tìm thấy khách hàng nào khớp với <b>"${escapeTelegramHtml(
-              cleanQ
-            )}"</b> trong danh bạ (${escapeTelegramHtml(ownerLabel)}).\n` +
-            `💡 Gõ <code>mst</code> để xem toàn bộ danh sách MST khách hàng đã lưu.`
-          );
-        }
-        const top = matches.slice(0, 15);
-        const lines = top.map((m, idx) => {
-          const c = m.customer;
-          const mstStr = c.taxId
-            ? `<code>${escapeTelegramHtml(c.taxId)}</code>`
-            : `<i>(Chưa có MST)</i>`;
-          if (detailed || top.length <= 5) {
-            return (
-              `${idx + 1}. <b>${escapeTelegramHtml(c.customerName)}</b>\n` +
-              `   • MST/CCCD: ${mstStr}` +
-              (c.customerPhone ? ` • SĐT: <code>${escapeTelegramHtml(c.customerPhone)}</code>` : "") +
-              (c.representativeName
-                ? `\n   • Đại diện: ${escapeTelegramHtml(c.representativeName)}`
-                : "") +
-              (c.customerAddress ? `\n   • Đ/c: ${escapeTelegramHtml(c.customerAddress)}` : "")
-            );
-          }
-          return `${idx + 1}. ${mstStr} — <b>${escapeTelegramHtml(c.customerName)}</b>`;
-        });
-        const extra =
-          matches.length > top.length
-            ? `\n<i>... và còn ${matches.length - top.length} kết quả khác, hãy gõ tên cụ thể hơn.</i>`
-            : "";
-        return (
-          `🔎 <b>Tìm thấy ${matches.length} khách hàng khớp "${escapeTelegramHtml(cleanQ)}":</b>\n` +
-          lines.join("\n") +
-          extra
-        );
-      }
-
-      if (customers.length === 0) {
-        return `📭 Danh bạ tài khoản <b>${escapeTelegramHtml(ownerLabel)}</b> chưa có khách hàng nào được lưu.`;
-      }
-      const lines = customers.map((c, idx) => {
-        const mstStr = c.taxId
-          ? `<code>${escapeTelegramHtml(c.taxId)}</code>`
-          : `<i>(Chưa có MST)</i>`;
-        return `${idx + 1}. ${mstStr} — <b>${escapeTelegramHtml(c.customerName)}</b>`;
-      });
-      return (
-        lines.join("\n") +
-        `\n\n💡 <i>Mẹo: Bấm vào mã số thuế để sao chép nhanh, hoặc nhắn <code>mst tên_khách_hàng</code> (gần đúng) để lọc ngay.</i>`
-      );
-    };
-
-    const sendTelegramLongHtml = async (
-      targetChatId: string,
-      htmlText: string,
-      replyToMsgId?: number
-    ) => {
-      const MAX_CHUNK = 3700;
-      if (htmlText.length <= MAX_CHUNK) {
-        await sendTelegramMessage(botToken, targetChatId, htmlText, {
-          ...(replyToMsgId ? { replyToMessageId: replyToMsgId } : {}),
-        });
-        return;
-      }
-      const rawLines = htmlText.split("\n");
-      const chunks: string[] = [];
-      let current = "";
-      for (const line of rawLines) {
-        const candidate = current ? `${current}\n${line}` : line;
-        if (candidate.length > MAX_CHUNK && current) {
-          chunks.push(current);
-          current = line;
-        } else {
-          current = candidate;
-        }
-      }
-      if (current) chunks.push(current);
-      for (let i = 0; i < chunks.length; i++) {
-        await sendTelegramMessage(botToken, targetChatId, chunks[i], {
-          ...(i === 0 && replyToMsgId ? { replyToMessageId: replyToMsgId } : {}),
-        });
-      }
-    };
-
     const renderCustomTelegramPresetHtml = async (
       preset: TelegramCustomPreset,
       opts: { ownerUsername: string; queryArg: string; chatIdForFallback?: string }
     ): Promise<string> => {
-      const resolvedOwner =
+      const preferredOwner =
         String(opts.ownerUsername || "").trim().toLowerCase() ||
         String(preset.defaultOwner || "").trim().toLowerCase() ||
         MORNING_DIGEST_DEFAULT_OWNER;
 
-      const [customers, projectData] = await Promise.all([
-        loadOwnerCustomersForLookup(resolvedOwner),
-        resolveProjectDataForTelegramChat(opts.chatIdForFallback || "", resolvedOwner),
+      const [{ ownerUsername: effectiveOwner, customers }, projectData] = await Promise.all([
+        loadCustomersWithFallback(preferredOwner, opts.ownerUsername),
+        resolveProjectDataForTelegramChat(opts.chatIdForFallback || "", preferredOwner),
       ]);
 
       const nowInfo = getVietnamNowInfo();
@@ -6932,7 +7104,8 @@ async function startServer() {
 
       const target = projectData?.monthlyTarget || 30_000_000;
       const kpiPct = target > 0 ? Math.round((monthPreTax / target) * 1000) / 10 : 0;
-      const ownerDisplay = `@${resolvedOwner}`;
+      const ownerDisplay =
+        effectiveOwner === "toàn nhóm" ? "toàn nhóm" : `@${effectiveOwner}`;
 
       const vars: Record<string, string> = {
         "{{ds_mst_kh}}": formatCustomerMstResultHtml(customers, opts.queryArg, ownerDisplay, false),
@@ -6956,9 +7129,8 @@ async function startServer() {
       return rendered;
     };
 
-    const activeCustomPresets = sanitizeCustomTelegramPresets(telegramState.customPresets).filter(
-      (p) => p.enabled
-    );
+    const syncedCustomPresets = await ensureCustomPresetsSyncedFromFirestore();
+    const activeCustomPresets = syncedCustomPresets.filter((p) => p.enabled);
     const hasInlinePhoto = Array.isArray(msg.photo) && msg.photo.length > 0;
     const hasInlineDoc = Boolean(msg.document?.file_id);
     if (!hasInlinePhoto && !hasInlineDoc && (cleanCmd || effectiveTextWithoutTarget)) {
@@ -7000,12 +7172,27 @@ async function startServer() {
             presetQueryArg = subUser.cleaned;
           }
         }
+        // If user entered a pure 10/13-digit tax ID on /mst, include Tax Authority lookup too
+        if (
+          matchedPreset.trigger === "mst" &&
+          presetQueryArg &&
+          /^\d{10}(?:\d{3})?$/.test(presetQueryArg.replace(/[\s-]+/g, ""))
+        ) {
+          const combinedHtml = await buildCustomerMstResponseHtml({
+            preferredOwner:
+              (matchedPreset.defaultOwner || "").trim().toLowerCase() || MORNING_DIGEST_DEFAULT_OWNER,
+            explicitOwner: targetForPreset,
+            queryArg: presetQueryArg,
+          });
+          await sendTelegramLongHtml(botToken, chatId, combinedHtml, msg.message_id);
+          return null;
+        }
         const html = await renderCustomTelegramPresetHtml(matchedPreset, {
           ownerUsername: targetForPreset,
           queryArg: presetQueryArg,
           chatIdForFallback: chatId,
         });
-        await sendTelegramLongHtml(chatId, html, msg.message_id);
+        await sendTelegramLongHtml(botToken, chatId, html, msg.message_id);
         return null;
       }
     }
@@ -7064,7 +7251,7 @@ async function startServer() {
           action: "typing",
         }).catch(() => undefined);
         const reportHtml = await buildAdminTeamSummaryHtml(teamMode);
-        await sendTelegramLongHtml(chatId, reportHtml, msg.message_id);
+        await sendTelegramLongHtml(botToken, chatId, reportHtml, msg.message_id);
         return null;
       }
     }
@@ -7464,37 +7651,23 @@ async function startServer() {
     }
 
     if (cleanCmd === "/mst") {
-      if (!cmdArg) {
-        await sendTelegramMessage(
-          botToken,
-          chatId,
-          "Vui lòng nhập kèm Mã số thuế, ví dụ: <code>/mst 1801234567</code>",
-          { replyToMessageId: msg.message_id }
-        );
-        return null;
-      }
-      const taxRes = await lookupEnterpriseByTaxServer(cmdArg);
-      if (!taxRes.ok) {
-        await sendTelegramMessage(
-          botToken,
-          chatId,
-          `⚠️ ${escapeTelegramHtml(taxRes.error)}`,
-          { replyToMessageId: msg.message_id }
-        );
-        return null;
-      }
-      const p = taxRes.payload;
-      await sendTelegramMessage(
-        botToken,
-        chatId,
-        `🏢 <b>${escapeTelegramHtml(p.customerName)}</b>\n` +
-          `• MST: <code>${escapeTelegramHtml(p.taxId)}</code>\n` +
-          (p.address ? `• Địa chỉ: ${escapeTelegramHtml(p.address)}\n` : "") +
-          (p.representativeName ? `• Đại diện: ${escapeTelegramHtml(p.representativeName)}\n` : "") +
-          (p.status ? `• Trạng thái: ${escapeTelegramHtml(p.status)}\n` : "") +
-          `<i>Nguồn: ${escapeTelegramHtml(p.source)}</i>`,
-        { replyToMessageId: msg.message_id }
-      );
+      await callTelegramApi(botToken, "sendChatAction", {
+        chat_id: chatId,
+        action: "typing",
+      }).catch(() => undefined);
+      const pairedOwner = String(
+        telegramState.pairedChats.find((c) => c.chatId === chatId)?.ownerUsername || ""
+      )
+        .trim()
+        .toLowerCase();
+      const preferredOwner =
+        pairedOwner && pairedOwner !== "admin" ? pairedOwner : MORNING_DIGEST_DEFAULT_OWNER;
+      const html = await buildCustomerMstResponseHtml({
+        preferredOwner,
+        explicitOwner: explicitTargetUsername,
+        queryArg: effectiveCmdArg,
+      });
+      await sendTelegramLongHtml(botToken, chatId, html, msg.message_id);
       return null;
     }
 
@@ -8325,6 +8498,12 @@ async function startServer() {
         return { synced: false, newCount: 0, skippedBecauseWebhook: true };
       }
 
+      const remoteOffset = await fetchTelegramPollOffsetFromFirestore().catch(() => 0);
+      if (remoteOffset > telegramState.updateOffset) {
+        telegramState.updateOffset = remoteOffset;
+        saveTelegramState();
+      }
+
       const updates = await callTelegramApi<TelegramUpdate[]>(
         botToken,
         "getUpdates",
@@ -8337,10 +8516,30 @@ async function startServer() {
         10000
       );
 
+      const list = Array.isArray(updates) ? updates : [];
       let newCount = 0;
-      for (const upd of Array.isArray(updates) ? updates : []) {
+      let maxUpdateId = 0;
+      for (const upd of list) {
+        if (typeof upd?.update_id === "number" && upd.update_id > maxUpdateId) {
+          maxUpdateId = upd.update_id;
+        }
         const created = await processTelegramUpdate(botToken, upd, appBaseUrlHint);
         if (created) newCount += 1;
+      }
+
+      if (maxUpdateId > 0) {
+        // Immediately acknowledge offset back to Telegram so other pollers cannot re-fetch it
+        const ackOffset = Math.max(telegramState.updateOffset, maxUpdateId + 1);
+        await callTelegramApi(
+          botToken,
+          "getUpdates",
+          {
+            offset: ackOffset,
+            limit: 1,
+            timeout: 0,
+          },
+          5000
+        ).catch(() => undefined);
       }
 
       lastTelegramSyncAt = new Date().toISOString();
@@ -8405,6 +8604,7 @@ async function startServer() {
       if (remoteDigest) {
         telegramState.morningDigest = sanitizeMorningDigestConfig(remoteDigest);
       }
+      const syncedCustomPresets = await ensureCustomPresetsSyncedFromFirestore();
 
       res.json({
         configured: true,
@@ -8422,7 +8622,7 @@ async function startServer() {
         lastSyncAt: lastTelegramSyncAt,
         lastError: lastTelegramSyncError,
         presetQuestions: TELEGRAM_PRESET_TEMPLATES,
-        customPresets: sanitizeCustomTelegramPresets(telegramState.customPresets),
+        customPresets: syncedCustomPresets,
         customVariables: TELEGRAM_CUSTOM_VARIABLES,
         morningDigest: sanitizeMorningDigestConfig(telegramState.morningDigest),
         periodicReport: sanitizePeriodicReportConfig(telegramState.periodicReport),
@@ -8916,6 +9116,11 @@ async function startServer() {
       let sentCount = 0;
       let lastPreview = "";
       for (const mode of modesToSend) {
+        if (!forceType && (mode === "weekly" || mode === "monthly")) {
+          const periodKey = mode === "weekly" ? nowInfo.todayISO : nowInfo.currentMonth;
+          const claim = await claimPeriodicReportSlotInFirestore({ mode, periodKey });
+          if (!claim.claimed) continue;
+        }
         const html = await buildAdminTeamSummaryHtml(mode);
         lastPreview = html.replace(/<[^>]+>/g, "");
         if (!forceType) {
@@ -9197,15 +9402,16 @@ async function startServer() {
   });
 
   // Admin-only: Custom Telegram Default Questions & Variable Assignment CRUD + Preview/Test
-  app.get("/api/telegram/custom-presets", (req, res) => {
+  app.get("/api/telegram/custom-presets", async (req, res) => {
     if (!requireAdminSession(req, res)) return;
+    const synced = await ensureCustomPresetsSyncedFromFirestore();
     res.json({
-      customPresets: sanitizeCustomTelegramPresets(telegramState.customPresets),
+      customPresets: synced,
       customVariables: TELEGRAM_CUSTOM_VARIABLES,
     });
   });
 
-  app.post("/api/telegram/custom-presets", (req, res) => {
+  app.post("/api/telegram/custom-presets", async (req, res) => {
     if (!requireAdminSession(req, res)) return;
     const { id, trigger, label, description, template, defaultOwner, enabled } = (req.body ||
       {}) as Partial<TelegramCustomPreset>;
@@ -9234,7 +9440,7 @@ async function startServer() {
       return;
     }
 
-    const current = sanitizeCustomTelegramPresets(telegramState.customPresets);
+    const current = await ensureCustomPresetsSyncedFromFirestore();
     const cleanId = String(id || "").trim();
     const existingIdx = cleanId ? current.findIndex((p) => p.id === cleanId) : -1;
     const duplicateTrigger = current.find(
@@ -9268,16 +9474,18 @@ async function startServer() {
     }
     telegramState.customPresets = current.slice(0, 40);
     saveTelegramState();
+    await saveCustomPresetsToFirestore(telegramState.customPresets).catch(() => false);
     res.json({ ok: true, preset: savedPreset, customPresets: telegramState.customPresets });
   });
 
-  app.delete("/api/telegram/custom-presets/:id", (req, res) => {
+  app.delete("/api/telegram/custom-presets/:id", async (req, res) => {
     if (!requireAdminSession(req, res)) return;
     const id = String(req.params.id || "").trim();
-    const current = sanitizeCustomTelegramPresets(telegramState.customPresets);
+    const current = await ensureCustomPresetsSyncedFromFirestore();
     const next = current.filter((p) => p.id !== id);
     telegramState.customPresets = next;
     saveTelegramState();
+    await saveCustomPresetsToFirestore(telegramState.customPresets).catch(() => false);
     res.json({ ok: true, customPresets: telegramState.customPresets });
   });
 
@@ -9290,84 +9498,24 @@ async function startServer() {
         ownerUsername?: string;
         sendToTelegram?: boolean;
       };
-      const current = sanitizeCustomTelegramPresets(telegramState.customPresets);
+      const current = await ensureCustomPresetsSyncedFromFirestore();
       const preset = current.find((p) => p.id === id);
       if (!preset) {
         res.status(404).json({ error: "Không tìm thấy mẫu câu hỏi này." });
         return;
       }
 
-      const resolvedOwner =
+      const preferredOwner =
         String(ownerUsername || "").trim().toLowerCase() ||
         String(preset.defaultOwner || "").trim().toLowerCase() ||
         MORNING_DIGEST_DEFAULT_OWNER;
 
-      // Reuse Firestore + workspace customer/project rendering
-      const fullDoc = await fetchFullUserDocFromFirestore(resolvedOwner).catch(() => null);
-      const projectData = await resolveProjectDataForTelegramChat("", resolvedOwner);
-      const custMap = new Map<
-        string,
-        {
-          customerName: string;
-          taxId: string;
-          customerAddress: string;
-          representativeName: string;
-          customerPhone: string;
-        }
-      >();
-      const pushCust = (raw: Record<string, unknown>) => {
-        const name = String(raw?.customerName || "").trim();
-        const tax = String(raw?.taxId || "").trim();
-        if (!name && !tax) return;
-        const taxKey = tax.replace(/[\s-]+/g, "").toLowerCase();
-        const nameKey = name
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .replace(/đ/g, "d")
-          .replace(/Đ/g, "D")
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, " ")
-          .trim();
-        const key = taxKey ? `t:${taxKey}` : `n:${nameKey}`;
-        const prev = custMap.get(key);
-        if (!prev) {
-          custMap.set(key, {
-            customerName: name || tax,
-            taxId: tax,
-            customerAddress: String(raw?.customerAddress || "").trim(),
-            representativeName: String(raw?.representativeName || "").trim(),
-            customerPhone: String(raw?.customerPhone || "").trim(),
-          });
-        } else {
-          if (!prev.taxId && tax) prev.taxId = tax;
-          if (name.length > prev.customerName.length) prev.customerName = name;
-        }
-      };
-      if (fullDoc?.data) {
-        if (Array.isArray(fullDoc.data.savedCustomers)) {
-          for (const c of fullDoc.data.savedCustomers as Array<Record<string, unknown>>) {
-            pushCust(c);
-          }
-        }
-        if (Array.isArray(fullDoc.data.records)) {
-          for (const r of fullDoc.data.records as Array<Record<string, unknown>>) {
-            pushCust(r);
-          }
-        }
-      }
-      const ws = telegramState.workspaceCache?.[resolvedOwner];
-      if (ws?.records) {
-        for (const r of ws.records) {
-          pushCust({
-            customerName: r.customerName,
-            taxId: r.taxId,
-            customerPhone: r.customerPhone,
-          });
-        }
-      }
-      const customers = Array.from(custMap.values()).sort((a, b) =>
-        a.customerName.localeCompare(b.customerName, "vi")
-      );
+      const [{ ownerUsername: resolvedOwner, customers: fallbackCustomers }, projectData] =
+        await Promise.all([
+          loadCustomersWithFallback(preferredOwner, ownerUsername),
+          resolveProjectDataForTelegramChat("", preferredOwner),
+        ]);
+      const customers = fallbackCustomers;
 
       const normLoose = (s: string) =>
         String(s || "")

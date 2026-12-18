@@ -796,6 +796,157 @@ export async function claimMorningDigestSlotInFirestore(params: {
   return { claimed: false, config: fallback, reason: "conflict_lost" };
 }
 
+export interface TelegramPollLockState {
+  nextOffset: number;
+  recentUpdateIds: number[];
+  recentMsgKeys: string[];
+  updatedAt: string;
+}
+
+function sanitizeTelegramPollLock(raw: unknown): TelegramPollLockState {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const nextOffset = Math.max(0, Math.floor(Number(obj.nextOffset) || 0));
+  const recentUpdateIds = Array.isArray(obj.recentUpdateIds)
+    ? Array.from(
+        new Set(
+          obj.recentUpdateIds
+            .map((x) => Math.floor(Number(x) || 0))
+            .filter((n) => n > 0)
+        )
+      ).slice(-120)
+    : [];
+  const recentMsgKeys = Array.isArray(obj.recentMsgKeys)
+    ? Array.from(
+        new Set(
+          obj.recentMsgKeys
+            .map((x) => String(x || "").trim())
+            .filter(Boolean)
+        )
+      ).slice(-120)
+    : [];
+  return {
+    nextOffset,
+    recentUpdateIds,
+    recentMsgKeys,
+    updatedAt: String(obj.updatedAt || ""),
+  };
+}
+
+export async function fetchTelegramPollOffsetFromFirestore(): Promise<number> {
+  const loaded = await fetchFullUserDocFromFirestore("admin").catch(() => null);
+  if (!loaded) return 0;
+  return sanitizeTelegramPollLock(loaded.data.telegramPollLock).nextOffset;
+}
+
+export async function claimTelegramUpdateInFirestore(params: {
+  updateId: number;
+  dedupKey?: string;
+}): Promise<{ claimed: boolean; nextOffset: number; reason: string }> {
+  const { updateId, dedupKey = "" } = params;
+  const cleanKey = String(dedupKey || "").trim();
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const loaded = await fetchFullUserDocFromFirestore("admin").catch(() => null);
+    if (!loaded) {
+      return { claimed: true, nextOffset: updateId + 1, reason: "firestore_unavailable" };
+    }
+
+    const lock = sanitizeTelegramPollLock(loaded.data.telegramPollLock);
+    if (lock.recentUpdateIds.includes(updateId)) {
+      return { claimed: false, nextOffset: lock.nextOffset, reason: "duplicate_update_id" };
+    }
+    if (cleanKey && lock.recentMsgKeys.includes(cleanKey)) {
+      return { claimed: false, nextOffset: lock.nextOffset, reason: "duplicate_msg_key" };
+    }
+
+    const nextUpdateIds = [...lock.recentUpdateIds, updateId].slice(-120);
+    const nextMsgKeys = cleanKey
+      ? [...lock.recentMsgKeys, cleanKey].slice(-120)
+      : lock.recentMsgKeys;
+    const nextOffset = Math.max(lock.nextOffset, updateId + 1);
+    const nextLock: TelegramPollLockState = {
+      nextOffset,
+      recentUpdateIds: nextUpdateIds,
+      recentMsgKeys: nextMsgKeys,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const patchRes = await patchUserFieldsToFirestore(
+      "admin",
+      { telegramPollLock: nextLock },
+      loaded.updateTime
+    );
+    if (patchRes.conflict) {
+      await new Promise((r) => setTimeout(r, 40 + attempt * 35));
+      continue;
+    }
+    if (!patchRes.ok) {
+      return { claimed: true, nextOffset, reason: "firestore_patch_failed" };
+    }
+    return { claimed: true, nextOffset, reason: "claimed" };
+  }
+
+  return { claimed: false, nextOffset: updateId + 1, reason: "conflict_lost" };
+}
+
+export async function claimPeriodicReportSlotInFirestore(params: {
+  mode: "weekly" | "monthly";
+  periodKey: string;
+}): Promise<{ claimed: boolean; reason: string }> {
+  const { mode, periodKey } = params;
+  const fieldKey = mode === "weekly" ? "lastWeeklySentKey" : "lastMonthlySentKey";
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const loaded = await fetchFullUserDocFromFirestore("admin").catch(() => null);
+    if (!loaded) return { claimed: true, reason: "firestore_unavailable" };
+
+    const raw =
+      loaded.data.telegramPeriodicReport && typeof loaded.data.telegramPeriodicReport === "object"
+        ? (loaded.data.telegramPeriodicReport as Record<string, unknown>)
+        : {};
+    if (String(raw[fieldKey] || "").trim() === periodKey) {
+      return { claimed: false, reason: "already_sent" };
+    }
+    const nextVal = {
+      ...raw,
+      [fieldKey]: periodKey,
+      updatedAt: new Date().toISOString(),
+    };
+    const patchRes = await patchUserFieldsToFirestore(
+      "admin",
+      { telegramPeriodicReport: nextVal },
+      loaded.updateTime
+    );
+    if (patchRes.conflict) continue;
+    if (!patchRes.ok) return { claimed: true, reason: "firestore_patch_failed" };
+    return { claimed: true, reason: "claimed" };
+  }
+  return { claimed: false, reason: "conflict_lost" };
+}
+
+export async function fetchCustomPresetsFromFirestore(): Promise<unknown[] | null> {
+  const loaded = await fetchFullUserDocFromFirestore("admin").catch(() => null);
+  if (!loaded) return null;
+  return Array.isArray(loaded.data.telegramCustomPresets)
+    ? loaded.data.telegramCustomPresets
+    : null;
+}
+
+export async function saveCustomPresetsToFirestore(presets: unknown[]): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const loaded = await fetchFullUserDocFromFirestore("admin").catch(() => null);
+    if (!loaded) return false;
+    const patchRes = await patchUserFieldsToFirestore(
+      "admin",
+      { telegramCustomPresets: presets },
+      loaded.updateTime
+    );
+    if (patchRes.conflict) continue;
+    return patchRes.ok;
+  }
+  return false;
+}
+
 
 export async function fetchUserQuotesFromFirestore(
   username: string

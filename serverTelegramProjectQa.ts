@@ -201,7 +201,7 @@ export const TELEGRAM_BOT_COMMANDS = [
   { command: "luukh", description: "Lưu khách hàng (text/ảnh) vào Danh bạ" },
   { command: "nhacviec", description: "Cài đặt bản tin nhắc việc buổi sáng" },
   { command: "taohd", description: "Tạo hợp đồng mới từ nội dung nhắn" },
-  { command: "mst", description: "Tra cứu MST doanh nghiệp (Thuế)" },
+  { command: "mst", description: "DS Mã số thuế KH đã lưu (hoặc /mst <tên/MST>)" },
   { command: "recent", description: "3 tin tạo hợp đồng gửi từ Telegram" },
   { command: "help", description: "Hướng dẫn dùng Bot & các lệnh nhanh" },
 ];
@@ -793,9 +793,10 @@ export function buildTelegramMenuKeyboard(appBaseUrl?: string): TelegramInlineKe
     rows.push(pair);
   }
   rows.push([
+    { text: "🧾 DS Mã số thuế (MST)", callback_data: "q:mst_list" },
     { text: "🏷️ Tra bảng báo giá", callback_data: "q:quote_all" },
-    { text: "☀️ Bản tin nhắc việc", callback_data: "q:digest_now" },
   ]);
+  rows.push([{ text: "☀️ Bản tin nhắc việc", callback_data: "q:digest_now" }]);
   if (appBaseUrl && /^https:\/\//i.test(appBaseUrl)) {
     rows.push([
       {
@@ -855,6 +856,7 @@ export function buildMenuIntroReply(
     `${headerUser}\n\n` +
     `Bấm nút bên dưới hoặc nhắn câu hỏi tự nhiên bằng tiếng Việt để xem ngay trên Telegram:\n\n` +
     `${lines}\n\n` +
+    `🧾 Xem toàn bộ MST khách hàng: bấm <b>DS Mã số thuế (MST)</b> hoặc gõ <code>/mst</code> (hay <code>mst tên_gần_đúng</code>)\n` +
     `🔎 Tìm nhanh khách hàng: gõ <code>/tim tên_hoặc_MST</code>`;
 
   return {
