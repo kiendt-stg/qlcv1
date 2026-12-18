@@ -35,6 +35,7 @@ import {
   isDocxTemplateFile,
   isZipDocxBinary,
   requestAiTemplateAutoTag,
+  requestPdfOverlaySuggest,
 } from '../utils/aiWorkspaceTools';
 import {
   DocxApprovedAutoTag,
@@ -55,6 +56,15 @@ import {
   getWordTemplateBinary,
   saveWordTemplate,
 } from '../utils/wordTemplateStore';
+import {
+  PdfExtractedSpan,
+  PdfOverlayField,
+  PdfRenderedPageInfo,
+  exportDocxFromPdfOverlay,
+  extractPdfOverlayDocument,
+  isPdfBinary,
+} from '../utils/pdfOverlayTemplate';
+import { PdfOverlayCanvas } from './PdfOverlayCanvas';
 
 const ACCEPTED_TEMPLATE_FILES =
   '.docx,.doc,.pdf,.txt,.md,.html,.htm,.rtf,.xlsx,.xls,.csv,image/*,.jpg,.jpeg,.png,.webp,.heic,.heif';
@@ -64,6 +74,10 @@ export interface AutoTagTemplateSource {
   name: string;
   fileName: string;
   originalFileName?: string;
+  originalMimeType?: string;
+  originalBinary?: ArrayBuffer;
+  defaultFontFamily?: string;
+  defaultFontSizePt?: number;
   serviceName: string;
   docKind: CustomWordDocKind;
   isDefault: boolean;
@@ -71,6 +85,10 @@ export interface AutoTagTemplateSource {
   autoDetectMetadata?: boolean;
   precomputedSummary?: string;
   precomputedMappings?: AiTemplateAutoTagSuggestion[];
+  templateFormat?: 'DOCX' | 'PDF_OVERLAY';
+  pdfOverlayFields?: PdfOverlayField[];
+  pdfPages?: PdfRenderedPageInfo[];
+  pdfSpans?: PdfExtractedSpan[];
 }
 
 interface EditableAutoTagRow {
@@ -115,6 +133,7 @@ const DOC_KIND_LABELS: Record<CustomWordDocKind, string> = {
   HANDOVER: 'Biên bản bàn giao',
   LIQUIDATION: 'Biên bản thanh lý',
   APPENDIX: 'Phụ lục gia hạn',
+  DRAFT_INVOICE: 'Hóa đơn nháp',
 };
 
 function triggerBlobDownload(blob: Blob, fileName: string) {
@@ -249,6 +268,15 @@ function scoreTagSuggestionRelevance(
     [/(tong tien|thanh tien|gia tri|so tien|phi|cuoc)/, ['{tong_sau_thue}', '{thanh_tien}', '{tong_truoc_thue}', '{tien_bang_chu}']],
     [/(thanh ly|hop dong goc|da thanh toan|con lai|ly do thanh ly|quyet toan)/, ['{so_hop_dong_goc}', '{ngay_ky_hd_goc}', '{ngay_thanh_ly}', '{ly_do_thanh_ly}', '{gia_tri_da_thanh_toan}', '{gia_tri_con_lai}']],
     [/(cccd|cmnd|so dinh danh)/, ['{cccd_dai_dien}', '{ngay_cap_cccd}']],
+    [/(mau so|ky hieu mau)/, ['{mau_so_hoa_don}', '{ky_hieu_hoa_don}']],
+    [/(ky hieu hoa don|ky hieu)/, ['{ky_hieu_hoa_don}', '{mau_so_hoa_don}']],
+    [/(so hoa don|so hd|hoa don so)/, ['{so_hoa_don_nhap}', '{so_hoa_don}']],
+    [/(hinh thuc thanh toan|tm\/ck|chuyen khoan)/, ['{hinh_thuc_thanh_toan}']],
+    [/(don vi ban|nguoi ban|ben ban)/, ['{ten_don_vi_ban}', '{mst_don_vi_ban}', '{dia_chi_don_vi_ban}', '{stk_don_vi_ban}']],
+    [/(don vi mua|nguoi mua|ten don vi)/, ['{ten_don_vi_mua}', '{ten_nguoi_mua_hang}', '{ten_khach_hang}']],
+    [/(cong tien hang|tien hang)/, ['{tong_tien_hang_so}', '{tong_tien_hang}']],
+    [/(thue suat|gtgt|vat)/, ['{thue_suat_gtgt}', '{tien_thue_gtgt_so}', '{tien_vat_so}']],
+    [/(tong cong tien thanh toan|tong thanh toan)/, ['{tong_tien_thanh_toan_so}', '{tong_tien_thanh_toan}', '{tong_sau_thue_so}']],
   ];
 
   let score = 0;
@@ -320,6 +348,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [activeWordSlotId, setActiveWordSlotId] = useState<string | null>(null);
   const [activeTagPickerSlotId, setActiveTagPickerSlotId] = useState<string | null>(null);
 
+  // Native PDF overlay editor state (100% layout & font preservation)
+  const [pdfPages, setPdfPages] = useState<PdfRenderedPageInfo[]>([]);
+  const [pdfSpans, setPdfSpans] = useState<PdfExtractedSpan[]>([]);
+  const [pdfFields, setPdfFields] = useState<PdfOverlayField[]>([]);
+  const [selectedPdfFieldId, setSelectedPdfFieldId] = useState<string | null>(null);
+
   // Word authentic preview & floating selection picker
   const [wordPreviewRendering, setWordPreviewRendering] = useState(false);
   const [wordPreviewError, setWordPreviewError] = useState('');
@@ -329,9 +363,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [showMetaDetails, setShowMetaDetails] = useState(!isModal);
   const [wordZoomMode, setWordZoomMode] = useState<'FIT' | '0.9' | '1' | '1.15'>('FIT');
   const [autoFitZoom, setAutoFitZoom] = useState(1);
-  const [docFontFamily, setDocFontFamily] = useState<
-    'ORIGINAL' | 'Times New Roman' | 'Arial' | 'Calibri' | 'Tahoma'
-  >('ORIGINAL');
+  const [docFontFamily, setDocFontFamily] = useState<string>('ORIGINAL');
   const [docFontSizePt, setDocFontSizePt] = useState<number>(0);
 
   const [floatingPicker, setFloatingPicker] = useState<WordFloatingPickerState | null>(null);
@@ -444,6 +476,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     return map;
   }, [rows]);
 
+  const isPdfOverlayMode = Boolean(
+    source && (source.templateFormat === 'PDF_OVERLAY' || isPdfBinary(source.binary))
+  );
+
   const runScan = async (targetSource: AutoTagTemplateSource, forceRescan = false) => {
     setScanning(true);
     setScanError('');
@@ -456,9 +492,70 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setActiveTagPickerSlotId(null);
     setFloatingPicker(null);
     setSyntheticSlots([]);
+    setSlots([]);
+    setPdfPages([]);
+    setPdfSpans([]);
+    setPdfFields([]);
+    setSelectedPdfFieldId(null);
     setWordPreviewError('');
 
     try {
+      const isPdfMode =
+        targetSource.templateFormat === 'PDF_OVERLAY' || isPdfBinary(targetSource.binary);
+
+      if (isPdfMode) {
+        const extractedPdf =
+          !forceRescan && targetSource.pdfPages && targetSource.pdfPages.length > 0
+            ? {
+                pageCount: targetSource.pdfPages.length,
+                defaultFontFamily: targetSource.defaultFontFamily || 'Times New Roman',
+                defaultFontSizePt: targetSource.defaultFontSizePt || 10.5,
+                pages: targetSource.pdfPages,
+                spans: targetSource.pdfSpans || [],
+              }
+            : await extractPdfOverlayDocument(targetSource.binary);
+
+        setPdfPages(extractedPdf.pages);
+        setPdfSpans(extractedPdf.spans);
+        setRenderedPageCount(extractedPdf.pageCount);
+        setEditorMode('WORD_PAGE');
+
+        if (!forceRescan && Array.isArray(targetSource.pdfOverlayFields)) {
+          setPdfFields(targetSource.pdfOverlayFields);
+          setTemplateSummary(
+            targetSource.precomputedSummary ||
+              `Giữ nguyên 100% file PDF gốc "${
+                targetSource.originalFileName || targetSource.fileName
+              }" (${extractedPdf.pageCount} trang, ${targetSource.pdfOverlayFields.length} vị trí biến). Bấm trực tiếp lên bất kỳ chữ nào hoặc khoanh vùng trống trên bản PDF để gắn/đổi biến.`
+          );
+          return;
+        }
+
+        const aiOverlay = await requestPdfOverlaySuggest({
+          fileName: targetSource.originalFileName || targetSource.fileName,
+          docKind: targetSource.autoDetectMetadata ? 'AUTO' : targetSource.docKind,
+          serviceName:
+            targetSource.autoDetectMetadata && targetSource.serviceName === 'ALL'
+              ? 'AUTO'
+              : targetSource.serviceName,
+          availableServices: services,
+          spans: extractedPdf.spans,
+          tagCatalog: tagCatalogFlat,
+        });
+
+        setPdfFields(aiOverlay.fields);
+        if (targetSource.autoDetectMetadata) {
+          if (aiOverlay.detectedServiceName) setMetaService(aiOverlay.detectedServiceName);
+          if (aiOverlay.detectedDocKind) setMetaDocKind(aiOverlay.detectedDocKind);
+          if (aiOverlay.suggestedTemplateName) setMetaName(aiOverlay.suggestedTemplateName);
+        }
+        setTemplateSummary(
+          aiOverlay.templateSummary ||
+            `Giữ nguyên 100% bố cục, khung viền, logo & font gốc PDF (${aiOverlay.fields.length} biến đã tự động gắn).`
+        );
+        return;
+      }
+
       inspectDocxTemplate(targetSource.binary);
       const extracted = extractDocxTaggableSlots(targetSource.binary);
       setSlots(extracted);
@@ -572,6 +669,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setMetaService(initialSource.serviceName || 'ALL');
     setMetaDocKind(initialSource.docKind || 'CONTRACT');
     setMetaIsDefault(Boolean(initialSource.isDefault));
+    setDocFontFamily('ORIGINAL');
+    setDocFontSizePt(0);
     setSearchQuery('');
     setConfidenceFilter('ALL');
     setShowManualAdd(false);
@@ -613,11 +712,16 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               serviceName: resolvedService,
               docKind: resolvedDocKind,
               fileName: primary.name,
+              originalFileName: primary.name,
+              originalMimeType:
+                primary.type ||
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
               sizeBytes: arrayBuffer.byteLength,
               detectedTags,
               delimiterMode,
               isDefault: true,
               binary: arrayBuffer,
+              originalBinary: arrayBuffer.slice(0),
             });
             showToast(
               `Đã upload nguyên bản "${saved.name}" (${detectedTags.length} biến sẵn). Giữ nguyên 100% file gốc!`,
@@ -628,6 +732,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               name: saved.name,
               fileName: saved.fileName,
               originalFileName: primary.name,
+              originalMimeType: saved.originalMimeType,
+              originalBinary: arrayBuffer.slice(0),
               serviceName: saved.serviceName,
               docKind: saved.docKind,
               isDefault: Boolean(saved.isDefault),
@@ -640,6 +746,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             setMetaService(saved.serviceName);
             setMetaDocKind(saved.docKind);
             setMetaIsDefault(Boolean(saved.isDefault));
+            setDocFontFamily('ORIGINAL');
+            setDocFontSizePt(0);
             setSavedSuccessMeta(saved);
             await onSavedTemplate(saved, detectedTags.length);
             void runScan(nextSource, false);
@@ -650,6 +758,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             name: baseTitle,
             fileName: primary.name,
             originalFileName: primary.name,
+            originalMimeType:
+              primary.type ||
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            originalBinary: arrayBuffer.slice(0),
             serviceName: resolvedService,
             docKind: resolvedDocKind,
             isDefault: true,
@@ -663,6 +775,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           setMetaService(resolvedService);
           setMetaDocKind(resolvedDocKind);
           setMetaIsDefault(true);
+          setDocFontFamily('ORIGINAL');
+          setDocFontSizePt(0);
           setSearchQuery('');
           setShowManualAdd(false);
           void runScan(nextSource, true);
@@ -690,22 +804,49 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         uploadMode,
       });
 
+      const isPdfConverted =
+        converted.templateFormat === 'PDF_OVERLAY' || isPdfBinary(converted.binary);
+
       if (uploadMode === 'DIRECT') {
-        const { detectedTags, delimiterMode } = inspectDocxTemplate(converted.binary);
+        let detectedTags: string[] = [];
+        let delimiterMode: 'single' | 'double' | 'none' = 'none';
+        if (isPdfConverted) {
+          const found = new Set<string>();
+          (converted.pdfOverlayFields || []).forEach((f) => {
+            const matches = (f.tag || '').matchAll(/\{([a-zA-Z0-9_.-]+)\}/g);
+            for (const m of matches) {
+              if (m[1]) found.add(m[1]);
+            }
+          });
+          detectedTags = Array.from(found);
+          delimiterMode = detectedTags.length > 0 ? 'single' : 'none';
+        } else {
+          const inspected = inspectDocxTemplate(converted.binary);
+          detectedTags = inspected.detectedTags;
+          delimiterMode = inspected.delimiterMode;
+        }
         const saved = await saveWordTemplate({
           ownerUsername,
           name: converted.name,
           serviceName: converted.serviceName,
           docKind: converted.docKind,
           fileName: converted.fileName,
+          originalFileName: converted.originalFileName,
+          originalMimeType: converted.originalMimeType,
+          defaultFontFamily: converted.defaultFontFamily,
+          templateFormat: isPdfConverted ? 'PDF_OVERLAY' : 'DOCX',
+          pdfOverlayFields: isPdfConverted ? converted.pdfOverlayFields : undefined,
           sizeBytes: converted.binary.byteLength,
           detectedTags,
           delimiterMode,
           isDefault: true,
           binary: converted.binary,
+          originalBinary: converted.originalBinary || converted.binary.slice(0),
         });
         showToast(
-          `Đã upload nguyên vẹn "${saved.name}" (${detectedTags.length} biến). Toàn bộ nội dung gốc được giữ nguyên!`,
+          `Đã upload nguyên vẹn "${saved.name}" (${detectedTags.length} biến${
+            converted.defaultFontFamily ? ` · Font ${converted.defaultFontFamily}` : ''
+          }). Toàn bộ nội dung gốc được giữ nguyên!`,
           'success'
         );
         const nextSource: AutoTagTemplateSource = {
@@ -713,6 +854,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           name: saved.name,
           fileName: saved.fileName,
           originalFileName: converted.originalFileName,
+          originalMimeType: converted.originalMimeType,
+          originalBinary: converted.originalBinary,
+          defaultFontFamily: converted.defaultFontFamily,
+          defaultFontSizePt: converted.defaultFontSizePt,
           serviceName: saved.serviceName,
           docKind: saved.docKind,
           isDefault: Boolean(saved.isDefault),
@@ -720,12 +865,18 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           autoDetectMetadata: false,
           precomputedSummary: converted.templateSummary,
           precomputedMappings: [],
+          templateFormat: isPdfConverted ? 'PDF_OVERLAY' : 'DOCX',
+          pdfOverlayFields: isPdfConverted ? converted.pdfOverlayFields : undefined,
+          pdfPages: isPdfConverted ? converted.pdfPages : undefined,
+          pdfSpans: isPdfConverted ? converted.pdfSpans : undefined,
         };
         setSource(nextSource);
         setMetaName(saved.name);
         setMetaService(saved.serviceName);
         setMetaDocKind(saved.docKind);
         setMetaIsDefault(Boolean(saved.isDefault));
+        setDocFontFamily('ORIGINAL');
+        setDocFontSizePt(0);
         setSavedSuccessMeta(saved);
         await onSavedTemplate(saved, detectedTags.length);
         void runScan(nextSource, false);
@@ -736,6 +887,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         name: converted.name,
         fileName: converted.fileName,
         originalFileName: converted.originalFileName,
+        originalMimeType: converted.originalMimeType,
+        originalBinary: converted.originalBinary,
+        defaultFontFamily: converted.defaultFontFamily,
+        defaultFontSizePt: converted.defaultFontSizePt,
         serviceName: converted.serviceName,
         docKind: converted.docKind,
         isDefault: true,
@@ -743,6 +898,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         autoDetectMetadata: false,
         precomputedSummary: converted.templateSummary,
         precomputedMappings: converted.precomputedMappings,
+        templateFormat: isPdfConverted ? 'PDF_OVERLAY' : 'DOCX',
+        pdfOverlayFields: isPdfConverted ? converted.pdfOverlayFields : undefined,
+        pdfPages: isPdfConverted ? converted.pdfPages : undefined,
+        pdfSpans: isPdfConverted ? converted.pdfSpans : undefined,
       };
 
       setSource(nextSource);
@@ -750,6 +909,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       setMetaService(nextSource.serviceName);
       setMetaDocKind(nextSource.docKind);
       setMetaIsDefault(true);
+      setDocFontFamily('ORIGINAL');
+      setDocFontSizePt(0);
       setSearchQuery('');
       setShowManualAdd(false);
       void runScan(nextSource, false);
@@ -776,26 +937,34 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     try {
       const stored = await getWordTemplateBinary(tpl.id, ownerUsername);
       if (!stored) {
-        showToast('Không tìm thấy dữ liệu file Word của mẫu này.', 'error');
+        showToast('Không tìm thấy dữ liệu file mẫu này.', 'error');
         setScanning(false);
         return;
       }
+      const isPdfTpl = tpl.templateFormat === 'PDF_OVERLAY' || isPdfBinary(stored.binary);
       const nextSource: AutoTagTemplateSource = {
         existingTemplateId: tpl.id,
         name: tpl.name,
         fileName: tpl.fileName,
+        originalFileName: tpl.originalFileName || tpl.fileName,
+        originalMimeType: tpl.originalMimeType,
+        defaultFontFamily: tpl.defaultFontFamily,
         serviceName: tpl.serviceName,
         docKind: tpl.docKind,
         isDefault: Boolean(tpl.isDefault),
         binary: stored.binary,
         autoDetectMetadata: false,
         precomputedMappings: [],
+        templateFormat: isPdfTpl ? 'PDF_OVERLAY' : 'DOCX',
+        pdfOverlayFields: tpl.pdfOverlayFields,
       };
       setSource(nextSource);
       setMetaName(tpl.name);
       setMetaService(tpl.serviceName || 'ALL');
       setMetaDocKind(tpl.docKind || 'CONTRACT');
       setMetaIsDefault(Boolean(tpl.isDefault));
+      setDocFontFamily('ORIGINAL');
+      setDocFontSizePt(0);
       void runScan(nextSource, false);
     } catch {
       showToast('Không thể mở dữ liệu mẫu Word.', 'error');
@@ -879,7 +1048,9 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
   const selectedRows = useMemo(() => rows.filter((r) => r.selected), [rows]);
   const manualEditCount = Object.keys(manualLineEdits).length;
-  const totalChangesCount = selectedRows.length + manualEditCount;
+  const totalChangesCount = isPdfOverlayMode
+    ? pdfFields.length
+    : selectedRows.length + manualEditCount;
 
   const candidateManualSlots = useMemo(() => {
     return slots.filter(
@@ -1051,7 +1222,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   };
 
   const livePatchedBuffer = useMemo(() => {
-    if (!source) return null;
+    if (!source || isPdfOverlayMode) return null;
     const approved = buildApprovedList();
     let workingBuffer = source.binary;
     if (approved.length > 0) {
@@ -1139,7 +1310,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   }, [floatingPicker]);
 
   useEffect(() => {
-    if (editorMode !== 'WORD_PAGE' || scanning || !livePatchedBuffer || !source) {
+    if (isPdfOverlayMode || editorMode !== 'WORD_PAGE' || scanning || !livePatchedBuffer || !source) {
       return;
     }
     const hostEl = wordHostRef.current;
@@ -1294,18 +1465,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorMode, scanning, livePatchedBuffer, showSamplePreview, searchQuery, source]);
 
-  // Auto-fit Word page width inside scroll viewport so user never has to scroll sideways
+  // Auto-fit Word / PDF page width inside scroll viewport so user never has to scroll sideways
   useEffect(() => {
     const scrollEl = wordScrollRef.current;
-    const hostEl = wordHostRef.current;
-    if (!scrollEl || !hostEl || editorMode !== 'WORD_PAGE') return;
+    if (!scrollEl || editorMode !== 'WORD_PAGE') return;
 
     const recalcFit = () => {
-      const firstPage = hostEl.querySelector('section.docx') as HTMLElement | null;
-      const pageWidth = firstPage?.offsetWidth || 794;
+      let pageWidth = 794;
+      if (isPdfOverlayMode && pdfPages.length > 0) {
+        pageWidth = Math.round((pdfPages[0].widthPt || 595) * 1.3333);
+      } else if (wordHostRef.current) {
+        const firstPage = wordHostRef.current.querySelector('section.docx') as HTMLElement | null;
+        pageWidth = firstPage?.offsetWidth || 794;
+      }
       const availWidth = scrollEl.clientWidth - 28;
       if (availWidth > 120 && pageWidth > 0) {
-        const nextScale = Math.min(1.08, Math.max(0.45, Number((availWidth / pageWidth).toFixed(3))));
+        const nextScale = Math.min(1.08, Math.max(0.42, Number((availWidth / pageWidth).toFixed(3))));
         setAutoFitZoom(nextScale);
       }
     };
@@ -1314,7 +1489,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     const ro = new ResizeObserver(() => recalcFit());
     ro.observe(scrollEl);
     return () => ro.disconnect();
-  }, [editorMode, renderedPageCount, isEffectiveFullscreen, wordPreviewRendering]);
+  }, [editorMode, renderedPageCount, isEffectiveFullscreen, wordPreviewRendering, isPdfOverlayMode, pdfPages]);
 
   const effectiveWordZoom =
     wordZoomMode === 'FIT' ? autoFitZoom : Number(wordZoomMode) || 1;
@@ -1664,8 +1839,36 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     });
   };
 
-  const handleDownloadPatchedDocx = () => {
+  const handleDownloadPatchedDocx = async () => {
     if (!source) return;
+    if (isPdfOverlayMode) {
+      if (pdfPages.length === 0) return;
+      setApplying(true);
+      try {
+        const { blob } = await exportDocxFromPdfOverlay(
+          pdfPages,
+          pdfFields,
+          showSamplePreview ? samplePreviewMap : {}
+        );
+        const baseName = (metaName || source.fileName || 'Mau_VNPT')
+          .replace(/\.(docx|pdf)$/i, '')
+          .trim();
+        triggerBlobDownload(blob, `${baseName}_NguyenBan.docx`);
+        showToast(
+          `Đã xuất file Word giữ nguyên hình ảnh/bố cục bản PDF gốc (${pdfPages.length} trang).`,
+          'success'
+        );
+      } catch (err: unknown) {
+        showToast(
+          err instanceof Error ? err.message : 'Không thể xuất file Word từ mẫu PDF.',
+          'error'
+        );
+      } finally {
+        setApplying(false);
+      }
+      return;
+    }
+
     const approved = buildApprovedList();
     setApplying(true);
     try {
@@ -1704,10 +1907,58 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     }
   };
 
-  const handleApplyAndSaveTemplate = async () => {
+  const handleApplyAndSaveTemplate = async (saveAsNewCopy = false) => {
     if (!source) return;
     if (!metaName.trim()) {
-      showToast('Vui lòng nhập Tên mẫu hợp đồng trước khi lưu.', 'warning');
+      showToast('Vui lòng nhập Tên mẫu trước khi lưu.', 'warning');
+      return;
+    }
+
+    if (isPdfOverlayMode) {
+      setApplying(true);
+      try {
+        const tagSet = new Set<string>();
+        pdfFields.forEach((f) => {
+          const matches = (f.tag || '').matchAll(/\{([a-zA-Z0-9_.-]+)\}/g);
+          for (const m of matches) {
+            if (m[1]) tagSet.add(m[1]);
+          }
+        });
+        const detectedTags = Array.from(tagSet);
+        const finalName = saveAsNewCopy
+          ? `${metaName.trim().replace(/\s*\(Bản biến\)$/i, '')} (Bản biến)`
+          : metaName.trim();
+
+        const saved = await saveWordTemplate({
+          ...(!saveAsNewCopy && source.existingTemplateId ? { id: source.existingTemplateId } : {}),
+          ownerUsername,
+          name: finalName,
+          serviceName: metaService || 'ALL',
+          docKind: metaDocKind || 'CONTRACT',
+          fileName: source.fileName,
+          originalFileName: source.originalFileName || source.fileName,
+          originalMimeType: source.originalMimeType || 'application/pdf',
+          defaultFontFamily: source.defaultFontFamily,
+          templateFormat: 'PDF_OVERLAY',
+          pdfOverlayFields: pdfFields,
+          sizeBytes: source.binary.byteLength,
+          detectedTags,
+          delimiterMode: detectedTags.length > 0 ? 'single' : 'none',
+          isDefault: metaIsDefault,
+          binary: source.binary.slice(0),
+          originalBinary: (source.originalBinary || source.binary).slice(0),
+        });
+
+        setSavedSuccessMeta(saved);
+        await onSavedTemplate(saved, pdfFields.length);
+      } catch (err: unknown) {
+        showToast(
+          err instanceof Error ? err.message : 'Không thể lưu mẫu PDF.',
+          'error'
+        );
+      } finally {
+        setApplying(false);
+      }
       return;
     }
 
@@ -1740,25 +1991,34 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         finalBuffer = applyDocxFontOverride(finalBuffer, docFontFamily, docFontSizePt);
       }
 
+      const finalName = saveAsNewCopy
+        ? `${metaName.trim().replace(/\s*\(Bản biến\)$/i, '')} (Bản biến)`
+        : metaName.trim();
+
       const saved = await saveWordTemplate({
-        ...(source.existingTemplateId ? { id: source.existingTemplateId } : {}),
+        ...(!saveAsNewCopy && source.existingTemplateId ? { id: source.existingTemplateId } : {}),
         ownerUsername,
-        name: metaName.trim(),
+        name: finalName,
         serviceName: metaService || 'ALL',
         docKind: metaDocKind || 'CONTRACT',
         fileName: source.fileName,
+        originalFileName: source.originalFileName || source.fileName,
+        originalMimeType: source.originalMimeType,
+        defaultFontFamily:
+          docFontFamily !== 'ORIGINAL' ? docFontFamily : source.defaultFontFamily,
         sizeBytes: finalBuffer.byteLength,
         detectedTags: result.detectedTags,
         delimiterMode: result.delimiterMode,
         isDefault: metaIsDefault,
         binary: finalBuffer,
+        originalBinary: source.originalBinary || source.binary,
       });
 
       setSavedSuccessMeta(saved);
       await onSavedTemplate(saved, result.appliedCount);
     } catch (err: unknown) {
       showToast(
-        err instanceof Error ? err.message : 'Không thể lưu hợp đồng mẫu.',
+        err instanceof Error ? err.message : 'Không thể lưu mẫu Word.',
         'error'
       );
     } finally {
@@ -1833,11 +2093,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 }
                 className="w-full h-9 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-medium"
               >
-                <option value="AUTO">Tự nhận diện (Hợp đồng / Bàn giao / Thanh lý / Phụ lục)</option>
+                <option value="AUTO">Tự nhận diện (Hợp đồng / Bàn giao / Thanh lý / Phụ lục / Hóa đơn nháp)</option>
                 <option value="CONTRACT">Hợp đồng cung cấp dịch vụ</option>
                 <option value="HANDOVER">Biên bản bàn giao / nghiệm thu</option>
                 <option value="LIQUIDATION">Biên bản thanh lý hợp đồng</option>
                 <option value="APPENDIX">Phụ lục gia hạn / bổ sung</option>
+                <option value="DRAFT_INVOICE">Hóa đơn GTGT nháp (Mẫu hóa đơn)</option>
               </select>
             </div>
           </div>
@@ -2013,7 +2274,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               <strong className="text-slate-800">
                 {source.originalFileName || source.fileName}
               </strong>
-              {slots.length > 0 ? ` · ${slots.length} dòng/ô` : ''}
+              {isPdfOverlayMode
+                ? ` · PDF Nguyên Bản 100% · ${pdfFields.length} biến`
+                : slots.length > 0
+                ? ` · ${slots.length} dòng/ô`
+                : ''}
               {renderedPageCount > 0 ? ` · ${renderedPageCount} trang` : ''}
             </p>
           </div>
@@ -2176,6 +2441,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                     <option value="HANDOVER">Biên bản bàn giao</option>
                     <option value="LIQUIDATION">Biên bản thanh lý</option>
                     <option value="APPENDIX">Phụ lục gia hạn</option>
+                    <option value="DRAFT_INVOICE">Hóa đơn nháp</option>
                   </select>
                 </div>
 
@@ -2197,59 +2463,68 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           {/* Editor Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setEditorMode('WORD_PAGE')}
-                  className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    editorMode === 'WORD_PAGE'
-                      ? 'bg-white text-[#005aab] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>Trang Word mẫu</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorMode('DOC_FRAME')}
-                  className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    editorMode === 'DOC_FRAME'
-                      ? 'bg-white text-[#005aab] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>Theo từng dòng ({slots.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorMode('TAG_TABLE')}
-                  className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    editorMode === 'TAG_TABLE'
-                      ? 'bg-white text-[#005aab] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Tag className="w-3.5 h-3.5" />
-                  <span>Bảng biến AI ({rows.length})</span>
-                </button>
-              </div>
+              {isPdfOverlayMode ? (
+                <div className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold whitespace-nowrap">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>PDF Nguyên Bản 100% (Giữ nguyên khung viền, font &amp; bảng)</span>
+                </div>
+              ) : (
+                <div className="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode('WORD_PAGE')}
+                    className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                      editorMode === 'WORD_PAGE'
+                        ? 'bg-white text-[#005aab] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Trang Word mẫu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode('DOC_FRAME')}
+                    className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                      editorMode === 'DOC_FRAME'
+                        ? 'bg-white text-[#005aab] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>Theo từng dòng ({slots.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode('TAG_TABLE')}
+                    className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                      editorMode === 'TAG_TABLE'
+                        ? 'bg-white text-[#005aab] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>Bảng biến AI ({rows.length})</span>
+                  </button>
+                </div>
+              )}
 
-              <div className="relative w-48 sm:w-52">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tìm chữ, tên biến..."
-                  className="w-full h-8 pl-8 pr-2.5 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:border-[#005aab]"
-                />
-              </div>
+              {!isPdfOverlayMode && (
+                <div className="relative w-48 sm:w-52">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Tìm chữ, tên biến..."
+                    className="w-full h-8 pl-8 pr-2.5 rounded-md border border-slate-300 bg-slate-50 text-xs focus:bg-white focus:outline-none focus:border-[#005aab]"
+                  />
+                </div>
+              )}
 
-              {editorMode !== 'TAG_TABLE' ? (
+              {editorMode !== 'TAG_TABLE' || isPdfOverlayMode ? (
                 <>
-                  {editorMode === 'DOC_FRAME' && (
+                  {!isPdfOverlayMode && editorMode === 'DOC_FRAME' && (
                     <button
                       type="button"
                       onClick={() =>
@@ -2286,44 +2561,66 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
                   {editorMode === 'WORD_PAGE' && (
                     <div className="inline-flex items-center gap-1 flex-wrap">
-                      <div className="inline-flex items-center h-8 rounded-md border border-slate-300 bg-white px-1.5 gap-1 text-xs">
-                        <Type className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                        <select
-                          aria-label="Chọn phông chữ"
-                          value={docFontFamily}
-                          onChange={(e) =>
-                            setDocFontFamily(
-                              e.target.value as
-                                | 'ORIGINAL'
-                                | 'Times New Roman'
-                                | 'Arial'
-                                | 'Calibri'
-                                | 'Tahoma'
-                            )
-                          }
-                          className="h-7 bg-transparent text-xs font-medium text-slate-700 focus:outline-none cursor-pointer"
-                        >
-                          <option value="ORIGINAL">Font: Theo gốc</option>
-                          <option value="Times New Roman">Times New Roman</option>
-                          <option value="Arial">Arial</option>
-                          <option value="Calibri">Calibri</option>
-                          <option value="Tahoma">Tahoma</option>
-                        </select>
-                        <select
-                          aria-label="Chọn cỡ chữ"
-                          value={docFontSizePt}
-                          onChange={(e) => setDocFontSizePt(Number(e.target.value) || 0)}
-                          className="h-7 bg-transparent text-xs font-medium text-slate-700 border-l border-slate-200 pl-1 focus:outline-none cursor-pointer"
-                        >
-                          <option value={0}>Cỡ gốc</option>
-                          <option value={12}>12 pt</option>
-                          <option value={13}>13 pt</option>
-                          <option value={14}>14 pt</option>
-                        </select>
-                      </div>
+                      {!isPdfOverlayMode && (
+                        <div className="inline-flex items-center h-8 rounded-md border border-slate-300 bg-white px-1.5 gap-1 text-xs">
+                          <Type className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <select
+                            aria-label="Chọn phông chữ"
+                            value={docFontFamily}
+                            onChange={(e) => setDocFontFamily(e.target.value)}
+                            className="h-7 bg-transparent text-xs font-medium text-slate-700 focus:outline-none cursor-pointer max-w-[175px]"
+                          >
+                            <option value="ORIGINAL">
+                              {source.defaultFontFamily
+                                ? `Font: Theo gốc (${source.defaultFontFamily})`
+                                : 'Font: Theo gốc'}
+                            </option>
+                            {source.defaultFontFamily &&
+                              ![
+                                'Times New Roman',
+                                'Arial',
+                                'Calibri',
+                                'Tahoma',
+                                'Roboto',
+                                'Segoe UI',
+                                'Verdana',
+                                'Cambria',
+                                'Helvetica',
+                                'Courier New',
+                              ].includes(source.defaultFontFamily) && (
+                                <option value={source.defaultFontFamily}>
+                                  {source.defaultFontFamily}
+                                </option>
+                              )}
+                            <option value="Times New Roman">Times New Roman</option>
+                            <option value="Arial">Arial</option>
+                            <option value="Calibri">Calibri</option>
+                            <option value="Tahoma">Tahoma</option>
+                            <option value="Roboto">Roboto</option>
+                            <option value="Segoe UI">Segoe UI</option>
+                            <option value="Verdana">Verdana</option>
+                            <option value="Cambria">Cambria</option>
+                            <option value="Helvetica">Helvetica</option>
+                            <option value="Courier New">Courier New</option>
+                          </select>
+                          <select
+                            aria-label="Chọn cỡ chữ"
+                            value={docFontSizePt}
+                            onChange={(e) => setDocFontSizePt(Number(e.target.value) || 0)}
+                            className="h-7 bg-transparent text-xs font-medium text-slate-700 border-l border-slate-200 pl-1 focus:outline-none cursor-pointer"
+                          >
+                            <option value={0}>Cỡ gốc</option>
+                            <option value={10}>10 pt</option>
+                            <option value={11}>11 pt</option>
+                            <option value={12}>12 pt</option>
+                            <option value={13}>13 pt</option>
+                            <option value={14}>14 pt</option>
+                          </select>
+                        </div>
+                      )}
 
                       <select
-                        aria-label="Tỉ lệ hiển thị trang Word"
+                        aria-label="Tỉ lệ hiển thị trang"
                         value={wordZoomMode}
                         onChange={(e) =>
                           setWordZoomMode(e.target.value as 'FIT' | '0.9' | '1' | '1.15')
@@ -2377,11 +2674,18 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             </div>
 
             <div className="flex items-center gap-3 text-xs text-slate-600 tabular-nums">
-              <span>
-                Biến AI: <strong className="text-[#005aab]">{selectedRows.length}</strong> · Sửa tay:{' '}
-                <strong className="text-amber-700">{manualEditCount}</strong>
-              </span>
-              {editorMode === 'TAG_TABLE' && (
+              {isPdfOverlayMode ? (
+                <span>
+                  Vị trí biến trên PDF:{' '}
+                  <strong className="text-[#005aab]">{pdfFields.length}</strong>
+                </span>
+              ) : (
+                <span>
+                  Biến AI: <strong className="text-[#005aab]">{selectedRows.length}</strong> · Sửa tay:{' '}
+                  <strong className="text-amber-700">{manualEditCount}</strong>
+                </span>
+              )}
+              {!isPdfOverlayMode && editorMode === 'TAG_TABLE' && (
                 <button
                   type="button"
                   onClick={() =>
@@ -2497,7 +2801,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               Hệ thống tự động nhận diện loại dịch vụ, thông tin Bên A/Bên B, giá trị hợp đồng, bảng thanh toán và các ô tích ☐.
             </p>
           </div>
-        ) : scanError && slots.length === 0 ? (
+        ) : scanError && (!isPdfOverlayMode ? slots.length === 0 : pdfPages.length === 0) ? (
           <div className="p-6 max-w-xl mx-auto text-center space-y-3">
             <AlertCircle className="w-8 h-8 text-rose-600 mx-auto" />
             <div className="text-sm font-bold text-slate-900">
@@ -2515,7 +2819,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               <span>Thử quét lại</span>
             </button>
           </div>
-        ) : editorMode === 'WORD_PAGE' && !wordPreviewError ? (
+        ) : (isPdfOverlayMode || (editorMode === 'WORD_PAGE' && !wordPreviewError)) ? (
           <div className="flex flex-col lg:flex-row min-h-[460px] items-start">
             <style>{`
               .vnpt-docx-preview-host .docx-wrapper {
@@ -2568,7 +2872,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               }
             `}</style>
 
-            {/* Left fluid pane: 100% Authentic Microsoft Word Pages via docx-preview, auto-fitted to avoid horizontal scroll */}
+            {/* Left fluid pane: Either 100% Native PDF Overlay OR Authentic Microsoft Word Pages via docx-preview */}
             <div
               ref={wordScrollRef}
               className={`w-full lg:flex-1 min-w-0 bg-slate-200/80 overflow-y-auto relative min-h-[460px] ${
@@ -2579,7 +2883,9 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 <div className="m-3 mb-0 px-3.5 py-2 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>
-                    AI chưa quét hết tự động ({scanError}). Bạn quét chọn hoặc bấm đúp trực tiếp trên trang Word dưới đây để đặt biến.
+                    {isPdfOverlayMode
+                      ? `AI chưa quét hết tự động (${scanError}). Bạn bấm trực tiếp lên chữ hoặc kéo khoanh vùng trên trang PDF để đặt biến.`
+                      : `AI chưa quét hết tự động (${scanError}). Bạn quét chọn hoặc bấm đúp trực tiếp trên trang Word dưới đây để đặt biến.`}
                   </span>
                 </div>
               )}
@@ -2587,16 +2893,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               <div className="mx-3 mt-2.5 px-3 py-1.5 rounded-md bg-white/95 border border-slate-300 text-[11.5px] text-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <MousePointerClick className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                  <span>
-                    <strong>Quét chọn</strong> chữ / dấu chấm <code className="font-mono">....</code> hoặc <strong>bấm đúp chuột</strong> vào bất kỳ chỗ nào (hoặc ô bảng) trên trang Word để đặt biến.
-                  </span>
+                  {isPdfOverlayMode ? (
+                    <span>
+                      <strong>Bấm vào bất kỳ chữ nào</strong> hoặc <strong>kéo chuột khoanh vùng trống</strong> trên bản PDF gốc để đặt/đổi biến. Khung viền, logo &amp; font chữ gốc được giữ 100%.
+                    </span>
+                  ) : (
+                    <span>
+                      <strong>Quét chọn</strong> chữ / dấu chấm <code className="font-mono">....</code> hoặc <strong>bấm đúp chuột</strong> vào bất kỳ chỗ nào (hoặc ô bảng) trên trang Word để đặt biến.
+                    </span>
+                  )}
                 </span>
                 {renderedPageCount > 0 && !wordPreviewRendering && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#005aab] font-bold tabular-nums shrink-0">
                     Đủ {renderedPageCount} trang gốc
                   </span>
                 )}
-                {wordPreviewRendering && (
+                {!isPdfOverlayMode && wordPreviewRendering && (
                   <span className="inline-flex items-center gap-1 text-[#005aab] font-semibold">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     <span>Đang cập nhật trang Word...</span>
@@ -2604,16 +2916,43 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 )}
               </div>
 
-              <div
-                ref={wordHostRef}
-                onMouseUp={handleWordSurfaceMouseUp}
-                onDoubleClick={handleWordSurfaceDoubleClick}
-                style={{ zoom: effectiveWordZoom }}
-                className="vnpt-docx-preview-host w-full min-h-[420px]"
-              />
+              {isPdfOverlayMode ? (
+                <div className="p-3 flex flex-col items-center">
+                  <PdfOverlayCanvas
+                    pages={pdfPages}
+                    spans={pdfSpans}
+                    fields={pdfFields}
+                    dataMap={samplePreviewMap}
+                    showSamplePreview={showSamplePreview}
+                    editable={true}
+                    zoom={effectiveWordZoom}
+                    selectedFieldId={selectedPdfFieldId}
+                    onSelectFieldId={setSelectedPdfFieldId}
+                    onUpsertField={(fld) =>
+                      setPdfFields((prev) =>
+                        prev.some((x) => x.id === fld.id)
+                          ? prev.map((x) => (x.id === fld.id ? fld : x))
+                          : [...prev, fld]
+                      )
+                    }
+                    onRemoveField={(id) => {
+                      setPdfFields((prev) => prev.filter((x) => x.id !== id));
+                      if (selectedPdfFieldId === id) setSelectedPdfFieldId(null);
+                    }}
+                  />
+                </div>
+              ) : (
+                <div
+                  ref={wordHostRef}
+                  onMouseUp={handleWordSurfaceMouseUp}
+                  onDoubleClick={handleWordSurfaceDoubleClick}
+                  style={{ zoom: effectiveWordZoom }}
+                  className="vnpt-docx-preview-host w-full min-h-[420px]"
+                />
+              )}
             </div>
 
-            {/* Right Sidebar: Fixed compact width so Word page keeps maximum horizontal space */}
+            {/* Right Sidebar: Fixed compact width so Word/PDF page keeps maximum horizontal space */}
             <div className="w-full lg:w-[340px] xl:w-[360px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5 lg:sticky lg:top-0 lg:max-h-[calc(100vh-140px)]">
               <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5">
                 <div className="text-[11px] font-bold text-slate-800 flex items-center justify-between gap-2">
@@ -2622,7 +2961,25 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                     <span>Kho biến trộn nhanh</span>
                   </span>
                 </div>
-                {floatingPicker ? (
+                {isPdfOverlayMode ? (
+                  selectedPdfFieldId && pdfFields.some((f) => f.id === selectedPdfFieldId) ? (
+                    <div className="text-[11px] text-[#005aab] bg-blue-50 border border-blue-200 rounded px-2 py-1.5">
+                      <div className="font-semibold truncate">
+                        Đang chọn ô PDF:{' '}
+                        <span className="font-mono">
+                          {pdfFields.find((f) => f.id === selectedPdfFieldId)?.tag}
+                        </span>
+                      </div>
+                      <div className="text-[10.5px] text-slate-600 truncate">
+                        Bấm biến bên dưới để đổi nhanh cho ô này
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
+                      <strong>Bấm trực tiếp</strong> lên chữ hoặc <strong>kéo khoanh vùng</strong> trên trang PDF bên trái để đặt biến <code className="font-mono">{'{...}'}</code>.
+                    </div>
+                  )
+                ) : floatingPicker ? (
                   <div className="text-[11px] text-[#005aab] bg-blue-50 border border-blue-200 rounded px-2 py-1.5">
                     <div className="font-semibold truncate">
                       Đang chọn đoạn: &ldquo;{floatingPicker.selectedText || '(Ô trống)'}&rdquo;
@@ -2646,6 +3003,58 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                   </div>
                 )}
               </div>
+
+              {isPdfOverlayMode && pdfFields.length > 0 && (
+                <div className="p-2 rounded-lg bg-white border border-slate-200 space-y-1.5">
+                  <div className="text-[10.5px] font-bold text-slate-700 uppercase tracking-wide flex items-center justify-between">
+                    <span>Biến đã gắn trên PDF ({pdfFields.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPdfFields([]);
+                        setSelectedPdfFieldId(null);
+                      }}
+                      className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer normal-case"
+                    >
+                      Xóa hết
+                    </button>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                    {pdfFields.map((fld) => (
+                      <div
+                        key={fld.id}
+                        className={`px-2 py-1 rounded border text-[11px] flex items-center justify-between gap-1.5 cursor-pointer ${
+                          selectedPdfFieldId === fld.id
+                            ? 'bg-blue-50 border-[#005aab] text-[#005aab]'
+                            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                        onClick={() => setSelectedPdfFieldId(fld.id)}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono font-bold truncate">{fld.tag}</div>
+                          {fld.originalText && (
+                            <div className="text-[10px] text-slate-500 truncate">
+                              Gốc: {fld.originalText}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPdfFields((prev) => prev.filter((x) => x.id !== fld.id));
+                            if (selectedPdfFieldId === fld.id) setSelectedPdfFieldId(null);
+                          }}
+                          title="Gỡ biến này"
+                          className="w-5 h-5 rounded hover:bg-rose-100 text-slate-400 hover:text-rose-600 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Search & Custom Variable Add */}
               <div className="space-y-1.5">
@@ -2674,6 +3083,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                       e.preventDefault();
                       const clean = customTagInput.trim();
                       if (!clean) return;
+                      if (isPdfOverlayMode) {
+                        if (!selectedPdfFieldId) {
+                          showToast(
+                            'Hãy bấm lên chữ hoặc khoanh vùng trên trang PDF trước để gắn biến.',
+                            'warning'
+                          );
+                          return;
+                        }
+                        setPdfFields((prev) =>
+                          prev.map((f) =>
+                            f.id === selectedPdfFieldId ? { ...f, tag: `{${clean}}` } : f
+                          )
+                        );
+                        setCustomTagInput('');
+                        return;
+                      }
                       if (floatingPicker) {
                         applyTagFromPicker(`{${clean}}`);
                         setCustomTagInput('');
@@ -2709,6 +3134,21 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                           type="button"
                           onMouseDown={(e) => {
                             e.preventDefault();
+                            if (isPdfOverlayMode) {
+                              if (!selectedPdfFieldId) {
+                                showToast(
+                                  'Hãy bấm vào chữ hoặc khoanh vùng trên trang PDF trước để chọn vị trí đặt biến.',
+                                  'warning'
+                                );
+                                return;
+                              }
+                              setPdfFields((prev) =>
+                                prev.map((f) =>
+                                  f.id === selectedPdfFieldId ? { ...f, tag: item.tag } : f
+                                )
+                              );
+                              return;
+                            }
                             if (floatingPicker) {
                               applyTagFromPicker(item.tag);
                               return;
@@ -3286,7 +3726,9 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       {/* Footer Save / Export Bar */}
       <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="text-xs text-slate-600 tabular-nums">
-          Quét chọn hoặc bấm đúp vào chữ, dấu chấm hay ô bảng trên &ldquo;Trang Word mẫu&rdquo; để đặt biến trực tiếp trước khi lưu.
+          {isPdfOverlayMode
+            ? 'Bấm trực tiếp lên bất kỳ chữ nào hoặc khoanh vùng trên trang PDF gốc để gắn biến trước khi lưu.'
+            : 'Quét chọn hoặc bấm đúp vào chữ, dấu chấm hay ô bảng trên “Trang Word mẫu” để đặt biến trực tiếp trước khi lưu.'}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -3302,17 +3744,41 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           )}
           <button
             type="button"
-            disabled={scanning || applying || slots.length === 0}
-            onClick={handleDownloadPatchedDocx}
+            disabled={
+              scanning ||
+              applying ||
+              (isPdfOverlayMode ? pdfPages.length === 0 : slots.length === 0)
+            }
+            onClick={() => void handleDownloadPatchedDocx()}
             className="h-9 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5 text-[#005aab]" />
-            <span>Tải file Word (.docx)</span>
+            <span>{isPdfOverlayMode ? 'Tải Word giữ nguyên khung (.docx)' : 'Tải file Word (.docx)'}</span>
           </button>
+          {source.existingTemplateId && (
+            <button
+              type="button"
+              disabled={
+                scanning ||
+                applying ||
+                (isPdfOverlayMode ? pdfPages.length === 0 : slots.length === 0)
+              }
+              onClick={() => void handleApplyAndSaveTemplate(true)}
+              className="h-9 px-3 rounded-md bg-white hover:bg-blue-50 border border-blue-200 text-[#005aab] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              title="Tạo 1 mẫu mới chứa các biến vừa gắn mà không thay đổi mẫu cũ"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Lưu bản mới (Giữ mẫu gốc)</span>
+            </button>
+          )}
           <button
             type="button"
-            disabled={scanning || applying || slots.length === 0}
-            onClick={() => void handleApplyAndSaveTemplate()}
+            disabled={
+              scanning ||
+              applying ||
+              (isPdfOverlayMode ? pdfPages.length === 0 : slots.length === 0)
+            }
+            onClick={() => void handleApplyAndSaveTemplate(false)}
             className="h-9 px-3.5 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             {applying ? (
@@ -3321,7 +3787,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               <Check className="w-3.5 h-3.5" />
             )}
             <span>
-              Lưu thành Hợp đồng mẫu ({totalChangesCount > 0 ? totalChangesCount : 'Sẵn sàng'})
+              {metaDocKind === 'DRAFT_INVOICE' ? 'Lưu Mẫu Hóa đơn nháp' : 'Lưu thành Hợp đồng mẫu'} (
+              {totalChangesCount > 0 ? totalChangesCount : 'Sẵn sàng'})
             </span>
           </button>
         </div>

@@ -19,6 +19,7 @@ import {
   FileCheck2,
   FileCode2,
   FileSignature,
+  FileSpreadsheet,
   FileText,
   FolderArchive,
   HardDrive,
@@ -89,13 +90,13 @@ import { VnptLogo } from './components/VnptLogo';
 import {
   IllustratedEmblem,
   RichMenuBadge,
-  VNPT_LOGIN_BANNER_IMAGE,
   VNPT_SERVICE_VISUAL_PILLARS,
   VnptBrandBanner,
   VnptServiceShowcaseStrip,
 } from './components/VisualEmblems';
 import { WordExportModal } from './components/WordExportModal';
 import { ContractTemplatesView } from './components/ContractTemplatesView';
+import { DraftInvoiceView } from './components/DraftInvoiceView';
 import { GeneratedContractsView } from './components/GeneratedContractsView';
 import { QuotesView } from './components/QuotesView';
 import { AiHubTab, AiIntakeFormDraft, AiZaloIntakeView } from './components/AiZaloIntakeView';
@@ -584,6 +585,14 @@ export default function App() {
   const [generatedContractsLoading, setGeneratedContractsLoading] = useState(false);
   const [wordTemplates, setWordTemplates] = useState<CustomWordTemplateMeta[]>([]);
   const [wordTemplatesLoading, setWordTemplatesLoading] = useState(false);
+  const contractWordTemplatesCount = useMemo(
+    () => wordTemplates.filter((t) => t.docKind !== 'DRAFT_INVOICE').length,
+    [wordTemplates]
+  );
+  const draftInvoiceTemplatesCount = useMemo(
+    () => wordTemplates.filter((t) => t.docKind === 'DRAFT_INVOICE').length,
+    [wordTemplates]
+  );
   const [kpiCustomizeOpen, setKpiCustomizeOpen] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [contractMenuOpen, setContractMenuOpen] = useState(false);
@@ -4913,7 +4922,8 @@ export default function App() {
         onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
         quotesCount={quotes.length}
         generatedContractsCount={generatedContracts.length}
-        wordTemplatesCount={wordTemplates.length}
+        wordTemplatesCount={contractWordTemplatesCount}
+        draftInvoiceTemplatesCount={draftInvoiceTemplatesCount}
       />
 
       {/* Hidden Excel File Input (triggered from Left Sidebar Drawer) */}
@@ -5088,7 +5098,7 @@ export default function App() {
                         <span className="text-xs font-semibold truncate">Hợp đồng mẫu</span>
                       </span>
                       <span className="text-xs font-bold tabular-nums text-slate-500">
-                        {wordTemplates.length}
+                        {contractWordTemplatesCount}
                       </span>
                     </button>
 
@@ -5111,6 +5121,28 @@ export default function App() {
                       </span>
                       <span className="text-xs font-bold tabular-nums text-slate-500">
                         {generatedContracts.length}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setWorkspaceMenu('draftInvoice');
+                        setContractMenuOpen(false);
+                      }}
+                      className={`boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
+                        workspaceMenu === 'draftInvoice'
+                          ? 'bg-blue-50 text-[#005aab]'
+                          : 'hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="sm" />
+                        <span className="text-xs font-semibold truncate">Xuất hóa đơn nháp</span>
+                      </span>
+                      <span className="text-xs font-bold tabular-nums text-slate-500">
+                        {draftInvoiceTemplatesCount}
                       </span>
                     </button>
                   </div>
@@ -5139,7 +5171,7 @@ export default function App() {
               <div ref={toolsMenuRef} className="relative">
                 <button
                   type="button"
-                  data-active={toolsMenuOpen}
+                  data-active={toolsMenuOpen || workspaceMenu === 'draftInvoice'}
                   {...dashBarEventProps}
                   onClick={() => {
                     setContractMenuOpen(false);
@@ -5148,7 +5180,7 @@ export default function App() {
                   aria-expanded={toolsMenuOpen}
                   aria-haspopup="menu"
                   className={`boat-nav-link-header h-9 px-2.5 xl:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
-                    toolsMenuOpen
+                    toolsMenuOpen || workspaceMenu === 'draftInvoice'
                       ? 'bg-white/15 text-white'
                       : 'text-sky-100/90 hover:text-white'
                   }`}
@@ -5176,6 +5208,29 @@ export default function App() {
                     role="menu"
                     className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-2 w-72 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
                   >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setWorkspaceMenu('draftInvoice');
+                      }}
+                      className={`boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
+                        workspaceMenu === 'draftInvoice'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'hover:bg-emerald-50/70 text-slate-700'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="sm" />
+                        <span className="text-xs font-semibold truncate">Xuất hóa đơn nháp</span>
+                      </span>
+                      {draftInvoiceTemplatesCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold tabular-nums shrink-0">
+                          {draftInvoiceTemplatesCount} mẫu
+                        </span>
+                      )}
+                    </button>
                     <button
                       type="button"
                       role="menuitem"
@@ -5498,7 +5553,8 @@ export default function App() {
           onSelectWorkspaceMenu={(menu) => setWorkspaceMenu(menu)}
           quotesCount={quotes.length}
           generatedContractsCount={generatedContracts.length}
-          wordTemplatesCount={wordTemplates.length}
+          wordTemplatesCount={contractWordTemplatesCount}
+          draftInvoiceTemplatesCount={draftInvoiceTemplatesCount}
           driveConnected={driveConnected || Boolean(driveLinkedEmail)}
           onOpenDriveModal={() => setDriveModalOpen(true)}
           onExportExcel={handleExportToExcel}
@@ -5515,9 +5571,9 @@ export default function App() {
 
       {/* MAIN DASHBOARD & TABLE CONTENT */}
       <main
-        className={`flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 pt-3 sm:py-3.5 ${
-          isAdminPortalMode ? 'pb-4' : 'pb-20 md:pb-4'
-        } gap-3`}
+        className={`flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-2.5 sm:px-4 lg:px-5 2xl:px-6 pt-2 sm:py-2.5 ${
+          isAdminPortalMode ? 'pb-3' : 'pb-16 md:pb-3'
+        } gap-2`}
       >
         {isRestoringSession && !activeUsername ? (
           <div className="space-y-3 animate-pulse" aria-label="Đang khôi phục phiên làm việc">
@@ -5701,7 +5757,7 @@ export default function App() {
                       <span className="text-xs font-semibold truncate">Hợp đồng mẫu</span>
                     </span>
                     <span className="text-xs font-bold tabular-nums text-slate-500">
-                      {wordTemplates.length}
+                      {contractWordTemplatesCount}
                     </span>
                   </button>
 
@@ -5724,6 +5780,28 @@ export default function App() {
                     </span>
                     <span className="text-xs font-bold tabular-nums text-slate-500">
                       {generatedContracts.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setWorkspaceMenu('draftInvoice');
+                      setContractMenuOpen(false);
+                    }}
+                    className={`boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
+                      workspaceMenu === 'draftInvoice'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="xs" />
+                      <span className="text-xs font-semibold truncate">Xuất hóa đơn nháp</span>
+                    </span>
+                    <span className="text-xs font-bold tabular-nums text-slate-500">
+                      {draftInvoiceTemplatesCount}
                     </span>
                   </button>
                 </div>
@@ -5800,6 +5878,25 @@ export default function App() {
                   role="menu"
                   className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-1.5 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 z-50 space-y-0.5"
                 >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setWorkspaceMenu('draftInvoice');
+                    }}
+                    className="boat-menu-item w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-emerald-50/70 text-slate-700 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="xs" />
+                      <span className="text-xs font-semibold truncate">Xuất hóa đơn nháp</span>
+                    </span>
+                    {draftInvoiceTemplatesCount > 0 && (
+                      <span className="text-xs font-bold text-emerald-700 tabular-nums">
+                        {draftInvoiceTemplatesCount}
+                      </span>
+                    )}
+                  </button>
                   <button
                     type="button"
                     role="menuitem"
@@ -5974,6 +6071,24 @@ export default function App() {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsMenuOpen(false);
+                    setWorkspaceMenu('draftInvoice');
+                  }}
+                  className="w-full px-2.5 py-2.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-emerald-50/70 text-slate-700 text-xs font-semibold"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="xs" />
+                    <span>Xuất hóa đơn nháp</span>
+                  </span>
+                  {draftInvoiceTemplatesCount > 0 && (
+                    <span className="text-xs font-bold text-emerald-700 tabular-nums">
+                      {draftInvoiceTemplatesCount}
+                    </span>
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -6424,10 +6539,24 @@ export default function App() {
             onConvertDraftToRecord={handleConvertGeneratedDraftToRecord}
             showToast={showToast}
           />
+        ) : workspaceMenu === 'draftInvoice' ? (
+          <DraftInvoiceView
+            targetUsername={targetUsername}
+            targetProfile={targetProfile}
+            records={records}
+            savedCustomers={savedCustomers}
+            services={services}
+            templates={wordTemplates}
+            loading={wordTemplatesLoading}
+            onRefreshTemplates={reloadWordTemplates}
+            onRefreshGeneratedContracts={reloadGeneratedContracts}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+            showToast={showToast}
+          />
         ) : (
           <>
-        {/* 0. SLIM VNPT DIGITAL BRAND STRIP & SERVICE PILLARS */}
-        <section className="shrink-0 space-y-1.5">
+        {/* 0. SLIM VNPT QUICK STRIP & SERVICE PILLARS */}
+        <section className="shrink-0 space-y-1">
           {vnptBannerCollapsed ? (
             <div className="bg-white rounded-lg border border-slate-200 px-3 py-1 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
@@ -6465,12 +6594,10 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <VnptBrandBanner
-                imageSrc={VNPT_LOGIN_BANNER_IMAGE}
-                imageAlt="Không gian điều hành kinh doanh dịch vụ số VNPT"
                 eyebrow={targetProfile.unitHeader || 'VNPT'}
-                title={`Chào ${targetProfile.displayName || targetUsername} · Hệ sinh thái Kinh doanh Số VNPT`}
+                title={`Chào ${targetProfile.displayName || targetUsername} · Bảng điều hành Công việc VNPT`}
                 slim
                 rightSlot={
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -6496,7 +6623,7 @@ export default function App() {
                         setVnptBannerCollapsed(true);
                         safeStorage.setItem('vnpt_workspace_brand_banner_collapsed_v1', 'true');
                       }}
-                      title="Thu gọn dải hình ảnh VNPT để mở rộng bảng dữ liệu"
+                      title="Thu gọn dải điều khiển nhanh để mở rộng bảng dữ liệu"
                       className="h-7 px-2 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
                       <ChevronUp className="w-3 h-3" />
@@ -7459,8 +7586,8 @@ export default function App() {
 
             <div
               ref={tableScrollRef}
-              className={`table-scroll-container flex-1 overflow-auto min-h-[420px] ${
-                isKpiCollapsed ? 'max-h-[calc(100vh-165px)]' : 'max-h-[calc(100vh-225px)]'
+              className={`table-scroll-container flex-1 overflow-auto min-h-[460px] ${
+                isKpiCollapsed ? 'max-h-[calc(100vh-140px)]' : 'max-h-[calc(100vh-190px)]'
               }`}
             >
               <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
@@ -7552,27 +7679,9 @@ export default function App() {
                 <tbody className="divide-y divide-slate-200">
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={25} className="py-10 text-center text-slate-400">
-                        <div className="flex flex-col items-center justify-center gap-3 max-w-md mx-auto px-4">
-                          {records.length === 0 ? (
-                            <div className="boat-hero-visual vnpt-artwork-frame relative w-full max-w-[210px] aspect-[16/9] rounded-xl border border-slate-200 shadow-xs bg-blue-50">
-                              <img
-                                src={VNPT_LOGIN_BANNER_IMAGE}
-                                alt="Bắt đầu quản lý hợp đồng VNPT"
-                                referrerPolicy="no-referrer"
-                                className="vnpt-artwork-img w-full h-full object-cover"
-                              />
-                              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#003a73]/80 via-transparent to-transparent" />
-                              <div className="absolute z-10 bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                                <span className="text-[11px] font-semibold text-white drop-shadow">
-                                  Sổ theo dõi dịch vụ số VNPT
-                                </span>
-                                <IllustratedEmblem kind="ledger" size={24} rounded="md" />
-                              </div>
-                            </div>
-                          ) : (
-                            <IllustratedEmblem kind="ledger" size={44} rounded="xl" />
-                          )}
+                      <td colSpan={25} className="py-8 text-center text-slate-400">
+                        <div className="flex flex-col items-center justify-center gap-2.5 max-w-md mx-auto px-4">
+                          <IllustratedEmblem kind="ledger" size={40} rounded="xl" />
                           <p className="text-sm font-semibold text-slate-700">
                             {records.length === 0
                               ? 'Chưa có hợp đồng nào được ghi nhận'
@@ -8090,26 +8199,8 @@ export default function App() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-3">
               {filteredRecords.length === 0 ? (
-                <div className="col-span-full bg-white rounded-lg border border-slate-200 p-8 text-center flex flex-col items-center gap-3">
-                  {records.length === 0 ? (
-                    <div className="boat-hero-visual vnpt-artwork-frame relative w-full max-w-[280px] aspect-[16/9] rounded-xl border border-slate-200 shadow-sm bg-blue-50">
-                      <img
-                        src={VNPT_LOGIN_BANNER_IMAGE}
-                        alt="Bắt đầu quản lý hợp đồng VNPT"
-                        referrerPolicy="no-referrer"
-                        className="vnpt-artwork-img w-full h-full object-cover"
-                      />
-                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#003a73]/80 via-transparent to-transparent" />
-                      <div className="absolute z-10 bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-white drop-shadow">
-                          Sổ theo dõi dịch vụ số VNPT
-                        </span>
-                        <IllustratedEmblem kind="ledger" size={24} rounded="md" />
-                      </div>
-                    </div>
-                  ) : (
-                    <IllustratedEmblem kind="ledger" size={42} rounded="xl" />
-                  )}
+                <div className="col-span-full bg-white rounded-lg border border-slate-200 p-6 text-center flex flex-col items-center gap-2.5">
+                  <IllustratedEmblem kind="ledger" size={40} rounded="xl" />
                   <p className="text-sm font-semibold text-slate-700">
                     {records.length === 0
                       ? 'Chưa có hợp đồng nào'
@@ -8961,9 +9052,11 @@ export default function App() {
         onOpenQuotesMenu={() => setWorkspaceMenu('quotes')}
         quotesCount={quotes.length}
         onOpenTemplatesMenu={() => setWorkspaceMenu('templates')}
-        wordTemplatesCount={wordTemplates.length}
+        wordTemplatesCount={contractWordTemplatesCount}
         onOpenGeneratedContracts={() => setWorkspaceMenu('generatedContracts')}
         generatedContractsCount={generatedContracts.length}
+        onOpenDraftInvoice={() => setWorkspaceMenu('draftInvoice')}
+        draftInvoiceTemplatesCount={draftInvoiceTemplatesCount}
         onOpenAiAssistant={() => setWorkspaceMenu('aiAssistant')}
         onOpenContractRegistry={() => setContractRegistryModalOpen(true)}
         onToggleDashboardCharts={() => {

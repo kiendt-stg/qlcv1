@@ -9,6 +9,7 @@ import {
   Download,
   FileCheck2,
   FileCode2,
+  FileSpreadsheet,
   FileText,
   HardDrive,
   History,
@@ -62,6 +63,7 @@ interface DesktopMiniRailProps {
   quotesCount?: number;
   generatedContractsCount?: number;
   wordTemplatesCount?: number;
+  draftInvoiceTemplatesCount?: number;
   driveConnected?: boolean;
   onOpenDriveModal?: () => void;
   onExportExcel: () => void;
@@ -199,6 +201,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
   quotesCount = 0,
   generatedContractsCount = 0,
   wordTemplatesCount = 0,
+  draftInvoiceTemplatesCount = 0,
   driveConnected = false,
   onOpenDriveModal,
   onExportExcel,
@@ -459,6 +462,25 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                     onClick={() =>
                       onSelectWorkspaceMenu(
                         workspaceMenu === 'generatedContracts' ? 'records' : 'generatedContracts'
+                      )
+                    }
+                    onShowTooltip={showTooltip}
+                    onHideTooltip={hideTooltip}
+                  />
+                  <RailNavButton
+                    icon={FileSpreadsheet}
+                    label="Xuất hóa đơn nháp"
+                    badgeCount={draftInvoiceTemplatesCount}
+                    meta={
+                      draftInvoiceTemplatesCount > 0
+                        ? `${draftInvoiceTemplatesCount} mẫu`
+                        : undefined
+                    }
+                    active={workspaceMenu === 'draftInvoice'}
+                    expanded={expanded}
+                    onClick={() =>
+                      onSelectWorkspaceMenu(
+                        workspaceMenu === 'draftInvoice' ? 'records' : 'draftInvoice'
                       )
                     }
                     onShowTooltip={showTooltip}

@@ -72,6 +72,7 @@ import {
 } from '../utils/wordTemplateStore';
 import {
   GeneratedContractMeta,
+  buildGeneratedDocxFileName,
   formatGeneratedContractName,
   saveGeneratedContract,
 } from '../utils/generatedContractStore';
@@ -100,6 +101,14 @@ import {
   isDocxTemplateFile,
   isZipDocxBinary,
 } from '../utils/aiWorkspaceTools';
+import { buildWordMergeData } from '../utils/customDocxMerge';
+import {
+  PdfOverlayExtractedDoc,
+  exportDocxFromPdfOverlay,
+  extractPdfOverlayDocument,
+  isPdfBinary,
+} from '../utils/pdfOverlayTemplate';
+import { PdfOverlayCanvas } from './PdfOverlayCanvas';
 
 const TEMPLATE_LABELS: Record<
   WordTemplateKind,
@@ -124,6 +133,11 @@ const TEMPLATE_LABELS: Record<
     title: 'Phụ lục gia hạn / bổ sung',
     shortTitle: 'Phụ lục gia hạn',
     subtitle: 'Gia hạn chu kỳ mới & tham chiếu mã thuê bao, hóa đơn cũ',
+  },
+  DRAFT_INVOICE: {
+    title: 'Hóa đơn GTGT nháp',
+    shortTitle: 'Hóa đơn nháp',
+    subtitle: 'Mẫu hóa đơn nháp đối chiếu thông tin với khách hàng',
   },
 };
 
@@ -290,6 +304,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [wordPreviewError, setWordPreviewError] = useState('');
   const [wordPreviewPageCount, setWordPreviewPageCount] = useState(0);
   const [wordPreviewAutoZoom, setWordPreviewAutoZoom] = useState(0.56);
+  const [activePdfOverlayDoc, setActivePdfOverlayDoc] = useState<{
+    templateId: string;
+    extracted: PdfOverlayExtractedDoc;
+  } | null>(null);
   const [isModalFullscreen, setIsModalFullscreen] = useState(false);
   const [openingCurrentWordEditor, setOpeningCurrentWordEditor] = useState(false);
   const [customMergeVars, setCustomMergeVars] = useState<Record<string, string>>({});
@@ -588,6 +606,12 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     [customTemplates, selectedCustomTemplateId]
   );
 
+  const isSelectedPdfOverlay = Boolean(
+    selectedCustomTemplate &&
+      (selectedCustomTemplate.templateFormat === 'PDF_OVERLAY' ||
+        /\.pdf$/i.test(selectedCustomTemplate.fileName || ''))
+  );
+
   const dynamicVariableFields = useMemo(() => {
     const keys = new Map<string, { label: string; placeholder: string; fromTemplate?: boolean; fromExternal?: boolean }>();
     const knownExtraLabelMap = new Map(
@@ -809,6 +833,46 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       return;
     }
     let cancelled = false;
+
+    if (isSelectedPdfOverlay && selectedCustomTemplate) {
+      if (activePdfOverlayDoc?.templateId === selectedCustomTemplate.id) {
+        setWordPreviewError('');
+        setWordPreviewLoading(false);
+        setWordPreviewPageCount(activePdfOverlayDoc.extracted.pageCount || 1);
+        return;
+      }
+
+      const loadPdfPreview = async () => {
+        setWordPreviewLoading(true);
+        setWordPreviewError('');
+        try {
+          const stored = await getWordTemplateBinary(selectedCustomTemplate.id, targetUsername);
+          if (!stored) throw new Error('Không tìm thấy dữ liệu file PDF mẫu.');
+          if (cancelled) return;
+          const extracted = await extractPdfOverlayDocument(stored.binary.slice(0));
+          if (cancelled) return;
+          setActivePdfOverlayDoc({
+            templateId: selectedCustomTemplate.id,
+            extracted,
+          });
+          setWordPreviewPageCount(extracted.pageCount || 1);
+        } catch (err: unknown) {
+          if (!cancelled) {
+            setWordPreviewError(
+              err instanceof Error ? err.message : 'Không thể hiển thị file PDF mẫu.'
+            );
+          }
+        } finally {
+          if (!cancelled) setWordPreviewLoading(false);
+        }
+      };
+
+      void loadPdfPreview();
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const timer = window.setTimeout(async () => {
       const hostEl = wordPreviewHostRef.current;
       if (!hostEl) return;
@@ -913,16 +977,20 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewRenderSignature]);
+  }, [previewRenderSignature, activePdfOverlayDoc, isSelectedPdfOverlay]);
 
   useEffect(() => {
     const scrollEl = wordPreviewScrollRef.current;
-    const hostEl = wordPreviewHostRef.current;
-    if (!scrollEl || !hostEl || rightPreviewMode !== 'word') return;
+    if (!scrollEl || rightPreviewMode !== 'word') return;
 
     const recalc = () => {
-      const firstPage = hostEl.querySelector('section.docx') as HTMLElement | null;
-      const pageWidth = firstPage?.offsetWidth || 794;
+      let pageWidth = 794;
+      if (isSelectedPdfOverlay && activePdfOverlayDoc?.extracted.pages[0]) {
+        pageWidth = Math.round((activePdfOverlayDoc.extracted.pages[0].widthPt || 595) * 1.3333);
+      } else if (wordPreviewHostRef.current) {
+        const firstPage = wordPreviewHostRef.current.querySelector('section.docx') as HTMLElement | null;
+        pageWidth = firstPage?.offsetWidth || 794;
+      }
       const availWidth = scrollEl.clientWidth - 20;
       if (availWidth > 120 && pageWidth > 0) {
         const nextScale = Math.min(1, Math.max(0.35, Number((availWidth / pageWidth).toFixed(3))));
@@ -934,7 +1002,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     const ro = new ResizeObserver(() => recalc());
     ro.observe(scrollEl);
     return () => ro.disconnect();
-  }, [rightPreviewMode, wordPreviewPageCount, isModalFullscreen, wordPreviewLoading]);
+  }, [rightPreviewMode, wordPreviewPageCount, isModalFullscreen, wordPreviewLoading, isSelectedPdfOverlay, activePdfOverlayDoc]);
 
   if (!open || !record || !metrics) return null;
 
@@ -1076,19 +1144,45 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
             'Không tìm thấy dữ liệu file mẫu đã tải lên. Vui lòng chọn lại hoặc tải lại file mẫu.'
           );
         }
-        const { mergeCustomDocxTemplate } = await import('../utils/customDocxMerge');
-        const { blob, fileName } = await mergeCustomDocxTemplate(
-          stored.binary,
-          activeRecord,
-          targetProfile,
-          targetUsername,
-          formValues,
-          selectedCustomTemplate.name,
-          customMergeVars
-        );
-        exportedBlob = blob;
-        exportedFileName = fileName;
-        templateLabel = selectedCustomTemplate.name;
+        if (
+          selectedCustomTemplate.templateFormat === 'PDF_OVERLAY' ||
+          isPdfBinary(stored.binary)
+        ) {
+          const extracted = await extractPdfOverlayDocument(stored.binary.slice(0));
+          const mergeData = buildWordMergeData(
+            activeRecord,
+            targetProfile,
+            targetUsername,
+            formValues,
+            customMergeVars
+          );
+          const { blob } = await exportDocxFromPdfOverlay(
+            extracted.pages,
+            selectedCustomTemplate.pdfOverlayFields || [],
+            mergeData
+          );
+          exportedBlob = blob;
+          exportedFileName = buildGeneratedDocxFileName(
+            formValues.documentDateISO || activeRecord.contractDate,
+            formValues.customerName || activeRecord.customerName,
+            formValues.templateKind
+          );
+          templateLabel = selectedCustomTemplate.name;
+        } else {
+          const { mergeCustomDocxTemplate } = await import('../utils/customDocxMerge');
+          const { blob, fileName } = await mergeCustomDocxTemplate(
+            stored.binary,
+            activeRecord,
+            targetProfile,
+            targetUsername,
+            formValues,
+            selectedCustomTemplate.name,
+            customMergeVars
+          );
+          exportedBlob = blob;
+          exportedFileName = fileName;
+          templateLabel = selectedCustomTemplate.name;
+        }
       } else {
         const { generateVnptWordBlob } = await import('../utils/docxExport');
         const { blob, fileName } = await generateVnptWordBlob(
@@ -1308,25 +1402,52 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         uploadServiceName !== 'ALL' ? uploadServiceName : converted.serviceName;
       const resolvedDocKind = uploadDocKind || converted.docKind;
 
+      const isPdfConverted =
+        converted.templateFormat === 'PDF_OVERLAY' || isPdfBinary(converted.binary);
+
       if (uploadMode === 'DIRECT') {
-        const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
-        const { detectedTags, delimiterMode } = inspectDocxTemplate(converted.binary);
+        let detectedTags: string[] = [];
+        let delimiterMode: 'single' | 'double' | 'none' = 'none';
+        if (isPdfConverted) {
+          const found = new Set<string>();
+          (converted.pdfOverlayFields || []).forEach((f) => {
+            const matches = (f.tag || '').matchAll(/\{([a-zA-Z0-9_.-]+)\}/g);
+            for (const m of matches) {
+              if (m[1]) found.add(m[1]);
+            }
+          });
+          detectedTags = Array.from(found);
+          delimiterMode = detectedTags.length > 0 ? 'single' : 'none';
+        } else {
+          const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
+          const inspected = inspectDocxTemplate(converted.binary);
+          detectedTags = inspected.detectedTags;
+          delimiterMode = inspected.delimiterMode;
+        }
         const savedMeta = await saveWordTemplate({
           ownerUsername: targetUsername,
           name: resolvedName,
           serviceName: resolvedService,
           docKind: resolvedDocKind,
           fileName: converted.fileName,
+          originalFileName: converted.originalFileName,
+          originalMimeType: converted.originalMimeType,
+          defaultFontFamily: converted.defaultFontFamily,
+          templateFormat: isPdfConverted ? 'PDF_OVERLAY' : 'DOCX',
+          pdfOverlayFields: isPdfConverted ? converted.pdfOverlayFields : undefined,
           sizeBytes: converted.binary.byteLength,
           detectedTags,
           delimiterMode,
           binary: converted.binary,
+          originalBinary: converted.originalBinary || converted.binary.slice(0),
         });
         setUploadTemplateName('');
         await reloadTemplates(services, templateKind, savedMeta.id);
         onTemplateLibraryChanged?.();
         showToast(
-          `Đã upload nguyên vẹn "${savedMeta.name}" (${detectedTags.length} biến) mà không qua chỉnh sửa AI.`,
+          `Đã upload nguyên vẹn "${savedMeta.name}" (${detectedTags.length} biến${
+            isPdfConverted ? ' · Giữ nguyên 100% PDF gốc' : ''
+          }) mà không qua chỉnh sửa AI.`,
           'success'
         );
         return;
@@ -1334,13 +1455,19 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
       setUploadTemplateName('');
       showToast(
-        `Đã chuyển đổi đủ nội dung gốc "${converted.originalFileName}" sang Word (.docx). Kiểm tra biến trước khi lưu.`,
+        isPdfConverted
+          ? `Đã mở nguyên bản PDF "${converted.originalFileName}" (giữ 100% khung viền, logo & font gốc). Kiểm tra biến trước khi lưu.`
+          : `Đã chuyển đổi đủ nội dung gốc "${converted.originalFileName}" sang Word (.docx). Kiểm tra biến trước khi lưu.`,
         'info'
       );
       setEditingWordTplSource({
         name: resolvedName,
         fileName: converted.fileName,
         originalFileName: converted.originalFileName,
+        originalMimeType: converted.originalMimeType,
+        originalBinary: converted.originalBinary,
+        defaultFontFamily: converted.defaultFontFamily,
+        defaultFontSizePt: converted.defaultFontSizePt,
         serviceName: resolvedService,
         docKind: resolvedDocKind,
         isDefault: false,
@@ -1348,6 +1475,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         autoDetectMetadata: false,
         precomputedSummary: converted.templateSummary,
         precomputedMappings: converted.precomputedMappings,
+        templateFormat: isPdfConverted ? 'PDF_OVERLAY' : 'DOCX',
+        pdfOverlayFields: isPdfConverted ? converted.pdfOverlayFields : undefined,
+        pdfPages: isPdfConverted ? converted.pdfPages : undefined,
+        pdfSpans: isPdfConverted ? converted.pdfSpans : undefined,
       });
     } catch (err: unknown) {
       const msg =
@@ -1390,22 +1521,28 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     try {
       const stored = await getWordTemplateBinary(tpl.id, targetUsername);
       if (!stored) {
-        showToast('Không tìm thấy dữ liệu file Word gốc của mẫu này.', 'error');
+        showToast('Không tìm thấy dữ liệu file mẫu gốc của mẫu này.', 'error');
         return;
       }
+      const isPdfTpl = tpl.templateFormat === 'PDF_OVERLAY' || isPdfBinary(stored.binary);
       setEditingWordTplSource({
         existingTemplateId: tpl.id,
         name: tpl.name,
         fileName: tpl.fileName,
+        originalFileName: tpl.originalFileName || tpl.fileName,
+        originalMimeType: tpl.originalMimeType,
+        defaultFontFamily: tpl.defaultFontFamily,
         serviceName: tpl.serviceName,
         docKind: tpl.docKind,
         isDefault: Boolean(tpl.isDefault),
         binary: stored.binary,
         autoDetectMetadata: false,
         precomputedMappings: [],
+        templateFormat: isPdfTpl ? 'PDF_OVERLAY' : 'DOCX',
+        pdfOverlayFields: tpl.pdfOverlayFields,
       });
     } catch {
-      showToast('Không thể mở trình chỉnh sửa Word cho mẫu này.', 'error');
+      showToast('Không thể mở trình chỉnh sửa cho mẫu này.', 'error');
     }
   };
 
@@ -2761,10 +2898,28 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                       ref={wordPreviewScrollRef}
                       className="flex-1 overflow-y-auto overflow-x-hidden p-1.5 vnpt-modal-word-preview"
                     >
-                      <div
-                        ref={wordPreviewHostRef}
-                        style={{ zoom: wordPreviewAutoZoom }}
-                      />
+                      {isSelectedPdfOverlay &&
+                      selectedCustomTemplate &&
+                      activePdfOverlayDoc?.templateId === selectedCustomTemplate.id ? (
+                        <PdfOverlayCanvas
+                          pages={activePdfOverlayDoc.extracted.pages}
+                          fields={selectedCustomTemplate.pdfOverlayFields || []}
+                          dataMap={buildWordMergeData(
+                            activeRecord,
+                            targetProfile,
+                            targetUsername,
+                            formValues,
+                            customMergeVars
+                          )}
+                          editable={false}
+                          zoom={wordPreviewAutoZoom}
+                        />
+                      ) : (
+                        <div
+                          ref={wordPreviewHostRef}
+                          style={{ zoom: wordPreviewAutoZoom }}
+                        />
+                      )}
                     </div>
                     <div className="px-3 py-1.5 bg-white border-t border-slate-200 text-[10.5px] text-slate-500 flex items-center justify-between gap-2">
                       <span className="truncate">
@@ -3057,8 +3212,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-900 truncate">
-                                {tpl.name}
+                              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                                <span className="truncate">{tpl.name}</span>
+                                {tpl.templateFormat === 'PDF_OVERLAY' && (
+                                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                    PDF Nguyên Bản
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[10.5px] text-slate-500 truncate">
                                 {tpl.fileName} · {formatBytesReadable(tpl.sizeBytes)}

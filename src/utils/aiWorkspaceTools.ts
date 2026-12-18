@@ -16,6 +16,11 @@ import {
   extractReadableTextFromLegacyDoc,
   extractTextFromDocxBuffer,
 } from './quoteParser';
+import type {
+  PdfExtractedSpan,
+  PdfOverlayField,
+  PdfRenderedPageInfo,
+} from './pdfOverlayTemplate';
 
 export type AuditSeverity = 'ERROR' | 'WARNING';
 
@@ -960,14 +965,14 @@ export interface AiTemplateAutoTagSuggestion {
 export interface AiTemplateAutoTagResult {
   templateSummary: string;
   detectedServiceName?: string;
-  detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
+  detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE';
   suggestedTemplateName?: string;
   mappings: AiTemplateAutoTagSuggestion[];
 }
 
 export async function requestAiTemplateAutoTag(params: {
   templateName: string;
-  docKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'AUTO';
+  docKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE' | 'AUTO';
   serviceName: string;
   availableServices?: string[];
   slots: Array<{
@@ -1035,8 +1040,17 @@ export interface ConvertedTemplateSourcePayload {
   name: string;
   fileName: string;
   originalFileName: string;
+  originalMimeType?: string;
+  originalBinary?: ArrayBuffer;
+  defaultFontFamily?: string;
+  defaultFontSizePt?: number;
+  detectedFonts?: string[];
+  templateFormat?: 'DOCX' | 'PDF_OVERLAY';
+  pdfOverlayFields?: PdfOverlayField[];
+  pdfPages?: PdfRenderedPageInfo[];
+  pdfSpans?: PdfExtractedSpan[];
   serviceName: string;
-  docKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
+  docKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE';
   binary: ArrayBuffer;
   templateSummary: string;
   precomputedMappings: AiTemplateAutoTagSuggestion[];
@@ -1176,6 +1190,12 @@ function sniffDocBinaryFormat(buf: ArrayBuffer): 'docx' | 'html' | 'rtf' | 'lega
 type VerbatimConvertedBlock = {
   blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
   text?: string;
+  fontFamily?: string;
+  fontSizePt?: number;
+  alignment?: 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFY';
+  bold?: boolean;
+  italic?: boolean;
+  colorHex?: string;
   replacements?: Array<{
     targetSnippet: string;
     suggestedTag: string;
@@ -1186,6 +1206,12 @@ type VerbatimConvertedBlock = {
     cells: Array<{
       text: string;
       isHeader?: boolean;
+      fontFamily?: string;
+      fontSizePt?: number;
+      alignment?: 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFY';
+      bold?: boolean;
+      italic?: boolean;
+      colorHex?: string;
       replacements?: Array<{
         targetSnippet: string;
         suggestedTag: string;
@@ -1317,13 +1343,88 @@ function buildVerbatimBlocksFromHtml(htmlRaw: string): VerbatimConvertedBlock[] 
   return buildFallbackBlocksFromPlainText(extractTextFromHtmlString(htmlRaw));
 }
 
+export async function requestPdfOverlaySuggest(params: {
+  fileName: string;
+  docKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE' | 'AUTO';
+  serviceName: string;
+  availableServices: string[];
+  spans: PdfExtractedSpan[];
+  tagCatalog: Array<{ tag: string; label: string; example: string }>;
+}): Promise<{
+  templateSummary: string;
+  detectedServiceName: string;
+  detectedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE';
+  suggestedTemplateName: string;
+  fields: PdfOverlayField[];
+}> {
+  const data = await postAiJsonWithRetry<{
+    templateSummary: string;
+    detectedServiceName?: string;
+    detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE';
+    suggestedTemplateName?: string;
+    mappings: Array<{
+      spanId: string;
+      tag: string;
+      align?: 'left' | 'center' | 'right';
+      reason?: string;
+    }>;
+  }>(
+    '/api/ai/pdf-overlay-suggest',
+    {
+      fileName: params.fileName,
+      docKind: params.docKind,
+      serviceName: params.serviceName,
+      availableServices: params.availableServices,
+      spans: params.spans,
+      tagCatalog: params.tagCatalog,
+    },
+    'Không thể quét gợi ý gắn biến trên PDF.'
+  );
+
+  const spanById = new Map<string, PdfExtractedSpan>();
+  params.spans.forEach((s) => spanById.set(s.id, s));
+
+  const fields: PdfOverlayField[] = [];
+  for (const m of Array.isArray(data?.mappings) ? data.mappings : []) {
+    const sp = spanById.get(m.spanId);
+    if (!sp || !m.tag) continue;
+    fields.push({
+      id: `pdffld_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      pageIndex: sp.pageIndex,
+      xPct: sp.xPct,
+      yPct: sp.yPct,
+      wPct: sp.wPct,
+      hPct: sp.hPct,
+      tag: m.tag,
+      originalText: sp.text,
+      fontFamily: sp.fontFamily,
+      fontSizePt: sp.fontSizePt,
+      bold: sp.bold,
+      italic: sp.italic,
+      colorHex: sp.colorHex,
+      align: m.align || sp.align || 'left',
+      maskBgColor: sp.maskBgColor || '#ffffff',
+    });
+  }
+
+  return {
+    templateSummary: data?.templateSummary || '',
+    detectedServiceName: data?.detectedServiceName || 'ALL',
+    detectedDocKind: data?.detectedDocKind || 'CONTRACT',
+    suggestedTemplateName:
+      data?.suggestedTemplateName || params.fileName.replace(/\.[^.]+$/, '').trim(),
+    fields,
+  };
+}
+
 export async function convertFilesToTemplateSource(params: {
   files: File[];
-  docKindHint: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'AUTO';
+  docKindHint: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE' | 'AUTO';
   serviceHint: string;
   availableServices: string[];
   tagCatalog: Array<{ tag: string; label: string; example: string }>;
   uploadMode?: 'DIRECT' | 'AI_EDIT';
+  forceDocxTextConvert?: boolean;
 }): Promise<ConvertedTemplateSourcePayload> {
   const {
     files,
@@ -1332,6 +1433,7 @@ export async function convertFilesToTemplateSource(params: {
     availableServices,
     tagCatalog,
     uploadMode = 'AI_EDIT',
+    forceDocxTextConvert = false,
   } = params;
   if (!files || files.length === 0) {
     throw new Error('Chưa chọn tệp hợp đồng để nhập.');
@@ -1340,6 +1442,112 @@ export async function convertFilesToTemplateSource(params: {
   const primary = files[0];
   const lowerName = primary.name.toLowerCase();
   const allImages = files.every(isImageTemplateFile);
+  const primaryOriginalBuffer = await primary.arrayBuffer();
+  const primaryOriginalMime =
+    primary.type ||
+    (lowerName.endsWith('.pdf')
+      ? 'application/pdf'
+      : lowerName.endsWith('.docx')
+      ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      : lowerName.endsWith('.doc')
+      ? 'application/msword'
+      : 'application/octet-stream');
+
+  // Keep single uploaded PDF 100% intact (exact layout, ornate borders, logo, watermark & fonts)
+  if (
+    !forceDocxTextConvert &&
+    files.length === 1 &&
+    (lowerName.endsWith('.pdf') || primary.type === 'application/pdf')
+  ) {
+    try {
+      const { extractPdfOverlayDocument } = await import('./pdfOverlayTemplate');
+      const extractedPdf = await extractPdfOverlayDocument(primaryOriginalBuffer);
+      const baseName = primary.name.replace(/\.[^.]+$/, '').trim() || 'Mẫu PDF VNPT';
+      const fallbackDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE' =
+        docKindHint !== 'AUTO' ? docKindHint : 'CONTRACT';
+      const fallbackService =
+        serviceHint && serviceHint !== 'AUTO' ? serviceHint : 'ALL';
+
+      if (uploadMode === 'DIRECT' || extractedPdf.spans.length === 0) {
+        return {
+          name: baseName,
+          fileName: primary.name,
+          originalFileName: primary.name,
+          originalMimeType: 'application/pdf',
+          originalBinary: primaryOriginalBuffer.slice(0),
+          defaultFontFamily: extractedPdf.defaultFontFamily,
+          defaultFontSizePt: extractedPdf.defaultFontSizePt,
+          templateFormat: 'PDF_OVERLAY',
+          pdfOverlayFields: [],
+          pdfPages: extractedPdf.pages,
+          pdfSpans: extractedPdf.spans,
+          serviceName: fallbackService,
+          docKind: fallbackDocKind,
+          binary: primaryOriginalBuffer.slice(0),
+          templateSummary: `Đã giữ nguyên 100% bản PDF gốc "${primary.name}" (${extractedPdf.pageCount} trang · Font ${extractedPdf.defaultFontFamily}). Bấm trực tiếp lên bất kỳ vùng chữ hoặc ô trống nào trên trang PDF để đặt biến {…}.`,
+          precomputedMappings: [],
+        };
+      }
+
+      try {
+        const aiSuggest = await requestPdfOverlaySuggest({
+          fileName: primary.name,
+          docKind: docKindHint,
+          serviceName: serviceHint === 'ALL' ? 'Tự nhận diện' : serviceHint,
+          availableServices,
+          spans: extractedPdf.spans,
+          tagCatalog,
+        });
+        return {
+          name: aiSuggest.suggestedTemplateName || baseName,
+          fileName: primary.name,
+          originalFileName: primary.name,
+          originalMimeType: 'application/pdf',
+          originalBinary: primaryOriginalBuffer.slice(0),
+          defaultFontFamily: extractedPdf.defaultFontFamily,
+          defaultFontSizePt: extractedPdf.defaultFontSizePt,
+          templateFormat: 'PDF_OVERLAY',
+          pdfOverlayFields: aiSuggest.fields,
+          pdfPages: extractedPdf.pages,
+          pdfSpans: extractedPdf.spans,
+          serviceName:
+            serviceHint && serviceHint !== 'AUTO'
+              ? serviceHint
+              : aiSuggest.detectedServiceName || 'ALL',
+          docKind:
+            docKindHint !== 'AUTO'
+              ? docKindHint
+              : aiSuggest.detectedDocKind || fallbackDocKind,
+          binary: primaryOriginalBuffer.slice(0),
+          templateSummary:
+            aiSuggest.templateSummary ||
+            `Đã giữ nguyên 100% bố cục & font gốc của "${primary.name}" (${aiSuggest.fields.length} vị trí biến nhận diện tự động).`,
+          precomputedMappings: [],
+        };
+      } catch {
+        return {
+          name: baseName,
+          fileName: primary.name,
+          originalFileName: primary.name,
+          originalMimeType: 'application/pdf',
+          originalBinary: primaryOriginalBuffer.slice(0),
+          defaultFontFamily: extractedPdf.defaultFontFamily,
+          defaultFontSizePt: extractedPdf.defaultFontSizePt,
+          templateFormat: 'PDF_OVERLAY',
+          pdfOverlayFields: [],
+          pdfPages: extractedPdf.pages,
+          pdfSpans: extractedPdf.spans,
+          serviceName: fallbackService,
+          docKind: fallbackDocKind,
+          binary: primaryOriginalBuffer.slice(0),
+          templateSummary: `Đã giữ nguyên 100% bản PDF gốc "${primary.name}" (${extractedPdf.pageCount} trang · Font ${extractedPdf.defaultFontFamily}). Bấm trực tiếp lên vùng chữ trên trang PDF để đặt biến {…}.`,
+          precomputedMappings: [],
+        };
+      }
+    } catch {
+      // Fallback to AI block conversion below if PDF parser fails
+    }
+  }
 
   let extractedText = '';
   let rawHtmlContent = '';
@@ -1359,18 +1567,20 @@ export async function convertFilesToTemplateSource(params: {
     const dataUrl = await fileToDataUrl(primary);
     payloadFiles.push({ dataUrl, mimeType: 'application/pdf' });
   } else if (lowerName.endsWith('.doc') || lowerName.endsWith('.docx')) {
-    const buf = await primary.arrayBuffer();
+    const buf = primaryOriginalBuffer;
     const sniffed = sniffDocBinaryFormat(buf);
     if (sniffed === 'docx') {
       try {
         const { inspectDocxTemplate } = await import('./customDocxMerge');
         const info = inspectDocxTemplate(buf);
-        const resolvedKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' =
+        const resolvedKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE' =
           docKindHint !== 'AUTO' ? docKindHint : 'CONTRACT';
         return {
           name: primary.name.replace(/\.[^.]+$/, '').trim() || 'Mẫu hợp đồng VNPT',
           fileName: buildConvertedDocxFileName(primary.name),
           originalFileName: primary.name,
+          originalMimeType: primaryOriginalMime,
+          originalBinary: buf.slice(0),
           serviceName: serviceHint && serviceHint !== 'AUTO' ? serviceHint : 'ALL',
           docKind: resolvedKind,
           binary: buf,
@@ -1407,8 +1617,7 @@ export async function convertFilesToTemplateSource(params: {
     }
   } else if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
     const { extractTextFromExcelBuffer } = await import('./quoteParser');
-    const buf = await primary.arrayBuffer();
-    extractedText = extractTextFromExcelBuffer(buf);
+    extractedText = extractTextFromExcelBuffer(primaryOriginalBuffer);
     if (!extractedText) {
       throw new Error('File Excel không có dữ liệu bảng để chuyển thành mẫu hợp đồng.');
     }
@@ -1450,7 +1659,7 @@ export async function convertFilesToTemplateSource(params: {
       : buildFallbackBlocksFromPlainText(extractedText);
 
     const built = await buildDocxFromConvertedBlocks(verbatimBlocks);
-    const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' =
+    const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE' =
       docKindHint !== 'AUTO' ? docKindHint : 'CONTRACT';
     const resolvedService =
       serviceHint && serviceHint !== 'AUTO' ? serviceHint : 'ALL';
@@ -1462,6 +1671,8 @@ export async function convertFilesToTemplateSource(params: {
         name: baseName,
         fileName: buildConvertedDocxFileName(primary.name),
         originalFileName: displayOriginalName,
+        originalMimeType: primaryOriginalMime,
+        originalBinary: primaryOriginalBuffer.slice(0),
         serviceName: resolvedService,
         docKind: resolvedDocKind,
         binary: built.binary,
@@ -1491,6 +1702,8 @@ export async function convertFilesToTemplateSource(params: {
         name: aiTagResult.suggestedTemplateName?.trim() || baseName,
         fileName: buildConvertedDocxFileName(primary.name),
         originalFileName: displayOriginalName,
+        originalMimeType: primaryOriginalMime,
+        originalBinary: primaryOriginalBuffer.slice(0),
         serviceName:
           serviceHint && serviceHint !== 'AUTO'
             ? serviceHint
@@ -1510,6 +1723,8 @@ export async function convertFilesToTemplateSource(params: {
         name: baseName,
         fileName: buildConvertedDocxFileName(primary.name),
         originalFileName: displayOriginalName,
+        originalMimeType: primaryOriginalMime,
+        originalBinary: primaryOriginalBuffer.slice(0),
         serviceName: resolvedService,
         docKind: resolvedDocKind,
         binary: built.binary,
@@ -1519,12 +1734,15 @@ export async function convertFilesToTemplateSource(params: {
     }
   }
 
-  // Binary PDF / Images -> AI OCR across all pages (strict full-content prompt)
+  // Binary PDF / Images -> AI OCR across all pages (strict full-content prompt + original font detection)
   const responseData = await postAiJsonWithRetry<{
     templateSummary: string;
     detectedServiceName?: string;
-    detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
+    detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE';
     suggestedTemplateName?: string;
+    defaultFontFamily?: string;
+    defaultFontSizePt?: number;
+    detectedPdfFonts?: Array<{ name: string; count: number }>;
     blocks: VerbatimConvertedBlock[];
   }>(
     '/api/ai/template-convert-to-blocks',
@@ -1539,9 +1757,12 @@ export async function convertFilesToTemplateSource(params: {
     'Không thể chuyển đổi file PDF/ảnh sang mẫu Word (.docx) bằng AI.'
   );
 
-  const built = await buildDocxFromConvertedBlocks(responseData.blocks || []);
+  const built = await buildDocxFromConvertedBlocks(responseData.blocks || [], {
+    defaultFontFamily: responseData.defaultFontFamily,
+    defaultFontSizePt: responseData.defaultFontSizePt,
+  });
 
-  const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' =
+  const resolvedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE' =
     docKindHint !== 'AUTO'
       ? docKindHint
       : responseData.detectedDocKind || 'CONTRACT';
@@ -1560,6 +1781,13 @@ export async function convertFilesToTemplateSource(params: {
     name: resolvedName,
     fileName: buildConvertedDocxFileName(primary.name),
     originalFileName: displayOriginalName,
+    originalMimeType: primaryOriginalMime,
+    originalBinary: primaryOriginalBuffer.slice(0),
+    defaultFontFamily: responseData.defaultFontFamily,
+    defaultFontSizePt: responseData.defaultFontSizePt,
+    detectedFonts: Array.isArray(responseData.detectedPdfFonts)
+      ? responseData.detectedPdfFonts.map((f) => f.name)
+      : undefined,
     serviceName: resolvedService,
     docKind: resolvedDocKind,
     binary: built.binary,

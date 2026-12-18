@@ -140,6 +140,7 @@ export function buildGeneratedDocxFileName(
   if (docKind === 'HANDOVER') return `${baseName} (BB bàn giao).docx`;
   if (docKind === 'LIQUIDATION') return `${baseName} (BB thanh lý).docx`;
   if (docKind === 'APPENDIX') return `${baseName} (Phụ lục).docx`;
+  if (docKind === 'DRAFT_INVOICE') return `${baseName} (Hoa don nhap).docx`;
   return `${baseName}.docx`;
 }
 

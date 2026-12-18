@@ -18,11 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { ToastType } from '../types';
-import {
-  IllustratedEmblem,
-  VNPT_CONTRACTS_BANNER_IMAGE,
-  VnptBrandBanner,
-} from './VisualEmblems';
+import { IllustratedEmblem } from './VisualEmblems';
 import {
   ALL_KNOWN_MERGE_TAGS,
   CustomWordDocKind,
@@ -33,6 +29,7 @@ import {
   saveWordTemplate,
   setWordTemplateAsDefault,
   getWordTemplateBinary,
+  getWordTemplateOriginalBinary,
 } from '../utils/wordTemplateStore';
 import {
   AiTemplateAutoTagModal,
@@ -43,6 +40,7 @@ import {
   isDocxTemplateFile,
   isZipDocxBinary,
 } from '../utils/aiWorkspaceTools';
+import { isPdfBinary } from '../utils/pdfOverlayTemplate';
 
 interface ContractTemplatesViewProps {
   targetUsername: string;
@@ -60,6 +58,7 @@ const DOC_KIND_LABELS: Record<CustomWordDocKind, string> = {
   HANDOVER: 'Biên bản bàn giao',
   LIQUIDATION: 'Biên bản thanh lý',
   APPENDIX: 'Phụ lục gia hạn',
+  DRAFT_INVOICE: 'Hóa đơn nháp',
 };
 
 function formatFileSize(bytes: number): string {
@@ -134,6 +133,9 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
 
   const visibleTemplates = useMemo(() => {
     return templates.filter((t) => {
+      if (t.docKind === 'DRAFT_INVOICE') {
+        return false;
+      }
       if (
         selectedServiceFilter !== 'ALL_FILTER' &&
         t.serviceName.trim().toLowerCase() !== selectedServiceFilter.trim().toLowerCase()
@@ -205,11 +207,16 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
               serviceName: uploadServiceName,
               docKind: uploadDocKind,
               fileName: primary.name,
+              originalFileName: primary.name,
+              originalMimeType:
+                primary.type ||
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
               sizeBytes: primary.size,
               detectedTags,
               delimiterMode,
               isDefault: setAsDefaultOnUpload,
               binary: arrayBuffer,
+              originalBinary: arrayBuffer.slice(0),
             });
             setUploadTemplateName('');
             await onRefresh();
@@ -229,6 +236,10 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
             name: cleanName,
             fileName: primary.name,
             originalFileName: primary.name,
+            originalMimeType:
+              primary.type ||
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            originalBinary: arrayBuffer.slice(0),
             serviceName: uploadServiceName,
             docKind: uploadDocKind,
             isDefault: setAsDefaultOnUpload,
@@ -263,25 +274,56 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
         uploadServiceName !== 'ALL' ? uploadServiceName : converted.serviceName;
       const resolvedDocKind = uploadDocKind || converted.docKind;
 
+      const isPdfConverted =
+        converted.templateFormat === 'PDF_OVERLAY' || isPdfBinary(converted.binary);
+
       if (uploadMode === 'DIRECT') {
-        const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
-        const { detectedTags, delimiterMode } = inspectDocxTemplate(converted.binary);
+        let detectedTags: string[] = [];
+        let delimiterMode: 'single' | 'double' | 'none' = 'none';
+        if (isPdfConverted) {
+          const found = new Set<string>();
+          (converted.pdfOverlayFields || []).forEach((f) => {
+            const matches = (f.tag || '').matchAll(/\{([a-zA-Z0-9_.-]+)\}/g);
+            for (const m of matches) {
+              if (m[1]) found.add(m[1]);
+            }
+          });
+          detectedTags = Array.from(found);
+          delimiterMode = detectedTags.length > 0 ? 'single' : 'none';
+        } else {
+          const { inspectDocxTemplate } = await import('../utils/customDocxMerge');
+          const inspected = inspectDocxTemplate(converted.binary);
+          detectedTags = inspected.detectedTags;
+          delimiterMode = inspected.delimiterMode;
+        }
         const saved = await saveWordTemplate({
           ownerUsername: targetUsername,
           name: resolvedName,
           serviceName: resolvedService,
           docKind: resolvedDocKind,
           fileName: converted.fileName,
+          originalFileName: converted.originalFileName,
+          originalMimeType: converted.originalMimeType,
+          defaultFontFamily: converted.defaultFontFamily,
+          templateFormat: isPdfConverted ? 'PDF_OVERLAY' : 'DOCX',
+          pdfOverlayFields: isPdfConverted ? converted.pdfOverlayFields : undefined,
           sizeBytes: converted.binary.byteLength,
           detectedTags,
           delimiterMode,
           isDefault: setAsDefaultOnUpload,
           binary: converted.binary,
+          originalBinary: converted.originalBinary || converted.binary.slice(0),
         });
         setUploadTemplateName('');
         await onRefresh();
         showToast(
-          `Đã upload nguyên vẹn "${saved.name}" (${detectedTags.length} biến trộn) vào Kho mẫu mà không qua chỉnh sửa AI.`,
+          `Đã upload nguyên vẹn "${saved.name}" (${detectedTags.length} biến trộn${
+            isPdfConverted
+              ? ' · Giữ nguyên 100% PDF gốc'
+              : converted.defaultFontFamily
+              ? ` · Font ${converted.defaultFontFamily}`
+              : ''
+          }) vào Kho mẫu mà không qua chỉnh sửa AI.`,
           'success'
         );
         return;
@@ -289,13 +331,21 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
 
       setUploadTemplateName('');
       showToast(
-        `Đã chuyển đủ nội dung gốc "${converted.originalFileName}" sang Word. Kiểm tra biến trong Khung sửa trước khi lưu.`,
+        isPdfConverted
+          ? `Đã mở nguyên bản PDF "${converted.originalFileName}" (giữ 100% khung viền, logo & font gốc). Kiểm tra biến trong Khung sửa trước khi lưu.`
+          : `Đã chuyển đủ nội dung gốc "${converted.originalFileName}" sang Word${
+              converted.defaultFontFamily ? ` (Font gốc: ${converted.defaultFontFamily})` : ''
+            }. Kiểm tra biến trong Khung sửa trước khi lưu.`,
         'info'
       );
       setAutoTagSource({
         name: resolvedName,
         fileName: converted.fileName,
         originalFileName: converted.originalFileName,
+        originalMimeType: converted.originalMimeType,
+        originalBinary: converted.originalBinary,
+        defaultFontFamily: converted.defaultFontFamily,
+        defaultFontSizePt: converted.defaultFontSizePt,
         serviceName: resolvedService,
         docKind: resolvedDocKind,
         isDefault: setAsDefaultOnUpload,
@@ -303,6 +353,10 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
         autoDetectMetadata: false,
         precomputedSummary: converted.templateSummary,
         precomputedMappings: converted.precomputedMappings,
+        templateFormat: isPdfConverted ? 'PDF_OVERLAY' : 'DOCX',
+        pdfOverlayFields: isPdfConverted ? converted.pdfOverlayFields : undefined,
+        pdfPages: isPdfConverted ? converted.pdfPages : undefined,
+        pdfSpans: isPdfConverted ? converted.pdfSpans : undefined,
       });
     } catch (err: unknown) {
       const msg =
@@ -319,19 +373,25 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
     try {
       const stored = await getWordTemplateBinary(tpl.id, targetUsername);
       if (!stored) {
-        showToast('Không tìm thấy dữ liệu file Word của mẫu này để phân tích.', 'error');
+        showToast('Không tìm thấy dữ liệu file mẫu này để phân tích.', 'error');
         return;
       }
+      const isPdfTpl = tpl.templateFormat === 'PDF_OVERLAY' || isPdfBinary(stored.binary);
       setAutoTagSource({
         existingTemplateId: tpl.id,
         name: tpl.name,
         fileName: tpl.fileName,
+        originalFileName: tpl.originalFileName || tpl.fileName,
+        originalMimeType: tpl.originalMimeType,
+        defaultFontFamily: tpl.defaultFontFamily,
         serviceName: tpl.serviceName,
         docKind: tpl.docKind,
         isDefault: Boolean(tpl.isDefault),
         binary: stored.binary,
         autoDetectMetadata: false,
         precomputedMappings: [],
+        templateFormat: isPdfTpl ? 'PDF_OVERLAY' : 'DOCX',
+        pdfOverlayFields: tpl.pdfOverlayFields,
       });
     } catch {
       showToast('Không thể mở dữ liệu mẫu Word.', 'error');
@@ -361,16 +421,21 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   const handleDownloadOriginal = async (tpl: CustomWordTemplateMeta) => {
     setBusyTemplateId(tpl.id);
     try {
-      const stored = await getWordTemplateBinary(tpl.id, targetUsername);
+      const stored = await getWordTemplateOriginalBinary(tpl.id, targetUsername);
       if (!stored) {
         showToast('Không tìm thấy dữ liệu file mẫu để tải lại.', 'error');
         return;
       }
       const blob = new Blob([stored.binary], {
-        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        type:
+          stored.mimeType ||
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       });
-      triggerBlobDownload(blob, stored.meta.fileName || `${stored.meta.name}.docx`);
-      showToast(`Đã tải file mẫu gốc: ${stored.meta.fileName}`, 'success');
+      triggerBlobDownload(
+        blob,
+        stored.fileName || stored.meta.fileName || `${stored.meta.name}.docx`
+      );
+      showToast(`Đã tải file mẫu gốc: ${stored.fileName}`, 'success');
     } catch {
       showToast('Không thể tải file mẫu gốc.', 'error');
     } finally {
@@ -419,15 +484,22 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
       if (matching) {
         const stored = await getWordTemplateBinary(matching.id, targetUsername);
         if (stored) {
+          const isPdfTpl =
+            matching.templateFormat === 'PDF_OVERLAY' || isPdfBinary(stored.binary);
           setAutoTagSource({
             existingTemplateId: matching.id,
             name: matching.name,
             fileName: matching.fileName,
+            originalFileName: matching.originalFileName || matching.fileName,
+            originalMimeType: matching.originalMimeType,
+            defaultFontFamily: matching.defaultFontFamily,
             serviceName: matching.serviceName,
             docKind: matching.docKind,
             isDefault: Boolean(matching.isDefault),
             binary: stored.binary,
             precomputedMappings: [],
+            templateFormat: isPdfTpl ? 'PDF_OVERLAY' : 'DOCX',
+            pdfOverlayFields: matching.pdfOverlayFields,
           });
           return;
         }
@@ -491,9 +563,9 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
       className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden flex-1 flex flex-col"
     >
       {/* Top Header */}
-      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <IllustratedEmblem kind="contract" size={38} rounded="lg" />
+          <IllustratedEmblem kind="contract" size={32} rounded="lg" />
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
               Hợp đồng mẫu theo từng dịch vụ
@@ -537,16 +609,6 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
             <span>Quay lại Bảng công việc</span>
           </button>
         </div>
-      </div>
-
-      <div className="px-3.5 pt-2.5">
-        <VnptBrandBanner
-          imageSrc={VNPT_CONTRACTS_BANNER_IMAGE}
-          imageAlt="Thư viện mẫu hợp đồng chuẩn VNPT"
-          eyebrow="Kho Phôi Hợp Đồng"
-          title="Mẫu Hợp đồng Word (.docx) Tự động Trộn Biến Doanh nghiệp"
-          slim
-        />
       </div>
 
       {/* Main Content Grid */}
@@ -851,6 +913,11 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
                             <span className="text-xs font-bold text-slate-900 truncate">
                               {tpl.name}
                             </span>
+                            {tpl.templateFormat === 'PDF_OVERLAY' && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                PDF Nguyên Bản
+                              </span>
+                            )}
                             {tpl.isDefault && (
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
                                 <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" />

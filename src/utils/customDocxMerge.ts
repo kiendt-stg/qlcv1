@@ -168,42 +168,97 @@ export function buildWordMergeData(
   const equipUnitPreTax =
     m.equipFeePreTax > 0 ? Math.round(m.equipFeePreTax / (m.equipQty || 1)) : 0;
 
+  const hasCustomItems = Array.isArray(form.customLineItems) && form.customLineItems.length > 0;
   const dsHangMuc: Array<{
     stt: number;
     ten: string;
+    ten_hh_dv: string;
     dvt: string;
     so_luong: number;
     don_gia: string;
     thanh_tien: string;
+    thue_suat: string;
     tien_vat: string;
+    tien_thue: string;
     cong: string;
+    tong_cong: string;
     ghi_chu: string;
-  }> = [
-    {
-      stt: 1,
-      ten: record.packageName ? `${serviceText} (${record.packageName})` : serviceText,
-      dvt: Number(record.cycleMonths) > 0 ? `${record.cycleMonths} tháng` : 'Gói',
-      so_luong: svcQty,
-      don_gia: formatNumberNoUnit(svcUnitPreTax),
-      thanh_tien: formatNumberNoUnit(svcFeePreTaxTotal),
-      tien_vat: formatNumberNoUnit(serviceVat),
-      cong: formatNumberNoUnit(serviceAfterTaxTotal),
-      ghi_chu: record.paymentCode || '',
-    },
-  ];
-  if (m.equipFeePreTax > 0 || m.equipQty > 0) {
-    dsHangMuc.push({
-      stt: 2,
-      ten: 'Thiết bị / USB Token đi kèm',
-      dvt: 'Cái',
-      so_luong: m.equipQty || 1,
-      don_gia: formatNumberNoUnit(equipUnitPreTax),
-      thanh_tien: formatNumberNoUnit(m.equipFeePreTax),
-      tien_vat: formatNumberNoUnit(equipVat),
-      cong: formatNumberNoUnit(m.equipAfterTax),
-      ghi_chu: '',
-    });
-  }
+  }> = hasCustomItems
+    ? form.customLineItems!.map((item, idx) => {
+        const qty = Math.max(0, Number(item.qty) || 1);
+        const unitPre = Math.max(0, Math.round(Number(item.unitPricePreTax) || 0));
+        const linePre = Math.round(unitPre * qty);
+        const rate = item.taxRatePct !== undefined ? Math.max(0, Number(item.taxRatePct)) : m.taxRatePct;
+        const lineVat = Math.round((linePre * rate) / 100);
+        const lineAfter = linePre + lineVat;
+        const taxLabel = `${rate}%`;
+        return {
+          stt: idx + 1,
+          ten: item.name || 'Dịch vụ VNPT',
+          ten_hh_dv: item.name || 'Dịch vụ VNPT',
+          dvt: item.unit || 'Gói',
+          so_luong: qty,
+          don_gia: formatNumberNoUnit(unitPre),
+          thanh_tien: formatNumberNoUnit(linePre),
+          thue_suat: taxLabel,
+          tien_vat: formatNumberNoUnit(lineVat),
+          tien_thue: formatNumberNoUnit(lineVat),
+          cong: formatNumberNoUnit(lineAfter),
+          tong_cong: formatNumberNoUnit(lineAfter),
+          ghi_chu: item.note || '',
+        };
+      })
+    : [
+        {
+          stt: 1,
+          ten: record.packageName ? `${serviceText} (${record.packageName})` : serviceText,
+          ten_hh_dv: record.packageName ? `${serviceText} (${record.packageName})` : serviceText,
+          dvt: Number(record.cycleMonths) > 0 ? `${record.cycleMonths} tháng` : 'Gói',
+          so_luong: svcQty,
+          don_gia: formatNumberNoUnit(svcUnitPreTax),
+          thanh_tien: formatNumberNoUnit(svcFeePreTaxTotal),
+          thue_suat: `${m.taxRatePct}%`,
+          tien_vat: formatNumberNoUnit(serviceVat),
+          tien_thue: formatNumberNoUnit(serviceVat),
+          cong: formatNumberNoUnit(serviceAfterTaxTotal),
+          tong_cong: formatNumberNoUnit(serviceAfterTaxTotal),
+          ghi_chu: record.paymentCode || '',
+        },
+        ...(m.equipFeePreTax > 0 || m.equipQty > 0
+          ? [
+              {
+                stt: 2,
+                ten: 'Thiết bị / USB Token đi kèm',
+                ten_hh_dv: 'Thiết bị / USB Token đi kèm',
+                dvt: 'Cái',
+                so_luong: m.equipQty || 1,
+                don_gia: formatNumberNoUnit(equipUnitPreTax),
+                thanh_tien: formatNumberNoUnit(m.equipFeePreTax),
+                thue_suat: `${m.taxRatePct}%`,
+                tien_vat: formatNumberNoUnit(equipVat),
+                tien_thue: formatNumberNoUnit(equipVat),
+                cong: formatNumberNoUnit(m.equipAfterTax),
+                tong_cong: formatNumberNoUnit(m.equipAfterTax),
+                ghi_chu: '',
+              },
+            ]
+          : []),
+      ];
+
+  const effectiveTotalPreTax = hasCustomItems
+    ? form.customLineItems!.reduce(
+        (sum, item) => sum + Math.round((Number(item.unitPricePreTax) || 0) * Math.max(0, Number(item.qty) || 1)),
+        0
+      )
+    : totalPreTax;
+  const effectiveTotalVat = hasCustomItems
+    ? form.customLineItems!.reduce((sum, item) => {
+        const linePre = Math.round((Number(item.unitPricePreTax) || 0) * Math.max(0, Number(item.qty) || 1));
+        const rate = item.taxRatePct !== undefined ? Math.max(0, Number(item.taxRatePct)) : m.taxRatePct;
+        return sum + Math.round((linePre * rate) / 100);
+      }, 0)
+    : totalVat;
+  const effectiveFeeAfterTaxTotal = effectiveTotalPreTax + effectiveTotalVat;
 
   const transferRef = sanitizeVietQrText(
     `${record.paymentCode || record.subscriberCode || 'VNPT'} ${
@@ -211,7 +266,7 @@ export function buildWordMergeData(
     }`,
     50
   );
-  const moneyWords = numberToVietnameseCurrencyWords(feeAfterTaxTotal);
+  const moneyWords = numberToVietnameseCurrencyWords(effectiveFeeAfterTaxTotal);
   const customerNameRaw = (form.customerName || record.customerName || '').trim();
   const cycleText = Number(record.cycleMonths) > 0 ? `${record.cycleMonths} tháng` : 'Theo gói cước';
 
@@ -412,29 +467,66 @@ export function buildWordMergeData(
     tong_tb_sau_thue: m.equipFeePreTax > 0 ? formatVND(m.equipAfterTax) : '',
     tong_tb_sau_thue_so:
       m.equipFeePreTax > 0 ? formatNumberNoUnit(m.equipAfterTax) : '',
-    tong_truoc_thue: formatVND(totalPreTax),
-    tong_truoc_thue_so: formatNumberNoUnit(totalPreTax),
-    tien_vat: formatVND(totalVat),
-    tien_vat_so: formatNumberNoUnit(totalVat),
-    vat: formatVND(totalVat),
-    thue_vat: formatVND(totalVat),
+    tong_truoc_thue: formatVND(effectiveTotalPreTax),
+    tong_truoc_thue_so: formatNumberNoUnit(effectiveTotalPreTax),
+    tien_vat: formatVND(effectiveTotalVat),
+    tien_vat_so: formatNumberNoUnit(effectiveTotalVat),
+    vat: formatVND(effectiveTotalVat),
+    thue_vat: formatVND(effectiveTotalVat),
     thue_suat: `${m.taxRatePct}%`,
     vat_pct: String(m.taxRatePct),
-    tong_sau_thue: formatVND(feeAfterTaxTotal),
-    tong_sau_thue_so: formatNumberNoUnit(feeAfterTaxTotal),
-    tong_tien: formatVND(feeAfterTaxTotal),
-    thanh_tien: formatVND(feeAfterTaxTotal),
+    tong_sau_thue: formatVND(effectiveFeeAfterTaxTotal),
+    tong_sau_thue_so: formatNumberNoUnit(effectiveFeeAfterTaxTotal),
+    tong_tien: formatVND(effectiveFeeAfterTaxTotal),
+    thanh_tien: formatVND(effectiveFeeAfterTaxTotal),
     tien_bang_chu: moneyWords,
     bang_chu: moneyWords,
-    so_hoa_don: record.invoiceNo || '',
-    ngay_hoa_don: record.invoiceDate ? formatDateVN(record.invoiceDate) : '',
+    so_hoa_don: record.invoiceNo || (form.templateKind === 'DRAFT_INVOICE' ? form.documentNumber || '0000000 (NHÁP)' : ''),
+    ngay_hoa_don: record.invoiceDate ? formatDateVN(record.invoiceDate) : dateVN,
     ngay_thanh_toan: record.paymentDate ? formatDateVN(record.paymentDate) : '',
     noi_dung_ck: transferRef,
     stk_vnpt: SHB_BANK_QR_CONFIG.accountNo,
     ngan_hang_vnpt: SHB_BANK_QR_CONFIG.bankName,
     chu_tk_vnpt: SHB_BANK_QR_CONFIG.accountName,
     ds_hang_muc: dsHangMuc,
+    ds_hang_hoa: dsHangMuc,
     hang_muc: dsHangMuc,
+
+    // Hóa đơn GTGT / Hóa đơn nháp
+    mau_so_hoa_don: '1',
+    ky_hieu_hoa_don: `1C${year.slice(-2) || '26'}TVN`,
+    so_hoa_don_nhap: form.documentNumber || record.invoiceNo || '0000000 (BẢN NHÁP)',
+    ngay_hd: day,
+    thang_hd: month,
+    nam_hd: year,
+    hinh_thuc_thanh_toan: 'TM/CK',
+    don_vi_tien_te: 'VND',
+    ty_gia: '1',
+    ten_don_vi_ban: unitHeader,
+    mst_don_vi_ban: '0106869738-001',
+    dia_chi_don_vi_ban: profile.workplace || 'Số 02 Nguyễn Trãi, TP. Cần Thơ',
+    sdt_don_vi_ban: profile.phoneNumber || '',
+    stk_don_vi_ban: `${SHB_BANK_QR_CONFIG.accountNo} - ${SHB_BANK_QR_CONFIG.bankName}`,
+    ten_nguoi_mua_hang: form.representativeName || handoverName || customerNameRaw,
+    ten_don_vi_mua: customerNameRaw,
+    mst_nguoi_mua: (form.taxId || record.taxId || '').trim(),
+    dia_chi_nguoi_mua: form.customerAddress || '',
+    stk_nguoi_mua: [
+      (form.customerBankAccount || record.customerBankAccount || '').trim(),
+      (form.customerBankName || record.customerBankName || '').trim(),
+    ]
+      .filter(Boolean)
+      .join(' - '),
+    email_nhan_hd: form.customerEmail || '',
+    tong_tien_hang: formatVND(effectiveTotalPreTax),
+    tong_tien_hang_so: formatNumberNoUnit(effectiveTotalPreTax),
+    thue_suat_gtgt: `${m.taxRatePct}%`,
+    tien_thue_gtgt: formatVND(effectiveTotalVat),
+    tien_thue_gtgt_so: formatNumberNoUnit(effectiveTotalVat),
+    tong_tien_thanh_toan: formatVND(effectiveFeeAfterTaxTotal),
+    tong_tien_thanh_toan_so: formatNumberNoUnit(effectiveFeeAfterTaxTotal),
+    ma_tra_cuu: record.paymentCode || record.subscriberCode || 'BAN_NHAP',
+    trang_thai_hd_nhap: 'BẢN NHÁP ĐỐI CHIẾU - CHƯA CÓ GIÁ TRỊ PHÁP LÝ',
 
     // Bên B (VNPT & Nhân viên)
     don_vi: unitHeader,
@@ -787,6 +879,110 @@ export async function generateStarterPlaceholderDocx(
       mk('ĐIỀU 2. Các điều khoản khác của Hợp đồng gốc giữ nguyên hiệu lực.', { after: 160 }),
       makeSignatureTable('ĐẠI DIỆN BÊN A', 'ĐẠI DIỆN BÊN B')
     );
+  } else if (docKind === 'DRAFT_INVOICE') {
+    bodyChildren.pop();
+    bodyChildren.pop();
+    bodyChildren.push(
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        layout: TableLayoutType.FIXED,
+        rows: [
+          new TableRow({
+            children: [
+              new TableCell({
+                width: { size: 62, type: WidthType.PERCENTAGE },
+                borders: noBorders,
+                children: [
+                  mk('{ten_don_vi_ban}', { bold: true, size: 24, color: '005AAB', after: 30 }),
+                  mk('Mã số thuế: {mst_don_vi_ban}', { bold: true, size: 20, after: 30 }),
+                  mk('Địa chỉ: {dia_chi_don_vi_ban}', { size: 20, after: 30 }),
+                  mk('Điện thoại: {sdt_don_vi_ban}', { size: 20, after: 30 }),
+                  mk('Số tài khoản: {stk_don_vi_ban}', { size: 20, after: 30 }),
+                ],
+              }),
+              new TableCell({
+                width: { size: 38, type: WidthType.PERCENTAGE },
+                borders: noBorders,
+                children: [
+                  mk('Mẫu số: {mau_so_hoa_don}', { right: true, size: 20, after: 30 }),
+                  mk('Ký hiệu: {ky_hieu_hoa_don}', { right: true, bold: true, size: 20, after: 30 }),
+                  mk('Số: {so_hoa_don_nhap}', { right: true, bold: true, size: 22, color: 'DC2626', after: 40 }),
+                  mk('Ngày {ngay_hd} tháng {thang_hd} năm {nam_hd}', { right: true, italic: true, size: 20, after: 30 }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+      mk('', { after: 60 }),
+      mk('HÓA ĐƠN GIÁ TRỊ GIA TĂNG', { bold: true, center: true, size: 30, color: '005AAB', after: 30 }),
+      mk('({trang_thai_hd_nhap})', { bold: true, center: true, italic: true, size: 20, color: 'DC2626', after: 120 }),
+      mk('Họ tên người mua hàng: {ten_nguoi_mua_hang}', { after: 50 }),
+      mk('Tên đơn vị mua hàng: {ten_don_vi_mua}', { bold: true, after: 50 }),
+      mk('Mã số thuế: {mst_nguoi_mua}          Email nhận HĐ: {email_nhan_hd}', { after: 50 }),
+      mk('Địa chỉ: {dia_chi_nguoi_mua}', { after: 50 }),
+      mk('Hình thức thanh toán: {hinh_thuc_thanh_toan}          Số tài khoản: {stk_nguoi_mua}', { after: 100 }),
+      new Table({
+        width: { size: 100, type: WidthType.PERCENTAGE },
+        layout: TableLayoutType.FIXED,
+        rows: [
+          new TableRow({
+            children: [
+              makeCell('STT', { header: true, center: true, width: 7 }),
+              makeCell('Tên hàng hóa, dịch vụ', { header: true, width: 39 }),
+              makeCell('ĐVT', { header: true, center: true, width: 12 }),
+              makeCell('SL', { header: true, center: true, width: 8 }),
+              makeCell('Đơn giá', { header: true, right: true, width: 16 }),
+              makeCell('Thành tiền', { header: true, right: true, width: 18 }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('{#ds_hang_hoa}{stt}', { center: true }),
+              makeCell('{ten_hh_dv}'),
+              makeCell('{dvt}', { center: true }),
+              makeCell('{so_luong}', { center: true }),
+              makeCell('{don_gia}', { right: true }),
+              makeCell('{thanh_tien}{/ds_hang_hoa}', { right: true }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('', { center: true }),
+              makeCell('Cộng tiền hàng chưa thuế GTGT:', { header: true }),
+              makeCell('', { center: true }),
+              makeCell('', { center: true }),
+              makeCell('', { right: true }),
+              makeCell('{tong_tien_hang_so}', { header: true, right: true }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('', { center: true }),
+              makeCell('Thuế suất GTGT: {thue_suat_gtgt}          Tiền thuế GTGT:', { header: true }),
+              makeCell('', { center: true }),
+              makeCell('', { center: true }),
+              makeCell('', { right: true }),
+              makeCell('{tien_thue_gtgt_so}', { header: true, right: true }),
+            ],
+          }),
+          new TableRow({
+            children: [
+              makeCell('', { center: true }),
+              makeCell('Tổng cộng tiền thanh toán ({don_vi_tien_te}):', { header: true }),
+              makeCell('', { center: true }),
+              makeCell('', { center: true }),
+              makeCell('', { right: true }),
+              makeCell('{tong_tien_thanh_toan_so}', { header: true, right: true }),
+            ],
+          }),
+        ],
+      }),
+      mk('', { after: 80 }),
+      mk('Số tiền viết bằng chữ: {tien_bang_chu}', { bold: true, italic: true, after: 80 }),
+      mk('Mã tra cứu / Nội dung đối chiếu: {ma_tra_cuu} — {ghi_chu}', { size: 20, after: 140 }),
+      makeSignatureTable('NGƯỜI MUA HÀNG', 'NGƯỜI BÁN HÀNG', '{ten_nguoi_mua_hang}', '{nguoi_lap}')
+    );
   } else {
     bodyChildren.push(
       mk(`HỢP ĐỒNG CUNG CẤP DỊCH VỤ ${svcUpper}`, { bold: true, center: true, size: 28, after: 60 }),
@@ -873,6 +1069,8 @@ export async function generateStarterPlaceholderDocx(
       ? 'Bien_Ban_Thanh_Ly'
       : docKind === 'APPENDIX'
       ? 'Phu_Luc_Hop_Dong'
+      : docKind === 'DRAFT_INVOICE'
+      ? 'Hoa_Don_Nhap'
       : 'Hop_Dong_Dich_Vu';
   return {
     blob,
@@ -1032,6 +1230,43 @@ export function getSampleWordMergePreviewMap(): Record<string, string> {
     ly_do_thanh_ly: 'Hai bên đã hoàn thành đầy đủ nghĩa vụ cung cấp dịch vụ, bàn giao và thanh toán theo hợp đồng.',
     gia_tri_da_thanh_toan: '2.484.000đ',
     gia_tri_con_lai: '0 đồng',
+    mau_so_hoa_don: '1',
+    ky_hieu_hoa_don: '1C26TVN',
+    so_hoa_don_nhap: '0000000 (BẢN NHÁP)',
+    ngay_hd: '12',
+    thang_hd: '12',
+    nam_hd: '2026',
+    hinh_thuc_thanh_toan: 'TM/CK',
+    don_vi_tien_te: 'VND',
+    ty_gia: '1',
+    ten_don_vi_ban: 'TTKD VNPT - CHI NHÁNH',
+    mst_don_vi_ban: '0106869738-001',
+    dia_chi_don_vi_ban: 'Số 02 Nguyễn Trãi, Cần Thơ',
+    sdt_don_vi_ban: '0292 3812345',
+    stk_don_vi_ban: `${SHB_BANK_QR_CONFIG.accountNo} - ${SHB_BANK_QR_CONFIG.bankName}`,
+    ten_nguoi_mua_hang: 'Nguyễn Văn An',
+    ten_don_vi_mua: 'CÔNG TY TNHH CÔNG NGHỆ SỐ VIỆT NAM',
+    mst_nguoi_mua: '0312345678',
+    dia_chi_nguoi_mua: 'Số 125 Đường Nguyễn Trãi, TP.HCM',
+    stk_nguoi_mua: '102004567890 - Vietcombank',
+    email_nhan_hd: 'ketoan@congngheso.vn',
+    tong_tien_hang: '2.300.000đ',
+    tong_tien_hang_so: '2.300.000',
+    thue_suat_gtgt: '8%',
+    tien_thue_gtgt: '184.000đ',
+    tien_thue_gtgt_so: '184.000',
+    tong_tien_thanh_toan: '2.484.000đ',
+    tong_tien_thanh_toan_so: '2.484.000',
+    ma_tra_cuu: 'TT_889900',
+    trang_thai_hd_nhap: 'BẢN NHÁP ĐỐI CHIẾU - CHƯA CÓ GIÁ TRỊ PHÁP LÝ',
+    stt: '1',
+    ten: 'Cước dịch vụ Chữ ký số VNPT-SmartCA (Gói PsEdu 12 tháng)',
+    ten_hh_dv: 'Cước dịch vụ Chữ ký số VNPT-SmartCA (Gói PsEdu 12 tháng)',
+    dvt: 'Gói',
+    thue_suat: '8%',
+    tien_thue: '184.000',
+    cong: '2.484.000',
+    tong_cong: '2.484.000',
   };
 }
 
@@ -1766,11 +2001,23 @@ export interface ConvertedTemplateReplacement {
 export interface ConvertedTemplateBlock {
   blockType: 'TITLE' | 'CENTER_BOLD' | 'HEADING' | 'PARAGRAPH' | 'TABLE';
   text?: string;
+  fontFamily?: string;
+  fontSizePt?: number;
+  alignment?: 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFY';
+  bold?: boolean;
+  italic?: boolean;
+  colorHex?: string;
   replacements?: ConvertedTemplateReplacement[];
   rows?: Array<{
     cells: Array<{
       text: string;
       isHeader?: boolean;
+      fontFamily?: string;
+      fontSizePt?: number;
+      alignment?: 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFY';
+      bold?: boolean;
+      italic?: boolean;
+      colorHex?: string;
       replacements?: ConvertedTemplateReplacement[];
     }>;
   }>;
@@ -1792,13 +2039,60 @@ export interface BuiltDocxFromBlocksResult {
 }
 
 export async function buildDocxFromConvertedBlocks(
-  blocks: ConvertedTemplateBlock[]
+  blocks: ConvertedTemplateBlock[],
+  options?: {
+    defaultFontFamily?: string;
+    defaultFontSizePt?: number;
+  }
 ): Promise<BuiltDocxFromBlocksResult> {
   const docChildren: Array<Paragraph | Table> = [];
   const expectedParagraphs: Array<{
     rawText: string;
     replacements: ConvertedTemplateReplacement[];
   }> = [];
+
+  const docDefaultFont =
+    String(options?.defaultFontFamily || '').trim() || 'Times New Roman';
+  const docDefaultSizePt =
+    options?.defaultFontSizePt &&
+    Number.isFinite(options.defaultFontSizePt) &&
+    options.defaultFontSizePt >= 7 &&
+    options.defaultFontSizePt <= 36
+      ? options.defaultFontSizePt
+      : 12;
+  const docDefaultHalfPts = Math.round(docDefaultSizePt * 2);
+
+  const toAlignmentType = (
+    raw?: string,
+    fallback: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.LEFT
+  ) => {
+    switch (String(raw || '').trim().toUpperCase()) {
+      case 'CENTER':
+        return AlignmentType.CENTER;
+      case 'RIGHT':
+        return AlignmentType.RIGHT;
+      case 'JUSTIFY':
+        return AlignmentType.JUSTIFIED;
+      case 'LEFT':
+        return AlignmentType.LEFT;
+      default:
+        return fallback;
+    }
+  };
+
+  const toColorHex = (raw?: string, fallback = '0F172A'): string => {
+    const clean = String(raw || '')
+      .trim()
+      .replace(/^#/, '')
+      .toUpperCase();
+    return /^[0-9A-F]{6}$/.test(clean) ? clean : fallback;
+  };
+
+  const toHalfPts = (pt?: number, fallbackHalfPts: number = docDefaultHalfPts): number => {
+    const num = Number(pt);
+    if (!Number.isFinite(num) || num < 7 || num > 40) return fallbackHalfPts;
+    return Math.round(num * 2);
+  };
 
   const tableBorder = {
     style: BorderStyle.SINGLE,
@@ -1841,6 +2135,20 @@ export async function buildDocxFromConvertedBlocks(
               });
             }
 
+            const cellFont = String(cell.fontFamily || '').trim() || docDefaultFont;
+            const cellHalfPts = toHalfPts(
+              cell.fontSizePt,
+              Math.max(18, docDefaultHalfPts - 2)
+            );
+            const cellBold =
+              typeof cell.bold === 'boolean' ? cell.bold : Boolean(cell.isHeader);
+            const cellItalic = Boolean(cell.italic);
+            const cellColor = toColorHex(cell.colorHex, '0F172A');
+            const cellAlign = toAlignmentType(
+              cell.alignment,
+              cell.isHeader ? AlignmentType.CENTER : AlignmentType.LEFT
+            );
+
             return new TableCell({
               width: { size: colWidth, type: WidthType.DXA },
               borders: {
@@ -1860,15 +2168,16 @@ export async function buildDocxFromConvertedBlocks(
                 : {}),
               children: [
                 new Paragraph({
-                  alignment: cell.isHeader ? AlignmentType.CENTER : AlignmentType.LEFT,
+                  alignment: cellAlign,
                   spacing: { before: 20, after: 20, line: 260 },
                   children: [
                     new TextRun({
                       text: cellText,
-                      font: 'Times New Roman',
-                      size: 23,
-                      bold: Boolean(cell.isHeader),
-                      color: '0F172A',
+                      font: cellFont,
+                      size: cellHalfPts,
+                      bold: cellBold,
+                      italics: cellItalic,
+                      color: cellColor,
                     }),
                   ],
                 }),
@@ -1911,9 +2220,27 @@ export async function buildDocxFromConvertedBlocks(
       const isCenterBold = block.blockType === 'CENTER_BOLD';
       const isHeading = block.blockType === 'HEADING';
 
+      const blockFont = String(block.fontFamily || '').trim() || docDefaultFont;
+      const fallbackHalfPts = isTitle
+        ? Math.max(26, docDefaultHalfPts + 4)
+        : isCenterBold
+        ? Math.max(22, docDefaultHalfPts + 1)
+        : docDefaultHalfPts;
+      const blockHalfPts = toHalfPts(block.fontSizePt, fallbackHalfPts);
+      const blockBold =
+        typeof block.bold === 'boolean'
+          ? block.bold
+          : isTitle || isCenterBold || isHeading;
+      const blockItalic = Boolean(block.italic);
+      const blockColor = toColorHex(block.colorHex, '0F172A');
+      const blockAlign = toAlignmentType(
+        block.alignment,
+        isTitle || isCenterBold ? AlignmentType.CENTER : AlignmentType.LEFT
+      );
+
       docChildren.push(
         new Paragraph({
-          alignment: isTitle || isCenterBold ? AlignmentType.CENTER : AlignmentType.LEFT,
+          alignment: blockAlign,
           spacing: {
             before: isTitle ? 120 : isHeading ? 100 : 0,
             after: isTitle ? 120 : isHeading ? 60 : 75,
@@ -1922,10 +2249,11 @@ export async function buildDocxFromConvertedBlocks(
           children: [
             new TextRun({
               text: line,
-              font: 'Times New Roman',
-              size: isTitle ? 28 : isCenterBold ? 25 : 25,
-              bold: isTitle || isCenterBold || isHeading,
-              color: '0F172A',
+              font: blockFont,
+              size: blockHalfPts,
+              bold: blockBold,
+              italics: blockItalic,
+              color: blockColor,
             }),
           ],
         })
@@ -1934,6 +2262,17 @@ export async function buildDocxFromConvertedBlocks(
   }
 
   const doc = new Document({
+    styles: {
+      default: {
+        document: {
+          run: {
+            font: docDefaultFont,
+            size: docDefaultHalfPts,
+            color: '0F172A',
+          },
+        },
+      },
+    },
     sections: [
       {
         properties: {
@@ -1950,8 +2289,8 @@ export async function buildDocxFromConvertedBlocks(
                   children: [
                     new TextRun({
                       text: 'HỢP ĐỒNG CUNG CẤP DỊCH VỤ',
-                      font: 'Times New Roman',
-                      size: 28,
+                      font: docDefaultFont,
+                      size: Math.max(26, docDefaultHalfPts + 4),
                       bold: true,
                     }),
                   ],
@@ -2247,7 +2586,7 @@ export async function generateRfqChecklistDocx(params: {
 
 export function applyDocxFontOverride(
   arrayBuffer: ArrayBuffer,
-  fontFamily: 'ORIGINAL' | 'Times New Roman' | 'Arial' | 'Calibri' | 'Tahoma',
+  fontFamily: string,
   fontSizePt: number
 ): ArrayBuffer {
   if (fontFamily === 'ORIGINAL' && (!fontSizePt || fontSizePt <= 0)) {

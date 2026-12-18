@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Building2,
   ClipboardList,
@@ -130,8 +130,8 @@ export const IllustratedEmblem: React.FC<IllustratedEmblemProps> = ({
 };
 
 interface VnptBrandBannerProps {
-  imageSrc: string;
-  imageAlt: string;
+  imageSrc?: string;
+  imageAlt?: string;
   eyebrow: string;
   title: string;
   subtitle?: string;
@@ -142,8 +142,6 @@ interface VnptBrandBannerProps {
 }
 
 export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
-  imageSrc,
-  imageAlt,
   eyebrow,
   title,
   subtitle,
@@ -152,97 +150,30 @@ export const VnptBrandBanner: React.FC<VnptBrandBannerProps> = ({
   slim = false,
   className = '',
 }) => {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  if (slim) {
-    return (
-      <div
-        className={`vnpt-brand-banner relative overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#f4f9fe] via-white to-[#eef6fd] text-slate-900 shadow-2xs flex items-stretch min-h-[60px] sm:min-h-[66px] ${className}`}
-      >
-        <div className="flex-1 min-w-0 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            {!imgFailed && (
-              <div className="vnpt-artwork-frame relative sm:hidden w-20 h-12 rounded-lg overflow-hidden border border-sky-200/80 bg-sky-50 shrink-0">
-                <img
-                  src={imageSrc}
-                  alt={imageAlt}
-                  referrerPolicy="no-referrer"
-                  onError={() => setImgFailed(true)}
-                  className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
-                />
-              </div>
-            )}
-            <div className="min-w-0">
-              <div className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#005aab] truncate">
-                {eyebrow}
-              </div>
-              <h3 className="text-xs sm:text-[13.5px] font-bold text-slate-900 leading-snug truncate mt-0.5">
-                {title}
-              </h3>
-              {subtitle && (
-                <p className="hidden xl:block text-[11px] text-slate-500 truncate mt-0.5">
-                  {subtitle}
-                </p>
-              )}
-            </div>
-          </div>
-          {rightSlot && (
-            <div className="shrink-0 flex flex-wrap items-center gap-1.5">{rightSlot}</div>
-          )}
-        </div>
-
-        {!imgFailed && (
-          <div className="vnpt-artwork-frame hidden sm:block relative w-40 md:w-52 lg:w-64 shrink-0 overflow-hidden bg-[#edf6fd] border-l border-sky-100/90">
-            <img
-              src={imageSrc}
-              alt={imageAlt}
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
-            />
-          </div>
-        )}
-      </div>
-    );
-  }
-
   return (
     <div
-      className={`vnpt-brand-banner relative overflow-hidden rounded-xl border border-sky-200/80 bg-gradient-to-r from-[#f4f9fe] via-white to-[#edf6fd] text-slate-900 shadow-2xs flex items-stretch ${
-        compact ? 'min-h-[68px]' : 'min-h-[88px] sm:min-h-[96px]'
+      className={`vnpt-brand-banner rounded-lg border border-slate-200 bg-white text-slate-900 shadow-2xs flex flex-wrap items-center justify-between gap-2 ${
+        slim || compact ? 'px-3 py-1.5' : 'px-3.5 py-2'
       } ${className}`}
     >
-      <div
-        className={`flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${
-          compact ? 'px-3.5 py-2' : 'px-4 py-3'
-        }`}
-      >
-        <div className="min-w-0 max-w-2xl">
-          <div className="text-[10px] font-bold uppercase tracking-[0.09em] text-[#005aab]">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        <IllustratedEmblem kind="hero" size={slim || compact ? 22 : 26} rounded="md" />
+        <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#005aab] shrink-0">
             {eyebrow}
-          </div>
-          <h3 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug mt-0.5 truncate">
+          </span>
+          <h3 className="text-xs font-bold text-slate-900 leading-snug truncate">
             {title}
           </h3>
           {subtitle && (
-            <p className="hidden md:block text-[11px] text-slate-600 mt-0.5 leading-snug line-clamp-1">
-              {subtitle}
+            <p className="hidden xl:block text-[11px] text-slate-500 truncate">
+              · {subtitle}
             </p>
           )}
         </div>
-        {rightSlot && <div className="shrink-0 flex flex-wrap items-center gap-1.5">{rightSlot}</div>}
       </div>
-
-      {!imgFailed && (
-        <div className="vnpt-artwork-frame hidden sm:block relative w-44 md:w-56 lg:w-72 shrink-0 overflow-hidden bg-[#edf6fd] border-l border-sky-100">
-          <img
-            src={imageSrc}
-            alt={imageAlt}
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
-          />
-        </div>
+      {rightSlot && (
+        <div className="shrink-0 flex flex-wrap items-center gap-1.5">{rightSlot}</div>
       )}
     </div>
   );
@@ -262,130 +193,53 @@ export const VnptServiceShowcaseStrip: React.FC<VnptServiceShowcaseStripProps> =
   countsByPillar,
   countSuffix = 'hồ sơ',
   onSelectPillar,
-  compact = true,
   className = '',
 }) => {
-  const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
-
   return (
     <div
-      className={`flex md:grid md:grid-cols-3 gap-2 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-0.5 md:pb-0 ${className}`}
+      className={`flex md:grid md:grid-cols-3 gap-1.5 overflow-x-auto md:overflow-visible snap-x snap-mandatory no-scrollbar pb-0.5 md:pb-0 ${className}`}
     >
       {VNPT_SERVICE_VISUAL_PILLARS.map((pillar) => {
         const isSelected = activePillarId === pillar.id;
         const count = countsByPillar?.[pillar.id];
-
-        if (compact) {
-          return (
-            <button
-              key={pillar.id}
-              type="button"
-              onClick={() => onSelectPillar?.(pillar)}
-              title={`${pillar.title} — ${pillar.subtitle}`}
-              className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-150 cursor-pointer bg-white min-w-[244px] w-[76vw] max-w-[280px] shrink-0 snap-start md:w-auto md:min-w-0 md:max-w-none h-[62px] sm:h-[66px] flex items-stretch ${
-                isSelected
-                  ? 'border-[#005aab] bg-blue-50 ring-1 ring-[#005aab]/25 shadow-2xs'
-                  : 'border-slate-200 hover:border-sky-300 hover:shadow-2xs'
-              }`}
-            >
-              <div className="vnpt-artwork-frame relative w-[104px] sm:w-[116px] h-full shrink-0 overflow-hidden bg-sky-50 border-r border-slate-100">
-                {!failedIds[pillar.id] && (
-                  <img
-                    src={pillar.image}
-                    alt={pillar.title}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    onError={() =>
-                      setFailedIds((prev) => ({
-                        ...prev,
-                        [pillar.id]: true,
-                      }))
-                    }
-                    className="vnpt-artwork-img w-full h-full object-cover object-center transition-transform duration-200 group-hover:scale-105 select-none"
-                  />
-                )}
-              </div>
-
-              <div className="px-2.5 py-1.5 flex-1 min-w-0 flex flex-col justify-between">
-                <div className="min-w-0">
-                  <div className="text-[11.5px] sm:text-xs font-bold text-slate-900 group-hover:text-[#005aab] transition-colors truncate leading-tight">
-                    {pillar.title}
-                  </div>
-                  <div className="text-[10.5px] text-slate-500 truncate leading-tight mt-0.5">
-                    {pillar.subtitle}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-1.5 text-[10.5px] leading-none">
-                  <span className="font-semibold text-[#005aab] truncate">
-                    {isSelected ? 'Đang lọc · Bỏ lọc' : 'Lọc nhóm'}
-                  </span>
-                  {typeof count === 'number' && (
-                    <span
-                      className={`font-bold tabular-nums shrink-0 ${
-                        isSelected ? 'text-[#005aab]' : 'text-slate-700'
-                      }`}
-                    >
-                      {count} {countSuffix}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </button>
-          );
-        }
 
         return (
           <button
             key={pillar.id}
             type="button"
             onClick={() => onSelectPillar?.(pillar)}
-            className={`group relative overflow-hidden rounded-xl border text-left transition-all duration-200 cursor-pointer bg-white min-w-[235px] w-[74vw] max-w-[265px] shrink-0 snap-start md:w-auto md:min-w-0 md:max-w-none ${
+            title={`${pillar.title} — ${pillar.subtitle}`}
+            className={`group rounded-lg border text-left transition-colors duration-150 cursor-pointer min-w-[210px] w-[72vw] max-w-[255px] shrink-0 snap-start md:w-auto md:min-w-0 md:max-w-none px-2.5 py-1.5 flex items-center justify-between gap-2 ${
               isSelected
-                ? 'border-[#005aab] ring-2 ring-[#005aab]/15 shadow-xs'
-                : 'border-slate-200 hover:border-slate-300 hover:shadow-xs'
+                ? 'border-[#005aab] bg-blue-50/90 ring-1 ring-[#005aab]/25 shadow-2xs'
+                : 'border-slate-200 bg-white hover:border-sky-300 hover:bg-slate-50/70'
             }`}
           >
-            <div className="flex items-stretch h-full">
-              <div className="vnpt-artwork-frame relative w-20 sm:w-24 shrink-0 overflow-hidden bg-slate-100 border-r border-slate-100">
-                {!failedIds[pillar.id] && (
-                  <img
-                    src={pillar.image}
-                    alt={pillar.title}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    onError={() =>
-                      setFailedIds((prev) => ({
-                        ...prev,
-                        [pillar.id]: true,
-                      }))
-                    }
-                    className="vnpt-artwork-img w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 select-none"
-                  />
-                )}
-              </div>
+            <div className="min-w-0 flex items-center gap-1.5">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isSelected ? 'bg-[#005aab]' : 'bg-sky-400 group-hover:bg-[#005aab]'
+                }`}
+                aria-hidden="true"
+              />
+              <span className="text-[11.5px] font-semibold text-slate-800 group-hover:text-[#005aab] transition-colors truncate">
+                {pillar.title}
+              </span>
+            </div>
 
-              <div className="p-2.5 flex-1 min-w-0 flex flex-col justify-between gap-1">
-                <div>
-                  <span className="text-xs font-bold text-slate-900 group-hover:text-[#005aab] transition-colors line-clamp-1">
-                    {pillar.title}
-                  </span>
-                  <p className="text-[11px] text-slate-500 mt-0.5 leading-snug line-clamp-1">
-                    {pillar.subtitle}
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px]">
-                  <span className="font-semibold text-[#005aab]">
-                    {isSelected ? 'Đang lọc' : 'Xem nhóm'}
-                  </span>
-                  {typeof count === 'number' && (
-                    <span className="font-semibold text-slate-600 tabular-nums">
-                      {count} {countSuffix}
-                    </span>
-                  )}
-                </div>
-              </div>
+            <div className="flex items-center gap-1.5 shrink-0 text-[11px] tabular-nums">
+              {typeof count === 'number' && (
+                <span
+                  className={`font-bold ${
+                    isSelected ? 'text-[#005aab]' : 'text-slate-600'
+                  }`}
+                >
+                  {count} {countSuffix}
+                </span>
+              )}
+              {isSelected && (
+                <span className="text-[10px] font-semibold text-[#005aab]">· Bỏ lọc</span>
+              )}
             </div>
           </button>
         );

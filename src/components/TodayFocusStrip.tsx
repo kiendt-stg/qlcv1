@@ -174,7 +174,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
       aria-label="Hôm nay cần làm gì"
       className="bg-white rounded-lg border border-slate-200 shadow-2xs shrink-0 overflow-hidden"
     >
-      <div className="px-3 py-1.5 bg-slate-50/90 border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3 py-1 bg-slate-50/90 border-b border-slate-200/90 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-5 h-5 rounded-md bg-[#005aab]/10 text-[#005aab] inline-flex items-center justify-center shrink-0">
             <Clock className="w-3.5 h-3.5" />
@@ -218,7 +218,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
         <button
           type="button"
           onClick={onFilterUnbilled}
-          className={`p-2.5 sm:px-3.5 text-left flex items-center justify-between gap-2.5 transition cursor-pointer ${
+          className={`px-3 py-2 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
             isUnbilledActive
               ? 'bg-amber-50/90 ring-1 ring-inset ring-amber-400'
               : 'hover:bg-slate-50/90'
@@ -230,7 +230,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               <span className="truncate">1. Chưa xuất hóa đơn</span>
             </div>
             <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-              <span className="text-base font-extrabold text-slate-900">
+              <span className="text-sm sm:text-base font-extrabold text-slate-900">
                 {stats.unbilledCount} HĐ
               </span>
               <span className="text-[11px] font-semibold text-slate-500 truncate">
@@ -238,7 +238,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               </span>
             </div>
           </div>
-          <span className="px-2 py-1 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-bold shrink-0">
+          <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-bold shrink-0">
             {isUnbilledActive ? 'Bỏ lọc' : 'Lọc ngay'}
           </span>
         </button>
@@ -247,7 +247,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
         <button
           type="button"
           onClick={onOpenRenewalModal}
-          className="p-2.5 sm:px-3.5 text-left flex items-center justify-between gap-2.5 hover:bg-slate-50/90 transition cursor-pointer"
+          className="px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-slate-50/90 transition cursor-pointer"
         >
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-700">
@@ -255,7 +255,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               <span className="truncate">2. Gia hạn gấp (≤ 7 ngày / Quá hạn)</span>
             </div>
             <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-              <span className="text-base font-extrabold text-slate-900">
+              <span className="text-sm sm:text-base font-extrabold text-slate-900">
                 {stats.urgentRenewalCount} KH
               </span>
               <span className="text-[11px] font-medium text-slate-500 truncate">
@@ -264,14 +264,14 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               </span>
             </div>
           </div>
-          <span className="px-2 py-1 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[10.5px] font-bold shrink-0">
+          <span className="px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[10.5px] font-bold shrink-0">
             Mở gia hạn
           </span>
         </button>
 
         {/* 3. Công nợ cần thu */}
         <div
-          className={`p-2.5 sm:px-3.5 flex items-center justify-between gap-2 transition ${
+          className={`px-3 py-2 flex items-center justify-between gap-2 transition ${
             isUnpaidActive ? 'bg-orange-50/90 ring-1 ring-inset ring-orange-400' : 'hover:bg-slate-50/90'
           }`}
         >
@@ -285,7 +285,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               <span className="truncate">3. Công nợ chưa thanh toán</span>
             </div>
             <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-              <span className="text-base font-extrabold text-slate-900">
+              <span className="text-sm sm:text-base font-extrabold text-slate-900">
                 {stats.unpaidCount} HĐ
               </span>
               <span className="text-[11px] font-semibold text-orange-700 truncate">
@@ -297,14 +297,14 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
             <button
               type="button"
               onClick={onFilterUnpaid}
-              className="px-2 py-1 rounded-md bg-white hover:bg-orange-50 border border-orange-200 text-orange-800 text-[10.5px] font-bold cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-white hover:bg-orange-50 border border-orange-200 text-orange-800 text-[10.5px] font-bold cursor-pointer"
             >
               {isUnpaidActive ? 'Bỏ lọc' : 'Lọc'}
             </button>
             <button
               type="button"
               onClick={onOpenDebtModal}
-              className="px-2 py-1 rounded-md bg-orange-600 hover:bg-orange-700 text-white text-[10.5px] font-bold cursor-pointer"
+              className="px-2 py-0.5 rounded-md bg-orange-600 hover:bg-orange-700 text-white text-[10.5px] font-bold cursor-pointer"
             >
               Thu nợ
             </button>
@@ -316,7 +316,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
           <button
             type="button"
             onClick={onOpenChatbotContracts}
-            className="p-2.5 sm:px-3.5 text-left flex items-center justify-between gap-2.5 bg-sky-50/50 hover:bg-sky-50 transition cursor-pointer"
+            className="px-3 py-2 text-left flex items-center justify-between gap-2 bg-sky-50/50 hover:bg-sky-50 transition cursor-pointer"
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#005aab]">
@@ -324,13 +324,13 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
                 <span className="truncate">4. Hợp đồng từ ChatBot</span>
               </div>
               <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-                <span className="text-base font-extrabold text-[#005aab]">
+                <span className="text-sm sm:text-base font-extrabold text-[#005aab]">
                   {pendingChatbotCount} yêu cầu
                 </span>
                 <span className="text-[11px] text-slate-600 truncate">Chờ xử lý</span>
               </div>
             </div>
-            <span className="px-2 py-1 rounded-md bg-[#005aab] text-white text-[10.5px] font-bold shrink-0">
+            <span className="px-2 py-0.5 rounded-md bg-[#005aab] text-white text-[10.5px] font-bold shrink-0">
               Xử lý
             </span>
           </button>

@@ -54,6 +54,7 @@ const DOC_KIND_LABELS: Record<CustomWordDocKind, string> = {
   HANDOVER: 'Biên bản bàn giao',
   LIQUIDATION: 'Biên bản thanh lý',
   APPENDIX: 'Phụ lục gia hạn',
+  DRAFT_INVOICE: 'Hóa đơn nháp',
 };
 
 function formatFileSize(bytes: number): string {
@@ -250,9 +251,9 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
       className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden flex-1 flex flex-col"
     >
       {/* Top Toolbar */}
-      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <IllustratedEmblem kind="ledger" size={38} rounded="lg" />
+      <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <IllustratedEmblem kind="ledger" size={32} rounded="lg" />
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
               Hợp đồng đã tạo

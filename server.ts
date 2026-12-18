@@ -7,6 +7,7 @@ import os from "os";
 import path from "path";
 import PizZip from "pizzip";
 import { fileURLToPath } from "url";
+import zlib from "zlib";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import {
   type CompactContractRecord,
@@ -2935,7 +2936,9 @@ async function startServer() {
         .join("\n");
 
       const docKindLabel =
-        docKind === "HANDOVER"
+        docKind === "DRAFT_INVOICE"
+          ? "Hóa đơn GTGT nháp / Hóa đơn bán hàng mẫu"
+          : docKind === "HANDOVER"
           ? "Biên bản bàn giao / nghiệm thu"
           : docKind === "LIQUIDATION"
           ? "Biên bản thanh lý hợp đồng"
@@ -2989,9 +2992,10 @@ async function startServer() {
             "6. Bỏ qua các vị trí `[ĐÃ_CÓ_BIẾN]` đã có sẵn `{...}` cho trường đó.\n" +
             "7. Tự nhận diện metadata mẫu hợp đồng:\n" +
             "   - `detectedServiceName`: Khớp đúng 1 tên trong Danh sách dịch vụ VNPT nếu tài liệu nói rõ về dịch vụ đó (VD: `VNPT-CA (Chữ ký số)`, `VNPT-Invoice (Hóa đơn điện tử)`, `VNPT-BHXH (Bảo hiểm xã hội)`...), nếu dùng chung nhiều dịch vụ trả `'ALL'`.\n" +
-            "   - `detectedDocKind`: Trả đúng 1 trong 4 mã `'CONTRACT'`, `'HANDOVER'`, `'LIQUIDATION'`, `'APPENDIX'`.\n" +
-            "   - `suggestedTemplateName`: Đặt tên mẫu hợp đồng gọn đẹp bằng tiếng Việt (VD: `Mẫu Hợp đồng VNPT-CA (Chuẩn biến trộn)` hoặc `Biên bản bàn giao Hóa đơn điện tử`).\n" +
-            "   - `templateSummary`: 1-2 câu tiếng Việt tóm tắt dạng tài liệu (mẫu trống hay hợp đồng đã điền), dịch vụ nhận diện và số biến đã tách.",
+            "   - `detectedDocKind`: Trả đúng 1 trong 5 mã `'CONTRACT'`, `'HANDOVER'`, `'LIQUIDATION'`, `'APPENDIX'`, `'DRAFT_INVOICE'` (chọn `'DRAFT_INVOICE'` nếu là hóa đơn GTGT/hóa đơn bán hàng/biên lai mẫu).\n" +
+            "   - Nếu là Hóa đơn GTGT/Hóa đơn nháp, ưu tiên gắn các biến hóa đơn (`{mau_so_hoa_don}`, `{ky_hieu_hoa_don}`, `{so_hoa_don_nhap}`, `{ngay_hd}`, `{thang_hd}`, `{nam_hd}`, `{hinh_thuc_thanh_toan}`, `{ten_don_vi_ban}`, `{mst_don_vi_ban}`, `{dia_chi_don_vi_ban}`, `{ten_nguoi_mua_hang}`, `{ten_don_vi_mua}`, `{mst_nguoi_mua}`, `{dia_chi_nguoi_mua}`, `{stk_nguoi_mua}`, `{tong_tien_hang_so}`, `{thue_suat_gtgt}`, `{tien_thue_gtgt_so}`, `{tong_tien_thanh_toan_so}`, `{tien_bang_chu}`).\n" +
+            "   - `suggestedTemplateName`: Đặt tên mẫu gọn đẹp bằng tiếng Việt (VD: `Mẫu Hợp đồng VNPT-CA (Chuẩn biến trộn)` hoặc `Mẫu Hóa đơn GTGT VNPT (Nháp)`).\n" +
+            "   - `templateSummary`: 1-2 câu tiếng Việt tóm tắt dạng tài liệu (mẫu trống hay đã điền), loại chứng từ nhận diện và số biến đã tách.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
@@ -3057,8 +3061,15 @@ async function startServer() {
       const rawKind = String(parsed.detectedDocKind || docKind || "CONTRACT")
         .trim()
         .toUpperCase();
-      const detectedDocKind: "CONTRACT" | "HANDOVER" | "LIQUIDATION" | "APPENDIX" =
-        rawKind === "HANDOVER"
+      const detectedDocKind:
+        | "CONTRACT"
+        | "HANDOVER"
+        | "LIQUIDATION"
+        | "APPENDIX"
+        | "DRAFT_INVOICE" =
+        rawKind === "DRAFT_INVOICE"
+          ? "DRAFT_INVOICE"
+          : rawKind === "HANDOVER"
           ? "HANDOVER"
           : rawKind === "LIQUIDATION"
           ? "LIQUIDATION"
@@ -3206,6 +3217,139 @@ async function startServer() {
         );
       }
 
+      const normalizePdfFontName = (rawName: string): string => {
+        let name = String(rawName || "")
+          .trim()
+          .replace(/^\/+/, "")
+          .replace(/^[A-Z]{6}\+/, "")
+          .split("#")[0];
+        if (!name) return "";
+        const lower = name.toLowerCase();
+        if (
+          lower.includes("wingdings") ||
+          lower.includes("webdings") ||
+          lower === "symbol" ||
+          lower.includes("zapfdingbats")
+        ) {
+          return "";
+        }
+        name = name
+          .replace(
+            /[-_,](Regular|Roman|Normal|Book|Light|Medium|SemiBold|DemiBold|Bold|Italic|Oblique|BoldItalic|BoldOblique|PSMT|MT|PS)$/i,
+            ""
+          )
+          .replace(
+            /[-_,](Regular|Roman|Normal|Book|Light|Medium|SemiBold|DemiBold|Bold|Italic|Oblique|MT|PS)+$/i,
+            ""
+          )
+          .trim();
+
+        const norm = name.toLowerCase().replace(/[\s_-]+/g, "");
+        if (
+          norm.startsWith("timesnewroman") ||
+          norm === "times" ||
+          norm.startsWith("timesroman") ||
+          norm.startsWith("liberationserif") ||
+          norm.startsWith("nimbusrom") ||
+          norm.startsWith("tinos")
+        ) {
+          return "Times New Roman";
+        }
+        if (
+          norm.startsWith("arial") ||
+          norm.startsWith("liberationsans") ||
+          norm.startsWith("arimo") ||
+          norm.startsWith("freesans") ||
+          norm.startsWith("nimbussan")
+        ) {
+          return "Arial";
+        }
+        if (norm.startsWith("helvetica")) return "Helvetica";
+        if (norm.startsWith("calibri") || norm.startsWith("carlito")) return "Calibri";
+        if (norm.startsWith("cambria") || norm.startsWith("caladea")) return "Cambria";
+        if (norm.startsWith("tahoma")) return "Tahoma";
+        if (norm.startsWith("verdana")) return "Verdana";
+        if (norm.startsWith("segoeui")) return "Segoe UI";
+        if (norm.startsWith("roboto")) return "Roboto";
+        if (norm.startsWith("opensans")) return "Open Sans";
+        if (norm.startsWith("notosans")) return "Noto Sans";
+        if (norm.startsWith("notoserif")) return "Noto Serif";
+        if (norm.startsWith("dejavusans")) return "DejaVu Sans";
+        if (norm.startsWith("dejavuserif")) return "DejaVu Serif";
+        if (norm.startsWith("courier")) return "Courier New";
+        if (norm.startsWith("georgia")) return "Georgia";
+        if (norm.startsWith("vnitimes")) return "VNI-Times";
+        if (norm.startsWith("vntime") || norm === ".vntime") return ".VnTime";
+
+        if (/^[A-Za-z]+$/.test(name)) {
+          return name.replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+        }
+        return name;
+      };
+
+      const extractPdfFontMetadata = (
+        pdfBuffer: Buffer
+      ): {
+        primaryFontFamily: string | null;
+        detectedFonts: Array<{ name: string; count: number }>;
+      } => {
+        const fontCounts = new Map<string, number>();
+        const scanTextForFonts = (chunk: string) => {
+          const regex = /\/(?:BaseFont|FontName)\s*\/([^\s/<>\[\]()]+)/g;
+          let match: RegExpExecArray | null;
+          while ((match = regex.exec(chunk)) !== null) {
+            const normalized = normalizePdfFontName(match[1]);
+            if (normalized) {
+              fontCounts.set(normalized, (fontCounts.get(normalized) || 0) + 1);
+            }
+          }
+        };
+
+        try {
+          const latin = pdfBuffer.toString("latin1");
+          scanTextForFonts(latin);
+
+          // Also inflate FlateDecode object streams (/ObjStm) where modern PDFs store Font objects
+          let cursor = 0;
+          let streamChecked = 0;
+          while (streamChecked < 140) {
+            const streamStart = latin.indexOf("stream", cursor);
+            if (streamStart === -1) break;
+            cursor = streamStart + 6;
+            if (latin[cursor] === "\r" && latin[cursor + 1] === "\n") cursor += 2;
+            else if (latin[cursor] === "\n" || latin[cursor] === "\r") cursor += 1;
+            const streamEnd = latin.indexOf("endstream", cursor);
+            if (streamEnd === -1) break;
+            streamChecked += 1;
+            const rawSlice = pdfBuffer.subarray(cursor, streamEnd);
+            cursor = streamEnd + 9;
+            if (rawSlice.length >= 6 && rawSlice.length <= 2 * 1024 * 1024) {
+              try {
+                const inflated = zlib.inflateSync(rawSlice);
+                const inflatedStr = inflated.toString("latin1");
+                if (inflatedStr.includes("BaseFont") || inflatedStr.includes("FontName")) {
+                  scanTextForFonts(inflatedStr);
+                }
+              } catch {
+                // Ignore non-deflated or image binary streams
+              }
+            }
+          }
+        } catch {
+          // Non-fatal PDF inspection failure
+        }
+
+        const detectedFonts = Array.from(fontCounts.entries())
+          .map(([name, count]) => ({ name, count }))
+          .sort((a, b) => b.count - a.count);
+
+        return {
+          primaryFontFamily: detectedFonts[0]?.name || null,
+          detectedFonts,
+        };
+      };
+
+      const detectedPdfFontCounts = new Map<string, number>();
       const parts: Array<{ inlineData?: { mimeType: string; data: string }; text?: string }> = [];
       if (rawFiles.length > 0) {
         const allowedMimes = new Set([
@@ -3229,6 +3373,15 @@ async function startServer() {
             });
             return;
           }
+          if (normalizedMime === "application/pdf") {
+            const pdfMeta = extractPdfFontMetadata(Buffer.from(parsed.base64Data, "base64"));
+            for (const df of pdfMeta.detectedFonts) {
+              detectedPdfFontCounts.set(
+                df.name,
+                (detectedPdfFontCounts.get(df.name) || 0) + df.count
+              );
+            }
+          }
           parts.push({
             inlineData: {
               mimeType: normalizedMime,
@@ -3238,6 +3391,11 @@ async function startServer() {
         }
       }
 
+      const sortedPdfFonts = Array.from(detectedPdfFontCounts.entries())
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count);
+      const pdfPrimaryFont = sortedPdfFonts[0]?.name || null;
+
       if (parts.length === 0 && !textBody) {
         res.status(400).json({
           error: "Dữ liệu tệp tải lên không hợp lệ hoặc bị trống.",
@@ -3246,7 +3404,9 @@ async function startServer() {
       }
 
       const docKindLabel =
-        docKind === "HANDOVER"
+        docKind === "DRAFT_INVOICE"
+          ? "Hóa đơn GTGT nháp / Hóa đơn bán hàng mẫu"
+          : docKind === "HANDOVER"
           ? "Biên bản bàn giao / nghiệm thu"
           : docKind === "LIQUIDATION"
           ? "Biên bản thanh lý hợp đồng"
@@ -3262,6 +3422,11 @@ async function startServer() {
           `Loại văn bản gợi ý: ${docKindLabel} | Dịch vụ gợi ý: ${String(
             serviceName || "Tự nhận diện"
           ).trim()}\n` +
+          (sortedPdfFonts.length > 0
+            ? `PHÔNG CHỮ NHÚNG TRÍCH XUẤT TRỰC TIẾP TỪ FILE PDF GỐC: ${sortedPdfFonts
+                .map((f) => `${f.name} (${f.count} đối tượng)`)
+                .join(", ")}. BẮT BUỘC sử dụng đúng các tên font này (mặc định: ${pdfPrimaryFont}) cho defaultFontFamily và từng block/cell để không bị đổi về Times New Roman nếu gốc là Arial/Calibri/Tahoma/Roboto...\n`
+            : "") +
           (cleanServices.length > 0
             ? `Danh sách dịch vụ VNPT trong hệ thống (ưu tiên khớp đúng tên): ${cleanServices.join(", ")}\n`
             : "") +
@@ -3269,7 +3434,7 @@ async function startServer() {
           `${catalogLines.join("\n")}\n\n` +
           (textBody
             ? `NỘI DUNG VĂN BẢN TRÍCH XUẤT TỪ FILE:\n---\n${textBody.slice(0, 75000)}\n---`
-            : "Hãy đọc toàn bộ các trang PDF / ảnh chụp hợp đồng đính kèm theo đúng thứ tự từ trên xuống dưới."),
+            : "Hãy đọc toàn bộ các trang PDF / ảnh chụp đính kèm theo đúng thứ tự từ trên xuống dưới, giữ nguyên phông chữ, cỡ chữ, căn lề, đậm/nghiêng và màu chữ gốc."),
       });
 
       const replacementItemSchema = {
@@ -3288,18 +3453,18 @@ async function startServer() {
         { parts },
         {
           systemInstruction:
-            "Bạn là chuyên gia số hóa & chuẩn hóa Hợp đồng / Biên bản VNPT (Docxtemplater) tại Việt Nam.\n" +
-            "Nhiệm vụ: Nhận 1 tài liệu hợp đồng từ PDF, ảnh chụp nhiều trang, file .doc, Excel hoặc văn bản thô — sau đó:\n" +
+            "Bạn là chuyên gia số hóa & chuẩn hóa Hợp đồng / Hóa đơn VNPT (Docxtemplater) tại Việt Nam.\n" +
+            "Nhiệm vụ: Nhận 1 tài liệu từ PDF, ảnh chụp nhiều trang, file .doc, Excel hoặc văn bản thô — sau đó:\n" +
             "1) Tái dựng ĐẦY ĐỦ 100% NGUYÊN VĂN toàn bộ nội dung văn bản thành danh sách `blocks` theo đúng thứ tự từ trang đầu đến hết trang cuối để hệ thống dựng thành file Word (.docx) đầy đủ.\n" +
-            "2) TUYỆT ĐỐI KHÔNG TÓM TẮT, KHÔNG LƯỢC BỎ, KHÔNG TÁCH LƯỢT hay thay bằng \"...\" bất kỳ điều khoản, đoạn văn bản, quy định, ghi chú hoặc trang nào không có biến. Nếu tài liệu có 10 trang thì phải xuất đủ toàn bộ nội dung của cả 10 trang đó!\n" +
-            "3) Đồng thời bốc tách các chỗ trống (`.....`, `_____`, `☐`) HOẶC thông tin cụ thể của khách hàng cũ (tên công ty, MST, địa chỉ, SĐT, email, đại diện, số hợp đồng, ngày ký, gói cước, chu kỳ, số tiền trước thuế/VAT/tổng tiền/bằng chữ, ô tích ☑) thành `replacements` dùng đúng mã biến `{...}` trong DANH MỤC MÃ BIẾN HỢP LỆ.\n\n" +
+            "2) GIỮ ĐÚNG PHÔNG CHỮ VÀ KIỂU CHỮ GỐC CỦA PDF/TÀI LIỆU: Điền `defaultFontFamily` (VD: `Arial`, `Calibri`, `Tahoma`, `Times New Roman`, `Roboto`, `Segoe UI`, `Verdana`, `Helvetica`) và `defaultFontSizePt` (VD: `10`, `11`, `12`, `13`) đúng như tài liệu gốc (nếu đã có danh sách font trích xuất từ PDF, ưu tiên tuyệt đối đúng tên font đó, KHÔNG tự ý đổi sang Times New Roman nếu gốc dùng font khác!). Ngoài ra trên từng block và từng cell, điền thêm `fontFamily`, `fontSizePt`, `alignment` (`'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFY'`), `bold`, `italic`, `colorHex` (mã hex 6 ký tự như `005AAB`, `0F172A`, `DC2626`).\n" +
+            "3) TUYỆT ĐỐI KHÔNG TÓM TẮT, KHÔNG LƯỢC BỎ, KHÔNG TÁCH LƯỢT hay thay bằng \"...\" bất kỳ điều khoản, đoạn văn bản, quy định, ghi chú hoặc trang nào không có biến.\n" +
+            "4) Đồng thời bốc tách các chỗ trống (`.....`, `_____`, `☐`) HOẶC thông tin cụ thể (tên đơn vị, MST, địa chỉ, SĐT, email, đại diện, số hóa đơn/hợp đồng, ngày ký/lập, mặt hàng/gói cước, số tiền trước thuế/VAT/tổng tiền/bằng chữ, ô tích ☑) thành `replacements` dùng đúng mã biến `{...}` trong DANH MỤC MÃ BIẾN HỢP LỆ.\n\n" +
             "QUY TẮC TÁI DỰNG BLOCKS:\n" +
-            "- `blockType` chỉ nhận 1 trong 5 giá trị: `'TITLE'` (tiêu đề hợp đồng/biên bản IN HOA căn giữa), `'CENTER_BOLD'` (quốc hiệu, tiêu ngữ, tên đơn vị căn giữa đậm), `'HEADING'` (tiêu đề mục/điều khoản đậm như `ĐIỀU 1:`, `BÊN A:`, `I. THÔNG TIN KHÁCH HÀNG`), `'PARAGRAPH'` (đoạn văn bản thường hoặc từng dòng trường thông tin), `'TABLE'` (bảng biểu cước phí / danh mục / chữ ký).\n" +
-            "- Với `'TITLE'`, `'CENTER_BOLD'`, `'HEADING'`, `'PARAGRAPH'`: điền `text` là nội dung nguyên văn của dòng/đoạn đó (KHÔNG thay biến thẳng vào `text`; hãy giữ nguyên văn chữ gốc trong `text` và khai báo đoạn cần thay trong `replacements`), đặt `rows: []`.\n" +
-            "- Với `'TABLE'`: đặt `text: ''`, điền `rows` (mỗi row có `cells`: `{ text, isHeader, replacements }`). Giữ đúng số cột của từng hàng.\n" +
-            "- QUAN TRỌNG: Trong `replacements`, `targetSnippet` BẮT BUỘC phải là chuỗi con xuất hiện nguyên văn bên trong `text` của block/cell đó (VD: `CÔNG TY TNHH ABC`, `0312345678`, `............`, `☐`). Nếu ô bảng đang trống cần điền biến, hãy để `text` của ô là `'........'` và `targetSnippet` là `'........'`.\n" +
-            "- Chỉ chọn `suggestedTag` trong DANH MỤC MÃ BIẾN HỢP LỆ. Phân biệt rõ Bên A (khách hàng), Đầu mối bàn giao, Bên B (VNPT).\n" +
-            "- Điền `detectedServiceName`, `detectedDocKind` (`'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX'`), `suggestedTemplateName`, `templateSummary`.",
+            "- `blockType` chỉ nhận 1 trong 5 giá trị: `'TITLE'`, `'CENTER_BOLD'`, `'HEADING'`, `'PARAGRAPH'`, `'TABLE'`.\n" +
+            "- Với `'TITLE'`, `'CENTER_BOLD'`, `'HEADING'`, `'PARAGRAPH'`: điền `text` là nội dung nguyên văn của dòng/đoạn đó (KHÔNG thay biến thẳng vào `text`), đặt `rows: []`.\n" +
+            "- Với `'TABLE'`: đặt `text: ''`, điền `rows` (mỗi row có `cells`: `{ text, isHeader, replacements, fontFamily, fontSizePt, bold, italic, alignment, colorHex }`). Giữ đúng số cột của từng hàng.\n" +
+            "- Trong `replacements`, `targetSnippet` BẮT BUỘC là chuỗi con xuất hiện nguyên văn bên trong `text` của block/cell đó.\n" +
+            "- Điền `detectedServiceName`, `detectedDocKind` (`'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE'`), `suggestedTemplateName`, `templateSummary`, `defaultFontFamily`, `defaultFontSizePt`.",
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
@@ -3308,6 +3473,8 @@ async function startServer() {
               detectedServiceName: { type: Type.STRING },
               detectedDocKind: { type: Type.STRING },
               suggestedTemplateName: { type: Type.STRING },
+              defaultFontFamily: { type: Type.STRING },
+              defaultFontSizePt: { type: Type.NUMBER },
               blocks: {
                 type: Type.ARRAY,
                 items: {
@@ -3315,6 +3482,12 @@ async function startServer() {
                   properties: {
                     blockType: { type: Type.STRING },
                     text: { type: Type.STRING },
+                    fontFamily: { type: Type.STRING },
+                    fontSizePt: { type: Type.NUMBER },
+                    alignment: { type: Type.STRING },
+                    bold: { type: Type.BOOLEAN },
+                    italic: { type: Type.BOOLEAN },
+                    colorHex: { type: Type.STRING },
                     replacements: {
                       type: Type.ARRAY,
                       items: replacementItemSchema,
@@ -3331,6 +3504,12 @@ async function startServer() {
                               properties: {
                                 text: { type: Type.STRING },
                                 isHeader: { type: Type.BOOLEAN },
+                                fontFamily: { type: Type.STRING },
+                                fontSizePt: { type: Type.NUMBER },
+                                alignment: { type: Type.STRING },
+                                bold: { type: Type.BOOLEAN },
+                                italic: { type: Type.BOOLEAN },
+                                colorHex: { type: Type.STRING },
                                 replacements: {
                                   type: Type.ARRAY,
                                   items: replacementItemSchema,
@@ -3353,6 +3532,7 @@ async function startServer() {
               "detectedServiceName",
               "detectedDocKind",
               "suggestedTemplateName",
+              "defaultFontFamily",
               "blocks",
             ],
           },
@@ -3366,9 +3546,17 @@ async function startServer() {
         detectedServiceName?: string;
         detectedDocKind?: string;
         suggestedTemplateName?: string;
+        defaultFontFamily?: string;
+        defaultFontSizePt?: number;
         blocks?: Array<{
           blockType?: string;
           text?: string;
+          fontFamily?: string;
+          fontSizePt?: number;
+          alignment?: string;
+          bold?: boolean;
+          italic?: boolean;
+          colorHex?: string;
           replacements?: Array<{
             targetSnippet?: string;
             suggestedTag?: string;
@@ -3379,6 +3567,12 @@ async function startServer() {
             cells?: Array<{
               text?: string;
               isHeader?: boolean;
+              fontFamily?: string;
+              fontSizePt?: number;
+              alignment?: string;
+              bold?: boolean;
+              italic?: boolean;
+              colorHex?: string;
               replacements?: Array<{
                 targetSnippet?: string;
                 suggestedTag?: string;
@@ -3388,6 +3582,57 @@ async function startServer() {
             }>;
           }>;
         }>;
+      };
+
+      const sanitizeColorHex = (raw?: string): string | undefined => {
+        const clean = String(raw || "")
+          .trim()
+          .replace(/^#/, "")
+          .toUpperCase();
+        return /^[0-9A-F]{6}$/.test(clean) ? clean : undefined;
+      };
+
+      const sanitizeAlignment = (
+        raw?: string
+      ): "LEFT" | "CENTER" | "RIGHT" | "JUSTIFY" | undefined => {
+        const upper = String(raw || "").trim().toUpperCase();
+        if (upper === "CENTER" || upper === "RIGHT" || upper === "JUSTIFY" || upper === "LEFT") {
+          return upper;
+        }
+        return undefined;
+      };
+
+      const sanitizeFontSize = (raw?: number): number | undefined => {
+        const num = Number(raw);
+        if (!Number.isFinite(num) || num < 7 || num > 40) return undefined;
+        return Math.round(num * 2) / 2;
+      };
+
+      const aiDefaultFont = normalizePdfFontName(parsed.defaultFontFamily || "");
+      const resolvedDefaultFontFamily =
+        pdfPrimaryFont &&
+        (!aiDefaultFont ||
+          (aiDefaultFont === "Times New Roman" &&
+            pdfPrimaryFont !== "Times New Roman" &&
+            !sortedPdfFonts.some((f) => f.name === "Times New Roman")))
+          ? pdfPrimaryFont
+          : aiDefaultFont || pdfPrimaryFont || "Times New Roman";
+
+      const resolvedDefaultFontSizePt =
+        sanitizeFontSize(parsed.defaultFontSizePt) || 12;
+
+      const resolveBlockFont = (rawFont?: string): string | undefined => {
+        const norm = normalizePdfFontName(rawFont || "");
+        if (!norm) return undefined;
+        if (
+          norm === "Times New Roman" &&
+          pdfPrimaryFont &&
+          pdfPrimaryFont !== "Times New Roman" &&
+          !sortedPdfFonts.some((f) => f.name === "Times New Roman")
+        ) {
+          return pdfPrimaryFont;
+        }
+        return norm;
       };
 
       const sanitizeReplacements = (
@@ -3447,11 +3692,23 @@ async function startServer() {
           if (blockType === "TABLE") {
             const cleanRows = (Array.isArray(b?.rows) ? b.rows : [])
               .map((row) => ({
-                cells: (Array.isArray(row?.cells) ? row.cells : []).map((cell) => ({
-                  text: String(cell?.text ?? ""),
-                  isHeader: Boolean(cell?.isHeader),
-                  replacements: sanitizeReplacements(cell?.replacements),
-                })),
+                cells: (Array.isArray(row?.cells) ? row.cells : []).map((cell) => {
+                  const cFont = resolveBlockFont(cell?.fontFamily);
+                  const cSize = sanitizeFontSize(cell?.fontSizePt);
+                  const cAlign = sanitizeAlignment(cell?.alignment);
+                  const cColor = sanitizeColorHex(cell?.colorHex);
+                  return {
+                    text: String(cell?.text ?? ""),
+                    isHeader: Boolean(cell?.isHeader),
+                    ...(cFont ? { fontFamily: cFont } : {}),
+                    ...(cSize ? { fontSizePt: cSize } : {}),
+                    ...(cAlign ? { alignment: cAlign } : {}),
+                    ...(typeof cell?.bold === "boolean" ? { bold: cell.bold } : {}),
+                    ...(typeof cell?.italic === "boolean" ? { italic: cell.italic } : {}),
+                    ...(cColor ? { colorHex: cColor } : {}),
+                    replacements: sanitizeReplacements(cell?.replacements),
+                  };
+                }),
               }))
               .filter((r) => r.cells.length > 0);
             if (cleanRows.length === 0) return null;
@@ -3463,9 +3720,19 @@ async function startServer() {
 
           const text = String(b?.text || "").trimEnd();
           if (!text.trim()) return null;
+          const bFont = resolveBlockFont(b?.fontFamily);
+          const bSize = sanitizeFontSize(b?.fontSizePt);
+          const bAlign = sanitizeAlignment(b?.alignment);
+          const bColor = sanitizeColorHex(b?.colorHex);
           return {
             blockType,
             text,
+            ...(bFont ? { fontFamily: bFont } : {}),
+            ...(bSize ? { fontSizePt: bSize } : {}),
+            ...(bAlign ? { alignment: bAlign } : {}),
+            ...(typeof b?.bold === "boolean" ? { bold: b.bold } : {}),
+            ...(typeof b?.italic === "boolean" ? { italic: b.italic } : {}),
+            ...(bColor ? { colorHex: bColor } : {}),
             replacements: sanitizeReplacements(b?.replacements),
           };
         })
@@ -3483,8 +3750,15 @@ async function startServer() {
       const rawKind = String(parsed.detectedDocKind || docKind || "CONTRACT")
         .trim()
         .toUpperCase();
-      const detectedDocKind: "CONTRACT" | "HANDOVER" | "LIQUIDATION" | "APPENDIX" =
-        rawKind === "HANDOVER"
+      const detectedDocKind:
+        | "CONTRACT"
+        | "HANDOVER"
+        | "LIQUIDATION"
+        | "APPENDIX"
+        | "DRAFT_INVOICE" =
+        rawKind === "DRAFT_INVOICE"
+          ? "DRAFT_INVOICE"
+          : rawKind === "HANDOVER"
           ? "HANDOVER"
           : rawKind === "LIQUIDATION"
           ? "LIQUIDATION"
@@ -3508,16 +3782,345 @@ async function startServer() {
       res.json({
         templateSummary:
           String(parsed.templateSummary || "").trim() ||
-          `Đã chuyển đổi tệp "${cleanFileName}" thành ${validBlocks.length} khối nội dung Word (.docx) và bốc tách biến tự động.`,
+          `Đã chuyển đổi tệp "${cleanFileName}" thành ${validBlocks.length} khối nội dung Word (.docx) (Font: ${resolvedDefaultFontFamily}).`,
         detectedServiceName,
         detectedDocKind,
         suggestedTemplateName: String(
           parsed.suggestedTemplateName || cleanFileName.replace(/\.[^.]+$/, "")
         ).trim(),
+        defaultFontFamily: resolvedDefaultFontFamily,
+        defaultFontSizePt: resolvedDefaultFontSizePt,
+        detectedPdfFonts: sortedPdfFonts.map((f) => f.name),
         blocks: validBlocks,
       });
     } catch (err: unknown) {
       sendGeminiErrorResponse(res, err, "Không thể đọc và chuyển đổi hợp đồng sang mẫu Word");
+    }
+  });
+
+  app.post("/api/ai/pdf-overlay-suggest", async (req, res) => {
+    try {
+      const { fileName, docKind, serviceName, availableServices, spans, tagCatalog } =
+        (req.body || {}) as {
+          fileName?: string;
+          docKind?: string;
+          serviceName?: string;
+          availableServices?: string[];
+          spans?: Array<{
+            id?: string;
+            pageIndex?: number;
+            text?: string;
+            contextText?: string;
+            fontFamily?: string;
+            fontSizePt?: number;
+            bold?: boolean;
+            italic?: boolean;
+            xPct?: number;
+            yPct?: number;
+          }>;
+          tagCatalog?: Array<{ tag?: string; label?: string; example?: string }>;
+        };
+
+      const cleanFileName = String(fileName || "MauPDF").trim();
+      const rawSpans = Array.isArray(spans) ? spans.slice(0, 320) : [];
+      const rawCatalog = Array.isArray(tagCatalog) ? tagCatalog.slice(0, 160) : [];
+      const cleanServices = Array.isArray(availableServices)
+        ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
+        : [];
+
+      if (rawSpans.length === 0) {
+        res.status(400).json({ error: "Không có vùng chữ nào được trích xuất từ file PDF." });
+        return;
+      }
+
+      const spanMap = new Map<string, (typeof rawSpans)[number]>();
+      rawSpans.forEach((s) => {
+        if (s?.id) spanMap.set(String(s.id), s);
+      });
+
+      const isInvoiceHint =
+        docKind === "DRAFT_INVOICE" ||
+        rawSpans.some((s) =>
+          /hóa đơn|vat invoice|ký hiệu|mã tra cứu|cộng tiền hàng|thuế suất/i.test(
+            `${s?.text || ""} ${s?.contextText || ""}`
+          )
+        );
+
+      // Deterministic heuristic matcher so standard Vietnamese e-invoice / contract fields never miss
+      const heuristicMappings = new Map<
+        string,
+        { spanId: string; tag: string; align?: "left" | "center" | "right"; reason: string }
+      >();
+
+      const lowerJoin = (a?: string, b?: string) =>
+        `${String(a || "")} ${String(b || "")}`.toLowerCase();
+
+      for (const sp of rawSpans) {
+        const id = String(sp?.id || "");
+        const txt = String(sp?.text || "").trim();
+        const ctx = String(sp?.contextText || "").trim();
+        const ctxLower = ctx.toLowerCase();
+        const txtLower = txt.toLowerCase();
+        if (!id || !txt) continue;
+
+        if (/^ngày\s*\(?date\)?\s*\d{1,2}\s*tháng/i.test(txt)) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "Ngày (date) {ngay_hd} tháng (month) {thang_hd} năm (year) {nam_hd}",
+            align: "center",
+            reason: "Nhận diện dòng ngày tháng năm lập hóa đơn",
+          });
+        } else if (ctxLower.includes("ký hiệu") && !txtLower.includes("serial") && !txtLower.includes("ký hiệu")) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{ky_hieu_hoa_don}",
+            reason: "Ký hiệu hóa đơn",
+          });
+        } else if (
+          (ctxLower.includes("số (no") || ctxLower === "số" || /^số\b/i.test(ctxLower)) &&
+          /^\d{4,}$/.test(txt)
+        ) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{so_hoa_don_nhap}",
+            reason: "Số hóa đơn dự kiến / nháp",
+          });
+        } else if (ctxLower.includes("tên người mua") && !txtLower.includes("buyer")) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{ten_don_vi_mua}",
+            reason: "Tên đơn vị / người mua hàng",
+          });
+        } else if (
+          (ctxLower.includes("mã số thuế") || ctxLower.includes("tax code")) &&
+          (sp.yPct || 0) > 25 &&
+          /^\d{10}(-\d{3})?$/.test(txt.replace(/\s+/g, ""))
+        ) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{mst_nguoi_mua}",
+            reason: "Mã số thuế người mua",
+          });
+        } else if (
+          (ctxLower.includes("địa chỉ") || ctxLower.includes("address")) &&
+          (sp.yPct || 0) > 25 &&
+          !txtLower.includes("address")
+        ) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{dia_chi_nguoi_mua}",
+            reason: "Địa chỉ người mua",
+          });
+        } else if (ctxLower.includes("hình thức thanh toán") && !txtLower.includes("payment")) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{hinh_thuc_thanh_toan}",
+            reason: "Hình thức thanh toán",
+          });
+        } else if (ctxLower.includes("mã khách hàng") && !txtLower.includes("customer code")) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{ma_thanh_toan}",
+            reason: "Mã khách hàng / Mã thanh toán",
+          });
+        } else if (ctxLower.includes("cộng tiền hàng") && /^[\d.,]+$/.test(txt)) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{tong_tien_hang_so}",
+            align: "right",
+            reason: "Cộng tiền hàng chưa thuế",
+          });
+        } else if (ctxLower.includes("thuế suất") && /^\d{1,2}\s*%$/.test(txt)) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{thue_suat_gtgt}",
+            reason: "Thuế suất GTGT",
+          });
+        } else if (ctxLower.includes("tiền thuế gtgt") && /^[\d.,]+$/.test(txt)) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{tien_thue_gtgt_so}",
+            align: "right",
+            reason: "Tiền thuế GTGT",
+          });
+        } else if (ctxLower.includes("tổng cộng tiền thanh toán") && /^[\d.,]+$/.test(txt)) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{tong_tien_thanh_toan_so}",
+            align: "right",
+            reason: "Tổng cộng tiền thanh toán",
+          });
+        } else if (ctxLower.includes("viết bằng chữ") && txt.length > 5 && !txtLower.includes("in words")) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{tien_bang_chu}",
+            reason: "Số tiền viết bằng chữ",
+          });
+        } else if (ctxLower.includes("mã tra cứu") && !txtLower.includes("lookup code")) {
+          heuristicMappings.set(id, {
+            spanId: id,
+            tag: "{ma_tra_cuu}",
+            reason: "Mã tra cứu hóa đơn",
+          });
+        }
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.json({
+          templateSummary: `Đã giữ nguyên 100% file PDF gốc "${cleanFileName}" và tự động nhận diện ${heuristicMappings.size} vùng điền biến.`,
+          detectedDocKind: isInvoiceHint ? "DRAFT_INVOICE" : docKind === "AUTO" ? "CONTRACT" : docKind || "CONTRACT",
+          detectedServiceName: serviceName && serviceName !== "Tự nhận diện" ? serviceName : "ALL",
+          suggestedTemplateName: cleanFileName.replace(/\.[^.]+$/, "").trim(),
+          mappings: Array.from(heuristicMappings.values()),
+        });
+        return;
+      }
+
+      const catalogLines = rawCatalog
+        .filter((it) => it?.tag && !String(it.tag).startsWith("{#") && !String(it.tag).startsWith("{/"))
+        .map((it) => `${it.tag} : ${it.label || ""} (VD: ${it.example || ""})`);
+      if (isInvoiceHint) {
+        catalogLines.push(
+          "{stt} : Số thứ tự dòng hàng hóa 1 (VD: 1)",
+          "{ten_hh_dv} : Tên hàng hóa / dịch vụ dòng 1",
+          "{dvt} : Đơn vị tính dòng 1 (VD: Gói)",
+          "{so_luong} : Số lượng dòng 1 (VD: 13)",
+          "{don_gia} : Đơn giá dòng 1 (VD: 50.000)",
+          "{thanh_tien} : Thành tiền dòng 1 (VD: 650.000)"
+        );
+      }
+
+      const compactSpans = rawSpans
+        .filter((s) => s?.id && String(s.text || "").trim())
+        .slice(0, 220)
+        .map((s) => ({
+          id: s.id,
+          pageIndex: s.pageIndex ?? 0,
+          text: String(s.text || "").trim(),
+          contextText: String(s.contextText || "").trim(),
+          yPct: Number((s.yPct || 0).toFixed(1)),
+          xPct: Number((s.xPct || 0).toFixed(1)),
+        }));
+
+      const response = await generateOcrWithFallback(
+        ai,
+        {
+          parts: [
+            {
+              text:
+                `Tên file PDF gốc: "${cleanFileName}" | Gợi ý loại: ${docKind || "AUTO"} | Dịch vụ gợi ý: ${serviceName || "AUTO"}\n` +
+                (cleanServices.length > 0 ? `Dịch vụ hệ thống: ${cleanServices.join(", ")}\n` : "") +
+                `\nDANH MỤC BIẾN HỢP LỆ:\n${catalogLines.join("\n")}\n\n` +
+                `DANH SÁCH CÁC VÙNG CHỮ TRÍCH XUẤT TỪ FILE PDF (JSON):\n${JSON.stringify(compactSpans)}`,
+            },
+          ],
+        },
+        {
+          systemInstruction:
+            "Bạn là chuyên gia nhận diện vùng điền biến trực tiếp trên bản gốc PDF (Hóa đơn GTGT / Hợp đồng / Biên bản VNPT).\n" +
+            "Hệ thống sẽ GIỮ NGUYÊN 100% file PDF gốc (viền, logo, hình nền, phông chữ), chỉ dán đè giá trị biến lên đúng tọa độ `span.id` của dữ liệu động cần thay.\n" +
+            "QUY TẮC:\n" +
+            "1. CHỈ chọn các `id` chứa DỮ LIỆU ĐỘNG cụ thể (tên khách hàng/đơn vị mua, MST người mua, địa chỉ mua, số hóa đơn, ký hiệu, ngày tháng năm, mã khách hàng, dòng hàng hóa STT/Tên/ĐVT/SL/Đơn giá/Thành tiền, cộng tiền hàng, thuế suất, tiền thuế, tổng thanh toán, tiền bằng chữ, mã tra cứu, số hợp đồng, đại diện Bên A...).\n" +
+            "2. TUYỆT ĐỐI KHÔNG chọn tiêu đề cố định hay nhãn tiếng Việt/Anh như 'Tên người mua', '(Buyer)', 'Mã số thuế', '(Tax code)', 'Cộng tiền hàng', 'NGƯỜI MUA HÀNG'.\n" +
+            "3. Nếu `text` chứa nhiều biến ghép (VD: 'Ngày (date) 03 tháng (month) 12 năm (year) 2026'), trả `tag` là chuỗi giữ khung cố định và chèn nhiều biến: `'Ngày (date) {ngay_hd} tháng (month) {thang_hd} năm (year) {nam_hd}'`.\n" +
+            "4. Với dòng hàng hóa đầu tiên trong bảng hóa đơn, dùng `{stt}`, `{ten_hh_dv}`, `{dvt}`, `{so_luong}`, `{don_gia}`, `{thanh_tien}`.\n" +
+            "5. Với các số tiền/số lượng bên phải, đặt `align: 'right'`; ngày tiêu đề giữa đặt `align: 'center'`; còn lại `align: 'left'`.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              templateSummary: { type: Type.STRING },
+              detectedServiceName: { type: Type.STRING },
+              detectedDocKind: { type: Type.STRING },
+              suggestedTemplateName: { type: Type.STRING },
+              mappings: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    spanId: { type: Type.STRING },
+                    tag: { type: Type.STRING },
+                    align: { type: Type.STRING },
+                    reason: { type: Type.STRING },
+                  },
+                  required: ["spanId", "tag", "reason"],
+                },
+              },
+            },
+            required: ["templateSummary", "detectedDocKind", "suggestedTemplateName", "mappings"],
+          },
+        },
+        { firstTimeoutMs: 22000, retryTimeoutMs: 22000, preferFastFirst: true }
+      );
+
+      let parsed: {
+        templateSummary?: string;
+        detectedServiceName?: string;
+        detectedDocKind?: string;
+        suggestedTemplateName?: string;
+        mappings?: Array<{
+          spanId?: string;
+          tag?: string;
+          align?: string;
+          reason?: string;
+        }>;
+      } = {};
+      try {
+        parsed = JSON.parse((response.text || "{}").trim()) as typeof parsed;
+      } catch {
+        parsed = {};
+      }
+
+      const combined = new Map(heuristicMappings);
+      for (const m of Array.isArray(parsed.mappings) ? parsed.mappings : []) {
+        const sid = String(m?.spanId || "").trim();
+        const tag = String(m?.tag || "").trim();
+        if (!sid || !tag || !spanMap.has(sid) || !tag.includes("{")) continue;
+        const rawAlign = String(m?.align || "").toLowerCase();
+        const align: "left" | "center" | "right" =
+          rawAlign === "center" ? "center" : rawAlign === "right" ? "right" : "left";
+        combined.set(sid, {
+          spanId: sid,
+          tag,
+          align,
+          reason: String(m?.reason || "AI gợi ý tự động").trim(),
+        });
+      }
+
+      const rawKind = String(parsed.detectedDocKind || (isInvoiceHint ? "DRAFT_INVOICE" : docKind || "CONTRACT"))
+        .trim()
+        .toUpperCase();
+      const detectedDocKind =
+        rawKind === "DRAFT_INVOICE"
+          ? "DRAFT_INVOICE"
+          : rawKind === "HANDOVER"
+          ? "HANDOVER"
+          : rawKind === "LIQUIDATION"
+          ? "LIQUIDATION"
+          : rawKind === "APPENDIX"
+          ? "APPENDIX"
+          : "CONTRACT";
+
+      const rawSvc = String(parsed.detectedServiceName || serviceName || "ALL").trim();
+      const detectedServiceName =
+        rawSvc.toUpperCase() === "ALL" || rawSvc === "Tự nhận diện"
+          ? "ALL"
+          : cleanServices.find((s) => lowerJoin(s) === lowerJoin(rawSvc)) || rawSvc || "ALL";
+
+      res.json({
+        templateSummary:
+          String(parsed.templateSummary || "").trim() ||
+          `Đã giữ nguyên 100% file PDF gốc "${cleanFileName}" và bốc tách ${combined.size} vùng biến trực tiếp trên bản gốc.`,
+        detectedDocKind,
+        detectedServiceName,
+        suggestedTemplateName:
+          String(parsed.suggestedTemplateName || "").trim() ||
+          cleanFileName.replace(/\.[^.]+$/, "").trim(),
+        mappings: Array.from(combined.values()),
+      });
+    } catch (err: unknown) {
+      sendGeminiErrorResponse(res, err, "Không thể phân tích vùng gắn biến trên PDF gốc");
     }
   });
 

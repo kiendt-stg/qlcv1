@@ -91,7 +91,7 @@ import {
 import { AiPosterStudioPanel } from './AiPosterStudioPanel';
 import { AiVoiceAssistantPanel } from './AiVoiceAssistantPanel';
 import { requestAiVoiceTranscribe } from '../utils/aiMultimodalApi';
-import { IllustratedEmblem, RichMenuBadge, VNPT_AI_BANNER_IMAGE } from './VisualEmblems';
+import { IllustratedEmblem, RichMenuBadge } from './VisualEmblems';
 import type { RichBadgeTone } from './VisualEmblems';
 import { dashBarEventProps } from '../utils/dashboardEffects';
 

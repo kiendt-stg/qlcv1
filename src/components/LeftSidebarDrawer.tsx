@@ -18,6 +18,7 @@ import {
   FileCheck2,
   FileCode2,
   FileDown,
+  FileSpreadsheet,
   FolderArchive,
   HardDrive,
   History,
@@ -132,6 +133,7 @@ interface LeftSidebarDrawerProps {
   quotesCount?: number;
   generatedContractsCount?: number;
   wordTemplatesCount?: number;
+  draftInvoiceTemplatesCount?: number;
 }
 
 export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
@@ -197,6 +199,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   quotesCount = 0,
   generatedContractsCount = 0,
   wordTemplatesCount = 0,
+  draftInvoiceTemplatesCount = 0,
 }) => {
   const targetStorageKey = `vnpt_rev_target_v1_${activeUsername || 'default'}`;
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('workspace');
@@ -504,6 +507,24 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     </span>
                     <span className="text-[11px] font-bold text-slate-500 tabular-nums">
                       {generatedContractsCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => runAction(() => onSelectWorkspaceMenu('draftInvoice'))}
+                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                      workspaceMenu === 'draftInvoice'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="xs" />
+                      <span className="truncate">Xuất hóa đơn nháp</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                      {draftInvoiceTemplatesCount}
                     </span>
                   </button>
                 </div>

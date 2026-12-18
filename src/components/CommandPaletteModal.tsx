@@ -8,6 +8,7 @@ import {
   Download,
   FileCheck2,
   FileCode2,
+  FileSpreadsheet,
   FileText,
   FolderArchive,
   Hash,
@@ -73,6 +74,8 @@ interface CommandPaletteModalProps {
   wordTemplatesCount?: number;
   onOpenGeneratedContracts?: () => void;
   generatedContractsCount?: number;
+  onOpenDraftInvoice?: () => void;
+  draftInvoiceTemplatesCount?: number;
   onOpenAiAssistant?: () => void;
   onOpenContractRegistry?: () => void;
   onToggleDashboardCharts: () => void;
@@ -108,6 +111,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   wordTemplatesCount = 0,
   onOpenGeneratedContracts,
   generatedContractsCount = 0,
+  onOpenDraftInvoice,
+  draftInvoiceTemplatesCount = 0,
   onOpenAiAssistant,
   onOpenContractRegistry,
   onToggleDashboardCharts,
@@ -267,6 +272,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                 subtitle: 'Xem và tải lại các file Word đã xuất theo tên yyddmm- tên khách hàng',
                 icon: <FolderArchive className="w-4 h-4 text-[#005aab]" />,
                 onSelect: onOpenGeneratedContracts,
+              },
+            ]
+          : []),
+        ...(onOpenDraftInvoice
+          ? [
+              {
+                id: 'cmd:draftInvoice',
+                group: 'Lệnh nhanh' as const,
+                title: `Xuất hóa đơn nháp (${draftInvoiceTemplatesCount} mẫu)`,
+                subtitle: 'Đưa hóa đơn mẫu lên gắn biến trộn, xuất bản sao Word/PDF giữ nguyên 100% file gốc',
+                icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600" />,
+                onSelect: onOpenDraftInvoice,
               },
             ]
           : []),
@@ -462,6 +479,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     wordTemplatesCount,
     onOpenGeneratedContracts,
     generatedContractsCount,
+    onOpenDraftInvoice,
+    draftInvoiceTemplatesCount,
     onToggleDashboardCharts,
     onToggleDisplayMode,
     onExportExcel,

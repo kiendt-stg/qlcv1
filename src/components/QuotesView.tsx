@@ -25,9 +25,7 @@ import { ContractRecord, SavedCustomerEntry, ToastType, UserProfile } from '../t
 import { QuotePdfBuilderModal } from './QuotePdfBuilderModal';
 import {
   IllustratedEmblem,
-  VNPT_CONTRACTS_BANNER_IMAGE,
   VNPT_SERVICE_VISUAL_PILLARS,
-  VnptBrandBanner,
   VnptServiceShowcaseStrip,
 } from './VisualEmblems';
 import { formatVND } from '../utils/formatters';
@@ -611,9 +609,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden flex-1 flex flex-col"
     >
       {/* Header */}
-      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <IllustratedEmblem kind="finance" size={38} rounded="lg" />
+          <IllustratedEmblem kind="finance" size={32} rounded="lg" />
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
               Kho Báo Giá Mẫu (.doc, .docx, .pdf, .xlsx)
@@ -644,15 +642,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         </div>
       </div>
 
-      {/* VNPT Brand Visual Header & Service Pillars */}
-      <div className="px-3.5 pt-2.5 space-y-2">
-        <VnptBrandBanner
-          imageSrc={VNPT_CONTRACTS_BANNER_IMAGE}
-          imageAlt="Kho báo giá dịch vụ chuyển đổi số VNPT"
-          eyebrow="Bảng giá VNPT"
-          title="Kho Báo giá Chuẩn VNPT — Chọn nhanh gói cước, AI đọc tự động"
-          slim
-        />
+      {/* Quick Service Pillars */}
+      <div className="px-3.5 pt-2">
         {(() => {
           const matchPillarForService = (svc: string) => {
             const low = (svc || '').toLowerCase();
@@ -698,7 +689,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       </div>
 
       {/* Main Content */}
-      <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
+      <div className="p-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1">
         {/* Left Column: Upload Panel (4 cols) */}
         <div className="lg:col-span-4 space-y-3">
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">

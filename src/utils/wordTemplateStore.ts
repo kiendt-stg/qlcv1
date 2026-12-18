@@ -1,4 +1,9 @@
-export type CustomWordDocKind = 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
+export type CustomWordDocKind =
+  | 'CONTRACT'
+  | 'HANDOVER'
+  | 'LIQUIDATION'
+  | 'APPENDIX'
+  | 'DRAFT_INVOICE';
 
 export interface WordMergeTagItem {
   tag: string;
@@ -152,6 +157,42 @@ export const WORD_MERGE_TAG_GROUPS: WordMergeTagGroup[] = [
       { tag: '{gia_tri_con_lai}', label: 'Số tiền còn phải thanh toán / hoàn trả', example: '0 đ' },
     ],
   },
+  {
+    groupTitle: 'Hóa đơn GTGT / Hóa đơn nháp',
+    items: [
+      { tag: '{mau_so_hoa_don}', label: 'Ký hiệu mẫu số hóa đơn', example: '1' },
+      { tag: '{ky_hieu_hoa_don}', label: 'Ký hiệu hóa đơn', example: '1C26TVN' },
+      { tag: '{so_hoa_don_nhap}', label: 'Số hóa đơn nháp / dự kiến', example: '0000000 (BẢN NHÁP)' },
+      { tag: '{ngay_hoa_don}', label: 'Ngày lập hóa đơn (dd/mm/yyyy)', example: '09/12/2026' },
+      { tag: '{ngay_hd}', label: 'Ngày hóa đơn (2 chữ số)', example: '09' },
+      { tag: '{thang_hd}', label: 'Tháng hóa đơn (2 chữ số)', example: '12' },
+      { tag: '{nam_hd}', label: 'Năm hóa đơn (4 chữ số)', example: '2026' },
+      { tag: '{hinh_thuc_thanh_toan}', label: 'Hình thức thanh toán', example: 'TM/CK' },
+      { tag: '{don_vi_tien_te}', label: 'Đơn vị tiền tệ', example: 'VND' },
+      { tag: '{ty_gia}', label: 'Tỷ giá quy đổi', example: '1' },
+      { tag: '{ten_don_vi_ban}', label: 'Đơn vị bán hàng (VNPT)', example: 'TTKD VNPT CẦN THƠ' },
+      { tag: '{mst_don_vi_ban}', label: 'Mã số thuế đơn vị bán', example: '0106869738-001' },
+      { tag: '{dia_chi_don_vi_ban}', label: 'Địa chỉ đơn vị bán hàng', example: 'Số 02 Nguyễn Trãi, Cần Thơ' },
+      { tag: '{sdt_don_vi_ban}', label: 'SĐT đơn vị bán hàng', example: '0292 3812345' },
+      { tag: '{stk_don_vi_ban}', label: 'STK & Ngân hàng đơn vị bán', example: '1019885655 - SHB' },
+      { tag: '{ten_nguoi_mua_hang}', label: 'Họ tên người mua hàng', example: 'Nguyễn Văn A' },
+      { tag: '{ten_don_vi_mua}', label: 'Tên đơn vị mua hàng', example: 'CÔNG TY TNHH ABC' },
+      { tag: '{mst_nguoi_mua}', label: 'Mã số thuế người mua', example: '1801234567' },
+      { tag: '{dia_chi_nguoi_mua}', label: 'Địa chỉ người mua hàng', example: 'Số 02 Nguyễn Trãi, Cần Thơ' },
+      { tag: '{stk_nguoi_mua}', label: 'Số tài khoản người mua', example: '1012345678 - Vietcombank' },
+      { tag: '{email_nhan_hd}', label: 'Email nhận hóa đơn điện tử', example: 'ketoan@abc.vn' },
+      { tag: '{tong_tien_hang}', label: 'Cộng tiền hàng chưa thuế (có đ)', example: '2.000.000 đ' },
+      { tag: '{tong_tien_hang_so}', label: 'Cộng tiền hàng chưa thuế (chỉ số)', example: '2.000.000' },
+      { tag: '{thue_suat_gtgt}', label: 'Thuế suất GTGT (%)', example: '8%' },
+      { tag: '{tien_thue_gtgt}', label: 'Tiền thuế GTGT (có đ)', example: '160.000 đ' },
+      { tag: '{tien_thue_gtgt_so}', label: 'Tiền thuế GTGT (chỉ số)', example: '160.000' },
+      { tag: '{tong_tien_thanh_toan}', label: 'Tổng cộng tiền thanh toán (có đ)', example: '2.160.000 đ' },
+      { tag: '{tong_tien_thanh_toan_so}', label: 'Tổng cộng tiền thanh toán (chỉ số)', example: '2.160.000' },
+      { tag: '{ma_tra_cuu}', label: 'Mã tra cứu / Mã thanh toán', example: 'TT18012345' },
+      { tag: '{trang_thai_hd_nhap}', label: 'Nhãn hóa đơn nháp', example: 'HÓA ĐƠN NHÁP - CHƯA CÓ GIÁ TRỊ PHÁP LÝ' },
+      { tag: '{#ds_hang_hoa}', label: 'Vòng lặp hàng hóa/dịch vụ trên hóa đơn (kết thúc {/ds_hang_hoa})', example: '{stt}, {ten_hh_dv}, {dvt}, {so_luong}, {don_gia}, {thanh_tien}, {thue_suat}, {tien_thue}, {tong_cong}' },
+    ],
+  },
 ];
 
 export const ALL_KNOWN_MERGE_TAGS = new Set(
@@ -190,6 +231,27 @@ export const LIQUIDATION_VARIABLE_DEFS: Array<{
   { key: 'ly_do_thanh_ly', label: 'Lý do thanh lý', placeholder: 'Hai bên đã hoàn thành đầy đủ nghĩa vụ hợp đồng' },
   { key: 'gia_tri_da_thanh_toan', label: 'Giá trị đã thanh toán', placeholder: '2.484.000 đ' },
   { key: 'gia_tri_con_lai', label: 'Giá trị còn lại phải quyết toán', placeholder: '0 đ' },
+];
+
+export const DRAFT_INVOICE_VARIABLE_DEFS: Array<{
+  key: string;
+  label: string;
+  placeholder: string;
+}> = [
+  { key: 'mau_so_hoa_don', label: 'Mẫu số hóa đơn', placeholder: '1' },
+  { key: 'ky_hieu_hoa_don', label: 'Ký hiệu hóa đơn', placeholder: '1C26TVN' },
+  { key: 'so_hoa_don_nhap', label: 'Số hóa đơn nháp', placeholder: '0000000 (NHÁP)' },
+  { key: 'hinh_thuc_thanh_toan', label: 'Hình thức thanh toán', placeholder: 'TM/CK' },
+  { key: 'don_vi_tien_te', label: 'Đơn vị tiền tệ', placeholder: 'VND' },
+  { key: 'ty_gia', label: 'Tỷ giá', placeholder: '1' },
+  { key: 'ten_don_vi_ban', label: 'Tên đơn vị bán hàng', placeholder: 'TTKD VNPT' },
+  { key: 'mst_don_vi_ban', label: 'MST đơn vị bán hàng', placeholder: '0106869738-001' },
+  { key: 'dia_chi_don_vi_ban', label: 'Địa chỉ đơn vị bán hàng', placeholder: 'Số 02 Nguyễn Trãi...' },
+  { key: 'sdt_don_vi_ban', label: 'SĐT đơn vị bán hàng', placeholder: '0292...' },
+  { key: 'stk_don_vi_ban', label: 'STK đơn vị bán hàng', placeholder: '1019885655 - SHB' },
+  { key: 'ten_nguoi_mua_hang', label: 'Họ tên người mua hàng', placeholder: 'Nguyễn Văn A' },
+  { key: 'ma_tra_cuu', label: 'Mã tra cứu / Mã TT', placeholder: 'TT18012345' },
+  { key: 'trang_thai_hd_nhap', label: 'Nhãn trạng thái nháp', placeholder: 'BẢN NHÁP ĐỐI CHIẾU' },
 ];
 
 // Tags already covered by the main top form inputs in WordExportModal
@@ -333,6 +395,30 @@ export const STANDARD_FORM_COVERED_TAGS = new Set<string>([
   'tick_smartca_cn_cb',
   'tick_smartca_cn_nc',
   'tick_smartca_1lan',
+  'mau_so_hoa_don',
+  'ky_hieu_hoa_don',
+  'so_hoa_don_nhap',
+  'ngay_hd',
+  'thang_hd',
+  'nam_hd',
+  'hinh_thuc_thanh_toan',
+  'don_vi_tien_te',
+  'ty_gia',
+  'ten_nguoi_mua_hang',
+  'ten_don_vi_mua',
+  'mst_nguoi_mua',
+  'dia_chi_nguoi_mua',
+  'stk_nguoi_mua',
+  'email_nhan_hd',
+  'tong_tien_hang',
+  'tong_tien_hang_so',
+  'thue_suat_gtgt',
+  'tien_thue_gtgt',
+  'tien_thue_gtgt_so',
+  'tong_tien_thanh_toan',
+  'tong_tien_thanh_toan_so',
+  'ma_tra_cuu',
+  'ds_hang_hoa',
 ]);
 
 import {
@@ -344,6 +430,9 @@ import {
   saveUserSubDoc,
   syncUserCloudMetaArray,
 } from '../services/storage';
+import type { PdfOverlayField } from './pdfOverlayTemplate';
+
+export type { PdfOverlayField };
 
 export interface CustomWordTemplateMeta {
   id: string;
@@ -351,21 +440,29 @@ export interface CustomWordTemplateMeta {
   name: string;
   serviceName: string; // 'ALL' = Tất cả dịch vụ / Mặc định, hoặc tên dịch vụ cụ thể (vd: 'VNPT-CA')
   docKind: CustomWordDocKind;
+  templateFormat?: 'DOCX' | 'PDF_OVERLAY';
+  pdfOverlayFields?: PdfOverlayField[];
   fileName: string;
+  originalFileName?: string;
+  originalMimeType?: string;
+  defaultFontFamily?: string;
   sizeBytes: number;
   detectedTags: string[];
   delimiterMode: 'single' | 'double' | 'none';
   isDefault?: boolean;
+  hasOriginalBackup?: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
 interface StoredWordTemplateRecord extends CustomWordTemplateMeta {
   binary: ArrayBuffer;
+  originalBinary?: ArrayBuffer;
 }
 
 interface CloudWordTemplateDoc extends CustomWordTemplateMeta {
   binaryBase64?: string;
+  originalBinaryBase64?: string;
 }
 
 const IDB_NAME = 'vnpt_word_templates_idb';
@@ -373,6 +470,7 @@ const IDB_VERSION = 1;
 const STORE_NAME = 'templates';
 const META_STORAGE_PREFIX = 'vnpt_wtpl_meta_v1_';
 const BIN_STORAGE_PREFIX = 'vnpt_wtpl_bin_v1_';
+const ORIG_BIN_STORAGE_PREFIX = 'vnpt_wtpl_orig_v1_';
 export const MAX_WORD_TEMPLATE_BYTES = 15 * 1024 * 1024; // 15 MB
 const MAX_INLINE_CLOUD_BIN_BYTES = 650 * 1024; // ~888 KB base64
 
@@ -429,11 +527,21 @@ function stripBinary(record: StoredWordTemplateRecord | CloudWordTemplateDoc | C
     name: String(rec.name || ''),
     serviceName: String(rec.serviceName || 'ALL'),
     docKind: (rec.docKind || 'CONTRACT') as CustomWordDocKind,
+    ...(rec.templateFormat ? { templateFormat: rec.templateFormat } : {}),
+    ...(Array.isArray(rec.pdfOverlayFields)
+      ? { pdfOverlayFields: rec.pdfOverlayFields }
+      : {}),
     fileName: String(rec.fileName || ''),
+    ...(rec.originalFileName ? { originalFileName: String(rec.originalFileName) } : {}),
+    ...(rec.originalMimeType ? { originalMimeType: String(rec.originalMimeType) } : {}),
+    ...(rec.defaultFontFamily ? { defaultFontFamily: String(rec.defaultFontFamily) } : {}),
     sizeBytes: Number(rec.sizeBytes) || 0,
     detectedTags: Array.isArray(rec.detectedTags) ? rec.detectedTags : [],
     delimiterMode: (rec.delimiterMode || 'none') as 'single' | 'double' | 'none',
     isDefault: Boolean(rec.isDefault),
+    hasOriginalBackup: Boolean(
+      rec.hasOriginalBackup || rec.originalBinary || rec.originalBinaryBase64
+    ),
     createdAt: String(rec.createdAt || new Date().toISOString()),
     updatedAt: String(rec.updatedAt || rec.createdAt || new Date().toISOString()),
   };
@@ -468,18 +576,18 @@ function writeLocalMetaList(owner: string, list: CustomWordTemplateMeta[]): void
   }
 }
 
-function writeLocalBinary(id: string, binary: ArrayBuffer): void {
+function writeLocalBinary(id: string, binary: ArrayBuffer, prefix = BIN_STORAGE_PREFIX): void {
   if (binary.byteLength > MAX_INLINE_CLOUD_BIN_BYTES) return;
   try {
-    safeStorage.setItem(`${BIN_STORAGE_PREFIX}${id}`, arrayBufferToBase64(binary));
+    safeStorage.setItem(`${prefix}${id}`, arrayBufferToBase64(binary));
   } catch {
     // ignore quota errors
   }
 }
 
-function readLocalBinary(id: string): ArrayBuffer | null {
+function readLocalBinary(id: string, prefix = BIN_STORAGE_PREFIX): ArrayBuffer | null {
   try {
-    const b64 = safeStorage.getItem(`${BIN_STORAGE_PREFIX}${id}`);
+    const b64 = safeStorage.getItem(`${prefix}${id}`);
     if (!b64) return null;
     return base64ToArrayBuffer(b64);
   } catch {
@@ -585,8 +693,18 @@ export async function listWordTemplates(
           if (!existingIdb) {
             try {
               const binary = base64ToArrayBuffer(cd.binaryBase64);
+              const originalBinary = cd.originalBinaryBase64
+                ? base64ToArrayBuffer(cd.originalBinaryBase64)
+                : undefined;
               writeLocalBinary(cd.id, binary);
-              await idbPutRecord({ ...cleanMeta, binary });
+              if (originalBinary) {
+                writeLocalBinary(cd.id, originalBinary, ORIG_BIN_STORAGE_PREFIX);
+              }
+              await idbPutRecord({
+                ...cleanMeta,
+                binary,
+                ...(originalBinary ? { originalBinary } : {}),
+              });
             } catch {
               // ignore
             }
@@ -607,20 +725,28 @@ export async function saveWordTemplate(input: {
   name: string;
   serviceName: string;
   docKind: CustomWordDocKind;
+  templateFormat?: 'DOCX' | 'PDF_OVERLAY';
+  pdfOverlayFields?: PdfOverlayField[];
   fileName: string;
+  originalFileName?: string;
+  originalMimeType?: string;
+  defaultFontFamily?: string;
   sizeBytes: number;
   detectedTags: string[];
   delimiterMode: 'single' | 'double' | 'none';
   isDefault?: boolean;
   binary: ArrayBuffer;
+  originalBinary?: ArrayBuffer;
 }): Promise<CustomWordTemplateMeta> {
   if (input.sizeBytes > MAX_WORD_TEMPLATE_BYTES) {
-    throw new Error('File mẫu Word vượt quá giới hạn 15 MB.');
+    throw new Error('File mẫu vượt quá giới hạn 15 MB.');
   }
   const owner = normalizeOwner(input.ownerUsername);
   const now = new Date().toISOString();
   const cleanService = input.serviceName.trim() || 'ALL';
   const existingMetas = await listWordTemplates(owner);
+  const existingPrevMeta = input.id ? existingMetas.find((m) => m.id === input.id) : undefined;
+  const existingPrevIdb = input.id ? await idbGetById(input.id) : null;
   const sameScopeHasDefault = existingMetas.some(
     (m) =>
       m.docKind === input.docKind &&
@@ -629,20 +755,55 @@ export async function saveWordTemplate(input: {
   );
   const shouldBeDefault = input.isDefault ?? !sameScopeHasDefault;
 
+  // Never alter or overwrite the original uploaded binary once stored
+  const preservedOriginalBinary =
+    existingPrevIdb?.originalBinary ||
+    (input.id ? readLocalBinary(input.id, ORIG_BIN_STORAGE_PREFIX) : null) ||
+    input.originalBinary ||
+    existingPrevIdb?.binary ||
+    input.binary.slice(0);
+
+  const resolvedOriginalMimeType =
+    existingPrevMeta?.originalMimeType ||
+    input.originalMimeType ||
+    undefined;
+  const resolvedDefaultFontFamily =
+    input.defaultFontFamily ||
+    existingPrevMeta?.defaultFontFamily ||
+    undefined;
+  const resolvedTemplateFormat =
+    input.templateFormat ||
+    existingPrevMeta?.templateFormat ||
+    undefined;
+  const resolvedOverlayFields =
+    input.pdfOverlayFields !== undefined
+      ? input.pdfOverlayFields
+      : existingPrevMeta?.pdfOverlayFields;
+
   const meta: CustomWordTemplateMeta = {
     id:
       input.id ||
       `wtpl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     ownerUsername: owner,
-    name: input.name.trim() || input.fileName.replace(/\.docx$/i, ''),
+    name: input.name.trim() || input.fileName.replace(/\.(docx|pdf)$/i, ''),
     serviceName: cleanService,
     docKind: input.docKind,
+    ...(resolvedTemplateFormat ? { templateFormat: resolvedTemplateFormat } : {}),
+    ...(Array.isArray(resolvedOverlayFields)
+      ? { pdfOverlayFields: resolvedOverlayFields }
+      : {}),
     fileName: input.fileName,
+    ...(input.originalFileName || existingPrevMeta?.originalFileName
+      ? { originalFileName: input.originalFileName || existingPrevMeta?.originalFileName }
+      : {}),
+    ...(resolvedOriginalMimeType ? { originalMimeType: resolvedOriginalMimeType } : {}),
+    ...(resolvedDefaultFontFamily ? { defaultFontFamily: resolvedDefaultFontFamily } : {}),
     sizeBytes: input.sizeBytes,
     detectedTags: Array.from(new Set(input.detectedTags)),
     delimiterMode: input.delimiterMode,
     isDefault: shouldBeDefault,
-    createdAt: now,
+    hasOriginalBackup: Boolean(preservedOriginalBinary),
+    createdAt: existingPrevMeta?.createdAt || now,
     updatedAt: now,
   };
 
@@ -675,17 +836,30 @@ export async function saveWordTemplate(input: {
     }
   }
 
-  await idbPutRecord({ ...meta, binary: input.binary });
+  await idbPutRecord({
+    ...meta,
+    binary: input.binary,
+    originalBinary: preservedOriginalBinary,
+  });
   writeLocalBinary(meta.id, input.binary);
+  if (preservedOriginalBinary) {
+    writeLocalBinary(meta.id, preservedOriginalBinary, ORIG_BIN_STORAGE_PREFIX);
+  }
 
   const finalList = sortTemplateMetas([meta, ...updatedMetas]);
   writeLocalMetaList(owner, finalList);
 
   if (owner && owner !== 'default') {
+    const canInlineOrig =
+      preservedOriginalBinary &&
+      input.binary.byteLength + preservedOriginalBinary.byteLength <= MAX_INLINE_CLOUD_BIN_BYTES;
     const cloudPayload: Record<string, unknown> = {
       ...meta,
       ...(input.binary.byteLength <= MAX_INLINE_CLOUD_BIN_BYTES
         ? { binaryBase64: arrayBufferToBase64(input.binary) }
+        : {}),
+      ...(canInlineOrig && preservedOriginalBinary
+        ? { originalBinaryBase64: arrayBufferToBase64(preservedOriginalBinary) }
         : {}),
     };
     await Promise.all([
@@ -788,6 +962,86 @@ export async function getWordTemplateBinary(
   return null;
 }
 
+function resolveOriginalMimeType(meta: CustomWordTemplateMeta, fileName: string): string {
+  if (meta.originalMimeType) return meta.originalMimeType;
+  const lower = (fileName || '').toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.doc')) return 'application/msword';
+  return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+}
+
+export async function getWordTemplateOriginalBinary(
+  id: string,
+  ownerUsername?: string
+): Promise<{
+  meta: CustomWordTemplateMeta;
+  binary: ArrayBuffer;
+  fileName: string;
+  mimeType: string;
+} | null> {
+  const idbRec = await idbGetById(id);
+  if (idbRec && (idbRec.originalBinary || idbRec.binary)) {
+    const meta = stripBinary(idbRec);
+    const fileName = meta.originalFileName || meta.fileName;
+    return {
+      meta,
+      binary: idbRec.originalBinary || idbRec.binary,
+      fileName,
+      mimeType: resolveOriginalMimeType(meta, fileName),
+    };
+  }
+
+  const normalizedOwnerHint = ownerUsername ? normalizeOwner(ownerUsername) : '';
+  const localMeta = normalizedOwnerHint
+    ? readLocalMetaList(normalizedOwnerHint).find((m) => m.id === id) || null
+    : null;
+  const resolvedOwner = normalizedOwnerHint || localMeta?.ownerUsername || '';
+
+  const localOrig = readLocalBinary(id, ORIG_BIN_STORAGE_PREFIX);
+  if (localOrig && localMeta) {
+    const fileName = localMeta.originalFileName || localMeta.fileName;
+    return {
+      meta: localMeta,
+      binary: localOrig,
+      fileName,
+      mimeType: resolveOriginalMimeType(localMeta, fileName),
+    };
+  }
+
+  if (resolvedOwner && resolvedOwner !== 'default') {
+    const cloudDoc = await getUserSubDoc<CloudWordTemplateDoc>(
+      resolvedOwner,
+      'wordTemplates',
+      id
+    );
+    const b64 = cloudDoc?.originalBinaryBase64 || cloudDoc?.binaryBase64;
+    if (cloudDoc && b64) {
+      const binary = base64ToArrayBuffer(b64);
+      const cleanMeta = stripBinary(cloudDoc);
+      const fileName = cleanMeta.originalFileName || cleanMeta.fileName;
+      return {
+        meta: cleanMeta,
+        binary,
+        fileName,
+        mimeType: resolveOriginalMimeType(cleanMeta, fileName),
+      };
+    }
+  }
+
+  const fallback = await getWordTemplateBinary(id, ownerUsername);
+  if (!fallback) return null;
+  const fileName = fallback.meta.originalFileName || fallback.meta.fileName;
+  return {
+    meta: fallback.meta,
+    binary: fallback.binary,
+    fileName,
+    mimeType: resolveOriginalMimeType(fallback.meta, fileName),
+  };
+}
+
 export async function deleteWordTemplate(
   id: string,
   ownerUsername?: string
@@ -798,6 +1052,7 @@ export async function deleteWordTemplate(
   await idbDeleteById(id);
   try {
     safeStorage.removeItem(`${BIN_STORAGE_PREFIX}${id}`);
+    safeStorage.removeItem(`${ORIG_BIN_STORAGE_PREFIX}${id}`);
   } catch {
     // ignore
   }

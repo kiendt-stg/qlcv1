@@ -27,7 +27,21 @@ import {
 import { sanitizeVietQrText, SHB_BANK_QR_CONFIG } from './vietqr';
 import { buildGeneratedDocxFileName } from './generatedContractStore';
 
-export type WordTemplateKind = 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX';
+export type WordTemplateKind =
+  | 'CONTRACT'
+  | 'HANDOVER'
+  | 'LIQUIDATION'
+  | 'APPENDIX'
+  | 'DRAFT_INVOICE';
+
+export interface WordLineItemOverride {
+  name: string;
+  unit?: string;
+  qty?: number;
+  unitPricePreTax: number;
+  taxRatePct?: number;
+  note?: string;
+}
 
 export interface WordExportFormValues {
   templateKind: WordTemplateKind;
@@ -60,6 +74,7 @@ export interface WordExportFormValues {
   serviceQty?: number;
   handoverNote: string;
   customMergeVars?: Record<string, string>;
+  customLineItems?: WordLineItemOverride[];
 }
 
 const FONT_NAME = 'Times New Roman';
@@ -390,6 +405,23 @@ export async function generateVnptWordBlob(
   username: string,
   form: WordExportFormValues
 ): Promise<{ blob: Blob; fileName: string }> {
+  if (form.templateKind === 'DRAFT_INVOICE') {
+    const { generateStarterPlaceholderDocx, mergeCustomDocxTemplate } = await import(
+      './customDocxMerge'
+    );
+    const starter = await generateStarterPlaceholderDocx('VNPT', 'DRAFT_INVOICE');
+    const starterBuf = await starter.blob.arrayBuffer();
+    return mergeCustomDocxTemplate(
+      starterBuf,
+      record,
+      profile,
+      username,
+      form,
+      'Phôi Hóa đơn GTGT chuẩn VNPT',
+      form.customMergeVars
+    );
+  }
+
   const m = computeRecordMetrics(record, 'ALL');
   const rInfo = computeRenewalInfo(record);
   const unitHeader = normalizeUnitHeader(profile.unitHeader);
