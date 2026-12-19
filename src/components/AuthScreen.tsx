@@ -41,7 +41,7 @@ import {
 } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
 import { VNPT_LOGIN_BANNER_IMAGE } from './VisualEmblems';
-import { VnptHeroAmbientIcons } from './VnptAmbientIcons';
+import { VnptHeroAmbientIcons, VnptLoginBackdropEffects } from './VnptAmbientIcons';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserAccountData) => Promise<void> | void;
@@ -448,7 +448,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-white sm:bg-slate-100 overflow-y-auto flex justify-center p-0 sm:p-4 lg:p-5">
-      <div className="w-full max-w-[860px] my-auto min-h-[100dvh] sm:min-h-0 sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-xl bg-white overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+      <VnptLoginBackdropEffects />
+      <div className="relative z-10 w-full max-w-[860px] my-auto min-h-[100dvh] sm:min-h-0 sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-xl bg-white overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         {/* Left Clean VNPT Brand & Abstract Artwork Column (Desktop only — mobile has dedicated top hero) */}
         <div className="hidden lg:flex lg:col-span-6 bg-[#f6fafe] text-slate-900 flex-col justify-between gap-4 p-6 border-r border-slate-200">
           {/* Top Brand Identity */}

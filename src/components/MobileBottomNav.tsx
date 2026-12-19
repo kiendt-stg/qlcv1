@@ -82,7 +82,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                     className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-b-full bg-[#005aab]"
                   />
                 )}
-                <Icon className="w-5 h-5 shrink-0" />
+                <Icon className={`w-5 h-5 shrink-0 ${active ? 'vnpt-tab-pop' : ''}`} />
                 <span>{item.label}</span>
               </button>
             );
@@ -115,7 +115,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-b-full bg-[#005aab]"
             />
           )}
-          <LayoutDashboard className="w-5 h-5 shrink-0" />
+          <LayoutDashboard className={`w-5 h-5 shrink-0 ${isRecordsActive ? 'vnpt-tab-pop' : ''}`} />
           <span>Công việc</span>
         </button>
 
@@ -126,8 +126,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           aria-label="Thêm nhanh hợp đồng mới"
           className="relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-semibold tracking-tight text-[#005aab] transition-transform duration-150 active:scale-[0.95] cursor-pointer whitespace-nowrap"
         >
-          <span className="w-9 h-7 rounded-lg btn-primary-vnpt flex items-center justify-center shadow-xs">
-            <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span className="relative w-9 h-7 rounded-lg btn-primary-vnpt flex items-center justify-center shadow-xs">
+            <span aria-hidden="true" className="vnpt-cta-halo" />
+            <Plus className="relative z-10 w-4 h-4 stroke-[2.5]" />
           </span>
           <span>Thêm nhanh</span>
         </button>
@@ -148,9 +149,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             />
           )}
           <span className="relative inline-flex items-center justify-center">
-            <PieChart className="w-5 h-5 shrink-0" />
+            <PieChart className={`w-5 h-5 shrink-0 ${isDebtOpen ? 'vnpt-tab-pop' : ''}`} />
             {unpaidDebtCount > 0 && (
-              <span className="absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[9px] font-bold leading-none flex items-center justify-center tabular-nums">
+              <span className="vnpt-badge-wiggle absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[9px] font-bold leading-none flex items-center justify-center tabular-nums">
                 {unpaidDebtCount > 99 ? '99+' : unpaidDebtCount}
               </span>
             )}
@@ -174,9 +175,9 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             />
           )}
           <span className="relative inline-flex items-center justify-center">
-            <BellRing className="w-5 h-5 shrink-0" />
+            <BellRing className={`w-5 h-5 shrink-0 ${isRenewalOpen ? 'vnpt-tab-pop' : ''}`} />
             {renewalNeedActionCount > 0 && (
-              <span className="absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold leading-none flex items-center justify-center tabular-nums">
+              <span className="vnpt-badge-wiggle absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold leading-none flex items-center justify-center tabular-nums">
                 {renewalNeedActionCount > 99 ? '99+' : renewalNeedActionCount}
               </span>
             )}
