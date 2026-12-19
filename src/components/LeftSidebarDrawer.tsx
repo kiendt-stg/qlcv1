@@ -414,129 +414,88 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
             </>
           ) : drawerTab === 'workspace' ? (
             <>
-              {/* 0. DASHBOARD MENU SWITCHER */}
+              {/* 0. CORE NAVIGATION (Clean 1-col main + compact 2-col document grid) */}
               {onSelectWorkspaceMenu && (
-                <div className="space-y-0.5 boat-stagger">
-                  <div className="px-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Điều hướng chính
+                <div className="space-y-1">
+                  <div className="px-1 text-[10.5px] font-semibold text-slate-400">
+                    Điều hướng
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => runAction(() => onSelectWorkspaceMenu('records'))}
-                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
-                      workspaceMenu === 'records'
-                        ? 'bg-blue-50 text-[#005aab]'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Table2 className={`w-4 h-4 shrink-0 ${workspaceMenu === 'records' ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                      <span className="truncate">Bảng công việc</span>
-                    </span>
-                  </button>
+                  <div className="space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => runAction(() => onSelectWorkspaceMenu('records'))}
+                      className={`boat-menu-item w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        workspaceMenu === 'records'
+                          ? 'bg-blue-50 text-[#005aab]'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Table2 className={`w-4 h-4 shrink-0 ${workspaceMenu === 'records' ? 'text-[#005aab]' : 'text-slate-500'}`} />
+                        <span className="truncate">Bảng công việc</span>
+                      </span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => runAction(() => onSelectWorkspaceMenu('aiAssistant'))}
-                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
-                      workspaceMenu === 'aiAssistant'
-                        ? 'bg-blue-50 text-[#005aab]'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Sparkles className={`w-4 h-4 shrink-0 ${workspaceMenu === 'aiAssistant' ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                      <span className="truncate">Trợ lý AI</span>
-                    </span>
-                  </button>
-
-                  <div className="my-1 border-t border-slate-100" />
-                  <div className="px-1 pt-0.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Hợp đồng &amp; Báo giá
+                    <button
+                      type="button"
+                      onClick={() => runAction(() => onSelectWorkspaceMenu('aiAssistant'))}
+                      className={`boat-menu-item w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                        workspaceMenu === 'aiAssistant'
+                          ? 'bg-blue-50 text-[#005aab]'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Sparkles className={`w-4 h-4 shrink-0 ${workspaceMenu === 'aiAssistant' ? 'text-[#005aab]' : 'text-slate-500'}`} />
+                        <span className="truncate">Trợ lý AI</span>
+                      </span>
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => runAction(() => onSelectWorkspaceMenu('quotes'))}
-                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                      workspaceMenu === 'quotes'
-                        ? 'bg-blue-50 text-[#005aab]'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <ReceiptText className={`w-4 h-4 shrink-0 ${workspaceMenu === 'quotes' ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                      <span className="truncate">Báo giá</span>
-                    </span>
-                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
-                      {quotesCount}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => runAction(() => onSelectWorkspaceMenu('templates'))}
-                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                      workspaceMenu === 'templates'
-                        ? 'bg-blue-50 text-[#005aab]'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <FileCheck2 className={`w-4 h-4 shrink-0 ${workspaceMenu === 'templates' ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                      <span className="truncate">Hợp đồng mẫu</span>
-                    </span>
-                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
-                      {wordTemplatesCount}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => runAction(() => onSelectWorkspaceMenu('generatedContracts'))}
-                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                      workspaceMenu === 'generatedContracts'
-                        ? 'bg-blue-50 text-[#005aab]'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <FolderArchive className={`w-4 h-4 shrink-0 ${workspaceMenu === 'generatedContracts' ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                      <span className="truncate">Hợp đồng đã tạo</span>
-                    </span>
-                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
-                      {generatedContractsCount}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => runAction(() => onSelectWorkspaceMenu('draftInvoice'))}
-                    className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                      workspaceMenu === 'draftInvoice'
-                        ? 'bg-blue-50 text-[#005aab]'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <FileSpreadsheet className={`w-4 h-4 shrink-0 ${workspaceMenu === 'draftInvoice' ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                      <span className="truncate">Xuất hóa đơn nháp</span>
-                    </span>
-                    <span className="text-[11px] font-bold text-slate-500 tabular-nums">
-                      {draftInvoiceTemplatesCount}
-                    </span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-1 pt-1">
+                    {(
+                      [
+                        { id: 'quotes' as WorkspaceMenu, label: 'Báo giá', count: quotesCount, icon: ReceiptText },
+                        { id: 'templates' as WorkspaceMenu, label: 'HĐ mẫu', count: wordTemplatesCount, icon: FileCheck2 },
+                        { id: 'generatedContracts' as WorkspaceMenu, label: 'HĐ đã tạo', count: generatedContractsCount, icon: FolderArchive },
+                        { id: 'draftInvoice' as WorkspaceMenu, label: 'HĐ nháp', count: draftInvoiceTemplatesCount, icon: FileSpreadsheet },
+                      ] as const
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      const active = workspaceMenu === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => runAction(() => onSelectWorkspaceMenu(item.id))}
+                          className={`h-8 px-2 rounded-lg border text-left flex items-center justify-between gap-1 text-[11.5px] font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-blue-50 border-blue-200 text-[#005aab] font-semibold'
+                              : 'bg-white border-slate-200/80 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#005aab]' : 'text-slate-500'}`} />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          <span className="text-[10.5px] text-slate-400 font-semibold tabular-nums shrink-0">
+                            {item.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
-              {/* 1. COMPACT PERIOD + SNAPSHOT + TARGET */}
-              <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 tabular-nums">
-                <div className="flex items-center gap-1">
+              {/* 1. FLAT PERIOD + SNAPSHOT + TARGET (Single Recessed Block, No Nested Cards) */}
+              <div className="rounded-lg bg-slate-50 border border-slate-200 divide-y divide-slate-200/80 tabular-nums">
+                <div className="p-2 flex items-center gap-1">
                   <select
                     value={selectedPeriod}
                     onChange={(e) => onSelectPeriod(e.target.value)}
                     aria-label="Chọn kỳ lương"
-                    className="flex-1 min-w-0 h-6 px-1.5 rounded bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 cursor-pointer"
+                    className="flex-1 min-w-0 h-7 px-2 rounded-md bg-white border border-slate-200 text-[11px] font-semibold text-slate-800 cursor-pointer"
                   >
                     <option value="ALL">Kỳ: Tất cả các kỳ</option>
                     {availablePeriods.map((ym) => (
@@ -556,7 +515,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                           ? 'Mở khóa kỳ này để chỉnh sửa'
                           : 'Chốt sổ khóa kỳ này'
                       }
-                      className={`h-6 px-1.5 rounded border text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer interactive-tile ${
+                      className={`h-7 px-2 rounded-md border text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer ${
                         selectedPeriodLocked
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                           : 'bg-white border-slate-200 text-slate-600 hover:text-amber-700'
@@ -564,12 +523,12 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     >
                       {selectedPeriodLocked ? (
                         <>
-                          <Lock className="w-2.5 h-2.5" />
+                          <Lock className="w-3 h-3" />
                           <span>Đã chốt</span>
                         </>
                       ) : (
                         <>
-                          <Unlock className="w-2.5 h-2.5" />
+                          <Unlock className="w-3 h-3" />
                           <span>Chốt</span>
                         </>
                       )}
@@ -577,23 +536,23 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-1">
-                  <div className="px-2 py-1 rounded bg-white border border-slate-200">
-                    <div className="text-[9.5px] text-slate-500">DT DV · Thu {paidPct}%</div>
-                    <div className="text-[11px] font-bold text-[#005aab] truncate">
+                <div className="grid grid-cols-2 divide-x divide-slate-200/80">
+                  <div className="px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-500">DT DV · Thu {paidPct}%</div>
+                    <div className="text-xs font-bold text-[#005aab] truncate">
                       {formatVND(totals.totalFeePreTax)}
                     </div>
                   </div>
-                  <div className="px-2 py-1 rounded bg-white border border-slate-200">
-                    <div className="text-[9.5px] text-slate-500">Thực nhận ({totals.count} HĐ)</div>
-                    <div className="text-[11px] font-bold text-emerald-700 truncate">
+                  <div className="px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-500">Thực nhận ({totals.count})</div>
+                    <div className="text-xs font-bold text-emerald-700 truncate">
                       {formatVND(totals.netSalaryTotal)}
                     </div>
                   </div>
                 </div>
 
-                <div className="px-2 py-1 rounded bg-white border border-slate-200 space-y-1">
-                  <div className="flex items-center justify-between gap-1 text-[10px]">
+                <div className="px-2.5 py-1.5 space-y-1">
+                  <div className="flex items-center justify-between gap-1 text-[10.5px]">
                     <span className="inline-flex items-center gap-1 font-medium text-slate-600">
                       <Target className="w-3 h-3 text-[#005aab]" />
                       <span>Chỉ tiêu ({targetPct}%)</span>
@@ -644,7 +603,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                           className={`px-1.5 py-0.5 rounded border text-[9.5px] font-semibold cursor-pointer ${
                             monthlyTarget === preset
                               ? 'bg-[#005aab] text-white border-[#005aab]'
-                              : 'bg-slate-50 hover:bg-blue-50 text-slate-700 border-slate-200'
+                              : 'bg-white hover:bg-blue-50 text-slate-700 border-slate-200'
                           }`}
                         >
                           {preset / 1_000_000}tr
@@ -663,10 +622,10 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                 </div>
               </div>
 
-              {/* 2. 4 QUICK FILTER TILES */}
+              {/* 2. COMPACT INLINE QUICK FILTERS */}
               <div className="space-y-1">
-                <div className="flex items-center justify-between px-0.5 text-[10px] font-semibold text-slate-500">
-                  <span>Lọc nhanh cảnh báo</span>
+                <div className="flex items-center justify-between px-1 text-[10.5px] font-semibold text-slate-400">
+                  <span>Lọc nhanh</span>
                   {hasActiveQuickFilter && (
                     <button
                       type="button"
@@ -681,31 +640,27 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => runAction(() => onQuickFilterStatusBucket('UNBILLED'))}
-                    className="py-1 px-1 rounded bg-slate-50 hover:bg-rose-50 border border-slate-200 cursor-pointer interactive-tile"
+                    className="py-1 px-1 rounded-md bg-white hover:bg-rose-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <div className="text-[9px] text-slate-500 truncate">Chưa HĐ</div>
-                    <div className="text-[11px] font-bold text-rose-700">
-                      {quickCounts.unbilledCount}
-                    </div>
+                    <div className="text-[9.5px] text-slate-500 truncate">Chưa HĐ</div>
+                    <div className="text-xs font-bold text-rose-700">{quickCounts.unbilledCount}</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAction(() => onQuickFilterStatusBucket('BILLED_UNPAID'))}
-                    className="py-1 px-1 rounded bg-slate-50 hover:bg-amber-50 border border-slate-200 cursor-pointer interactive-tile"
+                    className="py-1 px-1 rounded-md bg-white hover:bg-amber-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <div className="text-[9px] text-slate-500 truncate">Chờ thu</div>
-                    <div className="text-[11px] font-bold text-amber-700">
-                      {quickCounts.billedUnpaidCount}
-                    </div>
+                    <div className="text-[9.5px] text-slate-500 truncate">Chờ thu</div>
+                    <div className="text-xs font-bold text-amber-700">{quickCounts.billedUnpaidCount}</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAction(onQuickFilterRenewal)}
-                    className="py-1 px-1 rounded bg-slate-50 hover:bg-amber-50 border border-slate-200 cursor-pointer interactive-tile"
+                    className="py-1 px-1 rounded-md bg-white hover:bg-amber-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <div className="text-[9px] text-slate-500 truncate">Gia hạn</div>
+                    <div className="text-[9.5px] text-slate-500 truncate">Gia hạn</div>
                     <div
-                      className={`text-[11px] font-bold ${
+                      className={`text-xs font-bold ${
                         renewalNeedActionCount > 0 ? 'text-rose-700' : 'text-slate-700'
                       }`}
                     >
@@ -715,86 +670,87 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => runAction(onQuickFilterIncompleteDocs)}
-                    className="py-1 px-1 rounded bg-slate-50 hover:bg-blue-50 border border-slate-200 cursor-pointer interactive-tile"
+                    className="py-1 px-1 rounded-md bg-white hover:bg-blue-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <div className="text-[9px] text-slate-500 truncate">Hồ sơ</div>
-                    <div className="text-[11px] font-bold text-[#005aab]">
-                      {quickCounts.incompleteDocCount}
-                    </div>
+                    <div className="text-[9.5px] text-slate-500 truncate">Hồ sơ</div>
+                    <div className="text-xs font-bold text-[#005aab]">{quickCounts.incompleteDocCount}</div>
                   </button>
                 </div>
               </div>
 
-              {/* 3. 3-COL COMPACT WORKFLOW & REPORT GRID */}
+              {/* 3. READABLE 2-COL WORKFLOW & REPORT ACTIONS */}
               <div className="space-y-1">
-                <div className="px-0.5 text-[10px] font-semibold text-slate-500">
-                  Tác vụ &amp; Báo cáo
+                <div className="px-1 text-[10.5px] font-semibold text-slate-400">
+                  Nghiệp vụ &amp; Báo cáo
                 </div>
-                <div className="grid grid-cols-3 gap-1 text-center text-[10px] font-semibold text-slate-700">
+                <div className="grid grid-cols-2 gap-1 text-[11.5px] font-medium text-slate-700">
                   <button
                     type="button"
                     onClick={() => runAction(onOpenNewRecord)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md btn-primary-vnpt cursor-pointer interactive-tile"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg btn-primary-vnpt font-semibold cursor-pointer"
                   >
-                    <PlusCircle className="w-3.5 h-3.5" />
-                    <span className="truncate max-w-full">Thêm HĐ</span>
+                    <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Thêm hợp đồng</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => runAction(onTriggerQuickInvoiceImport)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-blue-50 border border-slate-200 cursor-pointer interactive-tile"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <FileCode2 className="w-3.5 h-3.5 text-[#005aab]" />
-                    <span className="truncate max-w-full">XML/PDF</span>
+                    <FileCode2 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <span className="truncate">Đọc XML/PDF</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => runAction(onToggleDashboardCharts)}
-                    className={`flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md border cursor-pointer interactive-tile ${
+                    className={`h-8 flex items-center gap-1.5 px-2.5 rounded-lg border cursor-pointer ${
                       isChartsVisible
-                        ? 'bg-blue-50 border-blue-200 text-[#005aab]'
-                        : 'bg-slate-50 hover:bg-blue-50 border-slate-200 text-slate-700'
+                        ? 'bg-blue-50 border-blue-200 text-[#005aab] font-semibold'
+                        : 'bg-white hover:bg-slate-50 border-slate-200/80 text-slate-700'
                     }`}
                   >
-                    <BarChart3 className="w-3.5 h-3.5 text-[#005aab]" />
-                    <span className="truncate max-w-full">
-                      {isChartsVisible ? 'Ẩn BĐ' : 'Biểu đồ'}
-                    </span>
+                    <BarChart3 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <span className="truncate">{isChartsVisible ? 'Ẩn biểu đồ' : 'Biểu đồ KPI'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => runAction(onOpenDebtModal)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-amber-50 border border-slate-200 cursor-pointer interactive-tile"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <PieChart className="w-3.5 h-3.5 text-amber-600" />
-                    <span className="truncate max-w-full">Công nợ</span>
+                    <PieChart className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span className="truncate">Sổ công nợ</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => runAction(onOpenRenewalModal)}
-                    className="relative flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-rose-50 border border-slate-200 cursor-pointer interactive-tile"
+                    className="h-8 flex items-center justify-between gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <BellRing
-                      className={`w-3.5 h-3.5 ${
-                        renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-slate-600'
-                      }`}
-                    />
-                    <span className="truncate max-w-full">
-                      Gia hạn{renewalNeedActionCount > 0 ? ` (${renewalNeedActionCount})` : ''}
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <BellRing
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-slate-500'
+                        }`}
+                      />
+                      <span className="truncate">Gia hạn</span>
                     </span>
+                    {renewalNeedActionCount > 0 && (
+                      <span className="text-[10.5px] font-bold text-rose-600 tabular-nums shrink-0">
+                        {renewalNeedActionCount}
+                      </span>
+                    )}
                   </button>
 
                   <button
                     type="button"
                     onClick={() => runAction(onOpenPayslipModal)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-emerald-50 border border-slate-200 cursor-pointer interactive-tile"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <ReceiptText className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="truncate max-w-full">Phiếu lương</span>
+                    <ReceiptText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">Phiếu lương</span>
                   </button>
                 </div>
 
@@ -802,7 +758,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => runAction(onOpenChatbotContracts)}
-                    className="w-full mt-1.5 px-2.5 py-2 rounded-md bg-blue-50/70 hover:bg-blue-100/70 border border-blue-200 text-xs font-semibold text-[#005aab] flex items-center justify-between gap-2 cursor-pointer interactive-tile"
+                    className="w-full h-8 px-2.5 rounded-lg bg-blue-50/70 hover:bg-blue-100/70 border border-blue-200 text-xs font-semibold text-[#005aab] flex items-center justify-between gap-2 cursor-pointer"
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       <Bot className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
@@ -818,15 +774,15 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
               </div>
 
               {/* 4. DISPLAY & SORT CONTROLS */}
-              <div className="space-y-1 pt-1 border-t border-slate-100">
-                <div className="px-0.5 text-[10px] font-semibold text-slate-500">
-                  Giao diện bảng làm việc
+              <div className="space-y-1 pt-1.5 border-t border-slate-100">
+                <div className="px-1 text-[10.5px] font-semibold text-slate-400">
+                  Hiển thị bảng
                 </div>
-                <div className="grid grid-cols-3 gap-1 text-[10px] font-medium text-slate-700">
+                <div className="grid grid-cols-3 gap-1 text-[10.5px] font-medium text-slate-700">
                   <button
                     type="button"
                     onClick={onToggleDisplayMode}
-                    className="flex items-center justify-center gap-1 py-1.5 px-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
+                    className="h-7 flex items-center justify-center gap-1 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer truncate"
                   >
                     {displayMode === 'table' ? (
                       <>
@@ -844,7 +800,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   <button
                     type="button"
                     onClick={onToggleSortOrder}
-                    className="flex items-center justify-center gap-1 py-1.5 px-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
+                    className="h-7 flex items-center justify-center gap-1 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer truncate"
                   >
                     <ArrowUpDown className="w-3 h-3 text-slate-500 shrink-0" />
                     <span>{contractDateSortOrder === 'asc' ? 'Cũ→Mới' : 'Mới→Cũ'}</span>
@@ -853,7 +809,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   <button
                     type="button"
                     onClick={onToggleKpiCollapsed}
-                    className="flex items-center justify-center gap-1 py-1.5 px-1 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
+                    className="h-7 flex items-center justify-center gap-1 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer truncate"
                   >
                     {isKpiCollapsed ? (
                       <>
@@ -871,80 +827,78 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
               </div>
             </>
           ) : (
-            /* TAB 2: TOOLS, DATA, CATALOGS & ACCOUNT */
+            /* TAB 2: TOOLS, DATA, CATALOGS & ACCOUNT (Clean 2-Column Rows) */
             <>
               <div className="space-y-1">
-                <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <div className="px-1 text-[10.5px] font-semibold text-slate-400">
                   Dữ liệu &amp; Sao lưu
                 </div>
-                <div className="grid grid-cols-3 gap-1 text-center text-[10px] font-medium text-slate-700">
+                <div className="grid grid-cols-2 gap-1 text-[11.5px] font-medium text-slate-700">
                   <button
                     type="button"
                     onClick={() => runAction(onOpenCustomerDirectory)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <Contact className="w-3.5 h-3.5 text-[#005aab]" />
-                    <span className="truncate max-w-full">DS Khách</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => runAction(onTriggerExcelImport)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-blue-600" />
-                    <span className="truncate max-w-full">Nhập Excel</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => runAction(onExportExcel)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile"
-                  >
-                    <Download className="w-3.5 h-3.5 text-blue-600" />
-                    <span className="truncate max-w-full">Xuất Excel</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => runAction(onDownloadExcelTemplate)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile"
-                  >
-                    <FileDown className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="truncate max-w-full">File mẫu</span>
+                    <Contact className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <span className="truncate">Danh bạ KH</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => runAction(onOpenDriveModal)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <HardDrive className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="truncate max-w-full">Drive</span>
+                    <HardDrive className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="truncate">Google Drive</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => runAction(onTriggerExcelImport)}
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="truncate">Nhập Excel</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => runAction(onExportExcel)}
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="truncate">Xuất Excel</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => runAction(onDownloadExcelTemplate)}
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
+                  >
+                    <FileDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="truncate">File mẫu</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => runAction(onDownloadBackupJson)}
-                    className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
                   >
-                    <DatabaseBackup className="w-3.5 h-3.5 text-indigo-600" />
-                    <span className="truncate max-w-full">Sao lưu</span>
+                    <DatabaseBackup className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span className="truncate">Sao lưu JSON</span>
                   </button>
-                </div>
 
-                <div className="grid grid-cols-2 gap-1 pt-0.5 text-[11px] font-medium text-slate-700">
                   <button
                     type="button"
                     onClick={() => runAction(onOpenTrashModal)}
-                    className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile"
+                    className="h-8 flex items-center justify-between gap-1 px-2.5 rounded-lg bg-white hover:bg-rose-50 border border-slate-200/80 cursor-pointer"
                   >
                     <span className="flex items-center gap-1.5 min-w-0">
                       <Trash2 className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                       <span className="truncate">Thùng rác</span>
                     </span>
                     {activeTrashCount > 0 && (
-                      <span className="text-[10px] font-bold text-rose-600 tabular-nums">
+                      <span className="text-[10.5px] font-bold text-rose-600 tabular-nums shrink-0">
                         {activeTrashCount}
                       </span>
                     )}
@@ -953,79 +907,79 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => runAction(onForceCloudSync)}
-                    className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5 shrink-0 text-[#005aab]" />
-                    <span className="truncate">Đồng bộ</span>
+                    <span className="truncate">Đồng bộ mây</span>
                   </button>
                 </div>
               </div>
 
               {/* Catalog & Approver Settings */}
               <div className="space-y-0.5 pt-2 border-t border-slate-100">
-                <div className="px-0.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <div className="px-1 pb-0.5 text-[10.5px] font-semibold text-slate-400">
                   Danh mục &amp; Ký duyệt
                 </div>
                 <button
                   type="button"
                   onClick={() => runAction(onOpenServiceCatalog)}
-                  className="boat-menu-item w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="boat-menu-item w-full h-8 flex items-center gap-2 px-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  <Layers className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                  <Layers className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span className="truncate">Quản lý loại dịch vụ VNPT</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => runAction(onOpenDocStatusCatalog)}
-                  className="boat-menu-item w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="boat-menu-item w-full h-8 flex items-center gap-2 px-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  <ClipboardList className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <ClipboardList className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span className="truncate">Trạng thái hồ sơ &amp; hợp đồng</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => runAction(onOpenApproverSettings)}
-                  className="boat-menu-item w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="boat-menu-item w-full h-8 flex items-center gap-2 px-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  <UserCog className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <UserCog className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span className="truncate">Người duyệt Phiếu lương</span>
                 </button>
               </div>
 
               {/* Account & Shortcuts */}
               <div className="space-y-1 pt-2 border-t border-slate-100">
-                <div className="px-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                <div className="px-1 text-[10.5px] font-semibold text-slate-400">
                   Tài khoản &amp; Mẹo nhanh
                 </div>
-                <div className="grid grid-cols-2 gap-1 text-[11px] font-medium text-slate-700">
+                <div className="grid grid-cols-2 gap-1 text-[11.5px] font-medium text-slate-700">
                   <button
                     type="button"
                     onClick={() => runAction(onOpenProfileModal)}
-                    className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer truncate"
                   >
-                    <IdCard className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <IdCard className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     <span className="truncate">Hồ sơ</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAction(onOpenChangePasswordModal)}
-                    className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer truncate"
                   >
-                    <KeyRound className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <KeyRound className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     <span className="truncate">Mật khẩu</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => runAction(onOpenAuthorModal)}
-                    className="flex items-center gap-1.5 px-2 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
+                    className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer truncate"
                   >
-                    <Award className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <Award className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     <span className="truncate">Tác giả</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setShortcutsOpen((v) => !v)}
-                    className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 cursor-pointer interactive-tile truncate"
+                    className="h-8 flex items-center justify-between gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200/80 cursor-pointer truncate"
                   >
                     <span className="flex items-center gap-1.5 min-w-0">
                       <Keyboard className="w-3.5 h-3.5 text-slate-500 shrink-0" />
