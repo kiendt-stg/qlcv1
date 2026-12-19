@@ -1881,6 +1881,11 @@ export const DraftInvoiceView: React.FC<DraftInvoiceViewProps> = ({
                   <DateTextWithPicker
                     value={invoiceDateISO}
                     onChange={(v) => setInvoiceDateISO(v || todayISO())}
+                    allowDoubleClickToday
+                    onDoubleClickToday={(iso) => {
+                      const [y, m, d] = iso.split('-');
+                      showToast(`Đã điền ngày lập hóa đơn hôm nay (${d}/${m}/${y}).`, 'success');
+                    }}
                     inputClassName="h-8.5 text-xs rounded-lg"
                   />
                 </div>

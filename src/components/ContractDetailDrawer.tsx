@@ -141,6 +141,30 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
     showToast(`Đã điền ngày xuất hóa đơn hôm nay (${todayVN}).`, 'success');
   };
 
+  const handleFillTodayPaymentDate = () => {
+    if (locked) {
+      showToast('Kỳ lương của hợp đồng này đã Chốt sổ.', 'warning');
+      return;
+    }
+    if (!m.hasInvoiceDate) {
+      showToast('Chưa có ngày hóa đơn — không thể xác nhận thanh toán.', 'warning');
+      return;
+    }
+    const todayIso = getTodayISODate();
+    const ym = getYearMonth(todayIso);
+    if (isPeriodLocked(ym, lockedPeriods)) {
+      showToast(
+        `Ngày thanh toán thuộc kỳ lương tháng ${formatPeriodLabel(ym)} đã Chốt sổ.`,
+        'error'
+      );
+      return;
+    }
+    const todayVN = formatDateVN(todayIso);
+    setPaymentDateDraft(todayVN);
+    void onInlineFieldUpdate(record.id, 'paymentDate', todayIso);
+    showToast(`Đã điền ngày thanh toán hôm nay (${todayVN}).`, 'success');
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end"
@@ -346,6 +370,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                   disabled={locked}
                   maxLength={10}
                   placeholder="dd/mm/yyyy"
+                  title={locked ? undefined : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
                   onDoubleClick={handleFillTodayInvoiceDate}
                   onChange={(e) => setInvoiceDateDraft(e.target.value)}
                   onBlur={() => {
@@ -378,15 +403,27 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               </div>
 
               <div className="col-span-2">
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                  Ngày thanh toán
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-medium text-slate-500">Ngày thanh toán</label>
+                  {!locked && (
+                    <button
+                      type="button"
+                      onClick={handleFillTodayPaymentDate}
+                      className="text-[10.5px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <CalendarCheck2 className="w-3 h-3" />
+                      <span>Hôm nay</span>
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   value={paymentDateDraft}
                   disabled={locked}
                   maxLength={10}
                   placeholder="dd/mm/yyyy"
+                  title={locked ? undefined : 'Nháy đúp chuột để điền ngày thanh toán hôm nay'}
+                  onDoubleClick={handleFillTodayPaymentDate}
                   onChange={(e) => setPaymentDateDraft(e.target.value)}
                   onBlur={() => {
                     const current = record.paymentDate ? formatDateVN(record.paymentDate) : '';

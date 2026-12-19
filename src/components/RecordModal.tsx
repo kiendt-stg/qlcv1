@@ -3306,7 +3306,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             e.preventDefault();
                             fillTodayInvoiceDate();
                           }}
-                          title="Nhập dd/mm/yyyy hoặc bấm nút Hôm nay"
+                          title="Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay, hoặc nhập dd/mm/yyyy"
                           onBlur={() => validateInvoiceDate(true)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
@@ -3393,6 +3393,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             e.preventDefault();
                             fillTodayPaymentDate();
                           }}
+                          title="Nháy đúp chuột để điền ngày thanh toán hôm nay, hoặc nhập dd/mm/yyyy"
                           onBlur={() => validatePaymentDate(true)}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {

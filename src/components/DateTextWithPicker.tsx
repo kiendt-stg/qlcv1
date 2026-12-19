@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Calendar } from 'lucide-react';
-import { formatDateVN, parseVNDateInputToISO } from '../utils/formatters';
+import { formatDateVN, getTodayISODate, parseVNDateInputToISO } from '../utils/formatters';
 
 interface DateTextWithPickerProps {
   value: string;
@@ -10,6 +10,8 @@ interface DateTextWithPickerProps {
   inputClassName?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  allowDoubleClickToday?: boolean;
+  onDoubleClickToday?: (iso: string) => void;
 }
 
 function toDisplayVN(raw: string): string {
@@ -35,6 +37,8 @@ export const DateTextWithPicker: React.FC<DateTextWithPickerProps> = ({
   inputClassName = 'h-9 text-xs rounded-xl',
   disabled = false,
   ariaLabel,
+  allowDoubleClickToday = false,
+  onDoubleClickToday,
 }) => {
   const [text, setText] = useState<string>(() => toDisplayVN(value));
   const [focused, setFocused] = useState(false);
@@ -114,8 +118,17 @@ export const DateTextWithPicker: React.FC<DateTextWithPickerProps> = ({
         maxLength={10}
         aria-label={ariaLabel}
         placeholder={placeholder}
+        title={allowDoubleClickToday ? 'Nháy đúp chuột để điền ngày hôm nay' : undefined}
         onFocus={() => setFocused(true)}
         onChange={handleTextChange}
+        onDoubleClick={(e) => {
+          if (disabled || !allowDoubleClickToday) return;
+          e.preventDefault();
+          const today = getTodayISODate();
+          setText(formatDateVN(today));
+          onChange(today);
+          onDoubleClickToday?.(today);
+        }}
         onBlur={handleBlur}
         className={`w-full pl-3 pr-9 border border-slate-300 bg-white tabular-nums ${inputClassName}`}
       />

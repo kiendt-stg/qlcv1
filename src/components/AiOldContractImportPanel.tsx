@@ -821,6 +821,16 @@ export const AiOldContractImportPanel: React.FC<AiOldContractImportPanelProps> =
               <input
                 type="date"
                 value={draft.invoiceDate}
+                title="Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay"
+                onDoubleClick={() => {
+                  const now = new Date();
+                  const y = now.getFullYear();
+                  const m = String(now.getMonth() + 1).padStart(2, '0');
+                  const d = String(now.getDate()).padStart(2, '0');
+                  const todayIso = `${y}-${m}-${d}`;
+                  setDraft((prev) => ({ ...prev, invoiceDate: todayIso }));
+                  showToast(`Đã điền ngày hóa đơn hôm nay (${d}/${m}/${y}).`, 'success');
+                }}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, invoiceDate: e.target.value }))
                 }

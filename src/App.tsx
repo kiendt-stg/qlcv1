@@ -314,6 +314,7 @@ const InlineTextCell: React.FC<InlineTextCellProps> = ({
       onDoubleClick={(e) => {
         if (disabled || !onDoubleClick) return;
         e.preventDefault();
+        e.stopPropagation();
         const nextDraft = onDoubleClick();
         if (typeof nextDraft === 'string') {
           setDraft(nextDraft);
@@ -3823,6 +3824,48 @@ export default function App() {
       .sort(compareRecordsByContractDateAsc);
     setRecords(nextRecords);
     await executeCloudMutation({ type: 'upsertRecord', record: updatedRecord });
+  };
+
+  const handleQuickFillTodayInvoiceDate = (rec: ContractRecord): string | void => {
+    if (isRecordLocked(rec, lockedPeriods)) {
+      showToast('Kỳ lương của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.', 'warning');
+      return;
+    }
+    const todayIso = getTodayISODate();
+    if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
+      showToast(
+        `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
+        'error'
+      );
+      return;
+    }
+    const todayVN = formatDateVN(todayIso);
+    void handleInlineFieldUpdate(rec.id, 'invoiceDate', todayIso);
+    showToast(`Đã điền ngày xuất hóa đơn hôm nay (${todayVN}).`, 'success');
+    return todayVN;
+  };
+
+  const handleQuickFillTodayPaymentDate = (rec: ContractRecord): string | void => {
+    if (isRecordLocked(rec, lockedPeriods)) {
+      showToast('Kỳ lương của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.', 'warning');
+      return;
+    }
+    if (!rec.invoiceDate || !rec.invoiceDate.trim()) {
+      showToast('Chưa có ngày hóa đơn — không thể xác nhận thanh toán.', 'warning');
+      return;
+    }
+    const todayIso = getTodayISODate();
+    if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
+      showToast(
+        `Kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
+        'error'
+      );
+      return;
+    }
+    const todayVN = formatDateVN(todayIso);
+    void handleInlineFieldUpdate(rec.id, 'paymentDate', todayIso);
+    showToast(`Đã điền ngày thanh toán hôm nay (${todayVN}).`, 'success');
+    return todayVN;
   };
 
   const handlePruneExpiredTrash = useCallback(async () => {
@@ -7958,31 +8001,24 @@ export default function App() {
                           <td className="px-2 py-2 text-center font-medium border-r border-slate-200">
                             {m.equipQty}
                           </td>
-                          <td className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200">
+                          <td
+                            onDoubleClick={() => {
+                              void handleQuickFillTodayInvoiceDate(rec);
+                            }}
+                            title={locked ? 'Kỳ đã chốt sổ' : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
+                            className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200 cursor-pointer"
+                          >
                             <InlineTextCell
                               value={rec.invoiceDate ? formatDateVN(rec.invoiceDate) : ''}
                               placeholder="dd/mm/yyyy"
                               maxLength={10}
                               disabled={locked}
-                              title={locked ? undefined : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
-                              onDoubleClick={() => {
-                                const todayIso = getTodayISODate();
-                                if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
-                                  showToast(
-                                    `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
-                                    'error'
-                                  );
-                                  return;
-                                }
-                                void handleInlineFieldUpdate(rec.id, 'invoiceDate', todayIso);
-                                const todayVN = formatDateVN(todayIso);
-                                showToast(`Đã điền ngày xuất hóa đơn hôm nay (${todayVN}).`, 'success');
-                                return todayVN;
-                              }}
+                              title={locked ? 'Kỳ đã chốt sổ' : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
+                              onDoubleClick={() => handleQuickFillTodayInvoiceDate(rec)}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'invoiceDate', val)
                               }
-                              className="cell-input w-[82px] 2xl:w-[86px] text-center"
+                              className="cell-input w-full min-w-[82px] 2xl:min-w-[86px] text-center"
                             />
                           </td>
                           <td className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200">
@@ -7994,16 +8030,24 @@ export default function App() {
                               className="cell-input w-[82px] 2xl:w-[86px]"
                             />
                           </td>
-                          <td className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200">
+                          <td
+                            onDoubleClick={() => {
+                              void handleQuickFillTodayPaymentDate(rec);
+                            }}
+                            title={locked ? 'Kỳ đã chốt sổ' : 'Nháy đúp chuột để điền ngày thanh toán hôm nay'}
+                            className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200 cursor-pointer"
+                          >
                             <InlineTextCell
                               value={rec.paymentDate ? formatDateVN(rec.paymentDate) : ''}
                               placeholder="dd/mm/yyyy"
                               maxLength={10}
                               disabled={locked}
+                              title={locked ? 'Kỳ đã chốt sổ' : 'Nháy đúp chuột để điền ngày thanh toán hôm nay'}
+                              onDoubleClick={() => handleQuickFillTodayPaymentDate(rec)}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'paymentDate', val)
                               }
-                              className="cell-input w-[82px] 2xl:w-[86px] text-center"
+                              className="cell-input w-full min-w-[82px] 2xl:min-w-[86px] text-center"
                             />
                           </td>
                           <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-200">
@@ -8490,7 +8534,15 @@ export default function App() {
                               <div className="text-[10px] text-slate-500">Trạng thái hồ sơ</div>
                               <div className="font-medium text-slate-800">{rec.docStatus || 'Đủ hồ sơ'}</div>
                             </div>
-                            <div>
+                            <div
+                              onDoubleClick={() => {
+                                void handleQuickFillTodayPaymentDate(rec);
+                              }}
+                              title={locked ? undefined : 'Nháy đúp chuột để điền ngày thanh toán hôm nay'}
+                              className={
+                                locked ? '' : 'cursor-pointer rounded hover:bg-emerald-50/70 px-1 -mx-1 transition'
+                              }
+                            >
                               <div className="text-[10px] text-slate-500">Thanh toán</div>
                               <div className="font-medium text-slate-800">
                                 {m.isPaid
@@ -8500,26 +8552,7 @@ export default function App() {
                             </div>
                             <div
                               onDoubleClick={() => {
-                                if (locked) {
-                                  showToast(
-                                    'Kỳ lương của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.',
-                                    'warning'
-                                  );
-                                  return;
-                                }
-                                const todayIso = getTodayISODate();
-                                if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
-                                  showToast(
-                                    `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
-                                    'error'
-                                  );
-                                  return;
-                                }
-                                void handleInlineFieldUpdate(rec.id, 'invoiceDate', todayIso);
-                                showToast(
-                                  `Đã điền ngày xuất hóa đơn hôm nay (${formatDateVN(todayIso)}).`,
-                                  'success'
-                                );
+                                void handleQuickFillTodayInvoiceDate(rec);
                               }}
                               title={locked ? undefined : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
                               className={
