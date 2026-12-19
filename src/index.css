@@ -2062,6 +2062,121 @@ body.dark-theme {
   animation: vnptDuckWaveBob var(--bob-dur, 1.5s) ease-in-out infinite;
 }
 
+/* Sky lane for Balloon-Flying Penguin */
+.vnpt-sky-lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  pointer-events: none;
+  will-change: transform;
+  animation: vnptDuckSurfTravel var(--surf-dur, 26s) linear var(--surf-delay, 0s) infinite;
+}
+
+@keyframes vnptRunBounce {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(0, -2.6px, 0) rotate(4deg);
+  }
+}
+
+.vnpt-run-bounce {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: vnptRunBounce 0.42s ease-in-out infinite;
+}
+
+@keyframes vnptBallDribble {
+  0%,
+  100% {
+    transform: translate3d(0px, 0px, 0);
+  }
+  40% {
+    transform: translate3d(2.5px, -3.5px, 0);
+  }
+  75% {
+    transform: translate3d(1px, 0px, 0);
+  }
+}
+
+.vnpt-ball-dribble {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vnptBallDribble 0.65s ease-in-out infinite;
+}
+
+@keyframes vnptSvgSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.vnpt-svg-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vnptSvgSpin 0.85s linear infinite;
+}
+
+.vnpt-svg-spin-fast {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vnptSvgSpin 0.55s linear infinite;
+}
+
+@keyframes vnptCycleBob {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -1.5px, 0);
+  }
+}
+
+.vnpt-cycle-bob {
+  animation: vnptCycleBob 0.5s ease-in-out infinite;
+}
+
+@keyframes vnptSkateHop {
+  0%,
+  68%,
+  100% {
+    transform: translate3d(0, 0px, 0) rotate(0deg);
+  }
+  78% {
+    transform: translate3d(0, -5px, 0) rotate(-10deg);
+  }
+  88% {
+    transform: translate3d(0, -3px, 0) rotate(6deg);
+  }
+}
+
+.vnpt-skate-hop {
+  will-change: transform;
+  animation: vnptSkateHop 3.2s ease-in-out infinite;
+}
+
+@keyframes vnptBalloonSway {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0) rotate(-5deg);
+  }
+  50% {
+    transform: translate3d(0, 3.5px, 0) rotate(5deg);
+  }
+}
+
+.vnpt-balloon-sway {
+  will-change: transform;
+  animation: vnptBalloonSway 2.6s ease-in-out infinite;
+}
+
 @keyframes vnptHeroPatrolA {
   0% {
     transform: translate3d(7%, 0px, 0) rotate(-4deg);
@@ -2433,8 +2548,16 @@ body.dark-theme {
 @media (prefers-reduced-motion: reduce) {
   .vnpt-glide-lane,
   .vnpt-surf-lane,
+  .vnpt-sky-lane,
   .vnpt-surf-flip,
   .vnpt-surf-bob,
+  .vnpt-run-bounce,
+  .vnpt-ball-dribble,
+  .vnpt-svg-spin,
+  .vnpt-svg-spin-fast,
+  .vnpt-cycle-bob,
+  .vnpt-skate-hop,
+  .vnpt-balloon-sway,
   .vnpt-orbit-ring,
   .vnpt-ambient-orb,
   .vnpt-hero-sheen::after,
@@ -2445,7 +2568,8 @@ body.dark-theme {
   .vnpt-cta-halo {
     animation: none !important;
   }
-  .vnpt-surf-lane { transform: translate3d(48%, 0, 0); }
+  .vnpt-surf-lane,
+  .vnpt-sky-lane { transform: translate3d(48%, 0, 0); }
   .vnpt-glide-a { transform: translate3d(14%, 0, 0); }
   .vnpt-glide-b { transform: translate3d(32%, 0, 0); }
   .vnpt-glide-c { transform: translate3d(52%, 0, 0); }

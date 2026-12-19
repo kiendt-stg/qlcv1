@@ -68,12 +68,12 @@ export const VnptHeaderAmbientIcons: React.FC = () => {
         </span>
       </div>
 
-      {/* Bottom waterline: Cute 4-animal surfing squad gliding back & forth */}
+      {/* Playful Animated Animal Squad doing varied actions across the header */}
 
-      {/* 1. Surfing Duck (Yellow duck on sky-white board) */}
+      {/* 1. Surfing Duck (Lướt ván) */}
       <div
         className="vnpt-surf-lane"
-        style={{ '--surf-dur': '18s', '--surf-delay': '0s', '--bob-dur': '1.45s' } as React.CSSProperties}
+        style={{ '--surf-dur': '19s', '--surf-delay': '0s', '--bob-dur': '1.45s' } as React.CSSProperties}
       >
         <span className="vnpt-surf-flip inline-flex items-end">
           <span className="vnpt-surf-bob inline-flex items-end drop-shadow-xs">
@@ -119,72 +119,135 @@ export const VnptHeaderAmbientIcons: React.FC = () => {
         </span>
       </div>
 
-      {/* 2. Surfing Penguin (Cute penguin on coral-red board) */}
+      {/* 2. Soccer Puppy (Đá banh — running & dribbling a spinning football!) */}
       <div
         className="vnpt-surf-lane"
-        style={{ '--surf-dur': '22s', '--surf-delay': '-11s', '--bob-dur': '1.65s' } as React.CSSProperties}
+        style={{ '--surf-dur': '17s', '--surf-delay': '-8.5s' } as React.CSSProperties}
       >
         <span className="vnpt-surf-flip inline-flex items-end">
-          <span className="vnpt-surf-bob inline-flex items-end drop-shadow-xs">
+          <span className="inline-flex items-end drop-shadow-xs">
             <svg
-              viewBox="0 0 36 24"
-              width="30"
+              viewBox="0 0 42 24"
+              width="35"
               height="20"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
               className="overflow-visible"
             >
+              {/* Running Puppy body with energetic bounce */}
+              <g className="vnpt-run-bounce">
+                {/* Wagging tail */}
+                <path
+                  d="M7.5 13.6C5 12 4.6 9.6 6.4 8.6"
+                  stroke="#d97706"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                />
+                {/* Back & front running legs */}
+                <path
+                  d="M11 16.5L8.2 20.6M13.8 16.8L12.6 21"
+                  stroke="#b45309"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M19.2 16.8L22.6 19.6M17.2 17L17.8 21"
+                  stroke="#d97706"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+                {/* Jersey + puppy torso */}
+                <ellipse cx="14.6" cy="14.2" rx="6.2" ry="3.8" fill="#f59e0b" />
+                {/* Cute blue VNPT-style sports jersey stripe */}
+                <path
+                  d="M11.8 11.1C14.2 10.4 16.8 10.6 18.8 11.7L18.2 16.9C15.8 17.5 13.3 17.4 11.2 16.6Z"
+                  fill="#0284c7"
+                />
+                <path d="M13.4 11.4V16.8M16.2 11.4V16.8" stroke="#ffffff" strokeWidth="1" opacity="0.9" />
+                {/* Puppy head + floppy ear */}
+                <circle cx="21.4" cy="8.5" r="3.9" fill="#fbbf24" />
+                <ellipse cx="19.3" cy="9.2" rx="1.4" ry="2.7" transform="rotate(14 19.3 9.2)" fill="#b45309" />
+                <ellipse cx="23.4" cy="9.4" rx="1.8" ry="1.4" fill="#fef3c7" />
+                <circle cx="22.8" cy="7.6" r="0.9" fill="#0f172a" />
+                <circle cx="23.1" cy="7.3" r="0.3" fill="#ffffff" />
+                <circle cx="25.1" cy="9.1" r="0.75" fill="#1e293b" />
+              </g>
+
+              {/* Spinning & bouncing Soccer Ball ahead of puppy */}
+              <g className="vnpt-ball-dribble">
+                <g className="vnpt-svg-spin">
+                  <circle cx="33.5" cy="17.8" r="3.8" fill="#ffffff" stroke="#0f172a" strokeWidth="0.9" />
+                  <polygon points="33.5,15.8 35.1,16.9 34.5,18.7 32.5,18.7 31.9,16.9" fill="#0f172a" />
+                  <path
+                    d="M33.5 14V15.8M35.1 16.9L36.9 16.4M34.5 18.7L35.6 20.5M32.5 18.7L31.4 20.5M31.9 16.9L30.1 16.4"
+                    stroke="#0f172a"
+                    strokeWidth="0.75"
+                  />
+                </g>
+              </g>
+            </svg>
+          </span>
+        </span>
+      </div>
+
+      {/* 3. Cycling Ginger Cat (Đạp xe — spinning wheels!) */}
+      <div
+        className="vnpt-surf-lane"
+        style={{ '--surf-dur': '23s', '--surf-delay': '-5s' } as React.CSSProperties}
+      >
+        <span className="vnpt-surf-flip inline-flex items-end">
+          <span className="vnpt-cycle-bob inline-flex items-end drop-shadow-xs">
+            <svg
+              viewBox="0 0 40 24"
+              width="34"
+              height="20"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              className="overflow-visible"
+            >
+              {/* Rear wheel spinning */}
+              <g className="vnpt-svg-spin-fast">
+                <circle cx="11" cy="18.2" r="4.2" stroke="#e0f2fe" strokeWidth="1.5" fill="rgba(15,23,42,0.22)" />
+                <path d="M11 14V22.4M6.8 18.2H15.2" stroke="#bae6fd" strokeWidth="0.8" />
+                <circle cx="11" cy="18.2" r="1" fill="#ffffff" />
+              </g>
+              {/* Front wheel spinning */}
+              <g className="vnpt-svg-spin-fast">
+                <circle cx="29.5" cy="18.2" r="4.2" stroke="#e0f2fe" strokeWidth="1.5" fill="rgba(15,23,42,0.22)" />
+                <path d="M29.5 14V22.4M25.3 18.2H33.7" stroke="#bae6fd" strokeWidth="0.8" />
+                <circle cx="29.5" cy="18.2" r="1" fill="#ffffff" />
+              </g>
+              {/* Mint bicycle frame + handlebars */}
               <path
-                d="M1.5 20.6C3.4 19 5.3 21.1 7.1 19.7"
-                stroke="#bae6fd"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                opacity="0.85"
-              />
-              <circle cx="3.8" cy="17.8" r="0.85" fill="#e0f2fe" opacity="0.8" />
-              {/* Coral surfboard */}
-              <path
-                d="M7 19.9C12 18.5 23 18.3 31.5 19.4C33.2 19.6 34.4 19 35 18.3C33.8 20.8 31 21.9 26.5 22L10.5 21.7C8.5 21.6 7.3 20.9 7 19.9Z"
-                fill="#fb7185"
-                stroke="#ffffff"
-                strokeWidth="0.9"
-              />
-              <path d="M13 20.4H27.5" stroke="#fff1f2" strokeWidth="1.1" strokeLinecap="round" />
-              {/* Orange feet */}
-              <path
-                d="M17.5 18L16.8 19.4M22 18L22.8 19.4"
-                stroke="#f97316"
+                d="M11 18.2L17.5 12.2H26.5L29.5 18.2M17.5 12.2L20.5 18.2H11M26.5 12.2L25.4 9.5H28.4"
+                stroke="#34d399"
                 strokeWidth="1.5"
                 strokeLinecap="round"
+                strokeLinejoin="round"
               />
-              {/* Penguin body */}
-              <ellipse cx="19.8" cy="12.8" rx="4.7" ry="5.8" fill="#1e293b" />
-              {/* White belly */}
-              <ellipse cx="21" cy="13.6" rx="3.1" ry="4.4" fill="#f8fafc" />
-              {/* Raised flipper */}
-              <path d="M16.2 12.2C13.8 10.6 12.8 12.4 14.8 14.3L16.9 14.6Z" fill="#0f172a" />
-              {/* Penguin head */}
-              <circle cx="20.4" cy="6.8" r="3.6" fill="#1e293b" />
-              <circle cx="21.9" cy="7" r="1.7" fill="#f8fafc" />
-              {/* Cute scarf */}
-              <path d="M16.8 9.8C19.2 10.6 22.2 10.5 23.9 9.7" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" />
-              {/* Beak */}
-              <path d="M23.7 6.8L27.1 7.6L23.6 8.5Z" fill="#fb923c" />
-              {/* Eye */}
-              <circle cx="22.1" cy="6.6" r="0.85" fill="#0f172a" />
-              <circle cx="22.35" cy="6.35" r="0.28" fill="#ffffff" />
+              {/* Ginger cat rider */}
+              <path d="M13 11.6C10.4 10.6 10.5 8 12.6 7.5" stroke="#fb923c" strokeWidth="1.6" strokeLinecap="round" />
+              <ellipse cx="18.5" cy="11.2" rx="4.4" ry="3" fill="#fb923c" />
+              {/* Paws reaching handlebar */}
+              <path d="M21.8 10.6L26.6 9.8" stroke="#fed7aa" strokeWidth="1.5" strokeLinecap="round" />
+              {/* Cat head + pointy ears */}
+              <path d="M20.5 4.8L21.1 2.1L23 4.2Z" fill="#f97316" />
+              <path d="M23.8 4.2L25.6 2.1L26.2 4.9Z" fill="#f97316" />
+              <circle cx="23.2" cy="6.6" r="3.2" fill="#fb923c" />
+              <circle cx="24.5" cy="6.2" r="0.75" fill="#0f172a" />
+              <circle cx="25.8" cy="7.2" r="0.5" fill="#fb7185" />
             </svg>
           </span>
         </span>
       </div>
 
-      {/* 3. Surfing Ginger Cat (Cheerful kitty on mint-emerald board) */}
+      {/* 4. Skateboarding Bunny (Trượt ván — spinning mini wheels & ollie hop!) */}
       <div
         className="vnpt-surf-lane"
-        style={{ '--surf-dur': '25s', '--surf-delay': '-6s', '--bob-dur': '1.55s' } as React.CSSProperties}
+        style={{ '--surf-dur': '21s', '--surf-delay': '-14s' } as React.CSSProperties}
       >
         <span className="vnpt-surf-flip inline-flex items-end">
-          <span className="vnpt-surf-bob inline-flex items-end drop-shadow-xs">
+          <span className="vnpt-skate-hop inline-flex items-end drop-shadow-xs">
             <svg
               viewBox="0 0 36 24"
               width="30"
@@ -193,54 +256,82 @@ export const VnptHeaderAmbientIcons: React.FC = () => {
               xmlns="http://www.w3.org/2000/svg"
               className="overflow-visible"
             >
+              {/* Coral Skateboard deck */}
               <path
-                d="M1.4 20.6C3.3 19.1 5.1 21.1 7 19.6"
-                stroke="#bae6fd"
-                strokeWidth="1.35"
-                strokeLinecap="round"
-                opacity="0.82"
-              />
-              {/* Mint surfboard */}
-              <path
-                d="M7 19.8C12 18.5 23 18.3 31.5 19.3C33.2 19.5 34.4 18.9 35 18.2C33.8 20.7 31 21.8 26.5 21.9L10.5 21.6C8.5 21.5 7.3 20.8 7 19.8Z"
-                fill="#34d399"
-                stroke="#ecfdf5"
-                strokeWidth="0.9"
-              />
-              <path d="M12.5 20.3H27.2" stroke="#ffffff" strokeWidth="1.1" strokeLinecap="round" />
-              {/* Curled tail */}
-              <path
-                d="M13.8 14.8C10.5 13.8 10.2 10.2 12.6 9.5"
-                stroke="#fb923c"
-                strokeWidth="1.9"
+                d="M7.5 18.8C9.2 19.8 11.4 20 13.5 20H24.5C26.6 20 28.8 19.8 30.5 18.8"
+                stroke="#fb7185"
+                strokeWidth="2.4"
                 strokeLinecap="round"
               />
-              {/* Cat body & paws */}
-              <ellipse cx="18.8" cy="14.7" rx="5.5" ry="3.7" fill="#fb923c" />
-              <path
-                d="M16.2 17.4L15.8 19.4M21.8 17.4L22.5 19.4"
-                stroke="#fed7aa"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-              {/* Cat head + pointy ears */}
-              <path d="M20.3 6.6L21 3.3L23.3 5.7Z" fill="#f97316" />
-              <path d="M24.2 5.6L26.5 3.3L27.1 6.7Z" fill="#f97316" />
-              <circle cx="23.6" cy="8.5" r="3.7" fill="#fb923c" />
-              <ellipse cx="24.5" cy="9.4" rx="2.1" ry="1.5" fill="#fff7ed" />
-              {/* Eyes + cute pink nose */}
-              <circle cx="22.8" cy="7.8" r="0.8" fill="#0f172a" />
-              <circle cx="25.6" cy="7.8" r="0.8" fill="#0f172a" />
-              <circle cx="24.5" cy="9" r="0.55" fill="#fb7185" />
+              {/* Spinning mini skate wheels */}
+              <g className="vnpt-svg-spin-fast">
+                <circle cx="13.2" cy="21.6" r="1.7" fill="#fef08a" stroke="#0f172a" strokeWidth="0.7" />
+                <circle cx="13.2" cy="21.6" r="0.5" fill="#0f172a" />
+              </g>
+              <g className="vnpt-svg-spin-fast">
+                <circle cx="24.8" cy="21.6" r="1.7" fill="#fef08a" stroke="#0f172a" strokeWidth="0.7" />
+                <circle cx="24.8" cy="21.6" r="0.5" fill="#0f172a" />
+              </g>
+              {/* Cute White Bunny */}
+              <circle cx="14" cy="15.2" r="1.7" fill="#f8fafc" />
+              <ellipse cx="19" cy="14.5" rx="4.6" ry="3.8" fill="#ffffff" />
+              {/* Bunny feet */}
+              <path d="M16.5 17.7L15.8 19.3M21.5 17.7L22.3 19.3" stroke="#fbcfe8" strokeWidth="1.6" strokeLinecap="round" />
+              {/* Long bouncy ears */}
+              <ellipse cx="19.6" cy="3.8" rx="1.25" ry="3.4" transform="rotate(-14 19.6 3.8)" fill="#ffffff" />
+              <ellipse cx="19.6" cy="3.9" rx="0.6" ry="2.2" transform="rotate(-14 19.6 3.9)" fill="#fda4af" />
+              <ellipse cx="22.8" cy="3.7" rx="1.25" ry="3.4" transform="rotate(8 22.8 3.7)" fill="#ffffff" />
+              <ellipse cx="22.8" cy="3.8" rx="0.6" ry="2.2" transform="rotate(8 22.8 3.8)" fill="#fda4af" />
+              {/* Bunny head */}
+              <circle cx="21.5" cy="9" r="3.4" fill="#ffffff" />
+              {/* Cool mini sunglasses */}
+              <rect x="21.8" y="7.5" width="3.2" height="1.5" rx="0.5" fill="#0f172a" />
+              <circle cx="24.8" cy="9.6" r="0.55" fill="#fb7185" />
             </svg>
           </span>
         </span>
       </div>
 
-      {/* 4. Surfing Sea Turtle (Happy green turtle on sunny gold board) */}
+      {/* 5. Balloon-Flying Penguin (Bay bóng bay — floating in upper sky band!) */}
+      <div
+        className="vnpt-sky-lane"
+        style={{ '--surf-dur': '26s', '--surf-delay': '-3s' } as React.CSSProperties}
+      >
+        <span className="vnpt-surf-flip inline-flex items-start">
+          <span className="vnpt-balloon-sway inline-flex items-center drop-shadow-xs">
+            <svg
+              viewBox="0 0 32 28"
+              width="25"
+              height="22"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              className="overflow-visible"
+            >
+              {/* Bright Red & Sky Balloons */}
+              <ellipse cx="12.5" cy="5.5" rx="4.2" ry="5" fill="#f43f5e" />
+              <ellipse cx="11.2" cy="4" rx="1" ry="1.6" fill="#fda4af" opacity="0.7" />
+              <ellipse cx="19.5" cy="6.2" rx="3.8" ry="4.6" fill="#38bdf8" />
+              <ellipse cx="18.3" cy="4.8" rx="0.9" ry="1.4" fill="#e0f2fe" opacity="0.75" />
+              {/* Strings */}
+              <path d="M13 10.4L15.6 16.5M19 10.8L16.4 16.5" stroke="#e2e8f0" strokeWidth="0.9" />
+              {/* Little hanging Penguin */}
+              <ellipse cx="16" cy="21" rx="3.8" ry="4.5" fill="#1e293b" />
+              <ellipse cx="16.8" cy="21.6" rx="2.4" ry="3.3" fill="#f8fafc" />
+              <circle cx="16.4" cy="16.4" r="2.8" fill="#1e293b" />
+              <circle cx="17.5" cy="16.6" r="1.3" fill="#f8fafc" />
+              <path d="M19 16.4L21.5 17L18.9 17.7Z" fill="#fb923c" />
+              <circle cx="17.7" cy="16.2" r="0.65" fill="#0f172a" />
+              {/* Flippers holding strings */}
+              <path d="M13 19.6L14.8 16.8M19.2 19.6L17.4 16.8" stroke="#0f172a" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </span>
+        </span>
+      </div>
+
+      {/* 6. Surfing Sea Turtle (Rùa biển lướt sóng — desktop/tablet) */}
       <div
         className="vnpt-surf-lane hidden sm:block"
-        style={{ '--surf-dur': '29s', '--surf-delay': '-16s', '--bob-dur': '1.8s' } as React.CSSProperties}
+        style={{ '--surf-dur': '30s', '--surf-delay': '-19s', '--bob-dur': '1.8s' } as React.CSSProperties}
       >
         <span className="vnpt-surf-flip inline-flex items-end">
           <span className="vnpt-surf-bob inline-flex items-end drop-shadow-xs">
@@ -259,7 +350,6 @@ export const VnptHeaderAmbientIcons: React.FC = () => {
                 strokeLinecap="round"
                 opacity="0.82"
               />
-              {/* Sunny gold surfboard */}
               <path
                 d="M7 19.8C12 18.4 23 18.3 31.5 19.3C33.2 19.5 34.4 18.9 35 18.2C33.8 20.7 31 21.8 26.5 21.9L10.5 21.6C8.5 21.5 7.3 20.8 7 19.8Z"
                 fill="#fbbf24"
@@ -267,14 +357,12 @@ export const VnptHeaderAmbientIcons: React.FC = () => {
                 strokeWidth="0.9"
               />
               <path d="M12.5 20.3H27.2" stroke="#ffffff" strokeWidth="1.1" strokeLinecap="round" />
-              {/* Turtle flippers */}
               <path
                 d="M15.4 16.5L13.5 19.1M22.2 16.5L24.2 19"
                 stroke="#4ade80"
                 strokeWidth="2.1"
                 strokeLinecap="round"
               />
-              {/* Turtle shell */}
               <path
                 d="M12.8 16.5C12.8 11.4 16 8.8 19.4 8.8C22.8 8.8 25.4 11.4 25.4 16.5Z"
                 fill="#16a34a"
@@ -287,7 +375,6 @@ export const VnptHeaderAmbientIcons: React.FC = () => {
                 strokeWidth="0.85"
                 strokeLinecap="round"
               />
-              {/* Turtle head */}
               <circle cx="27.2" cy="12.2" r="2.7" fill="#4ade80" />
               <circle cx="28.3" cy="11.6" r="0.75" fill="#0f172a" />
               <circle cx="28.55" cy="11.35" r="0.24" fill="#ffffff" />
