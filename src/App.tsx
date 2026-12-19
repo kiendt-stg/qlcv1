@@ -71,6 +71,7 @@ import { DesktopMiniRail } from './components/DesktopMiniRail';
 import { DriveModal } from './components/DriveModal';
 import { ExcelExportModal } from './components/ExcelExportModal';
 import { AdminPortalTab, LeftSidebarDrawer } from './components/LeftSidebarDrawer';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PaymentNoticeModal } from './components/PaymentNoticeModal';
 import { PaymentQrModal } from './components/PaymentQrModal';
@@ -5646,7 +5647,7 @@ export default function App() {
       {/* MAIN DASHBOARD & TABLE CONTENT */}
       <main
         className={`flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-2 sm:px-3 lg:px-4 pt-1.5 sm:py-2 ${
-          isAdminPortalMode ? 'pb-3' : 'pb-16 md:pb-2.5'
+          isAdminPortalMode ? 'pb-20 lg:pb-3' : 'pb-20 lg:pb-2.5'
         } gap-1.5`}
       >
         {isRestoringSession && !activeUsername ? (
@@ -5715,7 +5716,7 @@ export default function App() {
           onChange={handleQuickInvoiceFileImport}
           className="hidden"
         />
-        <div ref={mobileToolsMenuRef} className="lg:hidden sticky top-12 z-20 shrink-0">
+        <div ref={mobileToolsMenuRef} className="lg:hidden relative z-20 shrink-0">
         <nav
           aria-label="Menu điều hướng nhanh trên màn hình nhỏ"
           {...dashBarEventProps}
@@ -8550,108 +8551,43 @@ export default function App() {
       </main>
       </div>
 
-      {/* MOBILE THUMB-ZONE STICKY BOTTOM ACTION BAR (Employees / Member Inspection Only) */}
-      {Boolean(activeUsername && !isAdminPortalMode) && (() => {
-        const mobileUnpaidCount = records.filter(
-          (r) => Boolean(r.invoiceDate) && !r.paymentDate
-        ).length;
-        return (
-          <nav
-            aria-label="Thanh tác vụ nhanh trên điện thoại"
-            className="md:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
-          >
-            <div className="grid grid-cols-5 items-center h-14 px-1">
-              <button
-                type="button"
-                onClick={() => setDebtModalOpen(true)}
-                className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-              >
-                <PieChart className="w-5 h-5 text-amber-600" />
-                <span>Công nợ</span>
-                {mobileUnpaidCount > 0 && (
-                  <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                    {mobileUnpaidCount > 99 ? '99+' : mobileUnpaidCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCustomerDirModalOpen(true)}
-                className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-              >
-                <Search className="w-5 h-5 text-sky-600" />
-                <span>Tìm KH/MST</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingRecord(null);
-                  setPrefillCustomerForModal(null);
-                  setPrefillInvoiceForModal(null);
-                  setPrefillDraftForModal(null);
-                  setPrefillQuoteForModal(null);
-                  setRecordModalOpen(true);
-                }}
-                aria-label="Thêm hợp đồng mới"
-                className="flex flex-col items-center justify-center cursor-pointer"
-              >
-                <span className="w-10 h-10 rounded-xl btn-primary-vnpt flex items-center justify-center shadow-sm transition">
-                  <PlusCircle className="w-5 h-5" />
-                </span>
-              </button>
-
-              {!isAdminUser ? (
-                <button
-                  type="button"
-                  onClick={() => setChatbotContractsModalOpen(true)}
-                  className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-                >
-                  <Bot className="w-5 h-5 text-[#005aab]" />
-                  <span>HĐ ChatBot</span>
-                  {routedPersonalContracts.length > 0 && (
-                    <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                      {routedPersonalContracts.length}
-                    </span>
-                  )}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleOpenAiAssistantTab('telegram')}
-                  className="h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-                >
-                  <Bot className="w-5 h-5 text-[#005aab]" />
-                  <span>Bot Tele</span>
-                </button>
-              )}
-
-              <button
-                ref={mobileFilterTriggerRef}
-                type="button"
-                onClick={() => {
-                  if (workspaceMenu !== 'records') {
-                    setWorkspaceMenu('records');
-                    setFilterPopoverOpen(true);
-                  } else {
-                    setFilterPopoverOpen((v) => !v);
-                  }
-                }}
-                className="relative h-full flex flex-col items-center justify-center gap-0.5 text-slate-600 hover:text-[#005aab] text-[10px] font-semibold cursor-pointer"
-              >
-                <SlidersHorizontal className="w-5 h-5 text-emerald-600" />
-                <span>Bộ lọc</span>
-                {activeFilterCount > 0 && (
-                  <span className="absolute top-1 right-2 min-w-[16px] h-4 px-1 rounded-full bg-[#005aab] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                    {activeFilterCount}
-                  </span>
-                )}
-              </button>
-            </div>
-          </nav>
-        );
-      })()}
+      {/* MOBILE THUMB-ZONE FIXED BOTTOM NAVIGATION BAR (4 Core Actions) */}
+      <MobileBottomNav
+        visible={Boolean(activeUsername && !isRestoringSession)}
+        isAdminPortalMode={isAdminPortalMode}
+        adminActiveTab={adminPortalTab}
+        onSelectAdminTab={(tab) => setAdminPortalTab(tab)}
+        workspaceMenu={workspaceMenu}
+        isDebtOpen={debtModalOpen}
+        isRenewalOpen={renewalModalOpen}
+        unpaidDebtCount={records.filter((r) => Boolean(r.invoiceDate) && !r.paymentDate).length}
+        renewalNeedActionCount={renewalNeedActionCount}
+        onSelectRecords={() => {
+          setDebtModalOpen(false);
+          setRenewalModalOpen(false);
+          if (workspaceMenu === 'records') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          } else {
+            setWorkspaceMenu('records');
+          }
+        }}
+        onOpenNewRecord={() => {
+          setEditingRecord(null);
+          setPrefillCustomerForModal(null);
+          setPrefillInvoiceForModal(null);
+          setPrefillDraftForModal(null);
+          setPrefillQuoteForModal(null);
+          setRecordModalOpen(true);
+        }}
+        onOpenDebtModal={() => {
+          setRenewalModalOpen(false);
+          setDebtModalOpen(true);
+        }}
+        onOpenRenewalModal={() => {
+          setDebtModalOpen(false);
+          setRenewalModalOpen(true);
+        }}
+      />
 
       {/* MODALS */}
       <RecordModal
