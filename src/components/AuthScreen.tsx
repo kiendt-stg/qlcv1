@@ -41,6 +41,7 @@ import {
 } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
 import { VNPT_LOGIN_BANNER_IMAGE } from './VisualEmblems';
+import { VnptHeroAmbientIcons } from './VnptAmbientIcons';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserAccountData) => Promise<void> | void;
@@ -474,6 +475,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 referrerPolicy="no-referrer"
                 className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
               />
+              <VnptHeroAmbientIcons />
               <div
                 className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] bg-gradient-to-t from-[#002855]/82 via-[#003b7a]/28 to-transparent"
                 aria-hidden="true"
@@ -525,6 +527,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               referrerPolicy="no-referrer"
               className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
             />
+            <VnptHeroAmbientIcons />
             <div
               className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-gradient-to-t from-[#002247]/88 via-[#003a75]/42 to-transparent"
               aria-hidden="true"

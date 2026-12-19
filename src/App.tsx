@@ -85,6 +85,7 @@ import { SubAccountChatbotContractsModal } from './components/SubAccountChatbotC
 import { ToastContainer } from './components/ToastContainer';
 import { TodayFocusStrip } from './components/TodayFocusStrip';
 import { TrashModal } from './components/TrashModal';
+import { VnptHeaderAmbientIcons } from './components/VnptAmbientIcons';
 import { VnptLogo } from './components/VnptLogo';
 import { IllustratedEmblem, RichMenuBadge } from './components/VisualEmblems';
 import { WordExportModal } from './components/WordExportModal';
@@ -5017,7 +5018,8 @@ export default function App() {
         {...dashBarEventProps}
         className={`workspace-header boat-dashboard-bar boat-dashboard-bar--header sticky top-0 z-30 ${headerScrolled ? 'is-scrolled' : ''}`}
       >
-        <div className="max-w-[2400px] mx-auto px-2.5 sm:px-4 lg:px-5 2xl:px-6 h-12 flex items-center justify-between gap-2 sm:gap-2.5">
+        <VnptHeaderAmbientIcons />
+        <div className="relative z-10 max-w-[2400px] mx-auto px-2.5 sm:px-4 lg:px-5 2xl:px-6 h-12 flex items-center justify-between gap-2 sm:gap-2.5">
           {/* Brand + Drawer Trigger */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
             <button
