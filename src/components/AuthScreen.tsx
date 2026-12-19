@@ -446,8 +446,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto flex justify-center p-0 sm:p-4 lg:p-5">
-      <div className="w-full max-w-[860px] my-auto min-h-screen sm:min-h-0 sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-xl bg-white overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+    <div className="fixed inset-0 z-50 bg-white sm:bg-slate-100 overflow-y-auto flex justify-center p-0 sm:p-4 lg:p-5">
+      <div className="w-full max-w-[860px] my-auto min-h-[100dvh] sm:min-h-0 sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-xl bg-white overflow-hidden grid grid-cols-1 lg:grid-cols-12">
         {/* Left Clean VNPT Brand & Abstract Artwork Column (Desktop only — mobile has dedicated top hero) */}
         <div className="hidden lg:flex lg:col-span-6 bg-[#f6fafe] text-slate-900 flex-col justify-between gap-4 p-6 border-r border-slate-200">
           {/* Top Brand Identity */}
@@ -516,9 +516,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         {/* Right Authentication Panel (Full-width optimized on mobile, 6 cols on desktop) */}
-        <div className="col-span-1 lg:col-span-6 bg-white flex flex-col justify-between min-h-screen sm:min-h-0">
+        <div className="col-span-1 lg:col-span-6 bg-white flex flex-col min-h-[100dvh] sm:min-h-0">
           {/* Mobile & Tablet Dedicated VNPT Digital Transformation Hero */}
-          <div className="lg:hidden vnpt-artwork-frame relative h-44 sm:h-48 w-full overflow-hidden bg-gradient-to-br from-[#f2f8ff] via-[#e6f2fe] to-[#d9ebfd] border-b border-slate-200/90 shrink-0">
+          <div className="lg:hidden vnpt-artwork-frame relative h-56 sm:h-60 w-full overflow-hidden bg-gradient-to-br from-[#f2f8ff] via-[#e6f2fe] to-[#d9ebfd] shrink-0">
             <img
               src={VNPT_LOGIN_BANNER_IMAGE}
               alt="Hệ sinh thái chuyển đổi số VNPT: Chữ ký số, Hóa đơn điện tử, Hợp đồng số và Cloud"
@@ -526,39 +526,42 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               className="vnpt-artwork-img w-full h-full object-cover object-center select-none"
             />
             <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-[48%] bg-gradient-to-t from-[#002247]/85 via-[#003a75]/35 to-transparent"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%] bg-gradient-to-t from-[#002247]/88 via-[#003a75]/42 to-transparent"
               aria-hidden="true"
             />
 
             {/* Top-left Official VNPT Brand Lockup */}
-            <div className="absolute top-3 left-3.5 z-10 flex items-center gap-2">
+            <div className="absolute top-3.5 left-4 z-10 flex items-center gap-2">
               <div className="vnpt-logo-light-box w-8 h-8 rounded-lg bg-white/95 border border-white shadow-sm flex items-center justify-center p-1 shrink-0">
                 <VnptLogo />
               </div>
-              <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-[#004687] bg-white/88 backdrop-blur-xs px-2 py-0.5 rounded-md shadow-2xs">
+              <span className="text-[11px] font-bold uppercase tracking-[0.07em] text-[#004687] bg-white/90 backdrop-blur-xs px-2.5 py-1 rounded-md shadow-2xs">
                 VNPT Ngã Năm
               </span>
             </div>
 
-            {/* Bottom-left Crisp Title Overlay */}
-            <div className="absolute inset-x-0 bottom-0 z-10 px-4 pb-3 pt-4">
-              <h1 className="text-base sm:text-lg font-extrabold text-white leading-tight drop-shadow-xs">
+            {/* Bottom-left Crisp Title Overlay (padded above overlapping sheet) */}
+            <div className="absolute inset-x-0 bottom-0 z-10 px-5 pb-7 pt-4">
+              <div className="text-[10.5px] font-bold uppercase tracking-[0.1em] text-sky-200">
+                Viễn Thông Cần Thơ · Cổng nhân viên
+              </div>
+              <h1 className="text-lg sm:text-xl font-extrabold text-white leading-tight mt-0.5 drop-shadow-xs">
                 Quản Lý Công Việc VNPT
               </h1>
-              <p className="text-[11.5px] text-sky-100/95 font-medium mt-0.5 truncate">
-                Chữ ký số · Hóa đơn điện tử · Công nợ &amp; Trợ lý AI
+              <p className="text-xs text-sky-100/95 font-medium mt-0.5 truncate">
+                Chữ ký số · Hóa đơn điện tử · Hợp đồng &amp; Cloud
               </p>
             </div>
           </div>
 
-          {/* Main Form Body */}
-          <div className="px-4 sm:px-7 py-4 sm:py-6 flex-1 flex flex-col justify-center">
+          {/* Main Form Body (Overlaps hero cleanly on mobile, vertically centered on desktop) */}
+          <div className="relative z-10 -mt-4 lg:mt-0 rounded-t-2xl lg:rounded-none bg-white px-5 sm:px-7 pt-5 pb-5 lg:py-6 flex-1 flex flex-col lg:justify-center">
             {/* Segmented Login / Register Switcher */}
-            <div className="grid grid-cols-2 p-1 rounded-lg bg-slate-100 border border-slate-200/80 mb-3.5 sm:mb-4">
+            <div className="grid grid-cols-2 p-1 rounded-xl lg:rounded-lg bg-slate-100 border border-slate-200/80 mb-3.5 sm:mb-4">
               <button
                 type="button"
                 onClick={() => switchTab('login')}
-                className={`h-9 sm:h-8 rounded-md text-xs font-bold transition cursor-pointer ${
+                className={`h-10 lg:h-8 rounded-lg lg:rounded-md text-xs font-bold transition cursor-pointer ${
                   tab === 'login'
                     ? 'bg-white text-[#005aab] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -569,7 +572,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="button"
                 onClick={() => switchTab('register')}
-                className={`h-9 sm:h-8 rounded-md text-xs font-bold transition cursor-pointer ${
+                className={`h-10 lg:h-8 rounded-lg lg:rounded-md text-xs font-bold transition cursor-pointer ${
                   tab === 'register'
                     ? 'bg-white text-[#005aab] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -579,7 +582,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </button>
             </div>
 
-            <p className="text-xs text-slate-500 mb-3.5 sm:mb-4">
+            <p className="text-xs text-slate-500 mb-4 leading-relaxed">
               {tab === 'login'
                 ? 'Đăng nhập bằng tài khoản nhân viên VNPT để tiếp tục làm việc.'
                 : 'Tạo tài khoản nhân viên bằng email @vnpt.vn để sử dụng hệ thống.'}
@@ -625,7 +628,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     value={loginUsername}
                     onChange={(e) => setLoginUsername(e.target.value)}
                     placeholder="Nhập tên đăng nhập (VD: nguyenvana)"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                    className="w-full h-11 lg:h-10 px-3.5 lg:px-3 rounded-xl lg:rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                   />
                 </div>
                 <div>
@@ -648,14 +651,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="Nhập mật khẩu của bạn"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                    className="w-full h-11 lg:h-10 px-3.5 lg:px-3 rounded-xl lg:rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={loginLoading}
-                  className="w-full h-10 px-4 btn-primary-vnpt font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-70"
+                  className="w-full h-11 lg:h-10 px-4 btn-primary-vnpt font-semibold rounded-xl lg:rounded-lg transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-70"
                 >
                   <LogIn className="w-4 h-4" />
                   <span>{loginLoading ? 'Đang kiểm tra...' : 'Đăng nhập'}</span>
@@ -674,7 +677,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 type="button"
                 disabled={demoLoading}
                 onClick={handleDemoLogin}
-                className="w-full h-9 px-3 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-lg transition flex items-center justify-center gap-2 text-xs cursor-pointer disabled:opacity-70"
+                className="w-full h-11 lg:h-9 px-3 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold rounded-xl lg:rounded-lg transition flex items-center justify-center gap-2 text-xs cursor-pointer disabled:opacity-70"
               >
                 <span>
                   {demoLoading ? 'Đang tải tài khoản mẫu...' : 'Vào nhanh tài khoản mẫu (kinhdoanh_vnpt)'}
@@ -705,7 +708,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       setRegUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))
                     }
                     placeholder="VD: nguyenvana"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                    className="w-full h-11 lg:h-10 px-3.5 lg:px-3 rounded-xl lg:rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                   />
                 </div>
                 <div>
@@ -718,7 +721,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     value={regDisplayName}
                     onChange={(e) => setRegDisplayName(e.target.value)}
                     placeholder="VD: Nguyễn Văn A"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                    className="w-full h-11 lg:h-10 px-3.5 lg:px-3 rounded-xl lg:rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                   />
                 </div>
                 <div>
@@ -732,7 +735,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     value={regEmail}
                     onChange={(e) => setRegEmail(e.target.value)}
                     placeholder="Nhập email nhân viên (@vnpt.vn)"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                    className="w-full h-11 lg:h-10 px-3.5 lg:px-3 rounded-xl lg:rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                   />
                 </div>
                 <div>
@@ -746,7 +749,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     value={regPhone}
                     onChange={(e) => setRegPhone(e.target.value)}
                     placeholder="VD: 0912345678 (dùng khôi phục mật khẩu)"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                    className="w-full h-11 lg:h-10 px-3.5 lg:px-3 rounded-xl lg:rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                   />
                 </div>
                 <div>
@@ -760,14 +763,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     value={regPassword}
                     onChange={(e) => setRegPassword(e.target.value)}
                     placeholder="Nhập mật khẩu tự chọn"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
+                    className="w-full h-11 lg:h-10 px-3.5 lg:px-3 rounded-xl lg:rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={regLoading}
-                  className="w-full h-10 px-4 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg transition flex items-center justify-center gap-2 text-sm mt-1 cursor-pointer disabled:opacity-70"
+                  className="w-full h-11 lg:h-10 px-4 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-xl lg:rounded-lg transition flex items-center justify-center gap-2 text-sm mt-1 cursor-pointer disabled:opacity-70"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo Tài Khoản Ngay'}</span>
@@ -775,10 +778,36 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </form>
             </>
           )}
+
+            {/* Mobile-only Concise VNPT Capabilities Block (eliminates empty vertical space on phones) */}
+            <div className="lg:hidden mt-auto pt-6">
+              <div className="pt-4 border-t border-slate-200/80 space-y-2.5">
+                <div className="text-[11px] font-semibold text-slate-500">
+                  Nghiệp vụ tích hợp trên hệ thống
+                </div>
+                <ul className="space-y-2 text-xs text-slate-600">
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <span>Quản lý hợp đồng, hóa đơn nháp &amp; đối soát công nợ</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <span>Phiếu lương A4, tính hoa hồng &amp; ký điện tử nhanh</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <span>Trợ lý AI bóc tách Zalo, XML/PDF &amp; theo dõi KPI</span>
+                  </li>
+                </ul>
+                <div className="pt-1 text-[11px] font-medium text-slate-500">
+                  VNPT-CA · VNPT-Invoice · FiberVNN &amp; Cloud
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Compact Footer inside Right Column */}
-          <div className="border-t border-slate-200/80 bg-slate-50/80 px-6 py-2.5 text-center">
+          <div className="border-t border-slate-200/80 bg-slate-50/80 px-5 sm:px-6 py-3 lg:py-2.5 text-center shrink-0">
             <p className="text-[11px] font-medium text-slate-600">
               © 2026 ·{' '}
               <span className="font-bold text-slate-800">Đoàn Trung Kiên (Kiendt.stg)</span> ·{' '}
