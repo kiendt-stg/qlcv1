@@ -31,9 +31,7 @@ import {
   Loader2,
   Lock,
   Menu,
-  Mic,
   Moon,
-  Palette,
   PanelRightOpen,
   Paperclip,
   Pencil,
@@ -87,13 +85,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { TodayFocusStrip } from './components/TodayFocusStrip';
 import { TrashModal } from './components/TrashModal';
 import { VnptLogo } from './components/VnptLogo';
-import {
-  IllustratedEmblem,
-  RichMenuBadge,
-  VNPT_SERVICE_VISUAL_PILLARS,
-  VnptBrandBanner,
-  VnptServiceShowcaseStrip,
-} from './components/VisualEmblems';
+import { IllustratedEmblem, RichMenuBadge } from './components/VisualEmblems';
 import { WordExportModal } from './components/WordExportModal';
 import { ContractTemplatesView } from './components/ContractTemplatesView';
 import { DraftInvoiceView } from './components/DraftInvoiceView';
@@ -489,9 +481,6 @@ export default function App() {
   });
   const [isKpiCollapsed, setIsKpiCollapsed] = useState<boolean>(
     () => safeStorage.getItem(KPI_COLLAPSED_STORAGE_KEY) === 'true'
-  );
-  const [vnptBannerCollapsed, setVnptBannerCollapsed] = useState<boolean>(
-    () => safeStorage.getItem('vnpt_workspace_brand_banner_collapsed_v1') === 'true'
   );
   const [dashboardChartsOpen, setDashboardChartsOpen] = useState<boolean>(
     () => safeStorage.getItem(DASHBOARD_CHARTS_OPEN_KEY) === 'true'
@@ -5093,7 +5082,7 @@ export default function App() {
                     : 'text-sky-100/90 hover:text-white'
                 }`}
               >
-                <IllustratedEmblem kind="ledger" size={20} rounded="md" />
+                <LayoutDashboard className="w-3.5 h-3.5 shrink-0 opacity-90" />
                 <span>Bảng công việc</span>
                 <span className="text-[11px] opacity-75 tabular-nums hidden xl:inline">
                   · {records.length}
@@ -5123,7 +5112,7 @@ export default function App() {
                       : 'text-sky-100/90 hover:text-white'
                   }`}
                 >
-                  <IllustratedEmblem kind="contract" size={20} rounded="md" />
+                  <FileSignature className="w-3.5 h-3.5 shrink-0 opacity-90" />
                   <span>
                     {workspaceMenu === 'quotes'
                       ? 'Báo giá'
@@ -5143,7 +5132,7 @@ export default function App() {
                 {contractMenuOpen && (
                   <div
                     role="menu"
-                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-2 w-64 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
+                    className="animate-collapse-reveal boat-menu-stagger absolute left-0 mt-2 w-60 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
                   >
                     <button
                       type="button"
@@ -5159,10 +5148,10 @@ export default function App() {
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <RichMenuBadge icon={ReceiptText} tone="indigo" size="sm" />
+                        <ReceiptText className="w-4 h-4 text-slate-500 shrink-0" />
                         <span className="text-xs font-semibold truncate">Báo giá</span>
                       </span>
-                      <span className="text-xs font-bold tabular-nums text-slate-500">
+                      <span className="text-xs font-semibold tabular-nums text-slate-400">
                         {quotes.length}
                       </span>
                     </button>
@@ -5181,10 +5170,10 @@ export default function App() {
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <IllustratedEmblem kind="contract" size={24} rounded="md" />
+                        <FileSignature className="w-4 h-4 text-slate-500 shrink-0" />
                         <span className="text-xs font-semibold truncate">Hợp đồng mẫu</span>
                       </span>
-                      <span className="text-xs font-bold tabular-nums text-slate-500">
+                      <span className="text-xs font-semibold tabular-nums text-slate-400">
                         {contractWordTemplatesCount}
                       </span>
                     </button>
@@ -5203,10 +5192,10 @@ export default function App() {
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <RichMenuBadge icon={FolderArchive} tone="blue" size="sm" />
+                        <FolderArchive className="w-4 h-4 text-slate-500 shrink-0" />
                         <span className="text-xs font-semibold truncate">Hợp đồng đã tạo</span>
                       </span>
-                      <span className="text-xs font-bold tabular-nums text-slate-500">
+                      <span className="text-xs font-semibold tabular-nums text-slate-400">
                         {generatedContracts.length}
                       </span>
                     </button>
@@ -5225,10 +5214,10 @@ export default function App() {
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="sm" />
+                        <FileSpreadsheet className="w-4 h-4 text-slate-500 shrink-0" />
                         <span className="text-xs font-semibold truncate">Xuất hóa đơn nháp</span>
                       </span>
-                      <span className="text-xs font-bold tabular-nums text-slate-500">
+                      <span className="text-xs font-semibold tabular-nums text-slate-400">
                         {draftInvoiceTemplatesCount}
                       </span>
                     </button>
@@ -5251,7 +5240,7 @@ export default function App() {
                     : 'text-sky-100/90 hover:text-white'
                 }`}
               >
-                <IllustratedEmblem kind="ai" size={20} rounded="md" />
+                <Sparkles className="w-3.5 h-3.5 shrink-0 opacity-90" />
                 <span>Trợ lý AI</span>
               </button>
 
@@ -5275,7 +5264,7 @@ export default function App() {
                   {quickInvoiceParsing ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   ) : (
-                    <RichMenuBadge icon={SlidersHorizontal} tone="sky" size="xs" />
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 opacity-90" />
                   )}
                   <span>Công cụ</span>
                   {renewalNeedActionCount > 0 && (
@@ -5293,7 +5282,7 @@ export default function App() {
                 {toolsMenuOpen && (
                   <div
                     role="menu"
-                    className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-2 w-72 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
+                    className="animate-collapse-reveal boat-menu-stagger absolute right-0 mt-2 w-64 rounded-xl bg-white border border-slate-200 shadow-2xl p-1.5 z-50 space-y-0.5 text-slate-800"
                   >
                     <button
                       type="button"
@@ -5304,17 +5293,17 @@ export default function App() {
                       }}
                       className={`boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer ${
                         workspaceMenu === 'draftInvoice'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'hover:bg-emerald-50/70 text-slate-700'
+                          ? 'bg-blue-50 text-[#005aab]'
+                          : 'hover:bg-slate-50 text-slate-700'
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="sm" />
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
                         <span className="text-xs font-semibold truncate">Xuất hóa đơn nháp</span>
                       </span>
                       {draftInvoiceTemplatesCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold tabular-nums shrink-0">
-                          {draftInvoiceTemplatesCount} mẫu
+                        <span className="text-[11px] font-semibold text-slate-400 tabular-nums shrink-0">
+                          {draftInvoiceTemplatesCount}
                         </span>
                       )}
                     </button>
@@ -5327,7 +5316,7 @@ export default function App() {
                       }}
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <RichMenuBadge icon={Contact} tone="blue" size="sm" />
+                      <Contact className="w-4 h-4 text-slate-500 shrink-0" />
                       <span className="text-xs font-semibold truncate">Danh bạ khách hàng</span>
                     </button>
 
@@ -5341,11 +5330,7 @@ export default function App() {
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <RichMenuBadge
-                          icon={BellRing}
-                          tone={renewalNeedActionCount > 0 ? 'rose' : 'amber'}
-                          size="sm"
-                        />
+                        <BellRing className={`w-4 h-4 shrink-0 ${renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-slate-500'}`} />
                         <span className="text-xs font-semibold truncate">Gia hạn thuê bao</span>
                       </span>
                       {renewalNeedActionCount > 0 && (
@@ -5364,7 +5349,7 @@ export default function App() {
                       }}
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <RichMenuBadge icon={ReceiptText} tone="amber" size="sm" />
+                      <Wallet className="w-4 h-4 text-slate-500 shrink-0" />
                       <span className="text-xs font-semibold truncate">Theo dõi Công nợ</span>
                     </button>
 
@@ -5377,7 +5362,7 @@ export default function App() {
                       }}
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <IllustratedEmblem kind="finance" size={24} rounded="md" />
+                      <ReceiptText className="w-4 h-4 text-slate-500 shrink-0" />
                       <span className="text-xs font-semibold truncate">Phiếu lương &amp; Chốt sổ</span>
                     </button>
 
@@ -5390,7 +5375,7 @@ export default function App() {
                       }}
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <RichMenuBadge icon={Hash} tone="indigo" size="sm" />
+                      <Hash className="w-4 h-4 text-slate-500 shrink-0" />
                       <span className="text-xs font-semibold truncate">Sổ Mã hợp đồng</span>
                     </button>
 
@@ -5406,11 +5391,11 @@ export default function App() {
                         className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-blue-50/70 text-slate-700 cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5 min-w-0">
-                          <RichMenuBadge icon={Bot} tone="sky" size="sm" />
+                          <Bot className="w-4 h-4 text-[#005aab] shrink-0" />
                           <span className="text-xs font-semibold truncate">Hợp đồng từ ChatBot</span>
                         </span>
                         {routedPersonalContracts.length > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#005aab] text-white text-[10px] font-bold tabular-nums shrink-0">
+                          <span className="text-xs font-bold text-[#005aab] tabular-nums shrink-0">
                             {routedPersonalContracts.length}
                           </span>
                         )}
@@ -5429,7 +5414,7 @@ export default function App() {
                       }}
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer disabled:opacity-60"
                     >
-                      <RichMenuBadge icon={FileCode2} tone="sky" size="sm" />
+                      <FileCode2 className="w-4 h-4 text-slate-500 shrink-0" />
                       <span className="text-xs font-semibold truncate">
                         {quickInvoiceParsing ? 'Đang đọc hóa đơn...' : 'Đọc Hóa đơn XML / PDF'}
                       </span>
@@ -5445,14 +5430,10 @@ export default function App() {
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <RichMenuBadge
-                          icon={HardDrive}
-                          tone={driveConnected ? 'emerald' : 'slate'}
-                          size="sm"
-                        />
+                        <HardDrive className={`w-4 h-4 shrink-0 ${driveConnected ? 'text-emerald-600' : 'text-slate-500'}`} />
                         <span className="text-xs font-semibold truncate">Google Drive (VNPT)</span>
                       </span>
-                      <span className={`text-[11px] font-semibold shrink-0 ${driveConnected ? 'text-emerald-600' : 'text-slate-500'}`}>
+                      <span className={`text-[11px] font-medium shrink-0 ${driveConnected ? 'text-emerald-600' : 'text-slate-400'}`}>
                         {driveConnected ? 'Đã bật' : driveLinkedEmail ? 'Tự động' : 'Kết nối'}
                       </span>
                     </button>
@@ -5466,7 +5447,7 @@ export default function App() {
                       }}
                       className="boat-menu-item w-full px-3 py-2 rounded-lg text-left flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 cursor-pointer"
                     >
-                      <RichMenuBadge icon={Download} tone="emerald" size="sm" />
+                      <Download className="w-4 h-4 text-slate-500 shrink-0" />
                       <span className="text-xs font-semibold truncate">Xuất bảng kê Excel</span>
                     </button>
                   </div>
@@ -6642,131 +6623,7 @@ export default function App() {
           />
         ) : (
           <>
-        {/* 0. SLIM VNPT QUICK STRIP & SERVICE PILLARS */}
-        <section className="shrink-0 space-y-1">
-          {vnptBannerCollapsed ? (
-            <div className="bg-white rounded-lg border border-slate-200 px-3 py-1 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                <IllustratedEmblem kind="hero" size={20} rounded="md" />
-                <span>Không gian Dịch vụ Số &amp; AI VNPT</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleOpenAiAssistantTab('posterStudio')}
-                  className="h-7 px-2 rounded-md bg-blue-50 hover:bg-blue-100 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <Palette className="w-3 h-3" />
-                  <span>Poster VNPT</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleOpenAiAssistantTab('voiceHub')}
-                  className="h-7 px-2 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <Mic className="w-3 h-3" />
-                  <span>Giọng nói AI</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVnptBannerCollapsed(false);
-                    safeStorage.setItem('vnpt_workspace_brand_banner_collapsed_v1', 'false');
-                  }}
-                  className="h-7 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                >
-                  <ChevronDown className="w-3 h-3" />
-                  <span>Hiện dải VNPT</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-1">
-              <VnptBrandBanner
-                eyebrow={targetProfile.unitHeader || 'VNPT'}
-                title={`Chào ${targetProfile.displayName || targetUsername} · Bảng điều hành Công việc VNPT`}
-                slim
-                rightSlot={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAiAssistantTab('posterStudio')}
-                      className="h-7 px-2.5 rounded-md bg-[#005aab] hover:bg-[#00488a] text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap"
-                    >
-                      <Palette className="w-3 h-3" />
-                      <span>Tạo Poster</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAiAssistantTab('voiceHub')}
-                      className="h-7 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                    >
-                      <Mic className="w-3 h-3 text-[#005aab]" />
-                      <span>Giọng nói</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVnptBannerCollapsed(true);
-                        safeStorage.setItem('vnpt_workspace_brand_banner_collapsed_v1', 'true');
-                      }}
-                      title="Thu gọn dải điều khiển nhanh để mở rộng bảng dữ liệu"
-                      className="h-7 px-2 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                    >
-                      <ChevronUp className="w-3 h-3" />
-                      <span className="hidden sm:inline">Thu gọn</span>
-                    </button>
-                  </div>
-                }
-              />
-
-              {(() => {
-                const matchPillar = (svcText: string) => {
-                  const low = (svcText || '').toLowerCase();
-                  return VNPT_SERVICE_VISUAL_PILLARS.find((p) =>
-                    p.keywords.some((kw) => low.includes(kw))
-                  );
-                };
-                const counts: Partial<Record<'ca' | 'invoice' | 'cloud', number>> = {
-                  ca: 0,
-                  invoice: 0,
-                  cloud: 0,
-                };
-                records.forEach((rec) => {
-                  const combinedSvc = `${(rec.services || []).join(' ')} ${rec.service || ''}`;
-                  const p = matchPillar(combinedSvc);
-                  if (p) counts[p.id] = (counts[p.id] || 0) + 1;
-                });
-                const activePillarId =
-                  filterService !== 'ALL' ? matchPillar(filterService)?.id || null : null;
-
-                return (
-                  <VnptServiceShowcaseStrip
-                    activePillarId={activePillarId}
-                    countsByPillar={counts}
-                    countSuffix="thuê bao"
-                    onSelectPillar={(pillar) => {
-                      if (activePillarId === pillar.id) {
-                        setFilterService('ALL');
-                        return;
-                      }
-                      const matchedCatalogSvc = services.find((svc) =>
-                        pillar.keywords.some((kw) => svc.toLowerCase().includes(kw))
-                      );
-                      if (matchedCatalogSvc) {
-                        setFilterService(matchedCatalogSvc);
-                      } else {
-                        setFilterKeyword(pillar.keywords[0] || '');
-                      }
-                    }}
-                  />
-                );
-              })()}
-            </div>
-          )}
-        </section>
-
-        {/* 0.5 TODAY FOCUS STRIP ("Hôm nay cần làm gì?") */}
+        {/* 0. TODAY PRIORITY STRIP */}
         <TodayFocusStrip
           records={records}
           collapsed={todayFocusCollapsed}
@@ -6808,9 +6665,8 @@ export default function App() {
         />
 
         {/* 1. KPI SUMMARY LEDGER STRIP */}
-        <section className="relative bg-white rounded-lg border border-slate-200 shrink-0 shadow-xs">
+        <section className="relative bg-white rounded-lg border border-slate-200 shrink-0">
           <div
-            {...dashBarEventProps}
             onClick={(e) => {
               if (isBarBackgroundTarget(e.target, e.currentTarget)) {
                 const next = !isKpiCollapsed;
@@ -6820,19 +6676,16 @@ export default function App() {
             }}
             title={
               isKpiCollapsed
-                ? 'Nhấn vào thanh dashboard để mở rộng chỉ số'
-                : 'Nhấn vào thanh dashboard để thu gọn / mở rộng chỉ số'
+                ? 'Nhấn để mở rộng chỉ số'
+                : 'Nhấn để thu gọn / mở rộng chỉ số'
             }
-            className={`boat-dashboard-bar px-3 py-1.5 bg-slate-50 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
+            className={`px-3 py-1.5 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
               isKpiCollapsed ? 'rounded-lg' : 'rounded-t-lg border-b border-slate-200'
             }`}
           >
-            <span aria-hidden="true" className="dash-bar-fx">
-              <span className="dash-bar-sheen" />
-            </span>
             <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-              <span className="group font-semibold text-slate-800 flex items-center gap-2 whitespace-nowrap">
-                <IllustratedEmblem kind="finance" size={22} rounded="md" />
+              <span className="font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+                <BarChart3 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
                 <span>Tổng quan chỉ số</span>
               </span>
               <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>

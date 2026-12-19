@@ -2,19 +2,15 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
-  CalendarCheck,
   Check,
   CheckCircle2,
   Clock,
   Copy,
-  FileSignature,
   KeyRound,
   Lock,
   LogIn,
   Phone,
-  QrCode,
   ShieldAlert,
-  Sparkles,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -451,16 +447,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto flex justify-center p-0 sm:p-5 lg:p-6">
-      <div className="w-full max-w-[1040px] my-auto min-h-screen sm:min-h-0 sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-xl bg-white overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Compact VNPT Intro Column (6 cols on desktop, placed below form on mobile) */}
-        <div className="order-2 lg:order-1 lg:col-span-6 bg-[#f6fafe] text-slate-900 flex flex-col justify-between gap-4 p-5 sm:p-7 border-t lg:border-t-0 lg:border-r border-slate-200">
+      <div className="w-full max-w-[920px] my-auto min-h-screen sm:min-h-0 sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-xl bg-white overflow-hidden grid grid-cols-1 lg:grid-cols-12">
+        {/* Left Clean VNPT Brand & Visual Column (6 cols on desktop, below form on mobile) */}
+        <div className="order-2 lg:order-1 lg:col-span-6 bg-[#f6fafe] text-slate-900 flex flex-col justify-between gap-5 p-6 sm:p-7 border-t lg:border-t-0 lg:border-r border-slate-200">
           {/* Top Brand Identity */}
           <div className="flex items-center gap-3">
-            <div className="vnpt-logo-light-box w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1.5 shrink-0 shadow-2xs">
+            <div className="vnpt-logo-light-box w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1.5 shrink-0">
               <VnptLogo />
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-semibold uppercase tracking-[0.11em] text-[#005aab] truncate">
+              <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#005aab] truncate">
                 Viễn Thông Cần Thơ · VNPT Ngã Năm
               </div>
               <h1 className="text-lg font-extrabold tracking-tight text-slate-900 leading-tight truncate">
@@ -469,10 +465,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           </div>
 
-          {/* VNPT Visual Hero + Concise 2x2 Feature Highlights */}
-          <div className="space-y-3.5">
-            {/* Clean VNPT Office Hero Banner */}
-            <div className="vnpt-artwork-frame relative rounded-xl overflow-hidden border border-sky-200/80 bg-[#e8f4fe] aspect-[16/9] max-h-[205px] w-full">
+          {/* VNPT Visual Hero + Clean Unboxed Highlights */}
+          <div className="space-y-4">
+            <div className="vnpt-artwork-frame relative rounded-xl overflow-hidden border border-sky-200/80 bg-[#e8f4fe] aspect-[16/10] w-full">
               <img
                 src={VNPT_LOGIN_BANNER_IMAGE}
                 alt="Không gian làm việc và hệ sinh thái dịch vụ số VNPT"
@@ -480,92 +475,48 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 className="vnpt-artwork-img w-full h-full object-cover object-right select-none"
               />
               <div
-                className="vnpt-auth-hero-scrim pointer-events-none absolute inset-0 bg-gradient-to-r from-[#eff7fe]/95 via-[#eff7fe]/78 to-transparent"
+                className="vnpt-auth-hero-scrim pointer-events-none absolute inset-0 bg-gradient-to-r from-[#eff7fe]/95 via-[#eff7fe]/70 to-transparent"
                 aria-hidden="true"
               />
-              <div className="absolute inset-0 z-10 p-4 sm:p-5 flex flex-col justify-center max-w-[70%]">
+              <div className="absolute inset-0 z-10 p-4 sm:p-5 flex flex-col justify-end max-w-[74%]">
                 <div className="text-[10.5px] font-bold uppercase tracking-[0.1em] text-[#005aab]">
                   Hệ sinh thái số VNPT
                 </div>
-                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 leading-snug mt-1">
-                  Quản lý hợp đồng, hóa đơn &amp; trợ lý AI tập trung
+                <h2 className="text-sm sm:text-[15px] font-extrabold text-slate-900 leading-snug mt-0.5">
+                  Điều hành hợp đồng, công nợ &amp; trợ lý AI tập trung
                 </h2>
               </div>
             </div>
 
-            {/* Compact 2x2 Highlights */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2.5 flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-50 text-[#005aab] flex items-center justify-center shrink-0">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">
-                    Trợ lý AI &amp; Telegram
-                  </div>
-                  <p className="text-[11px] text-slate-500 truncate">
-                    Bóc tách Zalo, XML/PDF, giọng nói
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2.5 flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-50 text-[#005aab] flex items-center justify-center shrink-0">
-                  <FileSignature className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">
-                    Hợp đồng &amp; Hóa đơn nháp
-                  </div>
-                  <p className="text-[11px] text-slate-500 truncate">
-                    Trộn biến Word, giữ nguyên phôi PDF
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2.5 flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-50 text-[#005aab] flex items-center justify-center shrink-0">
-                  <QrCode className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">
-                    Công nợ &amp; VietQR
-                  </div>
-                  <p className="text-[11px] text-slate-500 truncate">
-                    Đối soát thu tiền &amp; nhắc gia hạn
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-lg bg-white border border-slate-200/80 px-3 py-2.5 flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-50 text-[#005aab] flex items-center justify-center shrink-0">
-                  <CalendarCheck className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">
-                    Phiếu lương A4 &amp; KPI
-                  </div>
-                  <p className="text-[11px] text-slate-500 truncate">
-                    Tính hoa hồng &amp; báo cáo theo kỳ
-                  </p>
-                </div>
-              </div>
-            </div>
+            <ul className="space-y-2 text-xs text-slate-600">
+              <li className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                <span>Quản lý hợp đồng, hóa đơn nháp &amp; đối soát công nợ</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                <span>Phiếu lương A4, tính hoa hồng &amp; ký điện tử nhanh</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                <span>Trợ lý AI bóc tách Zalo, XML/PDF &amp; theo dõi KPI</span>
+              </li>
+            </ul>
           </div>
 
-          {/* Slim Bottom VNPT Services & Cloud Line */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200/80 text-[11px] text-slate-500">
-            <span className="font-medium text-slate-600">
+          {/* Slim Bottom VNPT Services Line */}
+          <div className="pt-3 border-t border-slate-200/80 text-[11px] text-slate-500 flex items-center justify-between gap-2">
+            <span className="font-medium text-slate-600 truncate">
               VNPT-CA · VNPT-Invoice · FiberVNN &amp; Cloud
             </span>
-            <span className="font-semibold text-[#005aab]">Đồng bộ bảo mật Firebase</span>
+            <span className="font-semibold text-[#005aab] shrink-0">Cổng nhân viên</span>
           </div>
         </div>
 
         {/* Right Authentication Panel (6 cols on desktop, appears first on mobile) */}
         <div className="order-1 lg:order-2 lg:col-span-6 bg-white flex flex-col justify-between">
-          {/* Mobile VNPT Visual Header (< lg only so desktop doesn't duplicate the left hero image) */}
-          <div className="lg:hidden vnpt-artwork-frame relative h-24 w-full overflow-hidden bg-[#eef6fd] border-b border-slate-200 shrink-0">
+          {/* Mobile-only compact VNPT banner */}
+          <div className="lg:hidden vnpt-artwork-frame relative h-20 w-full overflow-hidden bg-[#eef6fd] border-b border-slate-200 shrink-0">
             <img
               src={VNPT_LOGIN_BANNER_IMAGE}
               alt="Không gian làm việc VNPT"
@@ -573,41 +524,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               className="vnpt-artwork-img w-full h-full object-cover object-right select-none"
             />
             <div
-              className="vnpt-auth-accent-scrim pointer-events-none absolute inset-0 bg-gradient-to-r from-white/95 via-white/80 to-white/15"
+              className="vnpt-auth-accent-scrim pointer-events-none absolute inset-0 bg-gradient-to-r from-white/95 via-white/80 to-white/20"
               aria-hidden="true"
             />
-            <div className="absolute inset-0 z-10 px-5 py-3 flex items-center justify-between gap-2">
-              <div className="vnpt-logo-light-box inline-flex items-center gap-1.5 bg-white border border-slate-200/90 rounded-lg px-2.5 py-1 shadow-2xs">
-                <div className="w-4 h-4 flex items-center justify-center shrink-0">
-                  <VnptLogo />
-                </div>
-                <span className="text-[10.5px] font-extrabold tracking-wide text-[#005aab] uppercase">
-                  VNPT Workspace
-                </span>
-              </div>
-              <span className="text-[11px] font-semibold text-slate-700 bg-white/90 border border-slate-200 rounded-md px-2 py-0.5">
-                Cổng nhân viên
-              </span>
-            </div>
-          </div>
-
-          {/* Desktop Compact Clean Auth Panel Header */}
-          <div className="hidden lg:flex px-7 py-3.5 bg-slate-50/70 border-b border-slate-200/80 shrink-0 items-center justify-between gap-2">
-            <div className="vnpt-logo-light-box inline-flex items-center gap-1.5 bg-white border border-slate-200/90 rounded-lg px-2.5 py-1 shadow-2xs">
-              <div className="w-4 h-4 flex items-center justify-center shrink-0">
+            <div className="absolute inset-0 z-10 px-5 flex items-center gap-2.5">
+              <div className="vnpt-logo-light-box w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center p-1 shrink-0">
                 <VnptLogo />
               </div>
-              <span className="text-[10.5px] font-extrabold tracking-wide text-[#005aab] uppercase">
-                VNPT Workspace
-              </span>
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#005aab]">
+                  VNPT Ngã Năm
+                </div>
+                <div className="text-sm font-extrabold text-slate-900 leading-tight truncate">
+                  Quản Lý Công Việc VNPT
+                </div>
+              </div>
             </div>
-            <span className="text-[11px] font-semibold text-slate-600">
-              Cổng nhân viên
-            </span>
           </div>
 
-          {/* Main Form Body — centered vertically to balance left column cleanly */}
-          <div className="px-6 sm:px-8 py-5 flex-1 flex flex-col justify-center">
+          {/* Main Form Body */}
+          <div className="px-6 sm:px-8 py-6 sm:py-7 flex-1 flex flex-col justify-center">
             {/* Segmented Login / Register Switcher */}
             <div className="grid grid-cols-2 p-1 rounded-lg bg-slate-100 border border-slate-200/80 mb-5">
               <button
@@ -619,7 +555,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Đăng nhập hệ thống
+                Đăng nhập
               </button>
               <button
                 type="button"
@@ -634,16 +570,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </button>
             </div>
 
-            <div className="mb-4">
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-                {tab === 'login' ? 'Đăng nhập hệ thống' : 'Đăng ký tài khoản mới'}
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {tab === 'login'
-                  ? 'Nhập thông tin tài khoản VNPT của bạn để truy cập dữ liệu công việc.'
-                  : 'Điền thông tin bên dưới để tạo tài khoản nhân viên VNPT.'}
-              </p>
-            </div>
+            <p className="text-xs text-slate-500 mb-4">
+              {tab === 'login'
+                ? 'Đăng nhập bằng tài khoản nhân viên VNPT để tiếp tục làm việc.'
+                : 'Tạo tài khoản nhân viên bằng email @vnpt.vn để sử dụng hệ thống.'}
+            </p>
 
           {idleLogoutMessage && (
             <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex items-start justify-between gap-2">
@@ -722,21 +653,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </button>
               </form>
 
-              <div className="mt-4 text-center text-xs text-slate-600">
-                <span>Chưa có tài khoản? </span>
-                <button
-                  type="button"
-                  onClick={() => switchTab('register')}
-                  className="font-semibold text-[#005aab] hover:underline cursor-pointer"
-                >
-                  Đăng ký ngay
-                </button>
-              </div>
-
               <div className="flex items-center gap-3 my-4">
                 <div className="h-px flex-1 bg-slate-200" />
                 <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
-                  Hoặc trải nghiệm nhanh
+                  Trải nghiệm nhanh
                 </span>
                 <div className="h-px flex-1 bg-slate-200" />
               </div>
@@ -844,17 +764,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo Tài Khoản Ngay'}</span>
                 </button>
               </form>
-
-              <div className="mt-4 text-center text-xs text-slate-600">
-                <span>Đã có tài khoản? </span>
-                <button
-                  type="button"
-                  onClick={() => switchTab('login')}
-                  className="font-semibold text-[#005aab] hover:underline cursor-pointer"
-                >
-                  Quay lại đăng nhập
-                </button>
-              </div>
             </>
           )}
           </div>

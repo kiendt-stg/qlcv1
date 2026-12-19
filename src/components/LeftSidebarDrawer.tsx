@@ -58,7 +58,6 @@ import {
 } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
 import { StatusBucketKey } from './WorkspaceDashboardCharts';
-import { IllustratedEmblem, RichMenuBadge } from './VisualEmblems';
 
 export type AdminPortalTab =
   | 'members'
@@ -431,7 +430,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <IllustratedEmblem kind="ledger" size={22} rounded="md" />
+                      <Table2 className={`w-4 h-4 shrink-0 ${workspaceMenu === 'records' ? 'text-[#005aab]' : 'text-slate-500'}`} />
                       <span className="truncate">Bảng công việc</span>
                     </span>
                   </button>
@@ -441,13 +440,13 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     onClick={() => runAction(() => onSelectWorkspaceMenu('aiAssistant'))}
                     className={`boat-menu-item w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
                       workspaceMenu === 'aiAssistant'
-                        ? 'bg-indigo-50 text-indigo-700'
-                        : 'text-slate-700 hover:bg-indigo-50/60'
+                        ? 'bg-blue-50 text-[#005aab]'
+                        : 'text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <IllustratedEmblem kind="ai" size={22} rounded="md" />
-                      <span className="truncate">Trợ lý AI toàn diện</span>
+                      <Sparkles className={`w-4 h-4 shrink-0 ${workspaceMenu === 'aiAssistant' ? 'text-[#005aab]' : 'text-slate-500'}`} />
+                      <span className="truncate">Trợ lý AI</span>
                     </span>
                   </button>
 
@@ -466,7 +465,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <RichMenuBadge icon={ReceiptText} tone="indigo" size="xs" />
+                      <ReceiptText className={`w-4 h-4 shrink-0 ${workspaceMenu === 'quotes' ? 'text-[#005aab]' : 'text-slate-500'}`} />
                       <span className="truncate">Báo giá</span>
                     </span>
                     <span className="text-[11px] font-bold text-slate-500 tabular-nums">
@@ -484,7 +483,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <IllustratedEmblem kind="contract" size={20} rounded="md" />
+                      <FileCheck2 className={`w-4 h-4 shrink-0 ${workspaceMenu === 'templates' ? 'text-[#005aab]' : 'text-slate-500'}`} />
                       <span className="truncate">Hợp đồng mẫu</span>
                     </span>
                     <span className="text-[11px] font-bold text-slate-500 tabular-nums">
@@ -502,7 +501,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <RichMenuBadge icon={FolderArchive} tone="blue" size="xs" />
+                      <FolderArchive className={`w-4 h-4 shrink-0 ${workspaceMenu === 'generatedContracts' ? 'text-[#005aab]' : 'text-slate-500'}`} />
                       <span className="truncate">Hợp đồng đã tạo</span>
                     </span>
                     <span className="text-[11px] font-bold text-slate-500 tabular-nums">
@@ -520,7 +519,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <RichMenuBadge icon={FileSpreadsheet} tone="emerald" size="xs" />
+                      <FileSpreadsheet className={`w-4 h-4 shrink-0 ${workspaceMenu === 'draftInvoice' ? 'text-[#005aab]' : 'text-slate-500'}`} />
                       <span className="truncate">Xuất hóa đơn nháp</span>
                     </span>
                     <span className="text-[11px] font-bold text-slate-500 tabular-nums">
@@ -746,7 +745,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     onClick={() => runAction(onTriggerQuickInvoiceImport)}
                     className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-blue-50 border border-slate-200 cursor-pointer interactive-tile"
                   >
-                    <RichMenuBadge icon={FileCode2} tone="sky" size="xs" />
+                    <FileCode2 className="w-3.5 h-3.5 text-[#005aab]" />
                     <span className="truncate max-w-full">XML/PDF</span>
                   </button>
 
@@ -759,7 +758,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                         : 'bg-slate-50 hover:bg-blue-50 border-slate-200 text-slate-700'
                     }`}
                   >
-                    <RichMenuBadge icon={BarChart3} tone="blue" size="xs" />
+                    <BarChart3 className="w-3.5 h-3.5 text-[#005aab]" />
                     <span className="truncate max-w-full">
                       {isChartsVisible ? 'Ẩn BĐ' : 'Biểu đồ'}
                     </span>
@@ -770,7 +769,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     onClick={() => runAction(onOpenDebtModal)}
                     className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-amber-50 border border-slate-200 cursor-pointer interactive-tile"
                   >
-                    <RichMenuBadge icon={PieChart} tone="amber" size="xs" />
+                    <PieChart className="w-3.5 h-3.5 text-amber-600" />
                     <span className="truncate max-w-full">Công nợ</span>
                   </button>
 
@@ -779,10 +778,10 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     onClick={() => runAction(onOpenRenewalModal)}
                     className="relative flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-rose-50 border border-slate-200 cursor-pointer interactive-tile"
                   >
-                    <RichMenuBadge
-                      icon={BellRing}
-                      tone={renewalNeedActionCount > 0 ? 'rose' : 'amber'}
-                      size="xs"
+                    <BellRing
+                      className={`w-3.5 h-3.5 ${
+                        renewalNeedActionCount > 0 ? 'text-rose-600' : 'text-slate-600'
+                      }`}
                     />
                     <span className="truncate max-w-full">
                       Gia hạn{renewalNeedActionCount > 0 ? ` (${renewalNeedActionCount})` : ''}
@@ -794,7 +793,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     onClick={() => runAction(onOpenPayslipModal)}
                     className="flex flex-col items-center justify-center gap-1 py-2 px-1 rounded-md bg-slate-50 hover:bg-emerald-50 border border-slate-200 cursor-pointer interactive-tile"
                   >
-                    <IllustratedEmblem kind="finance" size={20} rounded="md" />
+                    <ReceiptText className="w-3.5 h-3.5 text-emerald-600" />
                     <span className="truncate max-w-full">Phiếu lương</span>
                   </button>
                 </div>
@@ -806,7 +805,7 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     className="w-full mt-1.5 px-2.5 py-2 rounded-md bg-blue-50/70 hover:bg-blue-100/70 border border-blue-200 text-xs font-semibold text-[#005aab] flex items-center justify-between gap-2 cursor-pointer interactive-tile"
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <RichMenuBadge icon={Bot} tone="sky" size="xs" />
+                      <Bot className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
                       <span className="truncate">Hợp đồng từ ChatBot</span>
                     </span>
                     {chatbotPendingCount > 0 && (

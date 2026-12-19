@@ -91,9 +91,6 @@ import {
 import { AiPosterStudioPanel } from './AiPosterStudioPanel';
 import { AiVoiceAssistantPanel } from './AiVoiceAssistantPanel';
 import { requestAiVoiceTranscribe } from '../utils/aiMultimodalApi';
-import { IllustratedEmblem, RichMenuBadge } from './VisualEmblems';
-import type { RichBadgeTone } from './VisualEmblems';
-import { dashBarEventProps } from '../utils/dashboardEffects';
 
 export type AiHubTab =
   | 'zalo'
@@ -333,7 +330,11 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   } | null>(null);
   const [manualContractEdited, setManualContractEdited] = useState(false);
   const [telegramPendingCount, setTelegramPendingCount] = useState(0);
-  const [openGroupMenu, setOpenGroupMenu] = useState<'more' | null>(null);
+  const [mobilePickerOpen, setMobilePickerOpen] = useState(false);
+  const [advancedToolsOpen, setAdvancedToolsOpen] = useState<boolean>(() => {
+    const coreSet = new Set<AiHubTab>(['zalo', 'quoteAdvisor', 'taxCheck', 'qa', 'telegram']);
+    return !coreSet.has(initialTab);
+  });
   const [inlineRecording, setInlineRecording] = useState(false);
   const [inlineTranscribing, setInlineTranscribing] = useState(false);
   const inlineRecorderRef = useRef<MediaRecorder | null>(null);
@@ -412,7 +413,12 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   };
 
   useEffect(() => {
-    setActiveTab(!isAdminUser && initialTab === 'telegram' ? 'zalo' : initialTab);
+    const targetTab: AiHubTab = !isAdminUser && initialTab === 'telegram' ? 'zalo' : initialTab;
+    setActiveTab(targetTab);
+    const coreSet = new Set<AiHubTab>(['zalo', 'quoteAdvisor', 'taxCheck', 'qa', 'telegram']);
+    if (!coreSet.has(targetTab)) {
+      setAdvancedToolsOpen(true);
+    }
   }, [initialTab, initialTabRequestKey, isAdminUser]);
 
   useEffect(() => {
@@ -424,11 +430,11 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       if (aiMenuBarRef.current && !aiMenuBarRef.current.contains(e.target as Node)) {
-        setOpenGroupMenu(null);
+        setMobilePickerOpen(false);
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenGroupMenu(null);
+      if (e.key === 'Escape') setMobilePickerOpen(false);
     };
     document.addEventListener('click', handleOutside);
     document.addEventListener('keydown', handleEsc);
@@ -921,230 +927,419 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   const equipAfterTaxNum = Math.round(equipFeeNum * (1 + taxRateNum / 100));
   const totalAfterTax = subtotalPreTax + serviceTaxNum + equipAfterTaxNum;
 
+  const coreTools: Array<{
+    id: AiHubTab;
+    label: string;
+    desc: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
+    {
+      id: 'zalo',
+      label: 'Bóc tách Zalo',
+      desc: 'Dán tin nhắn hoặc ảnh Zalo để AI tự điền thông tin khách hàng & hợp đồng',
+      icon: Wand2,
+    },
+    {
+      id: 'quoteAdvisor',
+      label: 'Tư vấn Báo giá',
+      desc: 'Gợi ý gói cước VNPT phù hợp và tính nhanh báo giá cho khách hàng',
+      icon: Calculator,
+    },
+    {
+      id: 'taxCheck',
+      label: 'Đối soát MST (Thuế)',
+      desc: 'Kiểm tra chéo mã số thuế và tên doanh nghiệp chuẩn xác',
+      icon: ShieldAlert,
+    },
+    {
+      id: 'qa',
+      label: 'Hỏi – đáp số liệu',
+      desc: 'Tra cứu nhanh doanh thu, công nợ, gia hạn và tiến độ KPI',
+      icon: MessageSquareText,
+    },
+    ...(isAdminUser
+      ? [
+          {
+            id: 'telegram' as const,
+            label: 'Bot Telegram',
+            desc: 'Nhận yêu cầu từ Telegram, tự bóc tách và xuất hợp đồng',
+            icon: Send,
+            badge: telegramPendingCount,
+          },
+        ]
+      : []),
+  ];
+
+  const advancedGroups: Array<{
+    title: string;
+    items: Array<{
+      id: AiHubTab;
+      label: string;
+      desc: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }>;
+  }> = [
+    {
+      title: 'Hồ sơ & Đối soát',
+      items: [
+        {
+          id: 'templateBuilder',
+          label: 'Tạo Hợp đồng mẫu',
+          desc: 'Tự động gắn biến chuẩn cho phôi hợp đồng Word (.docx)',
+          icon: FileUp,
+        },
+        {
+          id: 'importDoc',
+          label: 'Đọc HĐ cũ / Biên bản',
+          desc: 'Trích xuất thông tin từ hợp đồng cũ hoặc biên bản bàn giao',
+          icon: FileSearch,
+        },
+        {
+          id: 'reconcile',
+          label: 'Đối soát Chuyển khoản',
+          desc: 'Khớp sao kê chuyển khoản với các hợp đồng công nợ',
+          icon: Landmark,
+        },
+        {
+          id: 'audit',
+          label: 'Kiểm tra chéo hồ sơ',
+          desc: 'Rà soát thiếu sót dữ liệu, MST hoặc hồ sơ chưa hoàn chỉnh',
+          icon: ShieldCheck,
+        },
+      ],
+    },
+    {
+      title: 'Bán hàng & KPI',
+      items: [
+        {
+          id: 'outreach',
+          label: 'Soạn CSKH & Bán chéo',
+          desc: 'Gợi ý lời nhắn chăm sóc khách hàng và giới thiệu thêm dịch vụ',
+          icon: MessageCircle,
+        },
+        {
+          id: 'industryProposal',
+          label: 'Giải pháp theo ngành',
+          desc: 'Tư vấn bộ dịch vụ số VNPT theo từng lĩnh vực khách hàng',
+          icon: Briefcase,
+        },
+        {
+          id: 'rfqChecklist',
+          label: 'Checklist Chào giá',
+          desc: 'Tổng hợp danh mục hồ sơ từ công văn mời chào giá / dự án',
+          icon: ClipboardList,
+        },
+        {
+          id: 'kpiPlan',
+          label: 'Báo cáo & Kế hoạch KPI',
+          desc: 'Tóm tắt hiệu suất kỳ lương và đề xuất kế hoạch hoàn thành chỉ tiêu',
+          icon: Target,
+        },
+      ],
+    },
+    {
+      title: 'Đa phương tiện',
+      items: [
+        {
+          id: 'voiceHub',
+          label: 'Giọng nói AI',
+          desc: 'Ghi âm hoặc tải tệp âm thanh để chuyển giọng nói thành văn bản',
+          icon: Mic,
+        },
+        {
+          id: 'posterStudio',
+          label: 'Tạo Poster VNPT',
+          desc: 'Thiết kế nhanh ấn phẩm giới thiệu dịch vụ VNPT theo mẫu',
+          icon: Palette,
+        },
+      ],
+    },
+  ];
+
+  const allAdvancedItems = advancedGroups.flatMap((g) => g.items);
+  const allAiTools = [...coreTools, ...allAdvancedItems];
+  const currentToolMeta = allAiTools.find((t) => t.id === activeTab) || coreTools[0];
+  const isAdvancedActive = allAdvancedItems.some((t) => t.id === activeTab);
+
+  const handleSelectAiTab = (tabId: AiHubTab) => {
+    setActiveTab(tabId);
+    setMobilePickerOpen(false);
+    if (allAdvancedItems.some((t) => t.id === tabId)) {
+      setAdvancedToolsOpen(true);
+    }
+  };
+
   return (
     <section
-      aria-label="Trợ lý AI bóc tách tin nhắn Zalo"
-      className="bg-white rounded-xl border border-slate-200 shadow-xs flex-1 flex flex-col"
+      aria-label="Trợ lý AI VNPT"
+      className="bg-white rounded-xl border border-slate-200 flex-1 flex flex-col lg:flex-row overflow-hidden min-h-0"
     >
-      {/* Streamlined Single-Row AI Mode Bar (Scrollable primary tabs + 1 unified More menu) */}
-      <div
-        ref={aiMenuBarRef}
-        {...dashBarEventProps}
-        className="boat-dashboard-bar rounded-t-xl px-2.5 sm:px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2"
-      >
-        <div className="flex items-center gap-1 flex-1 min-w-0">
-          <button
-            type="button"
-            onClick={onBackToRecords}
-            title="Quay lại Bảng công việc"
-            aria-label="Quay lại Bảng công việc"
-            className="lg:hidden h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center cursor-pointer shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-          </button>
+      {/* Desktop Calm Left Tool Sidebar */}
+      <aside className="hidden lg:flex lg:w-[232px] lg:shrink-0 flex-col border-r border-slate-200 bg-slate-50/60">
+        <div className="px-3.5 py-3 border-b border-slate-200/80 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-4 h-4 text-[#005aab] shrink-0" />
+            <span className="text-xs font-bold text-slate-900 truncate">Trợ lý AI</span>
+          </div>
+          <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+            {allAiTools.length} công cụ
+          </span>
+        </div>
 
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar flex-1 min-w-0 py-0.5">
-            {[
-              { id: 'zalo' as const, label: 'Bóc tách Zalo', icon: Wand2 },
-              { id: 'posterStudio' as const, label: 'Tạo Poster', icon: Palette },
-              { id: 'voiceHub' as const, label: 'Giọng nói', icon: Mic },
-              { id: 'quoteAdvisor' as const, label: 'Báo giá', icon: Calculator },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
+          {/* Core Daily Tools */}
+          <div className="space-y-0.5">
+            <div className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
+              Dùng thường xuyên
+            </div>
+            {coreTools.map((tool) => {
+              const Icon = tool.icon;
+              const active = activeTab === tool.id;
               return (
                 <button
-                  key={tab.id}
+                  key={tool.id}
                   type="button"
-                  data-active={active}
-                  onClick={() => {
-                    setOpenGroupMenu(null);
-                    setActiveTab(tab.id);
-                  }}
-                  className={`h-9 sm:h-8 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition ${
+                  onClick={() => handleSelectAiTab(tool.id)}
+                  className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
                     active
-                      ? 'bg-[#005aab] text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                      ? 'bg-[#005aab] text-white'
+                      : 'text-slate-700 hover:bg-white hover:text-slate-900'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tab.label}</span>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        active ? 'text-white' : 'text-slate-500'
+                      }`}
+                    />
+                    <span className="truncate">{tool.label}</span>
+                  </span>
+                  {typeof tool.badge === 'number' && tool.badge > 0 && (
+                    <span
+                      className={`text-[11px] font-bold tabular-nums shrink-0 ${
+                        active ? 'text-sky-100' : 'text-amber-600'
+                      }`}
+                    >
+                      {tool.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
-        </div>
 
-        {/* Right Controls: Unified Secondary Features Menu + Quick Reset */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {(() => {
-            const docAndCheckItems = [
-              ...(isAdminUser
-                ? [{ id: 'telegram' as const, label: 'Bot Telegram', icon: Send, badge: telegramPendingCount }]
-                : []),
-              { id: 'templateBuilder' as const, label: 'Tạo Hợp đồng mẫu', icon: FileUp },
-              { id: 'taxCheck' as const, label: 'Đối soát MST (Thuế)', icon: ShieldAlert },
-              { id: 'reconcile' as const, label: 'Đối soát Chuyển khoản', icon: Landmark },
-              { id: 'audit' as const, label: 'Kiểm tra chéo hồ sơ', icon: ShieldCheck },
-              { id: 'importDoc' as const, label: 'Đọc HĐ cũ / Biên bản', icon: FileSearch },
-            ];
-            const salesAndKpiItems = [
-              { id: 'outreach' as const, label: 'Soạn CSKH & Bán chéo', icon: MessageCircle },
-              { id: 'industryProposal' as const, label: 'Giải pháp theo ngành', icon: Briefcase },
-              { id: 'rfqChecklist' as const, label: 'Checklist Công văn / Chào giá', icon: ClipboardList },
-              { id: 'qa' as const, label: 'Hỏi – đáp số liệu & KPI', icon: MessageSquareText },
-              { id: 'kpiPlan' as const, label: 'Báo cáo & Kế hoạch KPI', icon: Target },
-            ];
-            const allExtraItems = [...docAndCheckItems, ...salesAndKpiItems];
-            const activeExtra = allExtraItems.find((i) => i.id === activeTab);
-
-            return (
-              <div className="relative">
-                <button
-                  type="button"
-                  data-active={Boolean(activeExtra)}
-                  onClick={() => setOpenGroupMenu((cur) => (cur === 'more' ? null : 'more'))}
-                  aria-expanded={openGroupMenu === 'more'}
-                  aria-haspopup="menu"
-                  className={`h-9 sm:h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
-                    activeExtra
-                      ? 'bg-blue-50 border-[#005aab]/40 text-[#005aab]'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className="max-w-[110px] sm:max-w-[150px] truncate">
-                    {activeExtra ? activeExtra.label : 'Tính năng khác'}
-                  </span>
-                  {isAdminUser && telegramPendingCount > 0 && !activeExtra && (
-                    <span className="text-[11px] font-bold text-amber-600 tabular-nums">
-                      ({telegramPendingCount})
-                    </span>
-                  )}
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
-                      openGroupMenu === 'more' ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-
-                {openGroupMenu === 'more' && (
-                  <>
-                    <div
-                      className="fixed inset-0 bg-slate-900/35 z-40 sm:hidden"
-                      onClick={() => setOpenGroupMenu(null)}
-                      aria-hidden="true"
-                    />
-                    <div
-                      role="menu"
-                      className="animate-collapse-reveal fixed inset-x-3 top-24 max-h-[72vh] overflow-y-auto sm:inset-auto sm:absolute sm:right-0 sm:top-auto sm:mt-1.5 sm:w-72 sm:max-h-[75vh] rounded-xl bg-white border border-slate-200 shadow-2xl p-2 z-50 space-y-2"
-                    >
-                      <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 sm:hidden">
-                        <span className="text-xs font-bold text-slate-900">Tất cả tính năng AI</span>
-                        <button
-                          type="button"
-                          onClick={() => setOpenGroupMenu(null)}
-                          className="p-1 rounded-md text-slate-400 hover:text-slate-700"
-                          aria-label="Đóng"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      <div>
-                        <div className="px-2 py-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                          Hồ sơ &amp; Đối soát
-                        </div>
-                        <div className="space-y-0.5">
-                          {docAndCheckItems.map((item) => {
-                            const Icon = item.icon;
-                            const isSel = activeTab === item.id;
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setActiveTab(item.id);
-                                  setOpenGroupMenu(null);
-                                }}
-                                className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition ${
-                                  isSel
-                                    ? 'bg-blue-50 text-[#005aab]'
-                                    : 'text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <Icon className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                                  <span className="truncate">{item.label}</span>
-                                </span>
-                                {typeof item.badge === 'number' && item.badge > 0 && (
-                                  <span className="text-[11px] font-bold text-amber-600 tabular-nums">
-                                    {item.badge}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className="pt-1.5 border-t border-slate-100">
-                        <div className="px-2 py-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                          Bán hàng &amp; Báo cáo KPI
-                        </div>
-                        <div className="space-y-0.5">
-                          {salesAndKpiItems.map((item) => {
-                            const Icon = item.icon;
-                            const isSel = activeTab === item.id;
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setActiveTab(item.id);
-                                  setOpenGroupMenu(null);
-                                }}
-                                className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center gap-2 cursor-pointer transition ${
-                                  isSel
-                                    ? 'bg-blue-50 text-[#005aab]'
-                                    : 'text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                <Icon className={`w-3.5 h-3.5 shrink-0 ${isSel ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                                <span className="truncate">{item.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })()}
-
-          {activeTab === 'zalo' && (
+          {/* Collapsible Advanced Tools */}
+          <div className="pt-2 border-t border-slate-200/80">
             <button
               type="button"
-              onClick={() => {
-                setDraft(createEmptyDraft(services[0] || ''));
-                setAttachedImagePreview(null);
-                setUnmatchedServiceCandidate('');
-                setManualContractEdited(false);
-              }}
-              title="Làm mới biểu mẫu"
-              className="h-9 sm:h-8 px-2 sm:px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => setAdvancedToolsOpen((prev) => !prev)}
+              aria-expanded={advancedToolsOpen}
+              className={`w-full px-2 py-1.5 rounded-lg text-left text-[11px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
+                isAdvancedActive && !advancedToolsOpen
+                  ? 'text-[#005aab] bg-blue-50/70'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-white/80'
+              }`}
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Làm mới</span>
+              <span>Công cụ chuyên sâu ({allAdvancedItems.length})</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
+                  advancedToolsOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
-          )}
-        </div>
-      </div>
 
-      <div key={activeTab} className="animate-tab-panel flex-1 flex flex-col">
+            {advancedToolsOpen && (
+              <div className="mt-2 space-y-3">
+                {advancedGroups.map((group) => (
+                  <div key={group.title} className="space-y-0.5">
+                    <div className="px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      {group.title}
+                    </div>
+                    {group.items.map((tool) => {
+                      const Icon = tool.icon;
+                      const active = activeTab === tool.id;
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          onClick={() => handleSelectAiTab(tool.id)}
+                          className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                            active
+                              ? 'bg-blue-50 text-[#005aab] font-semibold'
+                              : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                          }`}
+                        >
+                          <Icon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              active ? 'text-[#005aab]' : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate">{tool.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Clean Single-Row Active Tool Header (+ Mobile Tool Picker) */}
+        <div
+          ref={aiMenuBarRef}
+          className="px-3 sm:px-4 py-2.5 bg-slate-50/60 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={onBackToRecords}
+              title="Quay lại Bảng công việc"
+              aria-label="Quay lại Bảng công việc"
+              className="lg:hidden h-8 w-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+
+            {/* Mobile / Tablet Compact Tool Switcher */}
+            <div className="relative lg:hidden min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setMobilePickerOpen((prev) => !prev)}
+                aria-expanded={mobilePickerOpen}
+                aria-haspopup="menu"
+                className="h-8 max-w-full px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-900 inline-flex items-center gap-2 cursor-pointer"
+              >
+                <currentToolMeta.icon className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                <span className="truncate">{currentToolMeta.label}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                    mobilePickerOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {mobilePickerOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 bg-slate-900/35 z-40"
+                    onClick={() => setMobilePickerOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    role="menu"
+                    className="animate-collapse-reveal fixed inset-x-3 top-24 max-h-[72vh] overflow-y-auto sm:inset-auto sm:absolute sm:left-0 sm:top-auto sm:mt-1.5 sm:w-72 rounded-xl bg-white border border-slate-200 shadow-2xl p-2 z-50 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 sm:hidden">
+                      <span className="text-xs font-bold text-slate-900">Chọn công cụ AI</span>
+                      <button
+                        type="button"
+                        onClick={() => setMobilePickerOpen(false)}
+                        className="p-1 rounded-md text-slate-400 hover:text-slate-700"
+                        aria-label="Đóng"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-0.5">
+                      <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Dùng thường xuyên
+                      </div>
+                      {coreTools.map((tool) => {
+                        const Icon = tool.icon;
+                        const active = activeTab === tool.id;
+                        return (
+                          <button
+                            key={tool.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => handleSelectAiTab(tool.id)}
+                            className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer ${
+                              active ? 'bg-blue-50 text-[#005aab]' : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#005aab]' : 'text-slate-500'}`} />
+                              <span className="truncate">{tool.label}</span>
+                            </span>
+                            {typeof tool.badge === 'number' && tool.badge > 0 && (
+                              <span className="text-[11px] font-bold text-amber-600 tabular-nums">
+                                {tool.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {advancedGroups.map((group) => (
+                      <div key={group.title} className="pt-1.5 border-t border-slate-100 space-y-0.5">
+                        <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          {group.title}
+                        </div>
+                        {group.items.map((tool) => {
+                          const Icon = tool.icon;
+                          const active = activeTab === tool.id;
+                          return (
+                            <button
+                              key={tool.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => handleSelectAiTab(tool.id)}
+                              className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium flex items-center gap-2 cursor-pointer ${
+                                active
+                                  ? 'bg-blue-50 text-[#005aab] font-semibold'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#005aab]' : 'text-slate-400'}`} />
+                              <span className="truncate">{tool.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Desktop Clean Tool Title & 1-Line Purpose */}
+            <div className="hidden lg:flex items-baseline gap-2.5 min-w-0">
+              <h2 className="text-sm font-bold text-slate-900 whitespace-nowrap">
+                {currentToolMeta.label}
+              </h2>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <p className="text-xs text-slate-500 truncate">{currentToolMeta.desc}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeTab === 'zalo' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(createEmptyDraft(services[0] || ''));
+                  setAttachedImagePreview(null);
+                  setUnmatchedServiceCandidate('');
+                  setManualContractEdited(false);
+                }}
+                title="Làm mới biểu mẫu"
+                className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Làm mới</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div key={activeTab} className="animate-tab-panel flex-1 flex flex-col min-w-0">
       {isAdminUser && activeTab === 'telegram' ? (
         <AiTelegramBotPanel
           isAdminUser={isAdminUser}
@@ -1343,7 +1538,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <ClipboardPaste className="w-4 h-4 text-indigo-600" />
+                <ClipboardPaste className="w-4 h-4 text-[#005aab]" />
                 <span>1. Tin nhắn Zalo khách hàng gửi</span>
               </span>
               <div className="flex items-center gap-1.5">
@@ -1351,10 +1546,10 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                   type="button"
                   disabled={inlineTranscribing}
                   onClick={() => void handleToggleInlineVoice()}
-                  className={`h-7 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 ${
+                  className={`h-7 px-2 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-60 transition ${
                     inlineRecording
                       ? 'bg-rose-600 text-white border-rose-600'
-                      : 'bg-white hover:bg-rose-50 border-slate-200 text-rose-700'
+                      : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
                   }`}
                 >
                   {inlineTranscribing ? (
@@ -1362,7 +1557,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                   ) : inlineRecording ? (
                     <MicOff className="w-3 h-3" />
                   ) : (
-                    <Mic className="w-3 h-3" />
+                    <Mic className="w-3 h-3 text-slate-500" />
                   )}
                   <span>
                     {inlineTranscribing ? 'Đang chép...' : inlineRecording ? 'Dừng nói' : 'Nói nhanh'}
@@ -1371,17 +1566,17 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void handlePasteFromClipboard()}
-                  className="h-7 px-2 rounded-md bg-white hover:bg-blue-50 border border-slate-200 text-[11px] font-semibold text-[#005aab] inline-flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 cursor-pointer transition"
                 >
-                  <ClipboardPaste className="w-3 h-3" />
+                  <ClipboardPaste className="w-3 h-3 text-slate-500" />
                   <span>Dán nhanh</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => imageInputRef.current?.click()}
-                  className="h-7 px-2 rounded-md bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-semibold text-indigo-700 inline-flex items-center gap-1 cursor-pointer"
+                  className="h-7 px-2 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700 inline-flex items-center gap-1 cursor-pointer transition"
                 >
-                  <ImagePlus className="w-3 h-3" />
+                  <ImagePlus className="w-3 h-3 text-slate-500" />
                   <span>Ảnh Zalo</span>
                 </button>
                 <input
@@ -1405,11 +1600,11 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                 }
               }}
               placeholder="Ví dụ: Em làm giúp anh chữ ký số VNPT-CA cấp mới gói 3 năm cho MST 1801234567, đầu mối chị Lan 0912345678..."
-              className="w-full p-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+              className="w-full p-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#005aab]/15 focus:border-[#005aab]"
             />
 
             {attachedImagePreview && (
-              <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white border border-indigo-200">
+              <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white border border-slate-200">
                 <div className="flex items-center gap-2 min-w-0">
                   <img
                     src={attachedImagePreview.dataUrl}
@@ -1434,7 +1629,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
               type="button"
               disabled={analyzing}
               onClick={() => void handleAnalyzeZalo()}
-              className="w-full h-10 rounded-xl bg-gradient-to-r from-[#005aab] to-indigo-600 hover:from-[#00488a] hover:to-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-60"
+              className="w-full h-10 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
             >
               {analyzing ? (
                 <>
@@ -1444,14 +1639,14 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
               ) : (
                 <>
                   <Wand2 className="w-4 h-4" />
-                  <span>AI Bóc Tách &amp; Tự Động Điền (Ctrl + Enter)</span>
+                  <span>Phân tích &amp; Tự động điền (Ctrl + Enter)</span>
                 </>
               )}
             </button>
 
             <div className="space-y-1.5 pt-1">
-              <div className="text-[10.5px] font-semibold text-slate-500">
-                Thử nhanh với tin nhắn mẫu:
+              <div className="text-[11px] font-medium text-slate-500">
+                Mẫu thử nhanh:
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {SAMPLE_ZALO_MESSAGES.map((sample) => (
@@ -1461,7 +1656,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                     onClick={() =>
                       setDraft((prev) => ({ ...prev, zaloRawText: sample.text }))
                     }
-                    className="px-2 py-1 rounded-md bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-medium text-slate-700 cursor-pointer"
+                    className="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-600 cursor-pointer transition"
                   >
                     {sample.label}
                   </button>
@@ -2225,7 +2420,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                     openFullModal: false,
                   })
                 }
-                className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                className="h-9 px-3 rounded-lg bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Đưa vào Công việc</span>
@@ -2234,9 +2429,9 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
               <button
                 type="button"
                 onClick={() => void onExportContractOnly(draft)}
-                className="h-9 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                className="h-9 px-3 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
               >
-                <FileSignature className="w-3.5 h-3.5" />
+                <FileSignature className="w-3.5 h-3.5 text-[#005aab]" />
                 <span>Xuất Hợp đồng</span>
               </button>
 
@@ -2248,7 +2443,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                     openFullModal: false,
                   })
                 }
-                className="h-9 px-3.5 rounded-lg btn-primary-vnpt text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                className="h-9 px-3.5 rounded-lg btn-primary-vnpt text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Lưu CV &amp; Xuất HĐ</span>
@@ -2258,6 +2453,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
         </div>
       </div>
       )}
+        </div>
       </div>
     </section>
   );
