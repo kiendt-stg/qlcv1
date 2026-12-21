@@ -598,7 +598,7 @@ export default function App() {
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [contractMenuOpen, setContractMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
-  const [headerScrolled, setHeaderScrolled] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
   const [driveConnected, setDriveConnected] = useState<boolean>(() => isDriveConnected());
   const [driveUserEmail, setDriveUserEmail] = useState<string>(
     () => getCurrentDriveUser()?.email || getLinkedDriveEmail() || ''
@@ -855,13 +855,26 @@ export default function App() {
         setDashboardTargetEditOpen(false);
       }
     };
+    let scrollRafId = 0;
+    let lastHeaderScrolled = false;
+    const syncHeaderScroll = () => {
+      scrollRafId = 0;
+      const isScrolled = window.scrollY > 8;
+      if (isScrolled !== lastHeaderScrolled) {
+        lastHeaderScrolled = isScrolled;
+        headerRef.current?.classList.toggle('is-scrolled', isScrolled);
+      }
+    };
     const handleScroll = () => {
-      setHeaderScrolled(window.scrollY > 8);
+      if (!scrollRafId) {
+        scrollRafId = window.requestAnimationFrame(syncHeaderScroll);
+      }
     };
     document.addEventListener('click', handleOutsideClick);
     document.addEventListener('keydown', handleEsc);
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
+      if (scrollRafId) window.cancelAnimationFrame(scrollRafId);
       document.removeEventListener('click', handleOutsideClick);
       document.removeEventListener('keydown', handleEsc);
       window.removeEventListener('scroll', handleScroll);
@@ -1296,9 +1309,10 @@ export default function App() {
     };
 
     const markUserActivity = () => {
-      if (checkIdleTimeout()) return;
       const nowMs = Date.now();
+      // Fast-path in-memory throttle BEFORE any synchronous localStorage read/write
       if (nowMs - lastActivityAtRef.current < 5000) return;
+      if (checkIdleTimeout()) return;
       lastActivityAtRef.current = nowMs;
       safeStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(nowMs));
     };
@@ -4855,6 +4869,9 @@ export default function App() {
     const containerEl = tableScrollRef.current;
     if (!containerEl) return;
 
+    // Attach non-passive wheel interceptor ONLY while Shift is held so normal scrolling
+    // stays 100% on the browser compositor thread without main-thread wheel blocking.
+    let wheelAttached = false;
     const handleShiftWheel = (e: WheelEvent) => {
       if (!e.shiftKey) return;
       if (containerEl.scrollWidth <= containerEl.clientWidth + 2) return;
@@ -4864,10 +4881,34 @@ export default function App() {
         containerEl.scrollLeft += delta;
       }
     };
-    containerEl.addEventListener('wheel', handleShiftWheel, { passive: false });
+    const attachWheel = () => {
+      if (!wheelAttached) {
+        wheelAttached = true;
+        containerEl.addEventListener('wheel', handleShiftWheel, { passive: false });
+      }
+    };
+    const detachWheel = () => {
+      if (wheelAttached) {
+        wheelAttached = false;
+        containerEl.removeEventListener('wheel', handleShiftWheel);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') attachWheel();
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Shift') detachWheel();
+    };
+
+    window.addEventListener('keydown', onKeyDown, { passive: true });
+    window.addEventListener('keyup', onKeyUp, { passive: true });
+    window.addEventListener('blur', detachWheel, { passive: true });
 
     return () => {
-      containerEl.removeEventListener('wheel', handleShiftWheel);
+      detachWheel();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', detachWheel);
     };
   }, [displayMode, isAdminPortalMode, activeUsername]);
 
@@ -5029,8 +5070,9 @@ export default function App() {
 
       {/* MAIN WORKSPACE HEADER (Unified Single-Row Navigation on Desktop) */}
       <header
+        ref={headerRef}
         {...dashBarEventProps}
-        className={`workspace-header boat-dashboard-bar boat-dashboard-bar--header sticky top-0 z-30 ${headerScrolled ? 'is-scrolled' : ''}`}
+        className="workspace-header boat-dashboard-bar boat-dashboard-bar--header sticky top-0 z-30"
       >
         <VnptHeaderAmbientIcons />
         <WorkspaceScrollProgressBar />
@@ -7497,7 +7539,6 @@ export default function App() {
 
         {/* 3A. DESKTOP MAIN DATA TABLE */}
         {displayMode === 'table' ? (
-          <ScrollReveal direction="scale" delayMs={65} className="flex-1 flex flex-col min-h-[460px]">
           <section className="studio-surface flex-1 flex flex-col overflow-hidden min-h-[460px]">
             {/* Compact Ledger Status & Controls Strip */}
             <div className="px-3.5 py-2 bg-[#f7f8fa]/90 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -7521,36 +7562,43 @@ export default function App() {
                     {contractDateSortOrder === 'asc' ? 'Cũ đến mới' : 'Mới đến cũ'}
                   </span>
                 </button>
-                {tableHScroll.hasOverflow && (
-                  <>
-                    <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
-                    <div className="hidden sm:inline-flex items-center gap-1 studio-recessed rounded-lg p-0.5">
-                      <button
-                        type="button"
-                        disabled={!tableHScroll.canScrollLeft}
-                        onClick={() => tableHScroll.scrollByDelta(-380)}
-                        title="Cuộn bảng sang trái"
-                        aria-label="Cuộn bảng sang trái"
-                        className="w-5 h-5 rounded-md inline-flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#005aab] disabled:opacity-35 transition cursor-pointer disabled:cursor-default"
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="text-[10px] font-medium text-slate-500 px-1 tabular-nums select-none">
-                        {Math.round(tableHScroll.progress * 100)}%
-                      </span>
-                      <button
-                        type="button"
-                        disabled={!tableHScroll.canScrollRight}
-                        onClick={() => tableHScroll.scrollByDelta(380)}
-                        title="Cuộn bảng sang phải"
-                        aria-label="Cuộn bảng sang phải"
-                        className="w-5 h-5 rounded-md inline-flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#005aab] disabled:opacity-35 transition cursor-pointer disabled:cursor-default"
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </>
-                )}
+                <div
+                  ref={tableHScroll.controlsWrapRef}
+                  style={{ display: 'none' }}
+                  className="hidden sm:inline-flex items-center gap-2"
+                >
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <div className="inline-flex items-center gap-1 studio-recessed rounded-lg p-0.5">
+                    <button
+                      ref={tableHScroll.leftBtnRef}
+                      type="button"
+                      disabled
+                      onClick={() => tableHScroll.scrollByDelta(-380)}
+                      title="Cuộn bảng sang trái"
+                      aria-label="Cuộn bảng sang trái"
+                      className="w-5 h-5 rounded-md inline-flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#005aab] disabled:opacity-35 transition cursor-pointer disabled:cursor-default"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span
+                      ref={tableHScroll.percentLabelRef}
+                      className="text-[10px] font-medium text-slate-500 px-1 tabular-nums select-none"
+                    >
+                      0%
+                    </span>
+                    <button
+                      ref={tableHScroll.rightBtnRef}
+                      type="button"
+                      disabled
+                      onClick={() => tableHScroll.scrollByDelta(380)}
+                      title="Cuộn bảng sang phải"
+                      aria-label="Cuộn bảng sang phải"
+                      className="w-5 h-5 rounded-md inline-flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#005aab] disabled:opacity-35 transition cursor-pointer disabled:cursor-default"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 text-slate-600 whitespace-nowrap">
@@ -7570,30 +7618,32 @@ export default function App() {
             </div>
 
             {/* Live Horizontal Scroll Progress Hairline */}
-            {tableHScroll.hasOverflow && (
-              <div className="h-[2px] w-full bg-slate-200/70 overflow-hidden shrink-0" aria-hidden="true">
-                <div
-                  className="h-full bg-gradient-to-r from-[#005aab] to-sky-400 origin-left transition-transform duration-100"
-                  style={{
-                    transform: `scaleX(${Math.max(0.06, tableHScroll.progress).toFixed(3)})`,
-                  }}
-                />
-              </div>
-            )}
+            <div
+              ref={tableHScroll.hairlineWrapRef}
+              style={{ display: 'none' }}
+              className="h-[2px] w-full bg-slate-200/70 overflow-hidden shrink-0"
+              aria-hidden="true"
+            >
+              <div
+                ref={tableHScroll.hairlineBarRef}
+                className="h-full bg-gradient-to-r from-[#005aab] to-sky-400 origin-left"
+                style={{ transform: 'scaleX(0.06)' }}
+              />
+            </div>
 
             <div className="relative flex-1 flex flex-col min-h-0">
               {/* Dynamic Left/Right Scroll Edge Shadow Curtains */}
               <div
+                ref={tableHScroll.leftShadowRef}
                 aria-hidden="true"
-                className={`table-edge-fade-left pointer-events-none absolute inset-y-0 left-0 w-5 z-20 transition-opacity duration-200 ${
-                  tableHScroll.canScrollLeft ? 'opacity-100' : 'opacity-0'
-                }`}
+                style={{ opacity: 0 }}
+                className="table-edge-fade-left pointer-events-none absolute inset-y-0 left-0 w-5 z-20 transition-opacity duration-200"
               />
               <div
+                ref={tableHScroll.rightShadowRef}
                 aria-hidden="true"
-                className={`table-edge-fade-right pointer-events-none absolute inset-y-0 right-0 w-6 z-20 transition-opacity duration-200 ${
-                  tableHScroll.canScrollRight ? 'opacity-100' : 'opacity-0'
-                }`}
+                style={{ opacity: 0 }}
+                className="table-edge-fade-right pointer-events-none absolute inset-y-0 right-0 w-6 z-20 transition-opacity duration-200"
               />
 
               <div
@@ -8170,7 +8220,6 @@ export default function App() {
               </div>
             </div>
           </section>
-          </ScrollReveal>
         ) : (
           /* 3B. MOBILE CARD VIEW SECTION */
           <section className="flex-1 flex flex-col gap-2.5">

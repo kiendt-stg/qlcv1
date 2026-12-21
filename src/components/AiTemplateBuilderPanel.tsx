@@ -418,6 +418,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const lineInputRefs = useRef<Record<string, HTMLInputElement | HTMLTextAreaElement | null>>({});
   const editorBodyRef = useRef<HTMLDivElement | null>(null);
   const wordScrollRef = useRef<HTMLDivElement | null>(null);
+  const wordScrollRafRef = useRef<number>(0);
   const wordHostRef = useRef<HTMLDivElement | null>(null);
   const floatingPopoverRef = useRef<HTMLDivElement | null>(null);
   const pickerSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -2019,34 +2020,38 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   };
 
   const handleWordPaneScroll = () => {
-    const scrollEl = wordScrollRef.current;
-    if (!scrollEl || renderedPageCount <= 1) return;
-    const containerRect = scrollEl.getBoundingClientRect();
-    const probeY = containerRect.top + Math.min(180, containerRect.height * 0.35);
+    if (renderedPageCount <= 1) return;
+    if (wordScrollRafRef.current) return;
+    wordScrollRafRef.current = window.requestAnimationFrame(() => {
+      wordScrollRafRef.current = 0;
+      const scrollEl = wordScrollRef.current;
+      if (!scrollEl) return;
+      const containerRect = scrollEl.getBoundingClientRect();
+      const probeY = containerRect.top + Math.min(180, containerRect.height * 0.35);
 
-    const pageEls = isPdfOverlayMode
-      ? Array.from(scrollEl.querySelectorAll('[data-pdf-page-index]'))
-      : Array.from(scrollEl.querySelectorAll('section.docx'));
+      const pageEls = isPdfOverlayMode
+        ? scrollEl.querySelectorAll('[data-pdf-page-index]')
+        : scrollEl.querySelectorAll('section.docx');
 
-    if (pageEls.length === 0) return;
+      if (pageEls.length === 0) return;
 
-    let detectedPage = 1;
-    let bestDist = Infinity;
-    pageEls.forEach((el, idx) => {
-      const r = el.getBoundingClientRect();
-      if (r.top <= probeY && r.bottom >= probeY) {
-        detectedPage = idx + 1;
-        bestDist = -1;
-      } else if (bestDist >= 0) {
+      let detectedPage = 1;
+      let bestDist = Infinity;
+      for (let idx = 0; idx < pageEls.length; idx++) {
+        const r = pageEls[idx].getBoundingClientRect();
+        if (r.top <= probeY && r.bottom >= probeY) {
+          detectedPage = idx + 1;
+          break;
+        }
         const dist = Math.min(Math.abs(r.top - probeY), Math.abs(r.bottom - probeY));
         if (dist < bestDist) {
           bestDist = dist;
           detectedPage = idx + 1;
         }
       }
-    });
 
-    setActivePageNumber((prev) => (prev === detectedPage ? prev : detectedPage));
+      setActivePageNumber((prev) => (prev === detectedPage ? prev : detectedPage));
+    });
   };
 
   const jumpToPage = (pageNum: number) => {
@@ -3595,12 +3600,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             <div
               ref={wordScrollRef}
               onScroll={handleWordPaneScroll}
-              className={`w-full lg:flex-1 min-w-0 min-h-0 flex-1 bg-slate-200/80 overflow-y-auto relative ${
+              className={`w-full lg:flex-1 min-w-0 min-h-0 flex-1 bg-slate-200/80 overflow-y-auto overscroll-contain relative ${
                 wordZoomMode === 'FIT' ? 'overflow-x-hidden' : 'overflow-x-auto'
               }`}
             >
               {/* Sticky Multi-Page Navigator & Word Mode Bar */}
-              <div className="sticky top-0 z-30 bg-slate-200/95 backdrop-blur-xs border-b border-slate-300/80 px-3 py-2 space-y-1.5 shadow-2xs">
+              <div className="sticky top-0 z-30 bg-slate-200 border-b border-slate-300/90 px-3 py-2 space-y-1.5 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-slate-700">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     {!isPdfOverlayMode && !showSamplePreview && (
