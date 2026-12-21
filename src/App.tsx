@@ -138,6 +138,7 @@ import {
   StatusBucketKey,
   WorkspaceDashboardCharts,
 } from './components/WorkspaceDashboardCharts';
+import { OdometerText } from './components/StudioMotionWidgets';
 import {
   ADMIN_SUPPORT_PHONE,
   AUTO_SYNC_INTERVAL_MS,
@@ -5648,9 +5649,9 @@ export default function App() {
 
       {/* MAIN DASHBOARD & TABLE CONTENT */}
       <main
-        className={`flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-2 sm:px-3 lg:px-4 pt-1.5 sm:py-2 ${
-          isAdminPortalMode ? 'pb-20 lg:pb-3' : 'pb-20 lg:pb-2.5'
-        } gap-1.5`}
+        className={`flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-2.5 sm:px-3.5 lg:px-4 pt-2 sm:py-2.5 ${
+          isAdminPortalMode ? 'pb-20 lg:pb-3.5' : 'pb-20 lg:pb-3'
+        } gap-2.5`}
       >
         {isRestoringSession && !activeUsername ? (
           <div className="space-y-3 animate-pulse" aria-label="Đang khôi phục phiên làm việc">
@@ -6670,7 +6671,7 @@ export default function App() {
         />
 
         {/* 1. KPI SUMMARY LEDGER STRIP */}
-        <section className="relative bg-white rounded-lg border border-slate-200 shrink-0">
+        <section className="studio-surface relative shrink-0">
           <div
             onClick={(e) => {
               if (isBarBackgroundTarget(e.target, e.currentTarget)) {
@@ -6684,8 +6685,8 @@ export default function App() {
                 ? 'Nhấn để mở rộng chỉ số'
                 : 'Nhấn để thu gọn / mở rộng chỉ số'
             }
-            className={`px-2.5 py-1 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
-              isKpiCollapsed ? 'rounded-lg' : 'rounded-t-lg border-b border-slate-200'
+            className={`px-3.5 py-2 bg-[#f7f8fa]/85 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
+              isKpiCollapsed ? 'rounded-2xl' : 'rounded-t-2xl border-b border-slate-200/75'
             }`}
           >
             <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
@@ -6966,8 +6967,8 @@ export default function App() {
           </div>
 
           {!isKpiCollapsed && (
-            <div className="animate-collapse-reveal overflow-hidden rounded-b-lg">
-              <div className={`grid ${kpiColsClass} boat-stagger -mt-px -ml-px`}>
+            <div className="animate-collapse-reveal overflow-hidden rounded-b-2xl">
+              <div className={`grid ${kpiColsClass} boat-stagger gap-2 p-2.5`}>
                 {visibleKpiConfigs.map((cfg) => {
                   const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
                   const isPrimary = PRIMARY_KPI_IDS.has(cfg.id);
@@ -7037,10 +7038,8 @@ export default function App() {
                           safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, String(next));
                         }
                       }}
-                      className={`group text-left px-2.5 py-1.5 sm:px-3 border-t border-l border-slate-200 cursor-pointer interactive-tile ${
-                        isFilterActive
-                          ? 'bg-blue-50/80 ring-1 ring-inset ring-blue-300'
-                          : `${st.card} hover:bg-slate-50/90`
+                      className={`studio-kpi-card group text-left px-3.5 py-2.5 cursor-pointer ${
+                        isFilterActive ? 'studio-kpi-card--active' : ''
                       } ${isFlashing ? 'tile-click-flash' : ''}`}
                     >
                       <div
@@ -7049,13 +7048,13 @@ export default function App() {
                         {cfg.label}
                       </div>
                       <div
-                        className={`tabular-nums tracking-tight ${st.val} mt-0.5 truncate transition-transform duration-150 group-active:scale-[0.98] origin-left ${
+                        className={`tabular-nums tracking-tight ${st.val} mt-1 truncate transition-transform duration-150 group-active:scale-[0.98] origin-left ${
                           isPrimary
-                            ? 'text-sm sm:text-[17px] font-bold'
-                            : 'text-xs sm:text-sm font-semibold'
+                            ? 'text-[15px] sm:text-[18px] font-bold'
+                            : 'text-[13px] sm:text-[15px] font-semibold'
                         }`}
                       >
-                        {kpiValueFormatters[cfg.id]()}
+                        <OdometerText value={kpiValueFormatters[cfg.id]()} />
                       </div>
                     </button>
                   );
@@ -7099,18 +7098,18 @@ export default function App() {
 
         {/* 2. CLEAN SEARCH, PERIOD & DISPLAY BAR */}
         <section
-          className="bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-1.5 shrink-0"
+          className="studio-surface px-3 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
         >
           {/* Group 1: Search & Period */}
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full xl:w-auto xl:flex-1 min-w-0">
             <div className="relative flex items-center w-full sm:w-auto sm:flex-1 min-w-[180px] xl:max-w-[380px] 2xl:max-w-[460px]">
-              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 sm:left-2.5 pointer-events-none" />
+              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 sm:left-3 pointer-events-none" />
               <input
                 type="text"
                 value={filterKeyword}
                 onChange={(e) => setFilterKeyword(e.target.value)}
                 placeholder="Tìm khách hàng, MST, mã TB..."
-                className="h-10 sm:h-8 w-full pl-9 sm:pl-8 pr-8 sm:pr-7 rounded-md border border-slate-300 bg-slate-50 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#005aab]"
+                className="studio-recessed h-10 sm:h-8 w-full pl-9 sm:pl-8.5 pr-8 sm:pr-7 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#005aab]"
               />
               {filterKeyword && (
                 <button
@@ -7403,7 +7402,7 @@ export default function App() {
             </div>
 
             <div
-              className="hidden sm:inline-flex h-8 items-center bg-slate-100 p-0.5 rounded-md border border-slate-200 shrink-0"
+              className="hidden sm:inline-flex h-8 items-center studio-recessed p-0.5 rounded-xl shrink-0"
               role="group"
               aria-label="Chế độ hiển thị"
             >
@@ -7415,9 +7414,9 @@ export default function App() {
                   setDisplayMode('table');
                   safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'table');
                 }}
-                className={`boat-nav-link h-full inline-flex items-center gap-1 px-2.5 rounded text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                className={`h-full inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   displayMode === 'table'
-                    ? 'bg-white text-slate-900 shadow-2xs'
+                    ? 'studio-pill-active text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -7432,9 +7431,9 @@ export default function App() {
                   setDisplayMode('card');
                   safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'card');
                 }}
-                className={`boat-nav-link h-full inline-flex items-center gap-1 px-2.5 rounded text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                className={`h-full inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   displayMode === 'card'
-                    ? 'bg-white text-slate-900 shadow-2xs'
+                    ? 'studio-pill-active text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -7447,7 +7446,7 @@ export default function App() {
 
         {/* Active Payroll Period Rule Banner */}
         {selectedPeriod !== 'ALL' && (
-          <div className="bg-blue-50/80 border border-blue-200 rounded-lg px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="bg-blue-50/85 border border-blue-200/80 rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="text-xs text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
               <span>
                 Kỳ lương <strong className="text-[#005aab]">T{formatPeriodLabel(selectedPeriod)}</strong>
@@ -7480,9 +7479,9 @@ export default function App() {
 
         {/* 3A. DESKTOP MAIN DATA TABLE */}
         {displayMode === 'table' ? (
-          <section className="flex-1 flex flex-col bg-white rounded-lg border border-slate-300/80 shadow-xs overflow-hidden min-h-[460px]">
+          <section className="studio-surface flex-1 flex flex-col overflow-hidden min-h-[460px]">
             {/* Compact Ledger Status & Controls Strip */}
-            <div className="px-2.5 py-1 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="px-3.5 py-2 bg-[#f7f8fa]/90 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2 text-slate-600">
                 <span className="font-semibold text-slate-800 tabular-nums">
                   Bảng kê hợp đồng ({filteredRecords.length})
@@ -7531,7 +7530,7 @@ export default function App() {
               <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
                 <thead className="sticky-thead text-[11px]">
                   <tr>
-                    <th className="sticky-col-stt px-2 py-2 font-semibold text-center border-r border-slate-700 w-[44px] min-w-[44px]">
+                    <th className="sticky-col-stt px-2 py-2.5 font-semibold text-center border-r border-slate-200/90 w-[44px] min-w-[44px]">
                       STT
                     </th>
                     <th
@@ -7542,76 +7541,76 @@ export default function App() {
                           ? 'Đang sắp xếp A-Z (Cũ đến mới) • Nhấn 2 lần để đảo Z-A'
                           : 'Đang sắp xếp Z-A (Mới đến cũ) • Nhấn 2 lần để đảo A-Z'
                       }
-                      className="px-2.5 py-2 font-semibold border-r border-slate-700 cursor-pointer select-none hover:text-sky-200 transition-colors"
+                      className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 cursor-pointer select-none hover:text-[#005aab] transition-colors"
                     >
                       Ngày tạo HĐ
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">
                       Trạng thái hồ sơ
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700">Mã thanh toán</th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700">Mã thuê bao</th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700 min-w-[130px] max-w-[185px]">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Mã thanh toán</th>
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Mã thuê bao</th>
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 min-w-[130px] max-w-[185px]">
                       Loại dịch vụ
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700">MST / CCCD</th>
-                    <th className="sticky-col-customer px-2.5 py-2 font-semibold border-r border-slate-700 min-w-[175px] max-w-[250px]">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">MST / CCCD</th>
+                    <th className="sticky-col-customer px-2.5 py-2.5 font-semibold border-r border-slate-200/90 min-w-[175px] max-w-[250px]">
                       Tên khách hàng
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700 min-w-[110px] max-w-[155px]">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 min-w-[110px] max-w-[155px]">
                       Gói cước
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700 text-right">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
                       Phí DV trước thuế
                     </th>
                     <th
                       title="Số lượng dịch vụ khách hàng sử dụng (có thể nhấn để sửa trực tiếp)"
-                      className="px-2 py-2 font-semibold border-r border-slate-700 text-center"
+                      className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center"
                     >
                       SL dịch vụ
                     </th>
                     <th
                       title="Đơn giá trước thuế = Phí DV trước thuế × SL dịch vụ"
-                      className="px-2.5 py-2 font-semibold border-r border-slate-700 text-right"
+                      className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right"
                     >
                       Đơn giá trước thuế
                     </th>
                     <th
                       title="Tổng tiền sau thuế = Đơn giá trước thuế + Thuế GTGT"
-                      className="px-2.5 py-2 font-semibold border-r border-slate-700 text-right"
+                      className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right"
                     >
                       Tổng tiền sau thuế
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700 text-right">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
                       Phí thiết bị
                     </th>
-                    <th className="px-2 py-2 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
                       SL TB
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700">Ngày xuất HĐ</th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700">Số hóa đơn</th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Ngày xuất HĐ</th>
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Số hóa đơn</th>
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">
                       Ngày thanh toán
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-center">
                       Xác nhận TT
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-center">
                       Chu kỳ / Hết hạn
                     </th>
-                    <th className="px-2 py-2 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
                       % Lương ĐG
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700 text-right">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
                       Lương đơn giá
                     </th>
-                    <th className="px-2 py-2 font-semibold border-r border-slate-700 text-center">
+                    <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
                       % Hoa hồng
                     </th>
-                    <th className="px-2.5 py-2 font-semibold border-r border-slate-700 text-right">
+                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
                       Hoa hồng
                     </th>
-                    <th className="px-2.5 py-2 font-semibold text-center">Thao tác</th>
+                    <th className="px-2.5 py-2.5 font-semibold text-center">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">

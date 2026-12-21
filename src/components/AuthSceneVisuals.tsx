@@ -343,7 +343,7 @@ export const AuthFlashlightToggle: React.FC<AuthFlashlightToggleProps> = ({
         isNight
           ? active
             ? 'Tắt đèn pin soi trang'
-            : 'Bật đèn pin soi toàn trang & tìm cú mèo'
+            : 'Bật đèn pin soi toàn trang & tìm vật phẩm ẩn'
           : active
             ? 'Ẩn mật khẩu'
             : 'Hiện mật khẩu'
@@ -352,7 +352,7 @@ export const AuthFlashlightToggle: React.FC<AuthFlashlightToggleProps> = ({
         isNight
           ? active
             ? 'Tắt đèn pin (đang soi toàn trang)'
-            : 'Bật đèn pin: soi mật khẩu hoặc di chuyển lên/xuống để tìm cú mèo'
+            : 'Bật đèn pin: soi mật khẩu hoặc quét khắp trang để tìm 12 vật phẩm ẩn'
           : active
             ? 'Ẩn mật khẩu'
             : 'Hiện mật khẩu'

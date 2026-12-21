@@ -15,7 +15,7 @@
     margin: 0;
     padding: 0;
     font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background-color: #eaf0f6;
+    background-color: #eceef1;
     color: #0f172a;
     font-size: 14px;
     line-height: 1.45;
@@ -170,11 +170,15 @@
 }
 
 @keyframes modalDialogIn {
-  from {
+  0% {
     opacity: 0;
-    transform: translate3d(0, 26px, 0) scale(0.96);
+    transform: translate3d(0, 18px, 0) scale(0.955);
   }
-  to {
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.006);
+  }
+  100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
   }
@@ -203,31 +207,31 @@
 }
 
 .animate-dashboard-enter {
-  animation: boatFadeBottom 520ms var(--boat-ease-out) both;
+  animation: boatFadeBottom 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-tab-panel {
-  animation: boatFadeBottom 440ms var(--boat-ease-out) both;
+  animation: boatFadeBottom 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-collapse-reveal {
-  animation: boatCurtainReveal 420ms var(--boat-ease-curtain) both;
+  animation: boatCurtainReveal 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-modal-backdrop {
-  animation: modalBackdropIn 280ms var(--boat-ease-out) both;
+  animation: modalBackdropIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-modal-dialog {
-  animation: modalDialogIn 420ms var(--boat-ease-curtain) both;
+  animation: modalDialogIn 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-drawer-left {
-  animation: drawerSlideLeftIn 440ms var(--boat-ease-curtain) both;
+  animation: drawerSlideLeftIn 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-drawer-right {
-  animation: drawerSlideRightIn 440ms var(--boat-ease-curtain) both;
+  animation: drawerSlideRightIn 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Staggered child reveal on grids, KPI strips, and card feeds */
@@ -686,10 +690,13 @@ table {
   position: sticky;
   top: 0;
   z-index: 20;
-  background-color: #1e293b;
-  color: #f8fafc;
-  border-bottom: 2px solid #005aab;
+  background-color: #f3f4f6;
+  color: #334155;
+  border-bottom: 1.5px solid #cbd5e1;
+  border-color: #e2e8f0;
   white-space: nowrap;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .sticky-col-stt {
   position: sticky;
@@ -698,22 +705,24 @@ table {
   width: 48px;
   min-width: 48px;
   max-width: 48px;
-  box-shadow: 1px 0 0 #cbd5e1;
+  box-shadow: 1px 0 0 #e2e8f0;
 }
 .sticky-col-customer {
   position: sticky;
   left: 48px;
   z-index: 14;
-  box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.12);
+  box-shadow: 2px 0 8px -3px rgba(15, 23, 42, 0.08);
 }
 .sticky-thead th.sticky-col-stt {
   z-index: 30;
-  background-color: #0f172a;
+  background-color: #eef0f3;
+  color: #1e293b;
 }
 .sticky-thead th.sticky-col-customer {
   z-index: 29;
-  background-color: #1e293b;
-  box-shadow: 2px 0 6px -2px rgba(0, 0, 0, 0.25);
+  background-color: #f3f4f6;
+  color: #1e293b;
+  box-shadow: 2px 0 8px -3px rgba(15, 23, 42, 0.1);
 }
 
 /* Calm Enterprise Semantic Row Surfaces */
@@ -2824,6 +2833,301 @@ body.dark-theme {
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   Tactile Stone-Pearl Studio Dashboard Surface & Motion Language
+   ========================================================================== */
+.studio-surface {
+  background-color: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  border-radius: 16px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 24px -12px rgba(15, 23, 42, 0.09);
+  transition:
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+.studio-floating-rail {
+  background: linear-gradient(180deg, #f7f8fa 0%, #f2f4f7 100%);
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 6px 24px -10px rgba(15, 23, 42, 0.1),
+    0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.studio-rail-pill-active {
+  background-color: #ffffff;
+  color: #005aab;
+  font-weight: 600;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 10px -3px rgba(15, 23, 42, 0.11),
+    0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.studio-kpi-card {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #ffffff 0%, #f9fafb 100%);
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  border-radius: 14px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 2px 6px -2px rgba(15, 23, 42, 0.05),
+    0 1px 2px rgba(15, 23, 42, 0.03);
+  transition:
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.studio-kpi-card:hover:not(:disabled) {
+  transform: translate3d(0, -2px, 0);
+  border-color: rgba(0, 90, 171, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 10px 22px -10px rgba(15, 23, 42, 0.14),
+    0 2px 5px -1px rgba(0, 90, 171, 0.08);
+}
+
+.studio-kpi-card:active:not(:disabled) {
+  transform: translate3d(0, 0, 0) scale(0.99);
+}
+
+.studio-kpi-card--active {
+  background: linear-gradient(180deg, #f0f7ff 0%, #e7f2fe 100%);
+  border-color: rgba(0, 90, 171, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 6px 16px -8px rgba(0, 90, 171, 0.28);
+}
+
+.studio-recessed {
+  background-color: #f0f2f5;
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.studio-pill-active {
+  background-color: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow:
+    0 2px 6px -2px rgba(15, 23, 42, 0.12),
+    0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.studio-subcard {
+  background: linear-gradient(180deg, #fafbfc 0%, #f4f6f8 100%);
+  border: 1px solid rgba(15, 23, 42, 0.065);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.studio-chart-well {
+  background: linear-gradient(180deg, #f4f6f8 0%, #f9fafb 100%);
+  border: 1px solid rgba(15, 23, 42, 0.055);
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.studio-chart-gridline {
+  stroke: rgba(148, 163, 184, 0.28);
+}
+
+/* Rolling Odometer Number Transition */
+.studio-odometer-strip {
+  transition: transform 580ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+/* Tactile Concentric Radial Dial */
+.studio-radial-dial {
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #eef1f5 65%, #e5e8ee 100%);
+  box-shadow:
+    inset 0 2px 6px rgba(15, 23, 42, 0.07),
+    0 6px 18px -6px rgba(15, 23, 42, 0.12),
+    0 1px 2px rgba(255, 255, 255, 0.9);
+}
+
+.studio-radial-core {
+  background: radial-gradient(circle at 35% 28%, #ffffff 0%, #f6f7f9 100%);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 4px 12px -4px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.studio-radial-track {
+  stroke: rgba(148, 163, 184, 0.22);
+}
+
+.studio-radial-arc {
+  transition: stroke-dashoffset 820ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Smooth SVG Line Draw & Area Reveal */
+@keyframes studioLineDraw {
+  from {
+    stroke-dashoffset: 620;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes studioAreaFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.studio-line-draw {
+  stroke-dasharray: 620;
+  stroke-dashoffset: 0;
+  animation: studioLineDraw 760ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.studio-area-fade {
+  animation: studioAreaFade 640ms ease-out both;
+}
+
+/* Smooth Bar Progress Fill */
+.studio-progress-fill {
+  transition: width 640ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Dark Mode Counterparts for Tactile Studio Surfaces */
+.dark-theme .studio-surface {
+  background-color: #131d31 !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 10px 26px -14px rgba(2, 6, 23, 0.65) !important;
+}
+
+.dark-theme .studio-floating-rail {
+  background: linear-gradient(180deg, #111a2d 0%, #0e1627 100%) !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 10px 28px -12px rgba(2, 6, 23, 0.7) !important;
+}
+
+.dark-theme .studio-rail-pill-active {
+  background-color: #1d2b45 !important;
+  color: #60a5fa !important;
+  border-color: rgba(96, 165, 250, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px -4px rgba(2, 6, 23, 0.55) !important;
+}
+
+.dark-theme .studio-kpi-card {
+  background: linear-gradient(180deg, #162238 0%, #121c30 100%) !important;
+  border-color: rgba(148, 163, 184, 0.15) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 4px 14px -6px rgba(2, 6, 23, 0.55) !important;
+}
+
+.dark-theme .studio-kpi-card:hover:not(:disabled) {
+  border-color: rgba(96, 165, 250, 0.36) !important;
+  background: linear-gradient(180deg, #1a2842 0%, #152137 100%) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 24px -10px rgba(2, 6, 23, 0.72) !important;
+}
+
+.dark-theme .studio-kpi-card--active {
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.22) 0%, rgba(30, 58, 138, 0.24) 100%) !important;
+  border-color: rgba(96, 165, 250, 0.45) !important;
+}
+
+.dark-theme .studio-recessed {
+  background-color: #0b1220 !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
+  box-shadow: inset 0 1px 3px rgba(2, 6, 23, 0.45) !important;
+}
+
+.dark-theme .studio-pill-active {
+  background-color: #1c2a42 !important;
+  border-color: rgba(148, 163, 184, 0.22) !important;
+  box-shadow: 0 2px 8px -2px rgba(2, 6, 23, 0.55) !important;
+}
+
+.dark-theme .studio-subcard {
+  background: linear-gradient(180deg, #111a2c 0%, #0e1626 100%) !important;
+  border-color: rgba(148, 163, 184, 0.14) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03) !important;
+}
+
+.dark-theme .studio-chart-well {
+  background: linear-gradient(180deg, #0c1424 0%, #101a2e 100%) !important;
+  border-color: rgba(148, 163, 184, 0.14) !important;
+}
+
+.dark-theme .studio-chart-gridline {
+  stroke: rgba(148, 163, 184, 0.16);
+}
+
+.dark-theme .studio-radial-dial {
+  background: radial-gradient(circle at 35% 30%, #1b2842 0%, #111b2e 65%, #0b1220 100%) !important;
+  box-shadow:
+    inset 0 2px 8px rgba(2, 6, 23, 0.65),
+    0 8px 20px -8px rgba(2, 6, 23, 0.72) !important;
+}
+
+.dark-theme .studio-radial-core {
+  background: radial-gradient(circle at 35% 28%, #18253d 0%, #111a2d 100%) !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
+  box-shadow: 0 4px 12px -4px rgba(2, 6, 23, 0.65) !important;
+}
+
+.dark-theme .studio-radial-track {
+  stroke: rgba(148, 163, 184, 0.18);
+}
+
+.dark-theme .bg-\[\#f7f8fa\],
+.dark-theme .bg-\[\#f7f8fa\]\/85,
+.dark-theme .bg-\[\#f7f8fa\]\/90,
+.dark-theme .bg-\[\#f6f7f9\]\/85,
+.dark-theme .bg-\[\#f4f5f7\] {
+  background-color: #0e1627 !important;
+}
+
+.dark-theme .bg-white\/75,
+.dark-theme .bg-white\/80,
+.dark-theme .bg-white\/95 {
+  background-color: rgba(19, 29, 49, 0.94) !important;
+}
+
+.dark-theme .sticky-thead th:hover {
+  color: #93c5fd !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-odometer-strip,
+  .studio-radial-arc,
+  .studio-progress-fill,
+  .studio-kpi-card {
+    transition: none !important;
+  }
+  .studio-line-draw,
+  .studio-area-fade {
+    animation: none !important;
+  }
+}
+
 
 
 

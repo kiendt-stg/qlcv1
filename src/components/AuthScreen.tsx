@@ -47,6 +47,14 @@ import {
   AuthPeekingOwl,
   FullPageFlashlightOverlay,
 } from './AuthSceneVisuals';
+import {
+  AuthFlashlightHiddenItemsLayer,
+  AuthFlashlightHuntHud,
+  FLASHLIGHT_TREASURES,
+  SCATTERED_TREASURES,
+  computeBeamIllumination,
+  playTreasureDiscoverySound,
+} from './AuthFlashlightItems';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserAccountData) => Promise<void> | void;
@@ -108,11 +116,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [passwordFocused, setPasswordFocused] = useState(false);
   const [owlHover, setOwlHover] = useState(false);
   const [owlLook, setOwlLook] = useState<{ x: number; y: number }>({ x: 0, y: 0.3 });
+  const [discoveredIds, setDiscoveredIds] = useState<string[]>([]);
+  const [lastFoundName, setLastFoundName] = useState<string | null>(null);
+  const [hintItemId, setHintItemId] = useState<string | null>(null);
 
   const flashlightBtnRef = useRef<HTMLButtonElement>(null);
   const passwordWrapRef = useRef<HTMLDivElement>(null);
   const topOwlRef = useRef<HTMLDivElement>(null);
   const bottomOwlRef = useRef<HTMLDivElement>(null);
+  const discoveredIdsRef = useRef<Set<string>>(new Set());
+  const hintTimerRef = useRef<number | null>(null);
 
   const measureFlashlightOrigin = useCallback(() => {
     const rect = flashlightBtnRef.current?.getBoundingClientRect();
@@ -122,33 +135,102 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     return next;
   }, []);
 
-  const evaluateBeamHits = useCallback((tx: number, ty: number) => {
-    // 1. Check if beam spotlight is shining onto the Password box
-    const pwdRect = passwordWrapRef.current?.getBoundingClientRect();
-    if (pwdRect) {
-      const pad = 30;
-      const hitPwd =
-        tx >= pwdRect.left - pad &&
-        tx <= pwdRect.right + pad &&
-        ty >= pwdRect.top - pad &&
-        ty <= pwdRect.bottom + pad;
-      setIsShiningOnPassword(hitPwd);
-    } else {
-      setIsShiningOnPassword(false);
+  const markTreasureFound = useCallback((id: string) => {
+    if (discoveredIdsRef.current.has(id)) return;
+    const meta = FLASHLIGHT_TREASURES.find((t) => t.id === id);
+    if (!meta) return;
+    discoveredIdsRef.current.add(id);
+    const nextList = Array.from(discoveredIdsRef.current);
+    setDiscoveredIds(nextList);
+    setLastFoundName(meta.name);
+    setHintItemId((prev) => (prev === id ? null : prev));
+    playTreasureDiscoverySound(nextList.length, nextList.length >= FLASHLIGHT_TREASURES.length);
+  }, []);
+
+  const evaluateBeamHits = useCallback(
+    (tx: number, ty: number, originOverride?: { x: number; y: number }) => {
+      // 1. Check if beam spotlight is shining onto the Password box
+      const pwdRect = passwordWrapRef.current?.getBoundingClientRect();
+      if (pwdRect) {
+        const pad = 30;
+        const hitPwd =
+          tx >= pwdRect.left - pad &&
+          tx <= pwdRect.right + pad &&
+          ty >= pwdRect.top - pad &&
+          ty <= pwdRect.bottom + pad;
+        setIsShiningOnPassword(hitPwd);
+      } else {
+        setIsShiningOnPassword(false);
+      }
+
+      // 2. Compute illumination intensity (0..1) for Top Owl & Bottom Owl
+      const calcLit = (el: HTMLDivElement | null) => {
+        if (!el) return 0;
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const d = Math.hypot(tx - cx, ty - cy);
+        return Math.max(0, Math.min(1, 1 - (d - 45) / 145));
+      };
+
+      const nextTopLit = calcLit(topOwlRef.current);
+      const nextBottomLit = calcLit(bottomOwlRef.current);
+      setTopOwlLit(nextTopLit);
+      setBottomOwlLit(nextBottomLit);
+
+      if (nextTopLit >= 0.56) markTreasureFound('owl-top');
+      if (nextBottomLit >= 0.56) markTreasureFound('owl-bottom');
+
+      // 3. Check all scattered full-screen hidden collectibles
+      const activeOrigin = originOverride ?? flashlightOrigin;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      for (const item of SCATTERED_TREASURES) {
+        if (discoveredIdsRef.current.has(item.id)) continue;
+        const ix = ((item.xPct ?? 50) / 100) * vw;
+        const iy = ((item.yPct ?? 50) / 100) * vh;
+        const lit = computeBeamIllumination(ix, iy, activeOrigin, { x: tx, y: ty });
+        if (lit >= 0.56) {
+          markTreasureFound(item.id);
+        }
+      }
+    },
+    [flashlightOrigin, markTreasureFound]
+  );
+
+  const handleTriggerHint = useCallback(() => {
+    const remaining = FLASHLIGHT_TREASURES.filter((t) => !discoveredIdsRef.current.has(t.id));
+    if (remaining.length === 0) return;
+    const pick = remaining[Math.floor(Math.random() * remaining.length)];
+    setHintItemId(pick.id);
+    if (hintTimerRef.current) {
+      window.clearTimeout(hintTimerRef.current);
     }
+    hintTimerRef.current = window.setTimeout(() => {
+      setHintItemId(null);
+      hintTimerRef.current = null;
+    }, 2800);
+  }, []);
 
-    // 2. Compute illumination intensity (0..1) for Top Owl & Bottom Owl
-    const calcLit = (el: HTMLDivElement | null) => {
-      if (!el) return 0;
-      const r = el.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const d = Math.hypot(tx - cx, ty - cy);
-      return Math.max(0, Math.min(1, 1 - (d - 45) / 145));
+  const handleResetHunt = useCallback(() => {
+    discoveredIdsRef.current = new Set();
+    setDiscoveredIds([]);
+    setLastFoundName(null);
+    setHintItemId(null);
+  }, []);
+
+  const handleTurnOffFlashlight = useCallback(() => {
+    setFlashlightOn(false);
+    setIsShiningOnPassword(false);
+    setTopOwlLit(0);
+    setBottomOwlLit(0);
+    setHintItemId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
     };
-
-    setTopOwlLit(calcLit(topOwlRef.current));
-    setBottomOwlLit(calcLit(bottomOwlRef.current));
   }, []);
 
   useEffect(() => {
@@ -158,10 +240,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setFlashlightOn(false);
-        setIsShiningOnPassword(false);
-        setTopOwlLit(0);
-        setBottomOwlLit(0);
+        handleTurnOffFlashlight();
       }
     };
     window.addEventListener('resize', onResizeOrScroll);
@@ -172,7 +251,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       window.removeEventListener('scroll', onResizeOrScroll, true);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [flashlightOn, isNightScene, measureFlashlightOrigin]);
+  }, [flashlightOn, isNightScene, measureFlashlightOrigin, handleTurnOffFlashlight]);
 
   useEffect(() => {
     if (tab === 'register') {
@@ -568,23 +647,31 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setBeamTarget(initTarget);
     setFlashlightOn(true);
-    evaluateBeamHits(initTarget.x, initTarget.y);
+    evaluateBeamHits(initTarget.x, initTarget.y, origin ?? undefined);
   };
 
-  const handleShellPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const cx = e.clientX;
-    const cy = e.clientY;
-
+  const updatePointerAim = (cx: number, cy: number) => {
     // Update Owl eye tracking across the entire screen
     const nx = (cx / Math.max(1, window.innerWidth)) * 2 - 1;
     const ny = (cy / Math.max(1, window.innerHeight)) * 2 - 1;
     setOwlLook({ x: nx, y: ny });
 
     if (isNightScene && flashlightOn) {
-      measureFlashlightOrigin();
+      const origin = measureFlashlightOrigin();
       setBeamTarget({ x: cx, y: cy });
-      evaluateBeamHits(cx, cy);
+      evaluateBeamHits(cx, cy, origin ?? undefined);
     }
+  };
+
+  const handleShellPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    updatePointerAim(e.clientX, e.clientY);
+  };
+
+  const handleShellTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!isNightScene || !flashlightOn) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    updatePointerAim(touch.clientX, touch.clientY);
   };
 
   const handleUsernameTyping = (val: string) => {
@@ -604,15 +691,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   return (
     <div
       onPointerMove={handleShellPointerMove}
+      onTouchMove={handleShellTouchMove}
       className={`vnpt-auth-shell fixed inset-0 z-50 overflow-y-auto flex justify-center p-0 sm:p-4 lg:p-6 ${
         isNightScene ? 'vnpt-auth-shell--night' : 'vnpt-auth-shell--day'
       }`}
     >
+      {/* Hidden Scattered Collectibles Layer (emerges when swept by the golden flashlight beam) */}
+      <AuthFlashlightHiddenItemsLayer
+        active={isNightScene && flashlightOn}
+        origin={flashlightOrigin}
+        target={beamTarget}
+        discoveredIds={discoveredIds}
+        hintItemId={hintItemId}
+      />
+
       {/* Full-Viewport Aimable Golden Flashlight Beam (Night Mode) */}
       <FullPageFlashlightOverlay
         active={isNightScene && flashlightOn}
         origin={flashlightOrigin}
         target={beamTarget}
+      />
+
+      {/* Unobtrusive Top-Center Treasure Discovery Progress HUD (only shown while flashlight is ON) */}
+      <AuthFlashlightHuntHud
+        active={isNightScene && flashlightOn}
+        discoveredIds={discoveredIds}
+        lastFoundName={lastFoundName}
+        onTriggerHint={handleTriggerHint}
+        onResetHunt={handleResetHunt}
+        onTurnOffFlashlight={handleTurnOffFlashlight}
       />
 
       <div
@@ -690,8 +797,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 {tab === 'login'
                   ? isNightScene
                     ? flashlightOn
-                      ? 'Rê đèn pin vào mật khẩu để xem, hoặc soi lên / xuống để tìm cú mèo'
-                      : 'Bấm đèn pin ở ô mật khẩu để soi toàn trang & tìm cú mèo'
+                      ? `Rê đèn pin vào mật khẩu để xem, hoặc soi khắp trang để tìm ${FLASHLIGHT_TREASURES.length} vật phẩm ẩn`
+                      : `Bấm đèn pin ở ô mật khẩu để soi toàn trang & tìm ${FLASHLIGHT_TREASURES.length} vật phẩm ẩn`
                     : 'Đăng nhập bằng tài khoản nhân viên VNPT để làm việc'
                   : 'Tạo tài khoản nhân viên bằng email @vnpt.vn'}
               </p>
@@ -744,8 +851,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       ref={topOwlRef}
                       className="pointer-events-none absolute -top-[44px] left-5 z-10"
                     >
+                      {hintItemId === 'owl-top' && (
+                        <span className="absolute -inset-2 rounded-full border-2 border-amber-300/80 animate-ping" />
+                      )}
                       <AuthPeekingOwl
-                        litAmount={flashlightOn ? topOwlLit : usernameFocused || owlHover ? 0.22 : 0}
+                        litAmount={
+                          flashlightOn
+                            ? Math.max(topOwlLit, hintItemId === 'owl-top' ? 0.45 : 0)
+                            : usernameFocused || owlHover
+                              ? 0.22
+                              : 0
+                        }
                         dayVisible={usernameFocused || owlHover || loginUsername.length > 0}
                         coveringEyes={passwordFocused && !isPasswordPlaintext}
                         lookX={owlLook.x}
@@ -879,16 +995,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   {isNightScene && (
                     <div
                       ref={bottomOwlRef}
-                      className="pointer-events-none flex justify-end pr-6 mt-2 h-11 items-end"
+                      className="pointer-events-none relative flex justify-end pr-6 mt-2 h-11 items-end"
                     >
-                      <AuthPeekingOwl
-                        litAmount={flashlightOn ? bottomOwlLit : 0}
-                        coveringEyes={false}
-                        lookX={owlLook.x}
-                        lookY={owlLook.y}
-                        isNight={isNightScene}
-                        variant="bottom"
-                      />
+                      <div className="relative">
+                        {hintItemId === 'owl-bottom' && (
+                          <span className="absolute -inset-2 rounded-full border-2 border-amber-300/80 animate-ping" />
+                        )}
+                        <AuthPeekingOwl
+                          litAmount={
+                            flashlightOn
+                              ? Math.max(bottomOwlLit, hintItemId === 'owl-bottom' ? 0.45 : 0)
+                              : 0
+                          }
+                          coveringEyes={false}
+                          lookX={owlLook.x}
+                          lookY={owlLook.y}
+                          isNight={isNightScene}
+                          variant="bottom"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

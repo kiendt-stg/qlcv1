@@ -117,12 +117,12 @@ const RailNavButton: React.FC<RailNavButtonProps> = ({
 }) => {
   const baseClass =
     variant === 'primary'
-      ? 'bg-[#005aab] hover:bg-[#004a8f] text-white shadow-xs'
+      ? 'bg-[#005aab] hover:bg-[#004a8f] text-white shadow-sm'
       : variant === 'danger'
-        ? 'text-slate-500 hover:text-rose-600 hover:bg-rose-50'
+        ? 'text-slate-500 hover:text-rose-600 hover:bg-rose-50/80'
         : active
-          ? 'bg-blue-50/95 text-[#005aab] font-semibold'
-          : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100/80';
+          ? 'studio-rail-pill-active text-[#005aab] font-semibold'
+          : 'text-slate-600 hover:text-slate-900 hover:bg-white/75';
 
   const badgeClass =
     badgeTone === 'rose'
@@ -146,7 +146,7 @@ const RailNavButton: React.FC<RailNavButtonProps> = ({
       aria-label={label}
       aria-current={active ? 'page' : undefined}
       aria-expanded={ariaExpanded}
-      className={`group relative flex items-center h-9 rounded-lg transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005aab]/40 ${
+      className={`group relative flex items-center h-9 rounded-xl transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005aab]/40 ${
         expanded ? 'w-full px-2.5 gap-2.5 justify-start' : 'w-9 mx-auto justify-center'
       } ${baseClass}`}
     >
@@ -353,13 +353,13 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
       <aside
         ref={railRef}
         aria-label="Thanh điều hướng bảng làm việc"
-        className={`desktop-mini-rail hidden lg:flex flex-col shrink-0 sticky top-12 h-[calc(100dvh-48px)] bg-white border-r border-slate-200/80 z-20 select-none transition-[width] duration-150 ${
-          expanded ? 'w-[204px]' : 'w-[54px]'
+        className={`desktop-mini-rail studio-floating-rail hidden lg:flex flex-col shrink-0 sticky top-[56px] my-2 ml-2 h-[calc(100dvh-64px)] z-20 select-none transition-[width] duration-200 ${
+          expanded ? 'w-[208px]' : 'w-[56px]'
         }`}
       >
         {/* Top Bar: Minimal Expand Toggle + Primary Add CTA */}
         <div
-          className={`shrink-0 py-2.5 border-b border-slate-100 flex flex-col gap-2 ${
+          className={`shrink-0 py-2.5 border-b border-slate-200/60 flex flex-col gap-2 ${
             expanded ? 'px-2.5' : 'px-2'
           }`}
         >
@@ -493,12 +493,12 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                     aria-label="Hợp đồng, báo giá và hóa đơn nháp"
                     aria-expanded={docsOpen}
                     aria-haspopup={expanded ? undefined : 'menu'}
-                    className={`group relative flex items-center h-9 rounded-lg transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005aab]/40 ${
+                    className={`group relative flex items-center h-9 rounded-xl transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005aab]/40 ${
                       expanded ? 'w-full px-2.5 gap-2.5 justify-start' : 'w-9 mx-auto justify-center'
                     } ${
                       isDocsMenuActive || docsOpen
-                        ? 'bg-blue-50/95 text-[#005aab] font-semibold'
-                        : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100/80'
+                        ? 'studio-rail-pill-active text-[#005aab] font-semibold'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/75'
                     }`}
                   >
                     <FileSignature className="w-[17px] h-[17px] shrink-0 stroke-[1.8]" />
@@ -648,12 +648,12 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
             aria-label="Tiện ích khác"
             aria-expanded={toolsOpen}
             aria-haspopup="menu"
-            className={`relative flex items-center h-9 rounded-lg transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005aab]/40 ${
+            className={`relative flex items-center h-9 rounded-xl transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005aab]/40 ${
               expanded ? 'w-full px-2.5 gap-2.5 justify-start' : 'w-9 mx-auto justify-center'
             } ${
               toolsOpen
-                ? 'bg-blue-50/95 text-[#005aab] font-semibold'
-                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100/80'
+                ? 'studio-rail-pill-active text-[#005aab] font-semibold'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-white/75'
             }`}
           >
             <MoreHorizontal className="w-[17px] h-[17px] shrink-0" />
@@ -728,7 +728,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
             left: railWidthPx + 8,
             top: docsFlyoutTop,
           }}
-          className="fixed z-50 w-56 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 text-slate-800 space-y-0.5"
+          className="animate-collapse-reveal fixed z-50 w-56 rounded-2xl bg-white border border-slate-200/80 shadow-xl p-1.5 text-slate-800 space-y-0.5"
         >
           <div className="px-2.5 py-1 text-[10.5px] font-semibold text-slate-400">
             Hợp đồng &amp; Chứng từ
@@ -772,7 +772,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
             left: railWidthPx + 8,
             bottom: flyoutBottom,
           }}
-          className="fixed z-50 w-64 rounded-xl bg-white border border-slate-200 shadow-xl p-1.5 text-slate-800 space-y-0.5"
+          className="animate-collapse-reveal fixed z-50 w-64 rounded-2xl bg-white border border-slate-200/80 shadow-xl p-1.5 text-slate-800 space-y-0.5"
         >
           <div className="px-2.5 py-1 text-[10.5px] font-semibold text-slate-400">
             Tra cứu &amp; Phân tích

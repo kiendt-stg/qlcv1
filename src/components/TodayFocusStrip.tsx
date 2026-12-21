@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ContractRecord } from '../types';
 import { computeRecordMetrics, computeRenewalInfo, formatVND } from '../utils/formatters';
+import { OdometerText } from './StudioMotionWidgets';
 
 interface TodayFocusStripProps {
   records: ContractRecord[];
@@ -98,10 +99,10 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
     return (
       <section
         aria-label="Ưu tiên hôm nay"
-        className="bg-white rounded-lg border border-slate-200 px-3 py-1.5 shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs"
+        className="studio-surface px-3.5 py-2 shrink-0 flex flex-wrap items-center justify-between gap-2 text-xs"
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 tabular-nums">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 whitespace-nowrap">
             <Clock className="w-3.5 h-3.5 text-[#005aab]" />
             <span>Hôm nay</span>
           </span>
@@ -163,7 +164,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
         <button
           type="button"
           onClick={onToggleCollapse}
-          className="h-6 px-2 rounded-md hover:bg-slate-100 text-slate-500 hover:text-slate-800 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+          className="h-6 px-2.5 rounded-lg studio-recessed hover:bg-white text-slate-600 hover:text-slate-900 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
         >
           <ChevronDown className="w-3 h-3" />
           <span className="hidden sm:inline">Chi tiết</span>
@@ -175,36 +176,38 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
   return (
     <section
       aria-label="Ưu tiên hôm nay"
-      className="bg-white rounded-lg border border-slate-200 shrink-0 overflow-hidden"
+      className="shrink-0"
     >
       <div
         className={`grid grid-cols-1 sm:grid-cols-3 ${
           !isAdminUser && pendingChatbotCount > 0 ? 'xl:grid-cols-4' : ''
-        } divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80`}
+        } gap-2 boat-stagger`}
       >
         {/* Chưa xuất hóa đơn */}
         <button
           type="button"
           onClick={onFilterUnbilled}
           title={isUnbilledActive ? 'Nhấn để bỏ lọc chưa xuất hóa đơn' : 'Nhấn để lọc hợp đồng chưa xuất hóa đơn'}
-          className={`px-3.5 py-2 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
-            isUnbilledActive
-              ? 'bg-blue-50/70 ring-1 ring-inset ring-blue-300'
-              : 'hover:bg-slate-50/80'
+          className={`studio-kpi-card px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 cursor-pointer ${
+            isUnbilledActive ? 'studio-kpi-card--active' : ''
           }`}
         >
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-              <FileWarning className={`w-3.5 h-3.5 shrink-0 ${stats.unbilledCount > 0 ? 'text-amber-600' : 'text-slate-400'}`} />
-              <span className="truncate">Chưa xuất hóa đơn</span>
-            </div>
-            <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-              <span className={`text-sm font-bold ${stats.unbilledCount > 0 ? 'text-slate-900' : 'text-slate-500'}`}>
-                {stats.unbilledCount} HĐ
-              </span>
-              <span className="text-[11px] text-slate-500 truncate">
-                {formatVND(stats.unbilledAmount)}
-              </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="studio-recessed w-8 h-8 rounded-xl flex items-center justify-center shrink-0">
+              <FileWarning className={`w-4 h-4 ${stats.unbilledCount > 0 ? 'text-amber-600' : 'text-slate-400'}`} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-slate-500 truncate">
+                Chưa xuất hóa đơn
+              </div>
+              <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
+                <span className={`text-[15px] font-bold tracking-tight ${stats.unbilledCount > 0 ? 'text-slate-900' : 'text-slate-500'}`}>
+                  <OdometerText value={`${stats.unbilledCount} HĐ`} />
+                </span>
+                <span className="text-[11px] text-slate-500 truncate">
+                  {formatVND(stats.unbilledAmount)}
+                </span>
+              </div>
             </div>
           </div>
           {isUnbilledActive && (
@@ -217,21 +220,25 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
           type="button"
           onClick={onOpenRenewalModal}
           title="Mở danh sách gia hạn thuê bao"
-          className="px-3.5 py-2 text-left flex items-center justify-between gap-2 hover:bg-slate-50/80 transition cursor-pointer"
+          className="studio-kpi-card px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 cursor-pointer"
         >
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-              <BellRing className={`w-3.5 h-3.5 shrink-0 ${stats.urgentRenewalCount > 0 ? 'text-rose-600' : 'text-slate-400'}`} />
-              <span className="truncate">Gia hạn gấp (≤ 7 ngày)</span>
-            </div>
-            <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-              <span className={`text-sm font-bold ${stats.urgentRenewalCount > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                {stats.urgentRenewalCount} KH
-              </span>
-              <span className="text-[11px] text-slate-500 truncate">
-                {stats.expiredCount > 0 ? `${stats.expiredCount} quá hạn` : 'Không quá hạn'}
-                {stats.expiringSoon30Count > 0 ? ` · +${stats.expiringSoon30Count} ≤30ng` : ''}
-              </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="studio-recessed w-8 h-8 rounded-xl flex items-center justify-center shrink-0">
+              <BellRing className={`w-4 h-4 ${stats.urgentRenewalCount > 0 ? 'text-rose-600' : 'text-slate-400'}`} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-slate-500 truncate">
+                Gia hạn gấp (≤ 7 ngày)
+              </div>
+              <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
+                <span className={`text-[15px] font-bold tracking-tight ${stats.urgentRenewalCount > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
+                  <OdometerText value={`${stats.urgentRenewalCount} KH`} />
+                </span>
+                <span className="text-[11px] text-slate-500 truncate">
+                  {stats.expiredCount > 0 ? `${stats.expiredCount} quá hạn` : 'Không quá hạn'}
+                  {stats.expiringSoon30Count > 0 ? ` · +${stats.expiringSoon30Count} ≤30ng` : ''}
+                </span>
+              </div>
             </div>
           </div>
           {stats.totalUrgent === 0 && (
@@ -241,27 +248,31 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
 
         {/* Công nợ chưa thanh toán */}
         <div
-          className={`px-3.5 py-2 flex items-center justify-between gap-2 transition ${
-            isUnpaidActive ? 'bg-blue-50/70 ring-1 ring-inset ring-blue-300' : 'hover:bg-slate-50/80'
+          className={`studio-kpi-card px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+            isUnpaidActive ? 'studio-kpi-card--active' : ''
           }`}
         >
           <button
             type="button"
             onClick={onOpenDebtModal}
             title="Mở bảng theo dõi công nợ"
-            className="min-w-0 flex-1 text-left cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
           >
-            <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-              <Wallet className={`w-3.5 h-3.5 shrink-0 ${stats.unpaidCount > 0 ? 'text-orange-600' : 'text-slate-400'}`} />
-              <span className="truncate">Công nợ chưa thu</span>
-            </div>
-            <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-              <span className={`text-sm font-bold ${stats.unpaidCount > 0 ? 'text-slate-900' : 'text-slate-500'}`}>
-                {stats.unpaidCount} HĐ
-              </span>
-              <span className={`text-[11px] font-medium truncate ${stats.unpaidCount > 0 ? 'text-orange-700' : 'text-slate-500'}`}>
-                {formatVND(stats.unpaidAmount)}
-              </span>
+            <span className="studio-recessed w-8 h-8 rounded-xl flex items-center justify-center shrink-0">
+              <Wallet className={`w-4 h-4 ${stats.unpaidCount > 0 ? 'text-orange-600' : 'text-slate-400'}`} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-slate-500 truncate">
+                Công nợ chưa thu
+              </div>
+              <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
+                <span className={`text-[15px] font-bold tracking-tight ${stats.unpaidCount > 0 ? 'text-slate-900' : 'text-slate-500'}`}>
+                  <OdometerText value={`${stats.unpaidCount} HĐ`} />
+                </span>
+                <span className={`text-[11px] font-medium truncate ${stats.unpaidCount > 0 ? 'text-orange-700' : 'text-slate-500'}`}>
+                  {formatVND(stats.unpaidAmount)}
+                </span>
+              </div>
             </div>
           </button>
 
@@ -269,10 +280,10 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
             <button
               type="button"
               onClick={onFilterUnpaid}
-              className={`h-6 px-2 rounded-md border text-[11px] font-medium cursor-pointer transition ${
+              className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition ${
                 isUnpaidActive
-                  ? 'bg-[#005aab] text-white border-[#005aab]'
-                  : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-600'
+                  ? 'bg-[#005aab] text-white border-[#005aab] shadow-xs'
+                  : 'studio-recessed hover:bg-white text-slate-700'
               }`}
             >
               {isUnpaidActive ? 'Bỏ lọc' : 'Lọc'}
@@ -282,7 +293,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               onClick={onToggleCollapse}
               title="Thu gọn thành 1 dòng"
               aria-label="Thu gọn thanh ưu tiên hôm nay"
-              className="h-6 w-6 rounded-md hover:bg-slate-100 text-slate-400 hover:text-slate-700 inline-flex items-center justify-center cursor-pointer"
+              className="h-7 w-7 rounded-lg hover:bg-slate-200/70 text-slate-400 hover:text-slate-700 inline-flex items-center justify-center cursor-pointer"
             >
               <ChevronUp className="w-3.5 h-3.5" />
             </button>
@@ -294,16 +305,18 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
           <button
             type="button"
             onClick={onOpenChatbotContracts}
-            className="px-3.5 py-2 text-left flex items-center justify-between gap-2 bg-sky-50/40 hover:bg-sky-50 transition cursor-pointer"
+            className="studio-kpi-card px-3.5 py-2.5 text-left flex items-center gap-2.5 cursor-pointer"
           >
+            <span className="studio-recessed w-8 h-8 rounded-xl flex items-center justify-center shrink-0">
+              <Bot className="w-4 h-4 text-[#005aab]" />
+            </span>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#005aab]">
-                <Bot className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Hợp đồng từ ChatBot</span>
+              <div className="text-[11px] font-semibold text-[#005aab] truncate">
+                Hợp đồng từ ChatBot
               </div>
               <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
-                <span className="text-sm font-bold text-[#005aab]">
-                  {pendingChatbotCount} yêu cầu
+                <span className="text-[15px] font-bold text-[#005aab]">
+                  <OdometerText value={`${pendingChatbotCount} yêu cầu`} />
                 </span>
                 <span className="text-[11px] text-slate-500 truncate">Chờ xử lý</span>
               </div>

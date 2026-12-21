@@ -29,6 +29,11 @@ import {
   parseTargetMoneyInput,
 } from '../utils/formatters';
 import { dashBarEventProps } from '../utils/dashboardEffects';
+import {
+  OdometerText,
+  StudioAreaTrendChart,
+  TactileRadialGauge,
+} from './StudioMotionWidgets';
 
 export type StatusBucketKey = 'PAID' | 'BILLED_UNPAID' | 'UNBILLED';
 export type RenewalBucketKey = 'EXPIRED' | 'EXPIRING_60' | 'ACTIVE';
@@ -510,16 +515,16 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
   const showInsightsRow = chartTab === 'INSIGHTS' || chartTab === 'ALL';
 
   return (
-    <div className="border-t border-slate-200 bg-white">
+    <div className="border-t border-slate-200/80 bg-white/75 rounded-b-2xl">
       {/* SLIM MODE BAR */}
       <div
         {...dashBarEventProps}
-        className="boat-dashboard-bar px-3 py-1 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2"
+        className="boat-dashboard-bar px-3.5 py-2 bg-[#f6f7f9]/85 border-b border-slate-200/75 flex flex-wrap items-center justify-between gap-2"
       >
         <span aria-hidden="true" className="dash-bar-fx">
           <span className="dash-bar-sheen" />
         </span>
-        <div className="inline-flex items-center p-0.5 rounded-md bg-slate-200/70 gap-0.5 overflow-x-auto max-w-full">
+        <div className="inline-flex items-center p-0.5 rounded-xl studio-recessed gap-0.5 overflow-x-auto max-w-full">
           {(
             [
               { id: 'FINANCE' as ChartViewTab, label: 'Dòng tiền & DV' },
@@ -533,9 +538,9 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               type="button"
               data-active={chartTab === tab.id}
               onClick={() => handleTabChange(tab.id)}
-              className={`boat-nav-link px-2 py-0.5 text-[10px] font-semibold rounded cursor-pointer whitespace-nowrap ${
+              className={`px-2.5 py-1 text-[10.5px] font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                 chartTab === tab.id
-                  ? 'bg-white text-[#005aab] shadow-xs'
+                  ? 'studio-pill-active text-[#005aab]'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -635,25 +640,25 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
         </div>
       </div>
 
-      {/* ROW 1: TREND, COLLECTION PROGRESS, TOP SERVICES */}
+      {/* ROW 1: TREND AREA CHART, TACTILE RADIAL COLLECTION DIAL, TOP SERVICES */}
       {showFinanceRow && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-          {/* PANEL 1: 6-MONTH REVENUE & INCOME TREND */}
-          <div className="relative px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0">
+        <div className="p-2.5 grid grid-cols-1 lg:grid-cols-3 gap-2.5">
+          {/* PANEL 1: 6-MONTH REVENUE & INCOME SMOOTH AREA TREND */}
+          <div className="studio-subcard relative px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
-                <BarChart3 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                <h3 className="text-[11px] font-bold text-slate-800 truncate">
+                <BarChart3 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+                <h3 className="text-xs font-bold text-slate-800 truncate">
                   Xu hướng 6 kỳ
                 </h3>
               </div>
               <div className="flex items-center gap-2 text-[10px] font-medium text-slate-600 shrink-0">
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-[2px] bg-[#005aab] inline-block" />
+                  <span className="w-2 h-2 rounded-full bg-teal-700 inline-block" />
                   <span>DT</span>
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-[2px] bg-emerald-600 inline-block" />
+                  <span className="w-2 h-2 rounded-full bg-[#005aab] inline-block" />
                   <span>TN</span>
                 </span>
                 {selectedPeriod !== 'ALL' && (
@@ -673,7 +678,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
             {hoveredPoint && (
               <div
                 role="status"
-                className="pointer-events-none absolute left-3 right-3 -top-2 -translate-y-full z-30 rounded-lg bg-slate-900 text-white px-3 py-2 shadow-xl border border-slate-700 text-[11px] tabular-nums"
+                className="pointer-events-none absolute left-3 right-3 -top-2 -translate-y-full z-30 rounded-xl bg-slate-900/95 backdrop-blur-sm text-white px-3 py-2 shadow-xl border border-slate-700/80 text-[11px] tabular-nums"
               >
                 <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-700/80">
                   <span className="font-bold text-sky-300">
@@ -714,98 +719,27 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               </div>
             )}
 
-            <div>
-              <div className="grid grid-cols-6 gap-1 items-end h-[64px] border-b border-slate-200 pb-1">
-                {monthlyTrend.points.map((pt) => {
-                  const isSelected = selectedPeriod === pt.ym;
-                  const revPct =
-                    monthlyTrend.maxVal > 0
-                      ? Math.max(
-                          pt.revenuePreTax > 0 ? 8 : 3,
-                          Math.round((pt.revenuePreTax / monthlyTrend.maxVal) * 100)
-                        )
-                      : 3;
-                  const incPct =
-                    monthlyTrend.maxVal > 0
-                      ? Math.max(
-                          pt.netIncome > 0 ? 8 : 3,
-                          Math.round((pt.netIncome / monthlyTrend.maxVal) * 100)
-                        )
-                      : 3;
-
-                  return (
-                    <button
-                      key={pt.ym}
-                      type="button"
-                      onMouseEnter={() => setHoveredPeriodYm(pt.ym)}
-                      onMouseLeave={() =>
-                        setHoveredPeriodYm((cur) => (cur === pt.ym ? null : cur))
-                      }
-                      onFocus={() => setHoveredPeriodYm(pt.ym)}
-                      onBlur={() =>
-                        setHoveredPeriodYm((cur) => (cur === pt.ym ? null : cur))
-                      }
-                      onClick={() => {
-                        triggerTileFlash(`period:${pt.ym}`);
-                        onSelectPeriod(isSelected ? 'ALL' : pt.ym);
-                      }}
-                      className={`group h-full flex flex-col justify-end items-center rounded px-0.5 pt-0.5 cursor-pointer interactive-tile ${
-                        isSelected
-                          ? 'bg-blue-50 ring-1 ring-inset ring-blue-300'
-                          : 'hover:bg-slate-50'
-                      } ${flashedTileKey === `period:${pt.ym}` ? 'tile-click-flash' : ''}`}
-                    >
-                      <span className="text-[9px] font-semibold text-slate-500 tabular-nums leading-none mb-0.5 truncate max-w-full transition-colors group-hover:text-[#005aab]">
-                        {pt.revenuePreTax > 0 ? formatCompactMoney(pt.revenuePreTax) : '0'}
-                      </span>
-                      <div className="w-full flex-1 flex items-end justify-center gap-0.5 min-h-0">
-                        <div
-                          className={`w-2 sm:w-2.5 rounded-t-[2px] origin-bottom transition-all duration-200 group-hover:brightness-110 group-active:scale-y-95 ${
-                            pt.revenuePreTax > 0 ? 'bg-[#005aab]' : 'bg-slate-200'
-                          }`}
-                          style={{ height: `${revPct}%` }}
-                        />
-                        <div
-                          className={`w-2 sm:w-2.5 rounded-t-[2px] origin-bottom transition-all duration-200 group-hover:brightness-110 group-active:scale-y-95 ${
-                            pt.netIncome > 0 ? 'bg-emerald-600' : 'bg-slate-200'
-                          }`}
-                          style={{ height: `${incPct}%` }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-6 gap-1 pt-0.5 text-center tabular-nums">
-                {monthlyTrend.points.map((pt) => {
-                  const isSelected = selectedPeriod === pt.ym;
-                  return (
-                    <button
-                      key={`${pt.ym}_lbl`}
-                      type="button"
-                      onClick={() => onSelectPeriod(isSelected ? 'ALL' : pt.ym)}
-                      className={`text-[9.5px] leading-tight rounded transition cursor-pointer ${
-                        isSelected
-                          ? 'font-bold text-[#005aab]'
-                          : 'font-medium text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <span>{pt.shortLabel}</span>
-                      <span className="text-slate-400">/{pt.yearShort}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <StudioAreaTrendChart
+              points={monthlyTrend.points.map((p) => ({
+                ...p,
+                compactLabel: p.revenuePreTax > 0 ? formatCompactMoney(p.revenuePreTax) : '0',
+              }))}
+              maxVal={monthlyTrend.maxVal}
+              selectedPeriod={selectedPeriod}
+              onSelectPeriod={(ym) => {
+                triggerTileFlash(`period:${ym}`);
+                onSelectPeriod(ym);
+              }}
+              onHoverPeriod={setHoveredPeriodYm}
+            />
           </div>
 
-          {/* PANEL 2: INVOICE & COLLECTION PROGRESS */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0">
+          {/* PANEL 2: TACTILE RADIAL GAUGE + COLLECTION BREAKDOWN */}
+          <div className="studio-subcard px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <PieChart className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <h3 className="text-[11px] font-bold text-slate-800 truncate">
+                <h3 className="text-xs font-bold text-slate-800 truncate">
                   Hóa đơn &amp; Thu tiền
                 </h3>
               </div>
@@ -825,101 +759,81 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               </div>
             </div>
 
-            <div>
-              <div
-                className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden flex"
-                aria-label="Thanh tiến độ xuất hóa đơn và thu tiền"
-              >
-                {statusSummary.paid.pct > 0 && (
-                  <div
-                    className="h-full bg-emerald-600 transition-all"
-                    style={{ width: `${statusSummary.paid.pct}%` }}
-                  />
-                )}
-                {statusSummary.billedUnpaid.pct > 0 && (
-                  <div
-                    className="h-full bg-amber-500 transition-all"
-                    style={{ width: `${statusSummary.billedUnpaid.pct}%` }}
-                  />
-                )}
-              </div>
-              <div className="flex items-center justify-between text-[10px] text-slate-500 tabular-nums mt-0.5">
-                <span>Đã xuất HĐ ({statusSummary.totalCount} HĐ)</span>
-                <span className="font-semibold text-slate-700">
-                  {formatVND(statusSummary.totalAfterTax)}
-                </span>
-              </div>
-            </div>
+            <div className="flex items-center gap-3">
+              <TactileRadialGauge
+                percent={statusSummary.paid.pct}
+                label="Tỷ lệ thu"
+                valueText={`${Math.round(statusSummary.paid.pct)}%`}
+                subText={`${statusSummary.totalCount} HĐ`}
+                size={96}
+                accentColor="#0f766e"
+              />
 
-            <div className="space-y-0.5 text-[11px] tabular-nums">
-              {(
-                [
-                  {
-                    key: 'PAID' as StatusBucketKey,
-                    label: 'Đã thanh toán',
-                    swatch: 'bg-emerald-600',
-                    valClass: 'text-emerald-700',
-                    data: statusSummary.paid,
-                  },
-                  {
-                    key: 'BILLED_UNPAID' as StatusBucketKey,
-                    label: 'Công nợ · Đã xuất HĐ',
-                    swatch: 'bg-amber-500',
-                    valClass: 'text-amber-700',
-                    data: statusSummary.billedUnpaid,
-                  },
-                  {
-                    key: 'UNBILLED' as StatusBucketKey,
-                    label: 'Chưa xuất HĐ (chưa tính DT)',
-                    swatch: 'bg-rose-500',
-                    valClass: 'text-rose-700',
-                    data: statusSummary.unbilled,
-                  },
-                ] as const
-              ).map((row) => {
-                const isSelected = activeBucket === row.key;
-                return (
-                  <button
-                    key={row.key}
-                    type="button"
-                    onClick={() => {
-                      triggerTileFlash(`status:${row.key}`);
-                      onSelectStatusBucket(row.key);
-                    }}
-                    title="Nhấn để lọc nhanh bảng theo trạng thái này"
-                    className={`w-full flex items-center justify-between gap-2 px-1.5 py-0.5 rounded border text-left cursor-pointer interactive-tile ${
-                      isSelected
-                        ? 'bg-blue-50 border-blue-200 font-semibold'
-                        : 'border-transparent hover:bg-slate-50 hover:border-slate-200/70'
-                    } ${flashedTileKey === `status:${row.key}` ? 'tile-click-flash' : ''}`}
-                  >
-                    <span className="flex items-center gap-1.5 min-w-0">
-                      <span className={`w-2 h-2 rounded-[2px] shrink-0 ${row.swatch}`} />
-                      <span className="text-slate-700 truncate">{row.label}</span>
-                      <span className="text-[10px] text-slate-400 shrink-0">
-                        ({row.data.count})
+              <div className="flex-1 min-w-0 space-y-1 text-[11px] tabular-nums">
+                {(
+                  [
+                    {
+                      key: 'PAID' as StatusBucketKey,
+                      label: 'Đã thanh toán',
+                      swatch: 'bg-emerald-600',
+                      valClass: 'text-emerald-700',
+                      data: statusSummary.paid,
+                    },
+                    {
+                      key: 'BILLED_UNPAID' as StatusBucketKey,
+                      label: 'Công nợ · Đã XHĐ',
+                      swatch: 'bg-amber-500',
+                      valClass: 'text-amber-700',
+                      data: statusSummary.billedUnpaid,
+                    },
+                    {
+                      key: 'UNBILLED' as StatusBucketKey,
+                      label: 'Chưa xuất HĐ',
+                      swatch: 'bg-rose-500',
+                      valClass: 'text-rose-700',
+                      data: statusSummary.unbilled,
+                    },
+                  ] as const
+                ).map((row) => {
+                  const isSelected = activeBucket === row.key;
+                  return (
+                    <button
+                      key={row.key}
+                      type="button"
+                      onClick={() => {
+                        triggerTileFlash(`status:${row.key}`);
+                        onSelectStatusBucket(row.key);
+                      }}
+                      title="Nhấn để lọc nhanh bảng theo trạng thái này"
+                      className={`w-full flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border text-left transition-all cursor-pointer ${
+                        isSelected
+                          ? 'studio-pill-active border-blue-200 font-semibold'
+                          : 'border-transparent hover:bg-white/80 hover:border-slate-200/70'
+                      } ${flashedTileKey === `status:${row.key}` ? 'tile-click-flash' : ''}`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${row.swatch}`} />
+                        <span className="text-slate-700 truncate">{row.label}</span>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          ({row.data.count})
+                        </span>
                       </span>
-                    </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      <span className={`font-semibold ${row.valClass}`}>
-                        {formatVND(row.data.amount)}
+                      <span className={`font-semibold shrink-0 ${row.valClass}`}>
+                        {formatCompactMoney(row.data.amount)}
                       </span>
-                      <span className="text-[10px] text-slate-500 w-8 text-right">
-                        {row.key === 'UNBILLED' ? '—' : `${row.data.pct}%`}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* PANEL 3: TOP SERVICES REVENUE SHARE */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0">
+          {/* PANEL 3: TOP SERVICES REVENUE SHARE (CHANNEL MIX STYLE) */}
+          <div className="studio-subcard px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Layers className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                <h3 className="text-[11px] font-bold text-slate-800 truncate">
+                <h3 className="text-xs font-bold text-slate-800 truncate">
                   Dịch vụ chủ lực
                 </h3>
               </div>
@@ -946,7 +860,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                 Chưa có dữ liệu dịch vụ.
               </div>
             ) : (
-              <div className="space-y-1 tabular-nums">
+              <div className="space-y-1.5 tabular-nums">
                 {serviceShare.items.map((item, idx) => {
                   const barColor = SERVICE_BAR_COLORS[idx] || SERVICE_BAR_COLORS[3];
                   const barWidth =
@@ -966,29 +880,29 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                       title={`${item.service} • ${item.count} lượt HĐ • ${formatVND(
                         item.revenuePreTax
                       )} (${item.pct}%)`}
-                      className={`w-full text-left px-1.5 py-0.5 rounded border cursor-pointer interactive-tile ${
+                      className={`w-full text-left px-2 py-1.5 rounded-xl border transition-all cursor-pointer ${
                         isSelected
-                          ? 'bg-blue-50 border-blue-200'
-                          : 'border-transparent hover:bg-slate-50 hover:border-slate-200/70'
+                          ? 'studio-pill-active border-blue-200'
+                          : 'border-transparent hover:bg-white/80 hover:border-slate-200/70'
                       } ${flashedTileKey === `svc:${item.service}` ? 'tile-click-flash' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-medium text-slate-800 truncate min-w-0">
+                        <span className="font-semibold text-slate-800 truncate min-w-0">
                           {item.service}
                         </span>
                         <span className="flex items-center gap-1.5 shrink-0">
                           <span className="text-[10px] text-slate-500">{item.count} HĐ</span>
-                          <span className="font-semibold text-slate-900">
-                            {formatVND(item.revenuePreTax)}
+                          <span className="font-bold text-slate-900">
+                            <OdometerText value={formatCompactMoney(item.revenuePreTax)} />
                           </span>
                           <span className="text-[10px] text-slate-500 w-8 text-right">
                             {item.pct}%
                           </span>
                         </span>
                       </div>
-                      <div className="mt-0.5 w-full h-1 rounded-full bg-slate-200 overflow-hidden">
+                      <div className="mt-1 w-full h-1.5 rounded-full studio-recessed overflow-hidden">
                         <div
-                          className={`h-full rounded-full transition-all ${barColor}`}
+                          className={`h-full rounded-full studio-progress-fill ${barColor}`}
                           style={{ width: `${barWidth}%` }}
                         />
                       </div>
@@ -1005,11 +919,11 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       {showOperationsRow && (
         <div
           className={`${
-            showFinanceRow ? 'border-t border-slate-200' : ''
-          } grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-200`}
+            showFinanceRow ? 'pt-0' : 'pt-2.5'
+          } px-2.5 pb-2.5 grid grid-cols-1 lg:grid-cols-3 gap-2.5`}
         >
           {/* PANEL 4: RENEWAL LIFECYCLE */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0">
+          <div className="studio-subcard px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <BellRing className="w-3.5 h-3.5 text-amber-600 shrink-0" />
@@ -1124,7 +1038,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
           </div>
 
           {/* PANEL 5: TOP CUSTOMERS */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0">
+          <div className="studio-subcard px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Building2 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
@@ -1196,7 +1110,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
           </div>
 
           {/* PANEL 6: DOCUMENT STATUS & PAYROLL SPLIT */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0">
+          <div className="studio-subcard px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -1281,11 +1195,11 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       {showInsightsRow && (
         <div
           className={`${
-            showFinanceRow || showOperationsRow ? 'border-t border-slate-200' : ''
-          } grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-slate-200`}
+            showFinanceRow || showOperationsRow ? 'pt-0' : 'pt-2.5'
+          } px-2.5 pb-2.5 grid grid-cols-1 lg:grid-cols-3 gap-2.5`}
         >
           {/* PANEL 7: MOM GROWTH & MONTHLY TARGET */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0 tabular-nums">
+          <div className="studio-subcard px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0 tabular-nums">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Target className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
@@ -1437,7 +1351,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
           </div>
 
           {/* PANEL 8: SOURCE SPLIT (SERVICE VS EQUIPMENT) & DURATION MIX */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0 tabular-nums">
+          <div className="studio-subcard px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0 tabular-nums">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Layers className="w-3.5 h-3.5 text-sky-600 shrink-0" />
@@ -1487,7 +1401,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
           </div>
 
           {/* PANEL 9: ACTIONABLE PRIORITY QUEUE */}
-          <div className="px-3 py-2 flex flex-col justify-between gap-1.5 min-w-0 tabular-nums">
+          <div className="studio-subcard px-3.5 py-3 flex flex-col justify-between gap-2 min-w-0 tabular-nums">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
