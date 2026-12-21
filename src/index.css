@@ -2587,5 +2587,244 @@ body.dark-theme {
   }
 }
 
+/* ==========================================================================
+   Interactive Night / Day VNPT Login Showcase (Immune to global .dark-theme)
+   ========================================================================== */
+.vnpt-auth-shell {
+  transition: background 500ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.vnpt-auth-shell--night {
+  background: radial-gradient(circle at 20% 20%, #101b30 0%, #070c16 58%, #04070e 100%) !important;
+}
+
+.vnpt-auth-shell--day {
+  background: radial-gradient(circle at 20% 15%, #e2f0fb 0%, #d4e6f5 55%, #c5dced 100%) !important;
+}
+
+.vnpt-auth-card {
+  transition:
+    background-color 500ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 500ms ease,
+    box-shadow 500ms ease;
+}
+
+.vnpt-auth-card--night {
+  background: linear-gradient(145deg, rgba(16, 23, 38, 0.96) 0%, rgba(11, 16, 28, 0.98) 100%) !important;
+  border-color: rgba(148, 163, 184, 0.16) !important;
+  box-shadow:
+    0 24px 60px -12px rgba(2, 6, 23, 0.78),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+
+.vnpt-auth-card--day {
+  background: linear-gradient(145deg, rgba(248, 252, 255, 0.96) 0%, rgba(236, 245, 253, 0.96) 100%) !important;
+  border-color: rgba(148, 163, 184, 0.32) !important;
+  box-shadow:
+    0 24px 55px -15px rgba(15, 42, 74, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+}
+
+/* Scoped inputs inside AuthScreen so global .dark-theme never fights Night/Day showcase */
+.vnpt-auth-input--night {
+  background-color: rgba(20, 29, 46, 0.88) !important;
+  border-color: rgba(100, 116, 139, 0.38) !important;
+  color: #f1f5f9 !important;
+}
+
+.vnpt-auth-input--night::placeholder {
+  color: #64748b !important;
+}
+
+.vnpt-auth-input--night:focus {
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16) !important;
+}
+
+.vnpt-auth-input--day {
+  background-color: rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(148, 163, 184, 0.42) !important;
+  color: #0f172a !important;
+}
+
+.vnpt-auth-input--day::placeholder {
+  color: #94a3b8 !important;
+}
+
+.vnpt-auth-input--day:focus {
+  border-color: #0284c7 !important;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15) !important;
+}
+
+.vnpt-auth-submit-btn {
+  background: linear-gradient(135deg, #1b7f8e 0%, #0f6e8c 45%, #005aab 100%) !important;
+  color: #ffffff !important;
+  box-shadow: 0 10px 24px -8px rgba(14, 116, 144, 0.55);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease, box-shadow 180ms ease;
+}
+
+.vnpt-auth-submit-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translate3d(0, -1px, 0);
+  box-shadow: 0 14px 28px -8px rgba(14, 116, 144, 0.65);
+}
+
+.vnpt-auth-submit-btn:active:not(:disabled) {
+  transform: translate3d(0, 0, 0) scale(0.99);
+}
+
+/* Interactive Mountain Scene Sky Gradients */
+.vnpt-mountain-scene--night {
+  background: linear-gradient(180deg, #09101f 0%, #111c33 48%, #182742 100%) !important;
+}
+
+.vnpt-mountain-scene--day {
+  background: linear-gradient(180deg, #cfe6fa 0%, #dceefb 48%, #c2dcf2 100%) !important;
+}
+
+/* Clickable Celestial Moon <-> Sun Orb */
+.vnpt-celestial-orb--moon {
+  background: radial-gradient(circle at 35% 32%, #ffffff 0%, #e2e8f0 58%, #94a3b8 100%) !important;
+  box-shadow:
+    0 0 26px rgba(226, 232, 240, 0.62),
+    0 0 56px rgba(148, 163, 184, 0.25);
+}
+
+.vnpt-celestial-orb--moon:hover {
+  transform: scale(1.08);
+  box-shadow:
+    0 0 32px rgba(241, 245, 249, 0.8),
+    0 0 64px rgba(125, 211, 252, 0.35);
+}
+
+.vnpt-celestial-orb--sun {
+  background: radial-gradient(circle at 38% 35%, #fffbeb 0%, #fde047 52%, #f59e0b 100%) !important;
+  box-shadow:
+    0 0 28px rgba(251, 191, 36, 0.72),
+    0 0 60px rgba(245, 158, 11, 0.34);
+}
+
+.vnpt-celestial-orb--sun:hover {
+  transform: scale(1.08);
+  box-shadow:
+    0 0 36px rgba(253, 224, 71, 0.88),
+    0 0 72px rgba(245, 158, 11, 0.44);
+}
+
+/* Twinkling Stars */
+@keyframes vnptStarTwinkle {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.2);
+  }
+}
+
+.vnpt-star {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 9999px;
+  background-color: #f8fafc;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.85);
+}
+
+.vnpt-star-1 {
+  animation: vnptStarTwinkle 2.8s ease-in-out infinite;
+}
+
+.vnpt-star-2 {
+  width: 2px;
+  height: 2px;
+  animation: vnptStarTwinkle 3.7s ease-in-out -1.2s infinite;
+}
+
+.vnpt-star-3 {
+  width: 3.5px;
+  height: 3.5px;
+  animation: vnptStarTwinkle 4.4s ease-in-out -2.4s infinite;
+}
+
+/* Drifting Scene Clouds */
+@keyframes vnptCloudSlowA {
+  0% {
+    transform: translate3d(-8px, 0, 0);
+  }
+  100% {
+    transform: translate3d(28px, 2px, 0);
+  }
+}
+
+@keyframes vnptCloudSlowB {
+  0% {
+    transform: translate3d(12px, 0, 0);
+  }
+  100% {
+    transform: translate3d(-24px, -2px, 0);
+  }
+}
+
+.vnpt-scene-cloud-1 {
+  animation: vnptCloudSlowA 14s ease-in-out infinite alternate;
+}
+
+.vnpt-scene-cloud-2 {
+  animation: vnptCloudSlowB 18s ease-in-out infinite alternate;
+}
+
+/* Peeking Owl Natural Blink */
+@keyframes vnptOwlBlink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.12);
+  }
+}
+
+.vnpt-owl-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vnptOwlBlink 4.6s ease-in-out infinite;
+}
+
+/* Golden Flashlight Light Cone shining across Password Input */
+.vnpt-flashlight-beam {
+  position: absolute;
+  top: -12px;
+  bottom: -12px;
+  right: 34px;
+  left: 0;
+  pointer-events: none;
+  z-index: 15;
+  mix-blend-mode: screen;
+  clip-path: polygon(100% 41%, 100% 59%, 0% 100%, 0% 0%);
+  background: linear-gradient(
+    270deg,
+    rgba(254, 240, 138, 0.58) 0%,
+    rgba(253, 224, 71, 0.34) 36%,
+    rgba(250, 204, 21, 0.14) 72%,
+    transparent 100%
+  );
+  transform-origin: right center;
+  transition: opacity 280ms ease, transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vnpt-star,
+  .vnpt-scene-cloud-1,
+  .vnpt-scene-cloud-2,
+  .vnpt-owl-blink {
+    animation: none !important;
+  }
+}
+
+
 
 
