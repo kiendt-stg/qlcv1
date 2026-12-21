@@ -13,6 +13,7 @@ import {
   FileSignature,
   FileText,
   FileUp,
+  Filter,
   FolderOpen,
   Globe,
   Loader2,
@@ -158,6 +159,38 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const CORE_MISSING_FIELD_TAGS: Record<string, string[]> = {
+  documentNumber: ['so_hop_dong', 'so_van_ban', 'so_hd'],
+  documentDateISO: ['ngay_lap', 'ngay_hd', 'ngay', 'thang', 'nam', 'ngay_thang_nam'],
+  locationName: ['dia_danh'],
+  customerName: ['ten_khach_hang', 'ten_khach_hang_hoa', 'khach_hang'],
+  taxId: ['mst', 'ma_so_thue', 'mst_cccd', 'cccd'],
+  customerAddress: ['dia_chi', 'dia_chi_kh'],
+  representativeName: ['nguoi_dai_dien', 'dai_dien_a'],
+  representativeTitle: ['chuc_vu', 'chuc_vu_a'],
+  representativeIdCard: ['cccd_dai_dien', 'so_cccd_dai_dien', 'cccd'],
+  representativeIdDate: ['ngay_cap_cccd', 'ngay_cap'],
+  representativeIdPlace: ['noi_cap_cccd', 'noi_cap'],
+  customerPhone: ['sdt_kh', 'dien_thoai_kh', 'sdt_a'],
+  customerEmail: ['email_kh', 'email_a'],
+};
+
+const ESSENTIAL_CORE_KEYS = new Set([
+  'documentNumber',
+  'customerName',
+  'taxId',
+  'customerAddress',
+  'representativeName',
+]);
+
+const EXTRA_MISSING_FIELD_TAGS: Record<string, string[]> = {
+  businessLicenseNo: ['so_dkdn'],
+  authorizationDoc: ['giay_uy_quyen'],
+  customerWebsite: ['website_kh'],
+  customerBankAccount: ['stk_kh'],
+  customerBankName: ['ngan_hang_kh'],
+};
+
 interface WordExportModalProps {
   open: boolean;
   record: ContractRecord | null;
@@ -255,6 +288,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [handoverContactIdCard, setHandoverContactIdCard] = useState('');
   const [handoverContactIdDate, setHandoverContactIdDate] = useState('');
   const [showExtraContractFields, setShowExtraContractFields] = useState(false);
+  const [showMissingOnly, setShowMissingOnly] = useState(false);
+  const [pinnedMissingKeys, setPinnedMissingKeys] = useState<string[]>([]);
   const [showDraftPricing, setShowDraftPricing] = useState(false);
   const [serviceQty, setServiceQty] = useState('1');
   const [taxRatePct, setTaxRatePct] = useState('8');
@@ -498,6 +533,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       record.handoverContactIdDate || matchedCust?.handoverContactIdDate || ''
     );
     setShowExtraContractFields(false);
+    setShowMissingOnly(false);
+    setPinnedMissingKeys([]);
     setShowDraftPricing(
       Boolean(
         (record.packageName && record.packageName.trim()) ||
@@ -676,6 +713,148 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       ...meta,
     }));
   }, [selectedCustomTemplate, customMergeVars, templateKind]);
+
+  // Template-aware missing fields calculation for "Chỉ hiện các ô còn thiếu" quick-fill mode
+  const missingFieldsInfo = useMemo(() => {
+    const templateTagSet = new Set(
+      (selectedCustomTemplate?.detectedTags || []).map((t) => t.trim()).filter(Boolean)
+    );
+    const hasDetectedTags = templateTagSet.size > 0;
+
+    const valuesByKey: Record<string, string> = {
+      documentNumber,
+      documentDateISO,
+      locationName,
+      customerName,
+      taxId,
+      customerAddress,
+      representativeName,
+      representativeTitle,
+      representativeIdCard,
+      representativeIdDate,
+      representativeIdPlace,
+      customerPhone,
+      customerEmail,
+      businessLicenseNo,
+      authorizationDoc,
+      customerWebsite,
+      customerBankAccount,
+      customerBankName,
+      handoverNote,
+    };
+
+    const relevantKeys: string[] = [];
+    const missingKeys = new Set<string>();
+
+    for (const [key, tags] of Object.entries(CORE_MISSING_FIELD_TAGS)) {
+      const relevant =
+        !hasDetectedTags ||
+        ESSENTIAL_CORE_KEYS.has(key) ||
+        tags.some((t) => templateTagSet.has(t));
+      if (!relevant) continue;
+      relevantKeys.push(key);
+      if (!(valuesByKey[key] || '').trim()) {
+        missingKeys.add(key);
+      }
+    }
+
+    for (const [key, tags] of Object.entries(EXTRA_MISSING_FIELD_TAGS)) {
+      const usedInTemplate = hasDetectedTags && tags.some((t) => templateTagSet.has(t));
+      if (!usedInTemplate) continue;
+      relevantKeys.push(key);
+      if (!(valuesByKey[key] || '').trim()) {
+        missingKeys.add(key);
+      }
+    }
+
+    if (templateKind === 'HANDOVER') {
+      relevantKeys.push('handoverNote');
+      if (!handoverNote.trim()) {
+        missingKeys.add('handoverNote');
+      }
+    }
+
+    for (const field of dynamicVariableFields) {
+      const dynKey = `dyn:${field.key}`;
+      relevantKeys.push(dynKey);
+      if (!(customMergeVars[field.key] || '').trim()) {
+        missingKeys.add(dynKey);
+      }
+    }
+
+    const totalRelevant = relevantKeys.length;
+    const missingCount = missingKeys.size;
+    const filledCount = Math.max(0, totalRelevant - missingCount);
+
+    return {
+      missingKeys,
+      totalRelevant,
+      missingCount,
+      filledCount,
+      hasDetectedTags,
+    };
+  }, [
+    selectedCustomTemplate,
+    documentNumber,
+    documentDateISO,
+    locationName,
+    customerName,
+    taxId,
+    customerAddress,
+    representativeName,
+    representativeTitle,
+    representativeIdCard,
+    representativeIdDate,
+    representativeIdPlace,
+    customerPhone,
+    customerEmail,
+    businessLicenseNo,
+    authorizationDoc,
+    customerWebsite,
+    customerBankAccount,
+    customerBankName,
+    handoverNote,
+    templateKind,
+    dynamicVariableFields,
+    customMergeVars,
+  ]);
+
+  // Keep pinned snapshot synced when switching template while missing-only mode is active
+  useEffect(() => {
+    if (!showMissingOnly) return;
+    setPinnedMissingKeys(Array.from(missingFieldsInfo.missingKeys));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCustomTemplateId, templateKind]);
+
+  const pinnedMissingSet = useMemo(() => new Set(pinnedMissingKeys), [pinnedMissingKeys]);
+
+  const shouldShowField = (key: string): boolean => {
+    if (!showMissingOnly) return true;
+    return missingFieldsInfo.missingKeys.has(key) || pinnedMissingSet.has(key);
+  };
+
+  const isFieldJustFilled = (key: string): boolean => {
+    if (!showMissingOnly) return false;
+    return pinnedMissingSet.has(key) && !missingFieldsInfo.missingKeys.has(key);
+  };
+
+  const completedInSessionCount = useMemo(() => {
+    if (!showMissingOnly || pinnedMissingKeys.length === 0) return 0;
+    return pinnedMissingKeys.filter((k) => !missingFieldsInfo.missingKeys.has(k)).length;
+  }, [showMissingOnly, pinnedMissingKeys, missingFieldsInfo.missingKeys]);
+
+  const handleToggleMissingOnly = (next: boolean) => {
+    setShowMissingOnly(next);
+    if (next) {
+      setPinnedMissingKeys(Array.from(missingFieldsInfo.missingKeys));
+    } else {
+      setPinnedMissingKeys([]);
+    }
+  };
+
+  const handleRefreshMissingList = () => {
+    setPinnedMissingKeys(Array.from(missingFieldsInfo.missingKeys));
+  };
 
   const filteredTagGroups = useMemo(() => {
     const q = tagFilter.trim().toLowerCase();
@@ -2192,630 +2371,974 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
             {/* Editable Mail-Merge Fields + Live Preview */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-              <div className="lg:col-span-7 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                <div className="font-bold text-slate-800 flex items-center gap-1.5">
-                  <FileCheck2 className="w-4 h-4 text-[#005aab]" />
-                  <span>Thông tin điền vào mẫu Word</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <div className="flex items-center justify-between gap-1 mb-1">
-                      <label className="block text-[11px] font-semibold text-slate-600">
-                        Số văn bản / HĐ
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          manualDocNumberRef.current = false;
-                          const nextNum = suggestNextContractNumber(
-                            services,
-                            documentDateISO,
-                            allRecords,
-                            generatedContracts
-                          );
-                          if (nextNum) {
-                            setDocumentNumber(nextNum);
-                            showToast(`Đã gợi ý số HĐ tiếp theo: ${nextNum}`, 'info');
-                          } else {
-                            showToast(
-                              'Chưa có số hợp đồng mẫu trước đó cùng dịch vụ để tăng tự động.',
-                              'info'
-                            );
-                          }
-                        }}
-                        title="Tự động gợi ý số hợp đồng kế tiếp (+1) theo dịch vụ"
-                        className="text-[10px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
-                      >
-                        <Sparkles className="w-2.5 h-2.5" />
-                        <span>Gợi ý số</span>
-                      </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={documentNumber}
-                      onChange={(e) => {
-                        manualDocNumberRef.current = true;
-                        setDocumentNumber(e.target.value);
-                      }}
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Ngày lập văn bản
-                    </label>
-                    <input
-                      type="date"
-                      value={documentDateISO}
-                      onChange={(e) => setDocumentDateISO(e.target.value)}
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Địa danh
-                    </label>
-                    <input
-                      type="text"
-                      value={locationName}
-                      onChange={(e) => setLocationName(e.target.value)}
-                      placeholder="VD: Cần Thơ"
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Tên Bên A (Khách hàng / Đơn vị)
-                    </label>
-                    <input
-                      type="text"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-semibold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      MST / Số CCCD
-                    </label>
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="text"
-                        value={taxId}
-                        onChange={(e) => setTaxId(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && isEnterpriseTaxIdFormat(taxId)) {
-                            e.preventDefault();
-                            void handleOnlineTaxLookup();
-                          }
-                        }}
-                        className="flex-1 min-w-0 h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono"
-                      />
-                      <button
-                        type="button"
-                        disabled={taxLookingUp}
-                        onClick={() => void handleOnlineTaxLookup()}
-                        title="Tra cứu tên & địa chỉ doanh nghiệp từ cổng thuế theo MST"
-                        className={`h-8 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${
-                          isEnterpriseTaxIdFormat(taxId)
-                            ? 'bg-[#005aab] hover:bg-[#004687] text-white border-[#005aab]'
-                            : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
-                        }`}
-                      >
-                        {taxLookingUp ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Globe className="w-3 h-3" />
-                        )}
-                        <span>Tra</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Địa chỉ trụ sở / Bàn giao
-                  </label>
-                  <input
-                    type="text"
-                    value={customerAddress}
-                    onChange={(e) => setCustomerAddress(e.target.value)}
-                    placeholder="Nhập địa chỉ khách hàng (hoặc quét ĐKKD trong form HĐ)..."
-                    className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Người đại diện ký
-                    </label>
-                    <input
-                      type="text"
-                      value={representativeName}
-                      onChange={(e) => setRepresentativeName(e.target.value)}
-                      placeholder="Nguyễn Văn A"
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Chức vụ
-                    </label>
-                    <input
-                      type="text"
-                      value={representativeTitle}
-                      onChange={(e) => setRepresentativeTitle(e.target.value)}
-                      placeholder="Giám đốc"
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Số CCCD / Hộ chiếu ĐD
-                    </label>
-                    <input
-                      type="text"
-                      value={representativeIdCard}
-                      onChange={(e) => setRepresentativeIdCard(e.target.value)}
-                      placeholder="094090013236"
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Ngày cấp CCCD
-                    </label>
-                    <DateTextWithPicker
-                      value={representativeIdDate}
-                      onChange={setRepresentativeIdDate}
-                      ariaLabel="Ngày cấp CCCD"
-                      inputClassName="h-8 text-xs rounded-md"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Nơi cấp CCCD / Hộ chiếu
-                    </label>
-                    <input
-                      type="text"
-                      list="vnpt-id-issue-places"
-                      value={representativeIdPlace}
-                      onChange={(e) => setRepresentativeIdPlace(e.target.value)}
-                      placeholder="VD: Cục CSQLHC về TTXH"
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                    />
-                    <datalist id="vnpt-id-issue-places">
-                      {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => (
-                        <option key={place} value={place} />
-                      ))}
-                    </datalist>
-                    <div className="mt-1 flex flex-wrap items-center gap-1">
-                      {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => {
-                        const active = representativeIdPlace.trim() === place;
-                        return (
-                          <button
-                            key={place}
-                            type="button"
-                            onClick={() => setRepresentativeIdPlace(place)}
-                            className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition cursor-pointer ${
-                              active
-                                ? 'bg-blue-50 border-[#005aab] text-[#005aab] font-semibold'
-                                : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
-                            }`}
-                          >
-                            {place === 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư'
-                              ? 'Cục ĐKQL cư trú (cũ)'
-                              : place}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Số điện thoại
-                    </label>
-                    <input
-                      type="text"
-                      value={customerPhone}
-                      onChange={(e) => setCustomerPhone(e.target.value)}
-                      placeholder="091..."
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Email nhận HĐ / Chữ ký số
-                    </label>
-                    <input
-                      type="email"
-                      value={customerEmail}
-                      onChange={(e) => setCustomerEmail(e.target.value)}
-                      placeholder="ketoan@congty.vn"
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                    />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        SL dịch vụ
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={serviceQty}
-                        onChange={(e) => {
-                          setServiceQty(e.target.value);
-                          if (serviceTaxOverride.trim() !== '') setServiceTaxOverride('');
-                        }}
-                        onBlur={() =>
-                          setServiceQty(formatQtyVN(parseVnIntegerInput(serviceQty, 1, 1)))
-                        }
-                        placeholder="VD: 1, 20.000"
-                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Thuế (%)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step="0.5"
-                        value={taxRatePct}
-                        onChange={(e) => {
-                          setTaxRatePct(e.target.value);
-                          setServiceTaxOverride('');
-                        }}
-                        onBlur={() =>
-                          setTaxRatePct(
-                            String(resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT))
-                          )
-                        }
-                        placeholder="8"
-                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-bold text-amber-700 tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Tiền thuế (đ)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={
-                          serviceTaxOverride.trim() !== ''
-                            ? serviceTaxOverride
-                            : formatQtyVN(metrics.serviceTaxAmount)
-                        }
-                        onFocus={(e) => {
-                          if (serviceTaxOverride.trim() === '') {
-                            setServiceTaxOverride(formatQtyVN(metrics.serviceTaxAmount));
-                          }
-                          e.currentTarget.select();
-                        }}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          setServiceTaxOverride(raw);
-                          if (raw.trim() !== '' && metrics.feePreTax > 0) {
-                            const amt = parseVnIntegerInput(raw, -1, 0);
-                            if (amt >= 0) {
-                              setTaxRatePct(
-                                String(
-                                  computeTaxRatePctFromAmount(
-                                    amt,
-                                    metrics.feePreTax,
-                                    metrics.taxRatePct
-                                  )
-                                )
-                              );
-                            }
-                          }
-                        }}
-                        onBlur={() => {
-                          if (serviceTaxOverride.trim() === '') {
-                            setServiceTaxOverride('');
-                            return;
-                          }
-                          const parsed = parseVnIntegerInput(serviceTaxOverride, -1, 0);
-                          if (parsed < 0) {
-                            setServiceTaxOverride('');
-                          } else {
-                            setServiceTaxOverride(formatQtyVN(parsed));
-                          }
-                        }}
-                        placeholder="Tự tính"
-                        className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold tabular-nums text-right"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-end pb-1 text-[11px] text-slate-600 tabular-nums">
-                    <span>
-                      Đơn giá trước thuế:{' '}
-                      <strong className="text-slate-900">
-                        {formatVND(metrics.feePreTax)}
-                      </strong>{' '}
-                      ({formatVND(metrics.unitFeePreTax)} × {formatQtyVN(parsedServiceQty)}) · Sau thuế {metrics.taxRatePct}%:{' '}
-                      <strong className="text-[#005aab]">
-                        {formatVND(metrics.serviceAfterTax)}
-                      </strong>
+              <div className="lg:col-span-7 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+                {/* Header + Quick-Fill "Chỉ hiện các ô còn thiếu" Switcher */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-slate-800 flex items-center gap-1.5">
+                    <FileCheck2 className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span>Thông tin điền vào mẫu Word</span>
+                    <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                      · {missingFieldsInfo.filledCount}/{missingFieldsInfo.totalRelevant} ô
                     </span>
                   </div>
 
-                  <div className="sm:col-span-2 pt-1">
+                  <div
+                    className="inline-flex items-center p-0.5 rounded-lg studio-recessed gap-0.5 shrink-0"
+                    role="group"
+                    aria-label="Lọc các ô thông tin"
+                  >
                     <button
                       type="button"
-                      onClick={() => setShowExtraContractFields((v) => !v)}
-                      className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer"
+                      onClick={() => handleToggleMissingOnly(false)}
+                      className={`h-6 px-2.5 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                        !showMissingOnly
+                          ? 'studio-pill-active text-slate-900'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
-                      {showExtraContractFields
-                        ? '− Thu gọn thông tin bổ sung (Ngân hàng, ĐKDN, Đối tượng, Đầu mối Mục V)'
-                        : '+ Mở thêm thông tin Mẫu VNPT (Ngân hàng, ĐKDN, Đối tượng, Đầu mối Mục V)'}
+                      Tất cả
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleMissingOnly(true)}
+                      title="Ẩn các ô đã tự động điền để tập trung nhập nhanh các ô còn trống"
+                      className={`h-6 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap tabular-nums ${
+                        showMissingOnly
+                          ? missingFieldsInfo.missingCount === 0
+                            ? 'studio-pill-active text-emerald-700'
+                            : 'studio-pill-active text-amber-700'
+                          : missingFieldsInfo.missingCount > 0
+                            ? 'text-amber-700 hover:text-amber-800'
+                            : 'text-emerald-700 hover:text-emerald-800'
+                      }`}
+                    >
+                      <Filter className="w-3 h-3 shrink-0" />
+                      <span>
+                        {missingFieldsInfo.missingCount > 0
+                          ? `Chỉ ô còn thiếu (${missingFieldsInfo.missingCount})`
+                          : 'Đủ thông tin ✓'}
+                      </span>
                     </button>
                   </div>
+                </div>
 
-                  {showExtraContractFields && (
+                {/* Compact Progress & Status Strip when Missing-Only Mode is ON */}
+                {showMissingOnly && (
+                  <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-2 animate-collapse-reveal">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-1.5 text-slate-700 font-medium tabular-nums">
+                        {missingFieldsInfo.missingCount > 0 ? (
+                          <>
+                            <span className="font-semibold text-amber-700">
+                              Còn {missingFieldsInfo.missingCount} ô trống
+                            </span>
+                            <span className="text-slate-300" aria-hidden="true">·</span>
+                            <span className="text-slate-500">
+                              Đã ẩn {Math.max(0, missingFieldsInfo.filledCount - completedInSessionCount)} ô có sẵn
+                              {missingFieldsInfo.hasDetectedTags ? ' theo biến của phôi Word' : ''}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="font-semibold text-emerald-700 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>Đã điền đủ toàn bộ thông tin cho mẫu Word này!</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {completedInSessionCount > 0 && missingFieldsInfo.missingCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleRefreshMissingList}
+                            className="h-6 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap transition"
+                          >
+                            Ẩn {completedInSessionCount} ô vừa điền
+                          </button>
+                        )}
+                        {missingFieldsInfo.missingCount === 0 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={exporting}
+                              onClick={() => void handleDownloadDocx()}
+                              className="h-6 px-2.5 rounded-md bg-[#005aab] hover:bg-[#004687] text-white text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60 transition"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>Xuất Word ngay</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleMissingOnly(false)}
+                              className="h-6 px-2 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap transition"
+                            >
+                              Xem tất cả
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full studio-progress-fill ${
+                          missingFieldsInfo.missingCount === 0 ? 'bg-emerald-500' : 'bg-[#005aab]'
+                        }`}
+                        style={{
+                          width: `${
+                            missingFieldsInfo.totalRelevant > 0
+                              ? Math.round(
+                                  (missingFieldsInfo.filledCount / missingFieldsInfo.totalRelevant) * 100
+                                )
+                              : 100
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Row 1: Document Number, Date, Location */}
+                {(shouldShowField('documentNumber') ||
+                  shouldShowField('documentDateISO') ||
+                  shouldShowField('locationName')) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {shouldShowField('documentNumber') && (
+                      <div>
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                            <span>Số văn bản / HĐ</span>
+                            {isFieldJustFilled('documentNumber') && (
+                              <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                            )}
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              manualDocNumberRef.current = false;
+                              const nextNum = suggestNextContractNumber(
+                                services,
+                                documentDateISO,
+                                allRecords,
+                                generatedContracts
+                              );
+                              if (nextNum) {
+                                setDocumentNumber(nextNum);
+                                showToast(`Đã gợi ý số HĐ tiếp theo: ${nextNum}`, 'info');
+                              } else {
+                                showToast(
+                                  'Chưa có số hợp đồng mẫu trước đó cùng dịch vụ để tăng tự động.',
+                                  'info'
+                                );
+                              }
+                            }}
+                            title="Tự động gợi ý số hợp đồng kế tiếp (+1) theo dịch vụ"
+                            className="text-[10px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                            <span>Gợi ý số</span>
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={documentNumber}
+                          onChange={(e) => {
+                            manualDocNumberRef.current = true;
+                            setDocumentNumber(e.target.value);
+                          }}
+                          className={`w-full h-8 px-2.5 rounded-md border text-xs font-mono ${
+                            isFieldJustFilled('documentNumber')
+                              ? 'border-emerald-400 bg-emerald-50/40'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        />
+                      </div>
+                    )}
+                    {shouldShowField('documentDateISO') && (
+                      <div>
+                        <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                          <span>Ngày lập văn bản</span>
+                          {isFieldJustFilled('documentDateISO') && (
+                            <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                          )}
+                        </label>
+                        <input
+                          type="date"
+                          value={documentDateISO}
+                          onChange={(e) => setDocumentDateISO(e.target.value)}
+                          className={`w-full h-8 px-2.5 rounded-md border text-xs tabular-nums ${
+                            isFieldJustFilled('documentDateISO')
+                              ? 'border-emerald-400 bg-emerald-50/40'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        />
+                      </div>
+                    )}
+                    {shouldShowField('locationName') && (
+                      <div>
+                        <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                          <span>Địa danh</span>
+                          {isFieldJustFilled('locationName') && (
+                            <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                          )}
+                        </label>
+                        <input
+                          type="text"
+                          value={locationName}
+                          onChange={(e) => setLocationName(e.target.value)}
+                          placeholder="VD: Cần Thơ"
+                          className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                            isFieldJustFilled('locationName')
+                              ? 'border-emerald-400 bg-emerald-50/40'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Row 2: Customer Name & Tax ID */}
+                {(shouldShowField('customerName') || shouldShowField('taxId')) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {shouldShowField('customerName') && (
+                      <div className={shouldShowField('taxId') ? 'sm:col-span-2' : 'sm:col-span-3'}>
+                        <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                          <span>Tên Bên A (Khách hàng / Đơn vị)</span>
+                          {isFieldJustFilled('customerName') && (
+                            <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                          )}
+                        </label>
+                        <input
+                          type="text"
+                          value={customerName}
+                          onChange={(e) => setCustomerName(e.target.value)}
+                          className={`w-full h-8 px-2.5 rounded-md border text-xs font-semibold ${
+                            isFieldJustFilled('customerName')
+                              ? 'border-emerald-400 bg-emerald-50/40'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        />
+                      </div>
+                    )}
+                    {shouldShowField('taxId') && (
+                      <div className={shouldShowField('customerName') ? '' : 'sm:col-span-3'}>
+                        <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                          <span>MST / Số CCCD</span>
+                          {isFieldJustFilled('taxId') && (
+                            <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                          )}
+                        </label>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={taxId}
+                            onChange={(e) => setTaxId(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && isEnterpriseTaxIdFormat(taxId)) {
+                                e.preventDefault();
+                                void handleOnlineTaxLookup();
+                              }
+                            }}
+                            className={`flex-1 min-w-0 h-8 px-2.5 rounded-md border text-xs font-mono ${
+                              isFieldJustFilled('taxId')
+                                ? 'border-emerald-400 bg-emerald-50/40'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                          <button
+                            type="button"
+                            disabled={taxLookingUp}
+                            onClick={() => void handleOnlineTaxLookup()}
+                            title="Tra cứu tên & địa chỉ doanh nghiệp từ cổng thuế theo MST"
+                            className={`h-8 px-2 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-60 ${
+                              isEnterpriseTaxIdFormat(taxId)
+                                ? 'bg-[#005aab] hover:bg-[#004687] text-white border-[#005aab]'
+                                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                            }`}
+                          >
+                            {taxLookingUp ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Globe className="w-3 h-3" />
+                            )}
+                            <span>Tra</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Row 3: Address */}
+                {shouldShowField('customerAddress') && (
+                  <div>
+                    <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                      <span>Địa chỉ trụ sở / Bàn giao</span>
+                      {isFieldJustFilled('customerAddress') && (
+                        <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                      )}
+                    </label>
+                    <input
+                      type="text"
+                      value={customerAddress}
+                      onChange={(e) => setCustomerAddress(e.target.value)}
+                      placeholder="Nhập địa chỉ khách hàng (hoặc quét ĐKKD trong form HĐ)..."
+                      className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                        isFieldJustFilled('customerAddress')
+                          ? 'border-emerald-400 bg-emerald-50/40'
+                          : 'border-slate-300 bg-white'
+                      }`}
+                    />
+                  </div>
+                )}
+
+                {/* Row 4: Representative, CCCD, Contact, Tax/Qty, Extra VNPT Fields */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {shouldShowField('representativeName') && (
+                    <div>
+                      <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>Người đại diện ký</span>
+                        {isFieldJustFilled('representativeName') && (
+                          <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        value={representativeName}
+                        onChange={(e) => setRepresentativeName(e.target.value)}
+                        placeholder="Nguyễn Văn A"
+                        className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                          isFieldJustFilled('representativeName')
+                            ? 'border-emerald-400 bg-emerald-50/40'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                      />
+                    </div>
+                  )}
+                  {shouldShowField('representativeTitle') && (
+                    <div>
+                      <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>Chức vụ</span>
+                        {isFieldJustFilled('representativeTitle') && (
+                          <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        value={representativeTitle}
+                        onChange={(e) => setRepresentativeTitle(e.target.value)}
+                        placeholder="Giám đốc"
+                        className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                          isFieldJustFilled('representativeTitle')
+                            ? 'border-emerald-400 bg-emerald-50/40'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                      />
+                    </div>
+                  )}
+                  {shouldShowField('representativeIdCard') && (
+                    <div>
+                      <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>Số CCCD / Hộ chiếu ĐD</span>
+                        {isFieldJustFilled('representativeIdCard') && (
+                          <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        value={representativeIdCard}
+                        onChange={(e) => setRepresentativeIdCard(e.target.value)}
+                        placeholder="094090013236"
+                        className={`w-full h-8 px-2.5 rounded-md border text-xs font-mono tabular-nums ${
+                          isFieldJustFilled('representativeIdCard')
+                            ? 'border-emerald-400 bg-emerald-50/40'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                      />
+                    </div>
+                  )}
+                  {shouldShowField('representativeIdDate') && (
+                    <div>
+                      <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>Ngày cấp CCCD</span>
+                        {isFieldJustFilled('representativeIdDate') && (
+                          <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                        )}
+                      </label>
+                      <DateTextWithPicker
+                        value={representativeIdDate}
+                        onChange={setRepresentativeIdDate}
+                        ariaLabel="Ngày cấp CCCD"
+                        inputClassName={`h-8 text-xs rounded-md ${
+                          isFieldJustFilled('representativeIdDate')
+                            ? 'border-emerald-400 bg-emerald-50/40'
+                            : ''
+                        }`}
+                      />
+                    </div>
+                  )}
+                  {shouldShowField('representativeIdPlace') && (
+                    <div className="sm:col-span-2">
+                      <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>Nơi cấp CCCD / Hộ chiếu</span>
+                        {isFieldJustFilled('representativeIdPlace') && (
+                          <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        list="vnpt-id-issue-places"
+                        value={representativeIdPlace}
+                        onChange={(e) => setRepresentativeIdPlace(e.target.value)}
+                        placeholder="VD: Cục CSQLHC về TTXH"
+                        className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                          isFieldJustFilled('representativeIdPlace')
+                            ? 'border-emerald-400 bg-emerald-50/40'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                      />
+                      <datalist id="vnpt-id-issue-places">
+                        {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => (
+                          <option key={place} value={place} />
+                        ))}
+                      </datalist>
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {CCCD_ISSUE_PLACE_SUGGESTIONS.map((place) => {
+                          const active = representativeIdPlace.trim() === place;
+                          return (
+                            <button
+                              key={place}
+                              type="button"
+                              onClick={() => setRepresentativeIdPlace(place)}
+                              className={`px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition cursor-pointer ${
+                                active
+                                  ? 'bg-blue-50 border-[#005aab] text-[#005aab] font-semibold'
+                                  : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {place === 'Cục Cảnh sát ĐKQL cư trú và DLQG về dân cư'
+                                ? 'Cục ĐKQL cư trú (cũ)'
+                                : place}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {shouldShowField('customerPhone') && (
+                    <div>
+                      <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>Số điện thoại</span>
+                        {isFieldJustFilled('customerPhone') && (
+                          <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                        )}
+                      </label>
+                      <input
+                        type="text"
+                        value={customerPhone}
+                        onChange={(e) => setCustomerPhone(e.target.value)}
+                        placeholder="091..."
+                        className={`w-full h-8 px-2.5 rounded-md border text-xs tabular-nums ${
+                          isFieldJustFilled('customerPhone')
+                            ? 'border-emerald-400 bg-emerald-50/40'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                      />
+                    </div>
+                  )}
+                  {shouldShowField('customerEmail') && (
+                    <div>
+                      <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                        <span>Email nhận HĐ / Chữ ký số</span>
+                        {isFieldJustFilled('customerEmail') && (
+                          <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                        )}
+                      </label>
+                      <input
+                        type="email"
+                        value={customerEmail}
+                        onChange={(e) => setCustomerEmail(e.target.value)}
+                        placeholder="ketoan@congty.vn"
+                        className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                          isFieldJustFilled('customerEmail')
+                            ? 'border-emerald-400 bg-emerald-50/40'
+                            : 'border-slate-300 bg-white'
+                        }`}
+                      />
+                    </div>
+                  )}
+
+                  {!showMissingOnly && (
+                    <>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            SL dịch vụ
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={serviceQty}
+                            onChange={(e) => {
+                              setServiceQty(e.target.value);
+                              if (serviceTaxOverride.trim() !== '') setServiceTaxOverride('');
+                            }}
+                            onBlur={() =>
+                              setServiceQty(formatQtyVN(parseVnIntegerInput(serviceQty, 1, 1)))
+                            }
+                            placeholder="VD: 1, 20.000"
+                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Thuế (%)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step="0.5"
+                            value={taxRatePct}
+                            onChange={(e) => {
+                              setTaxRatePct(e.target.value);
+                              setServiceTaxOverride('');
+                            }}
+                            onBlur={() =>
+                              setTaxRatePct(
+                                String(resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT))
+                              )
+                            }
+                            placeholder="8"
+                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-bold text-amber-700 tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Tiền thuế (đ)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={
+                              serviceTaxOverride.trim() !== ''
+                                ? serviceTaxOverride
+                                : formatQtyVN(metrics.serviceTaxAmount)
+                            }
+                            onFocus={(e) => {
+                              if (serviceTaxOverride.trim() === '') {
+                                setServiceTaxOverride(formatQtyVN(metrics.serviceTaxAmount));
+                              }
+                              e.currentTarget.select();
+                            }}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setServiceTaxOverride(raw);
+                              if (raw.trim() !== '' && metrics.feePreTax > 0) {
+                                const amt = parseVnIntegerInput(raw, -1, 0);
+                                if (amt >= 0) {
+                                  setTaxRatePct(
+                                    String(
+                                      computeTaxRatePctFromAmount(
+                                        amt,
+                                        metrics.feePreTax,
+                                        metrics.taxRatePct
+                                      )
+                                    )
+                                  );
+                                }
+                              }
+                            }}
+                            onBlur={() => {
+                              if (serviceTaxOverride.trim() === '') {
+                                setServiceTaxOverride('');
+                                return;
+                              }
+                              const parsed = parseVnIntegerInput(serviceTaxOverride, -1, 0);
+                              if (parsed < 0) {
+                                setServiceTaxOverride('');
+                              } else {
+                                setServiceTaxOverride(formatQtyVN(parsed));
+                              }
+                            }}
+                            placeholder="Tự tính"
+                            className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold tabular-nums text-right"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-end pb-1 text-[11px] text-slate-600 tabular-nums">
+                        <span>
+                          Đơn giá trước thuế:{' '}
+                          <strong className="text-slate-900">
+                            {formatVND(metrics.feePreTax)}
+                          </strong>{' '}
+                          ({formatVND(metrics.unitFeePreTax)} × {formatQtyVN(parsedServiceQty)}) · Sau thuế {metrics.taxRatePct}%:{' '}
+                          <strong className="text-[#005aab]">
+                            {formatVND(metrics.serviceAfterTax)}
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="sm:col-span-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setShowExtraContractFields((v) => !v)}
+                          className="text-[11px] font-semibold text-[#005aab] hover:underline cursor-pointer"
+                        >
+                          {showExtraContractFields
+                            ? '− Thu gọn thông tin bổ sung (Ngân hàng, ĐKDN, Đối tượng, Đầu mối Mục V)'
+                            : '+ Mở thêm thông tin Mẫu VNPT (Ngân hàng, ĐKDN, Đối tượng, Đầu mối Mục V)'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+
+                  {/* Extra VNPT Fields: Full block when expanded in All mode, OR only template-required missing fields in Missing-Only mode */}
+                  {(!showMissingOnly
+                    ? showExtraContractFields
+                    : shouldShowField('businessLicenseNo') ||
+                      shouldShowField('authorizationDoc') ||
+                      shouldShowField('customerWebsite') ||
+                      shouldShowField('customerBankAccount') ||
+                      shouldShowField('customerBankName')) && (
                     <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-2.5 rounded-lg bg-white border border-slate-200">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Đối tượng KH (BM 01)
-                        </label>
-                        <select
-                          value={customerCategory}
-                          onChange={(e) =>
-                            setCustomerCategory(
-                              e.target.value as 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL'
-                            )
-                          }
-                          className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs"
-                        >
-                          <option value="INDIVIDUAL_IN_ORG">Cá nhân thuộc tổ chức - DN</option>
-                          <option value="ORG">Tổ chức / Doanh nghiệp</option>
-                          <option value="INDIVIDUAL">Cá nhân riêng lẻ</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Hình thức cung cấp (BM 01)
-                        </label>
-                        <select
-                          value={registrationType}
-                          onChange={(e) => setRegistrationType(e.target.value as 'NEW' | 'RENEW')}
-                          className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs"
-                        >
-                          <option value="NEW">Cấp mới</option>
-                          <option value="RENEW">Gia hạn</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Số ĐKDN / ĐKHKD / QĐ thành lập
-                        </label>
-                        <input
-                          type="text"
-                          value={businessLicenseNo}
-                          onChange={(e) => setBusinessLicenseNo(e.target.value)}
-                          placeholder="2200822628"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Giấy ủy quyền số (nếu có)
-                        </label>
-                        <input
-                          type="text"
-                          value={authorizationDoc}
-                          onChange={(e) => setAuthorizationDoc(e.target.value)}
-                          placeholder="Số GUQ"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Website Bên A
-                        </label>
-                        <input
-                          type="text"
-                          value={customerWebsite}
-                          onChange={(e) => setCustomerWebsite(e.target.value)}
-                          placeholder="https://congty.vn"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Số tài khoản Bên A
-                        </label>
-                        <input
-                          type="text"
-                          value={customerBankAccount}
-                          onChange={(e) => setCustomerBankAccount(e.target.value)}
-                          placeholder="Số TK ngân hàng KH"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Tại Ngân hàng
-                        </label>
-                        <input
-                          type="text"
-                          value={customerBankName}
-                          onChange={(e) => setCustomerBankName(e.target.value)}
-                          placeholder="VD: Vietcombank Cần Thơ"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Đầu mối bàn giao Mục V (nếu khác ĐD)
-                        </label>
-                        <input
-                          type="text"
-                          value={handoverContactName}
-                          onChange={(e) => setHandoverContactName(e.target.value)}
-                          placeholder="Bỏ trống = lấy theo Người đại diện"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Chức vụ đầu mối bàn giao
-                        </label>
-                        <input
-                          type="text"
-                          value={handoverContactTitle}
-                          onChange={(e) => setHandoverContactTitle(e.target.value)}
-                          placeholder="Bỏ trống = lấy theo chức vụ ĐD"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          SĐT đầu mối bàn giao
-                        </label>
-                        <input
-                          type="text"
-                          value={handoverContactPhone}
-                          onChange={(e) => setHandoverContactPhone(e.target.value)}
-                          placeholder="Bỏ trống = lấy SĐT khách hàng"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Email đầu mối bàn giao
-                        </label>
-                        <input
-                          type="email"
-                          value={handoverContactEmail}
-                          onChange={(e) => setHandoverContactEmail(e.target.value)}
-                          placeholder="Bỏ trống = lấy Email khách hàng"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Số CCCD đầu mối bàn giao
-                        </label>
-                        <input
-                          type="text"
-                          value={handoverContactIdCard}
-                          onChange={(e) => setHandoverContactIdCard(e.target.value)}
-                          placeholder="Bỏ trống = lấy CCCD người ĐD"
-                          className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono tabular-nums"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                          Ngày cấp CCCD đầu mối
-                        </label>
-                        <DateTextWithPicker
-                          value={handoverContactIdDate}
-                          onChange={setHandoverContactIdDate}
-                          ariaLabel="Ngày cấp CCCD đầu mối bàn giao"
-                          inputClassName="h-8 text-xs rounded-md"
-                        />
-                      </div>
+                      {!showMissingOnly && (
+                        <>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Đối tượng KH (BM 01)
+                            </label>
+                            <select
+                              value={customerCategory}
+                              onChange={(e) =>
+                                setCustomerCategory(
+                                  e.target.value as 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL'
+                                )
+                              }
+                              className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs"
+                            >
+                              <option value="INDIVIDUAL_IN_ORG">Cá nhân thuộc tổ chức - DN</option>
+                              <option value="ORG">Tổ chức / Doanh nghiệp</option>
+                              <option value="INDIVIDUAL">Cá nhân riêng lẻ</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Hình thức cung cấp (BM 01)
+                            </label>
+                            <select
+                              value={registrationType}
+                              onChange={(e) => setRegistrationType(e.target.value as 'NEW' | 'RENEW')}
+                              className="w-full h-8 px-2 rounded-md border border-slate-300 bg-white text-xs"
+                            >
+                              <option value="NEW">Cấp mới</option>
+                              <option value="RENEW">Gia hạn</option>
+                            </select>
+                          </div>
+                        </>
+                      )}
+                      {shouldShowField('businessLicenseNo') && (
+                        <div>
+                          <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                            <span>Số ĐKDN / ĐKHKD / QĐ thành lập</span>
+                            {isFieldJustFilled('businessLicenseNo') && (
+                              <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                            )}
+                          </label>
+                          <input
+                            type="text"
+                            value={businessLicenseNo}
+                            onChange={(e) => setBusinessLicenseNo(e.target.value)}
+                            placeholder="2200822628"
+                            className={`w-full h-8 px-2.5 rounded-md border text-xs font-mono ${
+                              isFieldJustFilled('businessLicenseNo')
+                                ? 'border-emerald-400 bg-emerald-50/40'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                        </div>
+                      )}
+                      {shouldShowField('authorizationDoc') && (
+                        <div>
+                          <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                            <span>Giấy ủy quyền số (nếu có)</span>
+                            {isFieldJustFilled('authorizationDoc') && (
+                              <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                            )}
+                          </label>
+                          <input
+                            type="text"
+                            value={authorizationDoc}
+                            onChange={(e) => setAuthorizationDoc(e.target.value)}
+                            placeholder="Số GUQ"
+                            className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                              isFieldJustFilled('authorizationDoc')
+                                ? 'border-emerald-400 bg-emerald-50/40'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                        </div>
+                      )}
+                      {shouldShowField('customerWebsite') && (
+                        <div>
+                          <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                            <span>Website Bên A</span>
+                            {isFieldJustFilled('customerWebsite') && (
+                              <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                            )}
+                          </label>
+                          <input
+                            type="text"
+                            value={customerWebsite}
+                            onChange={(e) => setCustomerWebsite(e.target.value)}
+                            placeholder="https://congty.vn"
+                            className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                              isFieldJustFilled('customerWebsite')
+                                ? 'border-emerald-400 bg-emerald-50/40'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                        </div>
+                      )}
+                      {shouldShowField('customerBankAccount') && (
+                        <div>
+                          <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                            <span>Số tài khoản Bên A</span>
+                            {isFieldJustFilled('customerBankAccount') && (
+                              <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                            )}
+                          </label>
+                          <input
+                            type="text"
+                            value={customerBankAccount}
+                            onChange={(e) => setCustomerBankAccount(e.target.value)}
+                            placeholder="Số TK ngân hàng KH"
+                            className={`w-full h-8 px-2.5 rounded-md border text-xs font-mono ${
+                              isFieldJustFilled('customerBankAccount')
+                                ? 'border-emerald-400 bg-emerald-50/40'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                        </div>
+                      )}
+                      {shouldShowField('customerBankName') && (
+                        <div className="sm:col-span-2">
+                          <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                            <span>Tại Ngân hàng</span>
+                            {isFieldJustFilled('customerBankName') && (
+                              <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                            )}
+                          </label>
+                          <input
+                            type="text"
+                            value={customerBankName}
+                            onChange={(e) => setCustomerBankName(e.target.value)}
+                            placeholder="VD: Vietcombank Cần Thơ"
+                            className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                              isFieldJustFilled('customerBankName')
+                                ? 'border-emerald-400 bg-emerald-50/40'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          />
+                        </div>
+                      )}
+                      {!showMissingOnly && (
+                        <>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Đầu mối bàn giao Mục V (nếu khác ĐD)
+                            </label>
+                            <input
+                              type="text"
+                              value={handoverContactName}
+                              onChange={(e) => setHandoverContactName(e.target.value)}
+                              placeholder="Bỏ trống = lấy theo Người đại diện"
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Chức vụ đầu mối bàn giao
+                            </label>
+                            <input
+                              type="text"
+                              value={handoverContactTitle}
+                              onChange={(e) => setHandoverContactTitle(e.target.value)}
+                              placeholder="Bỏ trống = lấy theo chức vụ ĐD"
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              SĐT đầu mối bàn giao
+                            </label>
+                            <input
+                              type="text"
+                              value={handoverContactPhone}
+                              onChange={(e) => setHandoverContactPhone(e.target.value)}
+                              placeholder="Bỏ trống = lấy SĐT khách hàng"
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Email đầu mối bàn giao
+                            </label>
+                            <input
+                              type="email"
+                              value={handoverContactEmail}
+                              onChange={(e) => setHandoverContactEmail(e.target.value)}
+                              placeholder="Bỏ trống = lấy Email khách hàng"
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Số CCCD đầu mối bàn giao
+                            </label>
+                            <input
+                              type="text"
+                              value={handoverContactIdCard}
+                              onChange={(e) => setHandoverContactIdCard(e.target.value)}
+                              placeholder="Bỏ trống = lấy CCCD người ĐD"
+                              className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-mono tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                              Ngày cấp CCCD đầu mối
+                            </label>
+                            <DateTextWithPicker
+                              value={handoverContactIdDate}
+                              onChange={setHandoverContactIdDate}
+                              ariaLabel="Ngày cấp CCCD đầu mối bàn giao"
+                              inputClassName="h-8 text-xs rounded-md"
+                            />
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
 
-                {templateKind === 'HANDOVER' && (
+                {templateKind === 'HANDOVER' && shouldShowField('handoverNote') && (
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Ghi chú nghiệm thu kỹ thuật
+                    <label className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-600 mb-1">
+                      <span>Ghi chú nghiệm thu kỹ thuật</span>
+                      {isFieldJustFilled('handoverNote') && (
+                        <span className="text-[10px] font-bold text-emerald-600">✓ Đã điền</span>
+                      )}
                     </label>
                     <input
                       type="text"
                       value={handoverNote}
                       onChange={(e) => setHandoverNote(e.target.value)}
-                      className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs"
+                      className={`w-full h-8 px-2.5 rounded-md border text-xs ${
+                        isFieldJustFilled('handoverNote')
+                          ? 'border-emerald-400 bg-emerald-50/40'
+                          : 'border-slate-300 bg-white'
+                      }`}
                     />
                   </div>
                 )}
 
-                {dynamicVariableFields.length > 0 && (
-                  <div className="p-2.5 rounded-lg bg-white border border-indigo-200 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-indigo-950 flex items-center gap-1.5">
-                        <FileSignature className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>
-                          {templateKind === 'LIQUIDATION'
-                            ? 'Thông tin Biên bản thanh lý & biến tùy chỉnh'
-                            : templateKind === 'HANDOVER'
-                              ? 'Biến động Biên bản bàn giao CA & biến tùy chỉnh'
-                              : 'Biến động trong mẫu Word & biến tùy chỉnh'}
+                {(() => {
+                  const visibleDynamicFields = showMissingOnly
+                    ? dynamicVariableFields.filter((f) => shouldShowField(`dyn:${f.key}`))
+                    : dynamicVariableFields;
+                  if (visibleDynamicFields.length === 0 && showMissingOnly) return null;
+                  if (dynamicVariableFields.length === 0) return null;
+                  return (
+                    <div className="p-2.5 rounded-lg bg-white border border-indigo-200 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-indigo-950 flex items-center gap-1.5">
+                          <FileSignature className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>
+                            {templateKind === 'LIQUIDATION'
+                              ? 'Thông tin Biên bản thanh lý & biến tùy chỉnh'
+                              : templateKind === 'HANDOVER'
+                                ? 'Biến động Biên bản bàn giao CA & biến tùy chỉnh'
+                                : 'Biến động trong mẫu Word & biến tùy chỉnh'}
+                          </span>
                         </span>
-                      </span>
-                    </div>
+                      </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {dynamicVariableFields.map((field) => (
-                        <div key={field.key}>
-                          <label className="flex items-center justify-between gap-1 text-[10.5px] font-semibold text-slate-700 mb-0.5">
-                            <span className="truncate">{field.label}</span>
-                            <code className="text-[10px] font-mono text-[#005aab] shrink-0">
-                              {`{${field.key}}`}
-                            </code>
-                          </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {visibleDynamicFields.map((field) => {
+                          const dynKey = `dyn:${field.key}`;
+                          const justFilled = isFieldJustFilled(dynKey);
+                          return (
+                            <div key={field.key}>
+                              <label className="flex items-center justify-between gap-1 text-[10.5px] font-semibold text-slate-700 mb-0.5">
+                                <span className="truncate flex items-center gap-1">
+                                  <span>{field.label}</span>
+                                  {justFilled && (
+                                    <span className="text-[9.5px] font-bold text-emerald-600 shrink-0">
+                                      ✓
+                                    </span>
+                                  )}
+                                </span>
+                                <code className="text-[10px] font-mono text-[#005aab] shrink-0">
+                                  {`{${field.key}}`}
+                                </code>
+                              </label>
+                              <input
+                                type="text"
+                                value={customMergeVars[field.key] ?? ''}
+                                onChange={(e) =>
+                                  setCustomMergeVars((prev) => ({
+                                    ...prev,
+                                    [field.key]: e.target.value,
+                                  }))
+                                }
+                                placeholder={field.placeholder}
+                                className={`w-full h-7 px-2 rounded-md border text-xs ${
+                                  justFilled
+                                    ? 'border-emerald-400 bg-emerald-50/40'
+                                    : 'border-slate-300 bg-white'
+                                }`}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {!showMissingOnly && (
+                        <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
                           <input
                             type="text"
-                            value={customMergeVars[field.key] ?? ''}
-                            onChange={(e) =>
-                              setCustomMergeVars((prev) => ({
-                                ...prev,
-                                [field.key]: e.target.value,
-                              }))
-                            }
-                            placeholder={field.placeholder}
-                            className="w-full h-7 px-2 rounded-md border border-slate-300 bg-white text-xs"
+                            value={newVarKey}
+                            onChange={(e) => setNewVarKey(e.target.value.replace(/[{}]/g, ''))}
+                            placeholder="Tên biến thêm (vd: ma_pin)"
+                            className="w-36 h-7 px-2 rounded-md border border-slate-300 bg-slate-50 text-[11px] font-mono"
                           />
+                          <input
+                            type="text"
+                            value={newVarValue}
+                            onChange={(e) => setNewVarValue(e.target.value)}
+                            placeholder="Giá trị biến..."
+                            className="flex-1 min-w-[120px] h-7 px-2 rounded-md border border-slate-300 bg-white text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const k = newVarKey.trim();
+                              if (!k) return;
+                              setCustomMergeVars((prev) => ({ ...prev, [k]: newVarValue.trim() }));
+                              setNewVarKey('');
+                              setNewVarValue('');
+                            }}
+                            className="h-7 px-2.5 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Thêm biến</span>
+                          </button>
                         </div>
-                      ))}
+                      )}
                     </div>
-
-                    <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={newVarKey}
-                        onChange={(e) => setNewVarKey(e.target.value.replace(/[{}]/g, ''))}
-                        placeholder="Tên biến thêm (vd: ma_pin)"
-                        className="w-36 h-7 px-2 rounded-md border border-slate-300 bg-slate-50 text-[11px] font-mono"
-                      />
-                      <input
-                        type="text"
-                        value={newVarValue}
-                        onChange={(e) => setNewVarValue(e.target.value)}
-                        placeholder="Giá trị biến..."
-                        className="flex-1 min-w-[120px] h-7 px-2 rounded-md border border-slate-300 bg-white text-[11px]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const k = newVarKey.trim();
-                          if (!k) return;
-                          setCustomMergeVars((prev) => ({ ...prev, [k]: newVarValue.trim() }));
-                          setNewVarKey('');
-                          setNewVarValue('');
-                        }}
-                        className="h-7 px-2.5 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                        <span>Thêm biến</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
 
               {/* Right: Authentic Live Word Document Preview OR Structured Summary */}

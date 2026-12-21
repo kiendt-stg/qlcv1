@@ -427,3 +427,299 @@ export const StudioAreaTrendChart: React.FC<StudioAreaTrendChartProps> = ({
     </div>
   );
 };
+
+interface ScrollRevealProps {
+  children: React.ReactNode;
+  className?: string;
+  delayMs?: number;
+  direction?: 'up' | 'left' | 'scale';
+}
+
+/**
+ * Lightweight GPU-composited scroll reveal wrapper using IntersectionObserver.
+ * Animates only transform & opacity with spring-settle easing, and respects
+ * prefers-reduced-motion while guaranteeing zero stuck-hidden content.
+ */
+export const ScrollReveal: React.FC<ScrollRevealProps> = ({
+  children,
+  className = '',
+  delayMs = 0,
+  direction = 'up',
+}) => {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReduced || typeof IntersectionObserver === 'undefined') {
+      setRevealed(true);
+      return;
+    }
+
+    // Reveal immediately if already within initial viewport on mount
+    const rect = el.getBoundingClientRect();
+    if (rect.top < window.innerHeight * 0.96 && rect.bottom > 0) {
+      const raf = window.requestAnimationFrame(() => setRevealed(true));
+      return () => window.cancelAnimationFrame(raf);
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setRevealed(true);
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { rootMargin: '0px 0px -28px 0px', threshold: 0.03 }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      className={`studio-scroll-reveal studio-scroll-reveal--${direction} ${
+        revealed ? 'is-revealed' : ''
+      } ${className}`}
+      style={delayMs > 0 ? { transitionDelay: `${delayMs}ms` } : undefined}
+    >
+      {children}
+    </div>
+  );
+};
+
+/**
+ * Zero-re-render 60fps scroll progress hairline pinned to the bottom edge of the workspace header.
+ * Updates transform: scaleX(...) directly inside requestAnimationFrame.
+ */
+export const WorkspaceScrollProgressBar: React.FC = () => {
+  const barRef = React.useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+
+    const update = () => {
+      rafId = 0;
+      const bar = barRef.current;
+      if (!bar) return;
+      const docEl = document.documentElement;
+      const maxScroll = Math.max(0, docEl.scrollHeight - window.innerHeight);
+      const ratio = maxScroll > 20 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 0;
+      bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      bar.style.opacity = ratio > 0.005 ? '1' : '0';
+    };
+
+    const onScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(update);
+      }
+    };
+
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
+
+  return (
+    <div
+      aria-hidden="true"
+      className="studio-scroll-progress-track pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] overflow-hidden z-20"
+    >
+      <div
+        ref={barRef}
+        className="studio-scroll-progress-bar h-full w-full origin-left opacity-0"
+        style={{ transform: 'scaleX(0)' }}
+      />
+    </div>
+  );
+};
+
+/**
+ * Tactile floating Scroll-to-Top button with live circular SVG scroll-progress ring.
+ * Appears smoothly once scrolled down and glides back to the top on click.
+ */
+export const FloatingScrollToTop: React.FC = () => {
+  const [visible, setVisible] = useState(false);
+  const [progress, setProgress] = useState(0);
+
+  useEffect(() => {
+    let rafId = 0;
+
+    const update = () => {
+      rafId = 0;
+      const y = window.scrollY;
+      const docEl = document.documentElement;
+      const maxScroll = Math.max(1, docEl.scrollHeight - window.innerHeight);
+      setVisible(y > 240);
+      setProgress(Math.min(1, Math.max(0, y / maxScroll)));
+    };
+
+    const onScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(update);
+      }
+    };
+
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
+
+  const radius = 17;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - progress * circumference;
+
+  return (
+    <button
+      type="button"
+      onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+      aria-label="Cuộn lên đầu trang"
+      title="Cuộn lên đầu trang"
+      className={`studio-fab-top fixed z-40 right-4 bottom-20 lg:right-6 lg:bottom-6 w-11 h-11 rounded-full flex items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#005aab] ${
+        visible
+          ? 'opacity-100 translate-y-0 scale-100 pointer-events-auto'
+          : 'opacity-0 translate-y-4 scale-90 pointer-events-none'
+      }`}
+    >
+      <svg
+        width="44"
+        height="44"
+        viewBox="0 0 44 44"
+        className="absolute inset-0 -rotate-90 pointer-events-none"
+        aria-hidden="true"
+      >
+        <circle
+          cx="22"
+          cy="22"
+          r={radius}
+          fill="none"
+          className="studio-fab-ring-track"
+          strokeWidth="2.4"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r={radius}
+          fill="none"
+          stroke="#005aab"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={strokeDashoffset}
+          className="transition-[stroke-dashoffset] duration-100"
+        />
+      </svg>
+      <svg
+        viewBox="0 0 20 20"
+        width="16"
+        height="16"
+        fill="none"
+        className="relative z-10 text-slate-700"
+        aria-hidden="true"
+      >
+        <path
+          d="M10 15V5M10 5L5.5 9.5M10 5L14.5 9.5"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </button>
+  );
+};
+
+export interface TableHorizontalScrollState {
+  canScrollLeft: boolean;
+  canScrollRight: boolean;
+  progress: number;
+  hasOverflow: boolean;
+  scrollByDelta: (delta: number) => void;
+}
+
+/**
+ * Tracks horizontal scroll state of the wide contract ledger table to render
+ * live edge shadows, a subtle progress hairline, and quick horizontal pan controls.
+ */
+export function useTableHorizontalScroll(
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  depsKey?: number | string
+): TableHorizontalScrollState {
+  const [state, setState] = useState({
+    canScrollLeft: false,
+    canScrollRight: false,
+    progress: 0,
+    hasOverflow: false,
+  });
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    let rafId = 0;
+    const sync = () => {
+      rafId = 0;
+      const max = Math.max(0, el.scrollWidth - el.clientWidth);
+      const hasOverflow = max > 6;
+      const left = el.scrollLeft;
+      setState({
+        canScrollLeft: left > 6,
+        canScrollRight: hasOverflow && left < max - 6,
+        progress: hasOverflow ? Math.min(1, Math.max(0, left / max)) : 0,
+        hasOverflow,
+      });
+    };
+
+    const scheduleSync = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(sync);
+    };
+
+    sync();
+    el.addEventListener('scroll', scheduleSync, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(scheduleSync);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', scheduleSync, { passive: true });
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      el.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('resize', scheduleSync);
+      ro?.disconnect();
+    };
+  }, [containerRef, depsKey]);
+
+  const scrollByDelta = React.useCallback(
+    (delta: number) => {
+      const el = containerRef.current;
+      if (!el) return;
+      el.scrollBy({ left: delta, behavior: 'smooth' });
+    },
+    [containerRef]
+  );
+
+  return { ...state, scrollByDelta };
+}
+

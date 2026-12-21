@@ -12,6 +12,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Contact,
   Download,
@@ -138,7 +140,13 @@ import {
   StatusBucketKey,
   WorkspaceDashboardCharts,
 } from './components/WorkspaceDashboardCharts';
-import { OdometerText } from './components/StudioMotionWidgets';
+import {
+  FloatingScrollToTop,
+  OdometerText,
+  ScrollReveal,
+  WorkspaceScrollProgressBar,
+  useTableHorizontalScroll,
+} from './components/StudioMotionWidgets';
 import {
   ADMIN_SUPPORT_PHONE,
   AUTO_SYNC_INTERVAL_MS,
@@ -4863,6 +4871,11 @@ export default function App() {
     };
   }, [displayMode, isAdminPortalMode, activeUsername]);
 
+  const tableHScroll = useTableHorizontalScroll(
+    tableScrollRef,
+    `${displayMode}-${filteredRecords.length}-${workspaceMenu}-${isKpiCollapsed}`
+  );
+
   return (
     <div className="min-h-screen flex flex-col">
       <ToastContainer toasts={toasts} />
@@ -5020,6 +5033,7 @@ export default function App() {
         className={`workspace-header boat-dashboard-bar boat-dashboard-bar--header sticky top-0 z-30 ${headerScrolled ? 'is-scrolled' : ''}`}
       >
         <VnptHeaderAmbientIcons />
+        <WorkspaceScrollProgressBar />
         <div className="relative z-10 max-w-[2400px] mx-auto px-2.5 sm:px-4 lg:px-5 2xl:px-6 h-12 flex items-center justify-between gap-2 sm:gap-2.5">
           {/* Brand + Drawer Trigger */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
@@ -6671,6 +6685,7 @@ export default function App() {
         />
 
         {/* 1. KPI SUMMARY LEDGER STRIP */}
+        <ScrollReveal direction="up" className="shrink-0">
         <section className="studio-surface relative shrink-0">
           <div
             onClick={(e) => {
@@ -7095,8 +7110,10 @@ export default function App() {
             </div>
           )}
         </section>
+        </ScrollReveal>
 
         {/* 2. CLEAN SEARCH, PERIOD & DISPLAY BAR */}
+        <ScrollReveal direction="up" delayMs={40} className="shrink-0">
         <section
           className="studio-surface px-3 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
         >
@@ -7443,6 +7460,7 @@ export default function App() {
             </div>
           </div>
         </section>
+        </ScrollReveal>
 
         {/* Active Payroll Period Rule Banner */}
         {selectedPeriod !== 'ALL' && (
@@ -7479,6 +7497,7 @@ export default function App() {
 
         {/* 3A. DESKTOP MAIN DATA TABLE */}
         {displayMode === 'table' ? (
+          <ScrollReveal direction="scale" delayMs={65} className="flex-1 flex flex-col min-h-[460px]">
           <section className="studio-surface flex-1 flex flex-col overflow-hidden min-h-[460px]">
             {/* Compact Ledger Status & Controls Strip */}
             <div className="px-3.5 py-2 bg-[#f7f8fa]/90 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -7502,6 +7521,36 @@ export default function App() {
                     {contractDateSortOrder === 'asc' ? 'Cũ đến mới' : 'Mới đến cũ'}
                   </span>
                 </button>
+                {tableHScroll.hasOverflow && (
+                  <>
+                    <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
+                    <div className="hidden sm:inline-flex items-center gap-1 studio-recessed rounded-lg p-0.5">
+                      <button
+                        type="button"
+                        disabled={!tableHScroll.canScrollLeft}
+                        onClick={() => tableHScroll.scrollByDelta(-380)}
+                        title="Cuộn bảng sang trái"
+                        aria-label="Cuộn bảng sang trái"
+                        className="w-5 h-5 rounded-md inline-flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#005aab] disabled:opacity-35 transition cursor-pointer disabled:cursor-default"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-[10px] font-medium text-slate-500 px-1 tabular-nums select-none">
+                        {Math.round(tableHScroll.progress * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!tableHScroll.canScrollRight}
+                        onClick={() => tableHScroll.scrollByDelta(380)}
+                        title="Cuộn bảng sang phải"
+                        aria-label="Cuộn bảng sang phải"
+                        className="w-5 h-5 rounded-md inline-flex items-center justify-center text-slate-600 hover:bg-white hover:text-[#005aab] disabled:opacity-35 transition cursor-pointer disabled:cursor-default"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 text-slate-600 whitespace-nowrap">
@@ -7520,13 +7569,40 @@ export default function App() {
               </div>
             </div>
 
-            <div
-              ref={tableScrollRef}
-              title="Giữ Shift + cuộn chuột để kéo ngang · Nhấn đúp STT để sửa nhanh"
-              className={`table-scroll-container flex-1 overflow-auto min-h-[460px] ${
-                isKpiCollapsed ? 'max-h-[calc(100vh-116px)]' : 'max-h-[calc(100vh-158px)]'
-              }`}
-            >
+            {/* Live Horizontal Scroll Progress Hairline */}
+            {tableHScroll.hasOverflow && (
+              <div className="h-[2px] w-full bg-slate-200/70 overflow-hidden shrink-0" aria-hidden="true">
+                <div
+                  className="h-full bg-gradient-to-r from-[#005aab] to-sky-400 origin-left transition-transform duration-100"
+                  style={{
+                    transform: `scaleX(${Math.max(0.06, tableHScroll.progress).toFixed(3)})`,
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="relative flex-1 flex flex-col min-h-0">
+              {/* Dynamic Left/Right Scroll Edge Shadow Curtains */}
+              <div
+                aria-hidden="true"
+                className={`table-edge-fade-left pointer-events-none absolute inset-y-0 left-0 w-5 z-20 transition-opacity duration-200 ${
+                  tableHScroll.canScrollLeft ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                className={`table-edge-fade-right pointer-events-none absolute inset-y-0 right-0 w-6 z-20 transition-opacity duration-200 ${
+                  tableHScroll.canScrollRight ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+
+              <div
+                ref={tableScrollRef}
+                title="Giữ Shift + cuộn chuột để kéo ngang · Nhấn đúp STT để sửa nhanh"
+                className={`table-scroll-container flex-1 overflow-auto min-h-[460px] ${
+                  isKpiCollapsed ? 'max-h-[calc(100vh-116px)]' : 'max-h-[calc(100vh-158px)]'
+                }`}
+              >
               <table className="w-full text-left border-collapse text-[11px] font-sans tabular-nums">
                 <thead className="sticky-thead text-[11px]">
                   <tr>
@@ -8091,8 +8167,10 @@ export default function App() {
                   </tr>
                 </tfoot>
               </table>
+              </div>
             </div>
           </section>
+          </ScrollReveal>
         ) : (
           /* 3B. MOBILE CARD VIEW SECTION */
           <section className="flex-1 flex flex-col gap-2.5">
@@ -8191,9 +8269,13 @@ export default function App() {
                       : recServices[0] || 'Chưa chọn dịch vụ';
 
                   return (
-                    <div
+                    <ScrollReveal
                       key={rec.id}
-                      className={`p-3.5 sm:p-4 rounded-lg border space-y-3 ${m.cardClass}`}
+                      direction="up"
+                      delayMs={Math.min(index % 8, 6) * 35}
+                    >
+                    <div
+                      className={`studio-card-item p-3.5 sm:p-4 border space-y-3 h-full ${m.cardClass}`}
                     >
                       {/* Compact Top Row */}
                       <div className="flex items-start justify-between gap-2 font-sans tabular-nums">
@@ -8507,26 +8589,29 @@ export default function App() {
                         </button>
                       </div>
                     </div>
+                    </ScrollReveal>
                   );
                 })
               )}
             </div>
 
-            <div className="bg-slate-900 text-white rounded-lg p-3.5 text-xs tabular-nums">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  Tổng: <strong>{totals.count} HĐ</strong> ({formatQtyVN(totals.totalServiceQty)} SL) · Trước thuế:{' '}
-                  <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong> · Sau thuế:{' '}
-                  <strong className="text-sky-300">{formatVND(totals.totalFeeAfterTax)}</strong>
-                </span>
-                <span>
-                  Thực nhận:{' '}
-                  <strong className="text-emerald-400 text-sm">
-                    {formatVND(totals.netSalaryTotal)}
-                  </strong>
-                </span>
+            <ScrollReveal direction="up">
+              <div className="bg-slate-900 text-white rounded-2xl p-3.5 text-xs tabular-nums shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Tổng: <strong>{totals.count} HĐ</strong> ({formatQtyVN(totals.totalServiceQty)} SL) · Trước thuế:{' '}
+                    <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong> · Sau thuế:{' '}
+                    <strong className="text-sky-300">{formatVND(totals.totalFeeAfterTax)}</strong>
+                  </span>
+                  <span>
+                    Thực nhận:{' '}
+                    <strong className="text-emerald-400 text-sm">
+                      {formatVND(totals.netSalaryTotal)}
+                    </strong>
+                  </span>
+                </div>
               </div>
-            </div>
+            </ScrollReveal>
           </section>
         )}
           </>
@@ -8957,6 +9042,8 @@ export default function App() {
           onActionItem={handleActionRoutedPersonalContract}
         />
       )}
+
+      {Boolean(activeUsername && !isRestoringSession) && <FloatingScrollToTop />}
     </div>
   );
 }
