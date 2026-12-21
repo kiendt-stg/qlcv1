@@ -2864,7 +2864,7 @@ async function startServer() {
         }>;
       };
 
-      const rawSlots = Array.isArray(slots) ? slots.slice(0, 320) : [];
+      const rawSlots = Array.isArray(slots) ? slots.slice(0, 450) : [];
       const rawCatalog = Array.isArray(tagCatalog) ? tagCatalog.slice(0, 140) : [];
       const cleanServices = Array.isArray(availableServices)
         ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)
@@ -3822,7 +3822,7 @@ async function startServer() {
         };
 
       const cleanFileName = String(fileName || "MauPDF").trim();
-      const rawSpans = Array.isArray(spans) ? spans.slice(0, 320) : [];
+      const rawSpans = Array.isArray(spans) ? spans.slice(0, 450) : [];
       const rawCatalog = Array.isArray(tagCatalog) ? tagCatalog.slice(0, 160) : [];
       const cleanServices = Array.isArray(availableServices)
         ? availableServices.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 80)

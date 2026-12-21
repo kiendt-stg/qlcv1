@@ -320,27 +320,44 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
         return (
           <div
             key={page.pageIndex}
-            ref={(el) => {
-              pageContainerRefs.current[page.pageIndex] = el;
-            }}
-            onMouseDown={(e) => handleSurfaceMouseDown(page.pageIndex, e)}
-            onMouseMove={(e) => handleSurfaceMouseMove(page.pageIndex, e)}
-            onMouseUp={(e) => handleSurfaceMouseUp(page.pageIndex, e)}
-            style={{
-              width: `${displayWidthPx}px`,
-              height: `${displayHeightPx}px`,
-            }}
-            className={`relative bg-white shadow-md border border-slate-300 overflow-hidden shrink-0 ${
-              editable ? 'cursor-crosshair' : ''
-            }`}
+            data-pdf-page-index={page.pageIndex}
+            className="flex flex-col items-center gap-1 shrink-0"
           >
-            {/* 100% Pixel-Perfect Original PDF Page */}
-            <img
-              src={page.imageDataUrl}
-              alt={`Trang ${page.pageIndex + 1}`}
-              draggable={false}
-              className="w-full h-full object-fill pointer-events-none block"
-            />
+            {pages.length > 1 && (
+              <div
+                style={{ width: `${displayWidthPx}px` }}
+                className="flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold text-slate-600"
+              >
+                <span>
+                  Trang {page.pageIndex + 1} / {pages.length}
+                </span>
+                <span className="text-[10.5px] text-[#005aab] tabular-nums">
+                  {pageFields.length > 0 ? `${pageFields.length} biến đã gắn` : 'Chưa gắn biến'}
+                </span>
+              </div>
+            )}
+            <div
+              ref={(el) => {
+                pageContainerRefs.current[page.pageIndex] = el;
+              }}
+              onMouseDown={(e) => handleSurfaceMouseDown(page.pageIndex, e)}
+              onMouseMove={(e) => handleSurfaceMouseMove(page.pageIndex, e)}
+              onMouseUp={(e) => handleSurfaceMouseUp(page.pageIndex, e)}
+              style={{
+                width: `${displayWidthPx}px`,
+                height: `${displayHeightPx}px`,
+              }}
+              className={`relative bg-white shadow-md border border-slate-300 overflow-hidden shrink-0 ${
+                editable ? 'cursor-crosshair' : ''
+              }`}
+            >
+              {/* 100% Pixel-Perfect Original PDF Page */}
+              <img
+                src={page.imageDataUrl}
+                alt={`Trang ${page.pageIndex + 1}`}
+                draggable={false}
+                className="w-full h-full object-fill pointer-events-none block"
+              />
 
             {/* Clickable extracted spans in Edit Mode */}
             {editable &&
@@ -471,21 +488,39 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
                 className="absolute border-2 border-dashed border-[#005aab] bg-[#005aab]/10 pointer-events-none z-30"
               />
             )}
+            </div>
           </div>
         );
       })}
 
       {/* Floating Variable Picker Popover for PDF spans/fields */}
-      {editable && picker && (
+      {editable && picker && (() => {
+        const popoverHeight = 420;
+        const popoverWidth = 328;
+        const fitsBelow = picker.anchorScreenRect.bottom + popoverHeight + 14 <= window.innerHeight;
+        const safeTop = fitsBelow
+          ? Math.max(12, picker.anchorScreenRect.bottom + 6)
+          : Math.max(
+              12,
+              Math.min(
+                window.innerHeight - popoverHeight - 12,
+                picker.anchorScreenRect.top - popoverHeight - 6
+              )
+            );
+        const safeLeft = Math.min(
+          Math.max(12, picker.anchorScreenRect.left),
+          Math.max(12, window.innerWidth - popoverWidth - 12)
+        );
+        return (
         <div
           ref={popoverRef}
           style={{
             position: 'fixed',
-            top: `${Math.min(window.innerHeight - 420, Math.max(12, picker.anchorScreenRect.bottom + 6))}px`,
-            left: `${Math.min(window.innerWidth - 340, Math.max(12, picker.anchorScreenRect.left))}px`,
-            width: '328px',
+            top: `${safeTop}px`,
+            left: `${safeLeft}px`,
+            width: `${popoverWidth}px`,
           }}
-          className="z-[220] bg-white rounded-xl border border-slate-300 shadow-2xl p-3 space-y-2.5 text-xs"
+          className="z-[220] bg-white rounded-xl border border-slate-300 shadow-2xl p-3 space-y-2.5 text-xs max-h-[calc(100vh-24px)] overflow-y-auto"
         >
           <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
             <div className="min-w-0">
@@ -674,7 +709,8 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

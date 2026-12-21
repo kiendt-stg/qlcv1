@@ -1091,7 +1091,7 @@ export interface DocxExtractedSlot {
 export interface DocxApprovedAutoTag {
   id?: string;
   slot: DocxExtractedSlot;
-  actionType: 'REPLACE_TEXT' | 'FILL_EMPTY' | 'REPLACE_PARAGRAPH';
+  actionType: 'REPLACE_TEXT' | 'FILL_EMPTY' | 'REPLACE_PARAGRAPH' | 'DELETE_PARAGRAPH';
   anchorText: string;
   targetSnippet: string;
   tag: string;
@@ -1461,7 +1461,7 @@ export function extractDocxTaggableSlots(arrayBuffer: ArrayBuffer): DocxExtracte
     .filter(
       (name) =>
         !zip.files[name].dir &&
-        /^word\/(document|header\d+|footer\d+)\.xml$/i.test(name)
+        /^word\/(document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(name)
     )
     .sort((a, b) => {
       if (a === 'word/document.xml') return -1;
@@ -1651,8 +1651,10 @@ function cloneDefaultRunPropertiesForParagraph(pEl: Element): Element | null {
 
 export function applyDocxAutoTags(
   arrayBuffer: ArrayBuffer,
-  approvedMappings: DocxApprovedAutoTag[]
+  approvedMappings: DocxApprovedAutoTag[],
+  options?: { preserveDeletedForPreview?: boolean }
 ): DocxAutoTagApplyResult {
+  const preserveDeletedForPreview = Boolean(options?.preserveDeletedForPreview);
   const zip = new PizZip(arrayBuffer);
   if (!zip.file('word/document.xml')) {
     throw new Error('File tải lên không đúng chuẩn Microsoft Word (.docx).');
@@ -1679,7 +1681,7 @@ export function applyDocxAutoTags(
 
   for (const mapping of approvedMappings) {
     const cleanTag = String(mapping.tag || '').trim();
-    if (!cleanTag) continue;
+    if (!cleanTag && mapping.actionType !== 'DELETE_PARAGRAPH') continue;
 
     const partCtx = getPartContext(mapping.slot.partName);
     if (!partCtx || mapping.slot.paragraphIndex >= partCtx.paragraphs.length) {
@@ -1692,6 +1694,49 @@ export function applyDocxAutoTags(
     }
 
     const pEl = partCtx.paragraphs[mapping.slot.paragraphIndex];
+
+    if (mapping.actionType === 'DELETE_PARAGRAPH') {
+      const parentEl = pEl.parentNode as Element | null;
+      const parentTag = parentEl && parentEl.nodeType === 1 ? getLocalTagName(parentEl) : '';
+      const hasSectPr = Array.from(pEl.childNodes).some(
+        (n) =>
+          n.nodeType === 1 &&
+          getLocalTagName(n) === 'pPr' &&
+          Array.from(n.childNodes).some(
+            (sub) => sub.nodeType === 1 && getLocalTagName(sub) === 'sectpr'
+          )
+      );
+      const siblingParagraphCount = parentEl
+        ? Array.from(parentEl.childNodes).filter(
+            (n) => n.nodeType === 1 && getLocalTagName(n) === 'p'
+          ).length
+        : 0;
+      const mustKeepEmptyShell =
+        preserveDeletedForPreview ||
+        hasSectPr ||
+        !parentEl ||
+        ((parentTag === 'tc' || parentTag === 'body' || parentTag === 'txbxcontent') &&
+          siblingParagraphCount <= 1);
+
+      if (mustKeepEmptyShell) {
+        const keepers: Node[] = [];
+        for (let child = pEl.firstChild; child; child = child.nextSibling) {
+          if (child.nodeType === 1 && getLocalTagName(child) === 'pPr') {
+            keepers.push(child);
+          }
+        }
+        while (pEl.firstChild) {
+          pEl.removeChild(pEl.firstChild);
+        }
+        for (const k of keepers) {
+          pEl.appendChild(k);
+        }
+      } else {
+        parentEl.removeChild(pEl);
+      }
+      appliedCount += 1;
+      continue;
+    }
 
     if (mapping.actionType === 'REPLACE_PARAGRAPH') {
       const nextParagraphText = String(mapping.newText ?? '').replace(/\r?\n/g, ' ');
@@ -1907,7 +1952,7 @@ export function prepareDocxForInteractivePreview(
     .filter(
       (name) =>
         !zip.files[name].dir &&
-        /^word\/(document|header\d+|footer\d+)\.xml$/i.test(name)
+        /^word\/(document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(name)
     )
     .sort((a, b) => {
       if (a === 'word/document.xml') return -1;
@@ -1917,6 +1962,17 @@ export function prepareDocxForInteractivePreview(
 
   const parser = new DOMParser();
   const serializer = new XMLSerializer();
+
+  const createBookmarkPair = (doc: globalThis.Document, bmName: string) => {
+    bookmarkId += 1;
+    const bmStart = doc.createElementNS(W_NS, 'w:bookmarkStart');
+    bmStart.setAttributeNS(W_NS, 'w:id', String(bookmarkId));
+    bmStart.setAttributeNS(W_NS, 'w:name', bmName);
+
+    const bmEnd = doc.createElementNS(W_NS, 'w:bookmarkEnd');
+    bmEnd.setAttributeNS(W_NS, 'w:id', String(bookmarkId));
+    return { bmStart, bmEnd };
+  };
 
   for (const partName of xmlFiles) {
     const xmlStr = zip.file(partName)?.asText();
@@ -1959,14 +2015,23 @@ export function prepareDocxForInteractivePreview(
         }
       }
 
-      bookmarkId += 1;
-      const bmName = `vnpt_slot_${slot.slotId}`;
-      const bmStart = doc.createElementNS(W_NS, 'w:bookmarkStart');
-      bmStart.setAttributeNS(W_NS, 'w:id', String(bookmarkId));
-      bmStart.setAttributeNS(W_NS, 'w:name', bmName);
+      // Check if this paragraph contains any explicit or rendered page break (which docx-preview splits onto the next page)
+      const directChildren = Array.from(pEl.childNodes);
+      const hasPageBreakInside = directChildren.some((child) => {
+        if (child.nodeType !== 1) return false;
+        const el = child as Element;
+        if (getLocalTagName(el) !== 'r') return false;
+        const brs = Array.from(el.getElementsByTagNameNS('*', 'br'));
+        const hasExplicitBreak = brs.some(
+          (br) =>
+            (br.getAttribute('w:type') || br.getAttributeNS(W_NS, 'type') || '').toLowerCase() ===
+            'page'
+        );
+        const hasRenderedBreak = el.getElementsByTagNameNS('*', 'lastRenderedPageBreak').length > 0;
+        return hasExplicitBreak || hasRenderedBreak;
+      });
 
-      const bmEnd = doc.createElementNS(W_NS, 'w:bookmarkEnd');
-      bmEnd.setAttributeNS(W_NS, 'w:id', String(bookmarkId));
+      const { bmStart, bmEnd } = createBookmarkPair(doc, `vnpt_slot_${slot.slotId}`);
 
       let insertBeforeNode: Node | null = pEl.firstChild;
       while (
@@ -1979,6 +2044,14 @@ export function prepareDocxForInteractivePreview(
 
       pEl.insertBefore(bmStart, insertBeforeNode);
       pEl.insertBefore(bmEnd, insertBeforeNode);
+
+      // Also place a trailing continuation bookmark when a paragraph spans a page break,
+      // so the cloned second half on the next page retains the exact slotId.
+      if (hasPageBreakInside) {
+        const tailPair = createBookmarkPair(doc, `vnpt_slot_${slot.slotId}__cont`);
+        pEl.appendChild(tailPair.bmStart);
+        pEl.appendChild(tailPair.bmEnd);
+      }
     }
 
     zip.file(partName, serializer.serializeToString(doc));

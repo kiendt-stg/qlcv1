@@ -4,6 +4,8 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Download,
   Edit3,
@@ -344,6 +346,17 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [syntheticSlots, setSyntheticSlots] = useState<DocxExtractedSlot[]>([]);
   const [rows, setRows] = useState<EditableAutoTagRow[]>([]);
   const [manualLineEdits, setManualLineEdits] = useState<Record<string, string>>({});
+  const [deletedSlotIds, setDeletedSlotIds] = useState<string[]>([]);
+  const [wordInteractionMode, setWordInteractionMode] = useState<'DIRECT_EDIT' | 'TAG_MODE'>(
+    'DIRECT_EDIT'
+  );
+  const [selectionChip, setSelectionChip] = useState<{
+    slot: DocxExtractedSlot;
+    selectedText: string;
+    anchorText: string;
+    beforeText: string;
+    rect: { top: number; left: number; bottom: number };
+  } | null>(null);
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
   const [activeWordSlotId, setActiveWordSlotId] = useState<string | null>(null);
   const [activeTagPickerSlotId, setActiveTagPickerSlotId] = useState<string | null>(null);
@@ -358,6 +371,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [wordPreviewRendering, setWordPreviewRendering] = useState(false);
   const [wordPreviewError, setWordPreviewError] = useState('');
   const [renderedPageCount, setRenderedPageCount] = useState(0);
+  const [activePageNumber, setActivePageNumber] = useState(1);
+  const [pageTagCounts, setPageTagCounts] = useState<Record<number, number>>({});
+  const [slotPageMap, setSlotPageMap] = useState<Record<string, number>>({});
+  const [docFramePageFilter, setDocFramePageFilter] = useState<number | 'ALL'>('ALL');
+  const [sidebarQuickText, setSidebarQuickText] = useState('');
   const [inlineFullscreen, setInlineFullscreen] = useState(false);
   const isEffectiveFullscreen = controlledFullscreen ?? inlineFullscreen;
   const [showMetaDetails, setShowMetaDetails] = useState(!isModal);
@@ -398,10 +416,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingUploadModeRef = useRef<'DIRECT' | 'AI_EDIT'>('AI_EDIT');
   const lineInputRefs = useRef<Record<string, HTMLInputElement | HTMLTextAreaElement | null>>({});
+  const editorBodyRef = useRef<HTMLDivElement | null>(null);
   const wordScrollRef = useRef<HTMLDivElement | null>(null);
   const wordHostRef = useRef<HTMLDivElement | null>(null);
   const floatingPopoverRef = useRef<HTMLDivElement | null>(null);
   const pickerSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingInlineDraftsRef = useRef<Record<string, string>>({});
   const samplePreviewMap = useMemo(() => getSampleWordMergePreviewMap(), []);
 
   const serviceOptions = useMemo(() => {
@@ -487,6 +507,9 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setSavedSuccessMeta(null);
     setRows([]);
     setManualLineEdits({});
+    setDeletedSlotIds([]);
+    setSelectionChip(null);
+    pendingInlineDraftsRef.current = {};
     setEditingSlotId(null);
     setActiveWordSlotId(null);
     setActiveTagPickerSlotId(null);
@@ -498,6 +521,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setPdfFields([]);
     setSelectedPdfFieldId(null);
     setWordPreviewError('');
+    setActivePageNumber(1);
+    setPageTagCounts({});
+    setSlotPageMap({});
+    setDocFramePageFilter('ALL');
+    setSidebarQuickText('');
 
     try {
       const isPdfMode =
@@ -1018,7 +1046,29 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
   const filteredDocSlots = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return slots.filter((s) => {
+    // Include extracted slots plus any synthetic slots that have been manually edited or live inside table cells
+    const orderedSlots = [...allInteractiveSlots]
+      .filter(
+        (s) =>
+          !s.slotId.startsWith('P') ||
+          s.isEmptyCell ||
+          Boolean(s.text?.trim()) ||
+          Object.prototype.hasOwnProperty.call(manualLineEdits, s.slotId)
+      )
+      .sort((a, b) => {
+        if (a.partName !== b.partName) {
+          if (a.partName === 'word/document.xml') return -1;
+          if (b.partName === 'word/document.xml') return 1;
+          return a.partName.localeCompare(b.partName);
+        }
+        return a.paragraphIndex - b.paragraphIndex;
+      });
+
+    return orderedSlots.filter((s) => {
+      if (docFramePageFilter !== 'ALL') {
+        const pNum = slotPageMap[s.slotId];
+        if (pNum && pNum !== docFramePageFilter) return false;
+      }
       const effectiveText = getSlotDisplayText(s);
       const hasVarOrEdit =
         Object.prototype.hasOwnProperty.call(manualLineEdits, s.slotId) ||
@@ -1031,7 +1081,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         .includes(q);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slots, rowsBySlotMap, manualLineEdits, lineFilterMode, searchQuery]);
+  }, [allInteractiveSlots, rowsBySlotMap, manualLineEdits, lineFilterMode, searchQuery, docFramePageFilter, slotPageMap]);
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1046,11 +1096,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     });
   }, [rows, confidenceFilter, searchQuery, slotMap]);
 
+  const deletedSlotIdSet = useMemo(() => new Set(deletedSlotIds), [deletedSlotIds]);
   const selectedRows = useMemo(() => rows.filter((r) => r.selected), [rows]);
   const manualEditCount = Object.keys(manualLineEdits).length;
   const totalChangesCount = isPdfOverlayMode
     ? pdfFields.length
-    : selectedRows.length + manualEditCount;
+    : selectedRows.length + manualEditCount + deletedSlotIds.length;
 
   const candidateManualSlots = useMemo(() => {
     return slots.filter(
@@ -1072,10 +1123,62 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   };
 
   const handleChangeLineText = (slotId: string, nextValue: string) => {
+    setDeletedSlotIds((prev) => (prev.includes(slotId) ? prev.filter((id) => id !== slotId) : prev));
     setManualLineEdits((prev) => ({
       ...prev,
       [slotId]: nextValue,
     }));
+  };
+
+  const handleDeleteSlot = (slotId: string) => {
+    if (!slotId) return;
+    delete pendingInlineDraftsRef.current[slotId];
+    setDeletedSlotIds((prev) => (prev.includes(slotId) ? prev : [...prev, slotId]));
+    setSelectionChip(null);
+    if (floatingPicker?.slot.slotId === slotId) {
+      setFloatingPicker(null);
+    }
+    if (activeWordSlotId === slotId) {
+      setActiveWordSlotId(null);
+    }
+    showToast('Đã xóa dòng khỏi hợp đồng (có thể bấm Hoàn tác xóa).', 'info');
+  };
+
+  const handleRestoreDeletedSlot = (slotId: string) => {
+    setDeletedSlotIds((prev) => prev.filter((id) => id !== slotId));
+    showToast('Đã khôi phục lại dòng đã xóa.', 'success');
+  };
+
+  const handleUndoLastDelete = () => {
+    setDeletedSlotIds((prev) => {
+      if (prev.length === 0) return prev;
+      return prev.slice(0, -1);
+    });
+    showToast('Đã hoàn tác xóa dòng gần nhất.', 'success');
+  };
+
+  const flushPendingInlineDrafts = (): Record<string, string> => {
+    const drafts = pendingInlineDraftsRef.current;
+    const keys = Object.keys(drafts);
+    if (keys.length === 0) return manualLineEdits;
+
+    let hasDiff = false;
+    const merged: Record<string, string> = { ...manualLineEdits };
+    for (const slotId of keys) {
+      if (deletedSlotIdSet.has(slotId)) continue;
+      const slot = slotMap.get(slotId);
+      const nextVal = drafts[slotId];
+      const currentVal = slot ? getSlotDisplayText(slot) : manualLineEdits[slotId] ?? '';
+      if (nextVal !== currentVal) {
+        merged[slotId] = nextVal;
+        hasDiff = true;
+      }
+    }
+    pendingInlineDraftsRef.current = {};
+    if (hasDiff) {
+      setManualLineEdits(merged);
+    }
+    return merged;
   };
 
   const handleRevertLineText = (slotId: string) => {
@@ -1087,7 +1190,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   };
 
   const handleInsertTagIntoSlot = (slot: DocxExtractedSlot, tag: string) => {
-    const currentText = getSlotDisplayText(slot);
+    const pendingDraft = pendingInlineDraftsRef.current[slot.slotId];
+    if (pendingDraft !== undefined) {
+      delete pendingInlineDraftsRef.current[slot.slotId];
+    }
+    const currentText = pendingDraft !== undefined ? pendingDraft : getSlotDisplayText(slot);
     const inputEl = lineInputRefs.current[slot.slotId];
     let nextText = '';
     let nextCaretPos: number | null = null;
@@ -1184,12 +1291,31 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     showToast(`Đã thêm biến ${manualTag} vào bảng bốc tách.`, 'success');
   };
 
-  const buildApprovedList = (): DocxApprovedAutoTag[] => {
+  const buildApprovedList = (
+    manualEditsOverride?: Record<string, string>
+  ): DocxApprovedAutoTag[] => {
     const list: DocxApprovedAutoTag[] = [];
+    const effectiveManualEdits = manualEditsOverride ?? manualLineEdits;
 
-    // 1. Direct paragraph edits from Edit Frame override per-snippet rules on the same slot
-    const overriddenSlotIds = new Set(Object.keys(manualLineEdits));
+    // 0. Deleted paragraphs take highest priority
+    const deletedSet = new Set(deletedSlotIds);
+    for (const slotId of deletedSet) {
+      const slot = slotMap.get(slotId);
+      if (!slot) continue;
+      list.push({
+        id: `delete_line_${slotId}`,
+        slot,
+        actionType: 'DELETE_PARAGRAPH',
+        anchorText: '',
+        targetSnippet: '',
+        tag: '',
+      });
+    }
+
+    // 1. Direct paragraph edits from Edit Frame / Direct Word typing override per-snippet rules on the same slot
+    const overriddenSlotIds = new Set(Object.keys(effectiveManualEdits));
     for (const slotId of overriddenSlotIds) {
+      if (deletedSet.has(slotId)) continue;
       const slot = slotMap.get(slotId);
       if (!slot) continue;
       list.push({
@@ -1199,13 +1325,13 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         anchorText: '',
         targetSnippet: '',
         tag: '{manual_edit}',
-        newText: manualLineEdits[slotId],
+        newText: effectiveManualEdits[slotId],
       });
     }
 
     // 2. Auto/manual snippet replacements for remaining slots
     for (const r of selectedRows) {
-      if (overriddenSlotIds.has(r.slotId)) continue;
+      if (deletedSet.has(r.slotId) || overriddenSlotIds.has(r.slotId)) continue;
       const slot = slotMap.get(r.slotId);
       if (!slot) continue;
       list.push({
@@ -1227,7 +1353,9 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     let workingBuffer = source.binary;
     if (approved.length > 0) {
       try {
-        workingBuffer = applyDocxAutoTags(workingBuffer, approved).patchedBuffer;
+        workingBuffer = applyDocxAutoTags(workingBuffer, approved, {
+          preserveDeletedForPreview: true,
+        }).patchedBuffer;
       } catch {
         workingBuffer = source.binary;
       }
@@ -1241,7 +1369,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     }
     return workingBuffer;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, rows, manualLineEdits, slotMap, docFontFamily, docFontSizePt]);
+  }, [source, rows, manualLineEdits, deletedSlotIds, slotMap, docFontFamily, docFontSizePt]);
 
   const pickerSuggestions = useMemo(() => {
     if (!floatingPicker) {
@@ -1309,6 +1437,30 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     return undefined;
   }, [floatingPicker]);
 
+  // Keep sidebar quick-edit text synced with currently active Word slot
+  useEffect(() => {
+    if (!activeWordSlotId) {
+      setSidebarQuickText('');
+      return;
+    }
+    const slot = slotMap.get(activeWordSlotId);
+    if (slot) {
+      setSidebarQuickText(getSlotDisplayText(slot));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWordSlotId, manualLineEdits, rows, slotMap]);
+
+  // Keep per-page variable counts synced in PDF overlay mode
+  useEffect(() => {
+    if (!isPdfOverlayMode) return;
+    const counts: Record<number, number> = {};
+    pdfFields.forEach((f) => {
+      const pNum = (f.pageIndex || 0) + 1;
+      counts[pNum] = (counts[pNum] || 0) + 1;
+    });
+    setPageTagCounts(counts);
+  }, [isPdfOverlayMode, pdfFields]);
+
   useEffect(() => {
     if (isPdfOverlayMode || editorMode !== 'WORD_PAGE' || scanning || !livePatchedBuffer || !source) {
       return;
@@ -1318,8 +1470,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
     let cancelled = false;
     const scrollEl = wordScrollRef.current;
+    const bodyEl = editorBodyRef.current;
     const prevTop = scrollEl?.scrollTop || 0;
     const prevLeft = scrollEl?.scrollLeft || 0;
+    const prevBodyTop = bodyEl?.scrollTop || 0;
     const prevHeight = hostEl.offsetHeight;
     if (prevHeight > 120) {
       hostEl.style.minHeight = `${prevHeight}px`;
@@ -1330,13 +1484,26 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
     const runRender = async () => {
       try {
-        const { previewBuffer } = prepareDocxForInteractivePreview(
+        const { previewBuffer, syntheticSlots: newSynthetic } = prepareDocxForInteractivePreview(
           livePatchedBuffer,
           allInteractiveSlots,
           samplePreviewMap,
           showSamplePreview
         );
         if (cancelled) return;
+
+        // Ensure every paragraph slot present in the rendered preview exists in slotMap
+        const mergedSlotPool =
+          newSynthetic.length > 0
+            ? [...allInteractiveSlots, ...newSynthetic]
+            : allInteractiveSlots;
+        if (newSynthetic.length > 0) {
+          setSyntheticSlots((prev) => {
+            const existingIds = new Set(prev.map((s) => s.slotId));
+            const additions = newSynthetic.filter((s) => !existingIds.has(s.slotId));
+            return additions.length > 0 ? [...prev, ...additions] : prev;
+          });
+        }
 
         await renderAsync(previewBuffer, hostEl, undefined, {
           inWrapper: true,
@@ -1350,33 +1517,195 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           ignoreLastRenderedPageBreak: false,
         });
         if (cancelled) return;
-        setRenderedPageCount(hostEl.querySelectorAll('section.docx').length || 1);
+
+        const sections = Array.from(hostEl.querySelectorAll('section.docx')) as HTMLElement[];
+        const totalPages = sections.length || 1;
+        setRenderedPageCount(totalPages);
+        setActivePageNumber((cur) => Math.min(Math.max(1, cur), totalPages));
 
         const editedSlotIds = new Set<string>(Object.keys(manualLineEdits));
         rows.forEach((r) => {
           if (r.selected) editedSlotIds.add(r.slotId);
         });
 
+        const bindParagraphToSlot = (pEl: Element, slotId: string) => {
+          if (!slotId) return;
+          pEl.setAttribute('data-slot-id', slotId);
+          pEl.classList.add('vnpt-word-p');
+          if (deletedSlotIdSet.has(slotId)) {
+            pEl.classList.add('vnpt-word-p-deleted');
+          } else {
+            pEl.classList.remove('vnpt-word-p-deleted');
+          }
+          if (wordInteractionMode === 'DIRECT_EDIT' && !showSamplePreview && !deletedSlotIdSet.has(slotId)) {
+            pEl.setAttribute('contenteditable', 'true');
+            pEl.setAttribute('spellcheck', 'false');
+            pEl.classList.add('vnpt-word-p-editable');
+          } else {
+            pEl.removeAttribute('contenteditable');
+            pEl.classList.remove('vnpt-word-p-editable');
+          }
+          if (editedSlotIds.has(slotId)) {
+            pEl.classList.add('vnpt-word-p-edited');
+          }
+          if (activeWordSlotId && activeWordSlotId === slotId) {
+            pEl.classList.add('vnpt-word-p-active');
+          }
+          const tdEl = pEl.closest('td, th');
+          if (tdEl) {
+            const tdText = normalizeWordDomText(tdEl.textContent || '').trim();
+            if (!tdEl.getAttribute('data-slot-id') && (!tdText || tdEl.querySelectorAll('p').length <= 1)) {
+              tdEl.setAttribute('data-slot-id', slotId);
+              tdEl.classList.add('vnpt-word-cell');
+            }
+          }
+        };
+
+        // Pass 1: Bind all bookmark markers (including __cont markers on paragraphs split across page breaks!)
         const bmSpans = hostEl.querySelectorAll('span[id^="vnpt_slot_"]');
         bmSpans.forEach((span) => {
-          const slotId = span.id.replace(/^vnpt_slot_/, '');
-          const pEl = span.closest('p');
+          const slotId = span.id
+            .replace(/^vnpt_slot_/, '')
+            .replace(/__cont\d*$/, '');
+          let pEl = span.closest('p') as Element | null;
+          if (!pEl) {
+            // Bookmark ended up outside <p> as sibling — bind adjacent <p>
+            const nextEl = span.nextElementSibling;
+            const prevEl = span.previousElementSibling;
+            if (nextEl && nextEl.tagName.toLowerCase() === 'p') pEl = nextEl;
+            else if (prevEl && prevEl.tagName.toLowerCase() === 'p') pEl = prevEl;
+          }
           if (pEl) {
-            pEl.setAttribute('data-slot-id', slotId);
-            pEl.classList.add('vnpt-word-p');
-            if (editedSlotIds.has(slotId)) {
-              pEl.classList.add('vnpt-word-p-edited');
+            bindParagraphToSlot(pEl, slotId);
+          }
+        });
+
+        // Pass 2: Universal Multi-Page Fallback — ensure EVERY <p> & <td> across ALL pages (page 2, 3, 4+...)
+        // has a valid data-slot-id even if docx-preview split a paragraph, skipped a bookmark inside a textbox/SDT, or rendered a multi-page table
+        const docOrderedSlots = [...mergedSlotPool].sort((a, b) => {
+          if (a.partName !== b.partName) {
+            if (a.partName === 'word/document.xml') return -1;
+            if (b.partName === 'word/document.xml') return 1;
+            return a.partName.localeCompare(b.partName);
+          }
+          return a.paragraphIndex - b.paragraphIndex;
+        });
+        const slotIndexLookup = new Map<string, number>();
+        const slotNormTexts: string[] = docOrderedSlots.map((s, idx) => {
+          slotIndexLookup.set(s.slotId, idx);
+          const disp = Object.prototype.hasOwnProperty.call(manualLineEdits, s.slotId)
+            ? manualLineEdits[s.slotId]
+            : buildComposedSlotText(s, rowsBySlotMap.get(s.slotId) || []);
+          return normalizeWordDomText(disp || s.text || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+        });
+
+        const nextSlotPageMap: Record<string, number> = {};
+        const nextPageTagCounts: Record<number, number> = {};
+        let lastDocCursor = 0;
+
+        sections.forEach((secEl, secIdx) => {
+          const pageNum = secIdx + 1;
+          secEl.setAttribute('data-page-number', String(pageNum));
+          secEl.setAttribute('data-page-label', `Trang ${pageNum} / ${totalPages}`);
+          let pageVarCount = 0;
+
+          const allParagraphsInPage = Array.from(secEl.querySelectorAll('p'));
+          for (const pEl of allParagraphsInPage) {
+            let boundId = pEl.getAttribute('data-slot-id') || '';
+
+            if (boundId) {
+              const foundIdx = slotIndexLookup.get(boundId);
+              if (typeof foundIdx === 'number' && foundIdx >= lastDocCursor) {
+                lastDocCursor = foundIdx;
+              }
+            } else {
+              // Fallback bind by document-order normalized text match so pages 2..N are NEVER uneditable
+              const pNorm = normalizeWordDomText(pEl.textContent || '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+
+              const searchFrom = Math.max(0, lastDocCursor - 6);
+              let matchedIdx = -1;
+
+              if (pNorm) {
+                // Exact forward match near cursor first
+                for (let i = searchFrom; i < docOrderedSlots.length; i += 1) {
+                  if (slotNormTexts[i] === pNorm) {
+                    matchedIdx = i;
+                    break;
+                  }
+                }
+                // Substring match (for paragraphs split across page break where pNorm is the second half)
+                if (matchedIdx === -1 && pNorm.length >= 4) {
+                  for (let i = searchFrom; i < docOrderedSlots.length; i += 1) {
+                    const candidate = slotNormTexts[i];
+                    if (candidate && (candidate.includes(pNorm) || pNorm.includes(candidate))) {
+                      matchedIdx = i;
+                      break;
+                    }
+                  }
+                }
+                // Full document scan if still unmatched (e.g., repeated header/footer text)
+                if (matchedIdx === -1) {
+                  for (let i = 0; i < docOrderedSlots.length; i += 1) {
+                    if (slotNormTexts[i] === pNorm) {
+                      matchedIdx = i;
+                      break;
+                    }
+                  }
+                }
+              } else if (pEl.closest('td, th')) {
+                // Empty table cell on page 2+: find nearest empty cell slot forward from cursor
+                for (let i = searchFrom; i < Math.min(docOrderedSlots.length, searchFrom + 35); i += 1) {
+                  if (docOrderedSlots[i].isEmptyCell && !nextSlotPageMap[docOrderedSlots[i].slotId]) {
+                    matchedIdx = i;
+                    break;
+                  }
+                }
+              }
+
+              if (matchedIdx !== -1) {
+                boundId = docOrderedSlots[matchedIdx].slotId;
+                bindParagraphToSlot(pEl, boundId);
+                if (matchedIdx >= lastDocCursor) {
+                  lastDocCursor = matchedIdx;
+                }
+              }
             }
-            const tdEl = pEl.closest('td, th');
-            if (tdEl) {
-              const tdText = normalizeWordDomText(tdEl.textContent || '').trim();
-              if (!tdEl.getAttribute('data-slot-id') && (!tdText || tdEl.querySelectorAll('p').length <= 1)) {
-                tdEl.setAttribute('data-slot-id', slotId);
+
+            if (boundId) {
+              if (!nextSlotPageMap[boundId]) {
+                nextSlotPageMap[boundId] = pageNum;
+              }
+              const pText = pEl.textContent || '';
+              if (editedSlotIds.has(boundId) || /\{[a-zA-Z0-9_.-]+\}/.test(pText)) {
+                pageVarCount += 1;
+              }
+            }
+          }
+
+          // Also ensure every table cell that contains at least one bound <p> can receive clicks on empty padding
+          const allCellsInPage = Array.from(secEl.querySelectorAll('td, th'));
+          for (const tdEl of allCellsInPage) {
+            if (!tdEl.getAttribute('data-slot-id')) {
+              const firstBoundP = tdEl.querySelector('p[data-slot-id]');
+              const fallbackId = firstBoundP?.getAttribute('data-slot-id');
+              if (fallbackId) {
+                tdEl.setAttribute('data-slot-id', fallbackId);
                 tdEl.classList.add('vnpt-word-cell');
               }
             }
           }
+
+          nextPageTagCounts[pageNum] = pageVarCount;
         });
+
+        setSlotPageMap(nextSlotPageMap);
+        setPageTagCounts(nextPageTagCounts);
 
         // Decorate {variable} tags and search hits inside text nodes without changing textContent
         const qNeedle = searchQuery.trim();
@@ -1449,10 +1778,17 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       } finally {
         if (!cancelled) {
           hostEl.style.minHeight = '';
-          if (scrollEl) {
-            scrollEl.scrollTop = prevTop;
-            scrollEl.scrollLeft = prevLeft;
-          }
+          const restoreScroll = () => {
+            if (scrollEl) {
+              scrollEl.scrollTop = prevTop;
+              scrollEl.scrollLeft = prevLeft;
+            }
+            if (bodyEl && prevBodyTop > 0) {
+              bodyEl.scrollTop = prevBodyTop;
+            }
+          };
+          restoreScroll();
+          window.requestAnimationFrame(restoreScroll);
           setWordPreviewRendering(false);
         }
       }
@@ -1464,6 +1800,32 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editorMode, scanning, livePatchedBuffer, showSamplePreview, searchQuery, source]);
+
+  // Toggle contentEditable & deleted visibility instantly on already-rendered Word pages with ZERO flicker
+  useEffect(() => {
+    const hostEl = wordHostRef.current;
+    if (!hostEl || isPdfOverlayMode || editorMode !== 'WORD_PAGE') return;
+    const isDirect = wordInteractionMode === 'DIRECT_EDIT' && !showSamplePreview;
+    hostEl.querySelectorAll('p[data-slot-id]').forEach((pEl) => {
+      const slotId = pEl.getAttribute('data-slot-id') || '';
+      const isDeleted = deletedSlotIdSet.has(slotId);
+      if (isDeleted) {
+        pEl.classList.add('vnpt-word-p-deleted');
+        pEl.removeAttribute('contenteditable');
+        pEl.classList.remove('vnpt-word-p-editable');
+      } else {
+        pEl.classList.remove('vnpt-word-p-deleted');
+        if (isDirect) {
+          pEl.setAttribute('contenteditable', 'true');
+          pEl.setAttribute('spellcheck', 'false');
+          pEl.classList.add('vnpt-word-p-editable');
+        } else {
+          pEl.removeAttribute('contenteditable');
+          pEl.classList.remove('vnpt-word-p-editable');
+        }
+      }
+    });
+  }, [wordInteractionMode, showSamplePreview, deletedSlotIdSet, isPdfOverlayMode, editorMode]);
 
   // Auto-fit Word / PDF page width inside scroll viewport so user never has to scroll sideways
   useEffect(() => {
@@ -1630,6 +1992,195 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     return rows.find((r) => r.slotId === slotId && r.selected && r.tag === tagText);
   };
 
+  // Resolve reliable viewport coordinates regardless of CSS zoom or multi-page scroll offset
+  const resolveSafeAnchorRect = (
+    domRect: DOMRect | null | undefined,
+    clientX: number,
+    clientY: number
+  ): { top: number; left: number; bottom: number } => {
+    const validDomRect =
+      domRect &&
+      domRect.width > 0 &&
+      domRect.height > 0 &&
+      domRect.top >= -20 &&
+      domRect.bottom <= window.innerHeight + 40 &&
+      domRect.left >= -20 &&
+      domRect.left <= window.innerWidth + 20 &&
+      Math.abs(domRect.top - clientY) < 120 &&
+      Math.abs(domRect.left - clientX) < 320;
+    if (validDomRect && domRect) {
+      return { top: domRect.top, left: domRect.left, bottom: domRect.bottom };
+    }
+    return {
+      top: Math.max(12, clientY - 8),
+      left: Math.max(12, clientX),
+      bottom: Math.min(window.innerHeight - 12, clientY + 14),
+    };
+  };
+
+  const handleWordPaneScroll = () => {
+    const scrollEl = wordScrollRef.current;
+    if (!scrollEl || renderedPageCount <= 1) return;
+    const containerRect = scrollEl.getBoundingClientRect();
+    const probeY = containerRect.top + Math.min(180, containerRect.height * 0.35);
+
+    const pageEls = isPdfOverlayMode
+      ? Array.from(scrollEl.querySelectorAll('[data-pdf-page-index]'))
+      : Array.from(scrollEl.querySelectorAll('section.docx'));
+
+    if (pageEls.length === 0) return;
+
+    let detectedPage = 1;
+    let bestDist = Infinity;
+    pageEls.forEach((el, idx) => {
+      const r = el.getBoundingClientRect();
+      if (r.top <= probeY && r.bottom >= probeY) {
+        detectedPage = idx + 1;
+        bestDist = -1;
+      } else if (bestDist >= 0) {
+        const dist = Math.min(Math.abs(r.top - probeY), Math.abs(r.bottom - probeY));
+        if (dist < bestDist) {
+          bestDist = dist;
+          detectedPage = idx + 1;
+        }
+      }
+    });
+
+    setActivePageNumber((prev) => (prev === detectedPage ? prev : detectedPage));
+  };
+
+  const jumpToPage = (pageNum: number) => {
+    const clamped = Math.max(1, Math.min(renderedPageCount || 1, pageNum));
+    setActivePageNumber(clamped);
+    const scrollEl = wordScrollRef.current;
+    if (!scrollEl) return;
+
+    const targetEl = isPdfOverlayMode
+      ? (scrollEl.querySelector(`[data-pdf-page-index="${clamped - 1}"]`) as HTMLElement | null)
+      : (scrollEl.querySelector(`section.docx[data-page-number="${clamped}"]`) as HTMLElement | null) ||
+        (scrollEl.querySelectorAll('section.docx')[clamped - 1] as HTMLElement | undefined) ||
+        null;
+
+    if (!targetEl) return;
+    const containerRect = scrollEl.getBoundingClientRect();
+    const targetRect = targetEl.getBoundingClientRect();
+    const nextTop = scrollEl.scrollTop + (targetRect.top - containerRect.top) - 56;
+    scrollEl.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+  };
+
+  const handleWordSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (editorMode !== 'WORD_PAGE' || !wordHostRef.current) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    // Clear floating mini selection chip on plain click
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      setSelectionChip(null);
+    }
+
+    const slotEl = target.closest('[data-slot-id]') as HTMLElement | null;
+    if (!slotEl) return;
+    const slotId = slotEl.getAttribute('data-slot-id') || '';
+    if (!slotId || !slotMap.has(slotId)) return;
+
+    setActiveWordSlotId(slotId);
+    const secEl = slotEl.closest('section.docx') as HTMLElement | null;
+    const secPage = Number(secEl?.getAttribute('data-page-number') || 0);
+    if (secPage > 0) setActivePageNumber(secPage);
+
+    // Visually highlight the clicked paragraph across any page
+    wordHostRef.current
+      .querySelectorAll('.vnpt-word-p-active')
+      .forEach((el) => el.classList.remove('vnpt-word-p-active'));
+    const pEl = (target.closest('p[data-slot-id]') || slotEl) as HTMLElement;
+    pEl.classList.add('vnpt-word-p-active');
+  };
+
+  const handleWordSurfaceInput = (e: React.FormEvent<HTMLDivElement>) => {
+    if (wordInteractionMode !== 'DIRECT_EDIT' || showSamplePreview) return;
+    const target = e.target as HTMLElement | null;
+    const pEl = target?.closest('p[data-slot-id]') as HTMLElement | null;
+    if (!pEl) return;
+    const slotId = pEl.getAttribute('data-slot-id') || '';
+    if (!slotId) return;
+
+    const liveText = normalizeWordDomText(pEl.textContent || '');
+    pendingInlineDraftsRef.current[slotId] = liveText;
+    pEl.classList.add('vnpt-word-p-edited');
+    if (activeWordSlotId === slotId) {
+      setSidebarQuickText(liveText);
+    }
+    setSelectionChip(null);
+  };
+
+  const handleWordSurfaceKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (wordInteractionMode !== 'DIRECT_EDIT' || showSamplePreview || !wordHostRef.current) return;
+    const target = e.target as HTMLElement | null;
+    const pEl = target?.closest('p[data-slot-id]') as HTMLElement | null;
+    if (!pEl) return;
+    const slotId = pEl.getAttribute('data-slot-id') || '';
+    if (!slotId) return;
+
+    if (e.key === 'Escape') {
+      setSelectionChip(null);
+      pEl.blur();
+      return;
+    }
+
+    // Pressing Enter commits current line cleanly and moves caret to the next visible paragraph (just like stepping down in Word)
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const allEditable = Array.from(
+        wordHostRef.current.querySelectorAll('p[data-slot-id]:not(.vnpt-word-p-deleted)')
+      ) as HTMLElement[];
+      const curIdx = allEditable.indexOf(pEl);
+      flushPendingInlineDrafts();
+      if (curIdx >= 0 && curIdx + 1 < allEditable.length) {
+        const nextP = allEditable[curIdx + 1];
+        nextP.focus();
+        const nextSlotId = nextP.getAttribute('data-slot-id');
+        if (nextSlotId) setActiveWordSlotId(nextSlotId);
+      }
+      return;
+    }
+
+    // Pressing Backspace on an already-empty line removes the entire paragraph cleanly like Microsoft Word
+    if (e.key === 'Backspace') {
+      const currentPlain = normalizeWordDomText(pEl.textContent || '').trim();
+      const sel = window.getSelection();
+      const isCollapsed = !sel || sel.isCollapsed;
+      if (isCollapsed && currentPlain.length === 0) {
+        e.preventDefault();
+        const allEditable = Array.from(
+          wordHostRef.current.querySelectorAll('p[data-slot-id]:not(.vnpt-word-p-deleted)')
+        ) as HTMLElement[];
+        const curIdx = allEditable.indexOf(pEl);
+        const prevP = curIdx > 0 ? allEditable[curIdx - 1] : null;
+        handleDeleteSlot(slotId);
+        if (prevP) {
+          window.requestAnimationFrame(() => {
+            prevP.focus();
+            const prevId = prevP.getAttribute('data-slot-id');
+            if (prevId) setActiveWordSlotId(prevId);
+          });
+        }
+      }
+    }
+  };
+
+  const handleWordSurfaceBlurCapture = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (wordInteractionMode !== 'DIRECT_EDIT' || showSamplePreview) return;
+    const target = e.target as HTMLElement | null;
+    const pEl = target?.closest('p[data-slot-id]') as HTMLElement | null;
+    if (!pEl) return;
+    const slotId = pEl.getAttribute('data-slot-id') || '';
+    if (!slotId || !Object.prototype.hasOwnProperty.call(pendingInlineDraftsRef.current, slotId)) {
+      return;
+    }
+    flushPendingInlineDrafts();
+  };
+
   const handleWordSurfaceDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (editorMode !== 'WORD_PAGE' || !wordHostRef.current) return;
     if (showSamplePreview) {
@@ -1640,7 +2191,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
-    // 1. Direct double-click on an existing highlighted {tag} pill
+    // 1. Direct double-click on an existing highlighted {tag} pill ALWAYS opens variable switcher
     const pillEl = target.closest('[data-vnpt-tag]') as HTMLElement | null;
     if (pillEl) {
       const tagText = pillEl.getAttribute('data-vnpt-tag') || pillEl.textContent?.trim() || '';
@@ -1648,12 +2199,14 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       const slotId = slotEl?.getAttribute('data-slot-id') || '';
       const slot = slotMap.get(slotId);
       if (slot && tagText) {
+        flushPendingInlineDrafts();
         const { fullText, offset } = getParagraphElementTextAndOffset(slotEl!, pillEl, 0);
         const anchorText = fullText.slice(
           Math.max(0, offset - 24),
           Math.min(fullText.length, offset + tagText.length + 12)
         );
-        const rect = pillEl.getBoundingClientRect();
+        const rect = resolveSafeAnchorRect(pillEl.getBoundingClientRect(), e.clientX, e.clientY);
+        setSelectionChip(null);
         openPickerAtRect({
           slot,
           mode: 'EDIT_TAG',
@@ -1661,13 +2214,41 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           anchorText,
           beforeText: fullText.slice(0, offset + tagText.length),
           matchedRowId: findMatchedRowForTag(slot.slotId, tagText)?.id,
-          rect: { top: rect.top, left: rect.left, bottom: rect.bottom },
+          rect,
         });
         return;
       }
     }
 
-    // 2. Find enclosing paragraph/cell slot
+    // In DIRECT_EDIT mode, let double-clicking normal words behave like Microsoft Word (native word select so user can type or press Backspace/Delete immediately!)
+    if (wordInteractionMode === 'DIRECT_EDIT') {
+      const sel = window.getSelection();
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const selectedText = range ? normalizeWordDomText(range.toString()).trim() : '';
+      const slotEl = target.closest('[data-slot-id]') as HTMLElement | null;
+      const slotId = slotEl?.getAttribute('data-slot-id') || '';
+      const slot = slotMap.get(slotId);
+      if (slot && selectedText) {
+        const pEl = (target.closest('p[data-slot-id]') || slotEl!) as Element;
+        const { fullText, offset } =
+          range && pEl.contains(range.startContainer)
+            ? getParagraphElementTextAndOffset(pEl, range.startContainer, range.startOffset)
+            : { fullText: normalizeWordDomText(pEl.textContent || ''), offset: 0 };
+        setSelectionChip({
+          slot,
+          selectedText,
+          anchorText: fullText.slice(
+            Math.max(0, offset - 24),
+            Math.min(fullText.length, offset + selectedText.length + 12)
+          ),
+          beforeText: fullText.slice(0, offset + selectedText.length),
+          rect: resolveSafeAnchorRect(range?.getBoundingClientRect(), e.clientX, e.clientY),
+        });
+      }
+      return;
+    }
+
+    // 2. Find enclosing paragraph/cell slot on ANY page (TAG_MODE)
     const slotEl = target.closest('[data-slot-id]') as HTMLElement | null;
     if (!slotEl) return;
     const slotId = slotEl.getAttribute('data-slot-id') || '';
@@ -1679,28 +2260,38 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       slotEl) as Element;
     const rawPText = normalizeWordDomText(pEl.textContent || '');
 
-    // Empty cell or empty paragraph
+    // Empty cell or empty paragraph — always allow placing a variable directly
     if (!rawPText.trim()) {
-      const rect = slotEl.getBoundingClientRect();
+      const rect = resolveSafeAnchorRect(slotEl.getBoundingClientRect(), e.clientX, e.clientY);
       openPickerAtRect({
         slot,
         mode: 'EMPTY_CELL',
         selectedText: '',
         anchorText: '',
         beforeText: slot.contextHint || '',
-        rect: {
-          top: e.clientY || rect.top,
-          left: e.clientX || rect.left,
-          bottom: (e.clientY || rect.top) + 18,
-        },
+        rect,
       });
       return;
     }
 
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
-    const range = sel.getRangeAt(0);
-    if (!pEl.contains(range.startContainer)) return;
+    const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+
+    if (!range || !pEl.contains(range.startContainer)) {
+      const fallbackText = rawPText.trim();
+      const blankMatch = /(\.{2,}|_{2,}|…+|☐|□)/.exec(fallbackText);
+      const picked = blankMatch ? blankMatch[0] : fallbackText;
+      const rect = resolveSafeAnchorRect(pEl.getBoundingClientRect(), e.clientX, e.clientY);
+      openPickerAtRect({
+        slot,
+        mode: 'REPLACE_SELECTION',
+        selectedText: picked,
+        anchorText: fallbackText.slice(0, 60),
+        beforeText: fallbackText,
+        rect,
+      });
+      return;
+    }
 
     const { fullText, offset } = getParagraphElementTextAndOffset(
       pEl,
@@ -1709,13 +2300,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     );
     const rawSelected = normalizeWordDomText(range.toString()).trim();
 
-    // Expand contiguous {tag} or contiguous dotted/underscore run [._…☐□]{2,} around double-click offset
     let tokenStart = offset;
     let tokenEnd = Math.min(fullText.length, offset + rawSelected.length);
     let pickedText = rawSelected;
     let mode: WordFloatingPickerState['mode'] = 'REPLACE_SELECTION';
 
-    // Check if inside a {variable}
     const openBrace = fullText.lastIndexOf('{', offset);
     const closeBrace = openBrace !== -1 ? fullText.indexOf('}', openBrace) : -1;
     if (
@@ -1748,7 +2337,6 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           pickedText = fullText.slice(tokenStart, tokenEnd).trim();
         }
       } else if (!pickedText) {
-        // Fallback word boundary around caret
         let s = offset;
         let en = offset;
         while (s > 0 && !/[\s,;:]/.test(fullText[s - 1])) s -= 1;
@@ -1759,13 +2347,18 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       }
     }
 
+    if (!pickedText) {
+      pickedText = fullText.trim();
+      tokenStart = 0;
+      tokenEnd = fullText.length;
+    }
     if (!pickedText) return;
 
     const anchorText = fullText.slice(
       Math.max(0, tokenStart - 24),
       Math.min(fullText.length, tokenEnd + 12)
     );
-    const rect = range.getBoundingClientRect();
+    const rect = resolveSafeAnchorRect(range.getBoundingClientRect(), e.clientX, e.clientY);
     openPickerAtRect({
       slot,
       mode,
@@ -1774,11 +2367,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       beforeText: fullText.slice(0, tokenEnd),
       matchedRowId:
         mode === 'EDIT_TAG' ? findMatchedRowForTag(slot.slotId, pickedText)?.id : undefined,
-      rect: {
-        top: rect.width > 0 ? rect.top : e.clientY,
-        left: rect.width > 0 ? rect.left : e.clientX,
-        bottom: rect.width > 0 ? rect.bottom : e.clientY + 18,
-      },
+      rect,
     });
   };
 
@@ -1788,41 +2377,94 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     if (e.detail >= 2) return;
 
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      setSelectionChip(null);
+      return;
+    }
 
     const range = sel.getRangeAt(0);
     if (!wordHostRef.current.contains(range.commonAncestorContainer)) return;
 
-    const selectedClean = normalizeWordDomText(range.toString()).trim();
-    if (selectedClean.length < 1) return;
+    let selectedClean = normalizeWordDomText(range.toString()).trim();
+    if (selectedClean.length < 1) {
+      setSelectionChip(null);
+      return;
+    }
 
     if (showSamplePreview) {
       showToast('Hãy tắt "Xem thử dữ liệu mẫu" trước khi quét chọn đặt biến.', 'warning');
       return;
     }
 
-    const startNodeEl =
-      range.startContainer.nodeType === 1
-        ? (range.startContainer as Element)
-        : range.startContainer.parentElement;
-    const pEl = startNodeEl?.closest('p[data-slot-id]') as Element | null;
-    if (!pEl) return;
+    const toElement = (n: Node | null): Element | null =>
+      !n ? null : n.nodeType === 1 ? (n as Element) : n.parentElement;
 
-    const slotId = pEl.getAttribute('data-slot-id') || '';
+    const startNodeEl = toElement(range.startContainer);
+    const endNodeEl = toElement(range.endContainer);
+    const commonEl = toElement(range.commonAncestorContainer);
+    const targetEl = e.target as HTMLElement | null;
+
+    // Robust multi-fallback slot lookup so selections starting near cell borders / page 2+ margins ALWAYS resolve
+    const slotEl =
+      startNodeEl?.closest('p[data-slot-id]') ||
+      endNodeEl?.closest('p[data-slot-id]') ||
+      targetEl?.closest('p[data-slot-id]') ||
+      startNodeEl?.closest('[data-slot-id]') ||
+      endNodeEl?.closest('[data-slot-id]') ||
+      commonEl?.closest('[data-slot-id]') ||
+      targetEl?.closest('[data-slot-id]') ||
+      null;
+    if (!slotEl) return;
+
+    const pEl =
+      (slotEl.tagName.toLowerCase() === 'p'
+        ? slotEl
+        : slotEl.querySelector('p[data-slot-id]') || slotEl) as Element;
+
+    const slotId = pEl.getAttribute('data-slot-id') || slotEl.getAttribute('data-slot-id') || '';
     const slot = slotMap.get(slotId);
     if (!slot) return;
 
-    const { fullText, offset } = getParagraphElementTextAndOffset(
-      pEl,
-      range.startContainer,
-      range.startOffset
-    );
+    const rawPText = normalizeWordDomText(pEl.textContent || '');
+    if (selectedClean.includes('\n')) {
+      const firstNonEmptyLine = selectedClean
+        .split(/\r?\n/)
+        .map((ln) => ln.trim())
+        .find((ln) => ln.length > 0 && rawPText.includes(ln));
+      if (firstNonEmptyLine) {
+        selectedClean = firstNonEmptyLine;
+      } else {
+        selectedClean = selectedClean.split(/\r?\n/)[0].trim();
+      }
+    }
+    if (!selectedClean) return;
+
+    const { fullText, offset } = pEl.contains(range.startContainer)
+      ? getParagraphElementTextAndOffset(pEl, range.startContainer, range.startOffset)
+      : {
+          fullText: rawPText,
+          offset: Math.max(0, rawPText.indexOf(selectedClean)),
+        };
+
     const isSingleTag = /^\{[a-zA-Z0-9_.-]+\}$/.test(selectedClean);
     const anchorText = fullText.slice(
       Math.max(0, offset - 24),
       Math.min(fullText.length, offset + selectedClean.length + 12)
     );
-    const rect = range.getBoundingClientRect();
+    const rect = resolveSafeAnchorRect(range.getBoundingClientRect(), e.clientX, e.clientY);
+
+    // In DIRECT_EDIT mode, show a sleek non-intrusive floating action chip (+ Gắn biến | Xóa đoạn)
+    // so the user can press Backspace/Delete immediately like Word WITHOUT a giant popup blocking them!
+    if (wordInteractionMode === 'DIRECT_EDIT') {
+      setSelectionChip({
+        slot,
+        selectedText: selectedClean,
+        anchorText,
+        beforeText: fullText.slice(0, offset + selectedClean.length),
+        rect,
+      });
+      return;
+    }
 
     openPickerAtRect({
       slot,
@@ -1831,11 +2473,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       anchorText,
       beforeText: fullText.slice(0, offset + selectedClean.length),
       matchedRowId: isSingleTag ? findMatchedRowForTag(slot.slotId, selectedClean)?.id : undefined,
-      rect: {
-        top: rect.width > 0 ? rect.top : e.clientY,
-        left: rect.width > 0 ? rect.left : e.clientX,
-        bottom: rect.width > 0 ? rect.bottom : e.clientY + 18,
-      },
+      rect,
     });
   };
 
@@ -1869,7 +2507,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       return;
     }
 
-    const approved = buildApprovedList();
+    const flushedEdits = flushPendingInlineDrafts();
+    const approved = buildApprovedList(flushedEdits);
     setApplying(true);
     try {
       const result =
@@ -1962,7 +2601,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       return;
     }
 
-    const approved = buildApprovedList();
+    const flushedEdits = flushPendingInlineDrafts();
+    const approved = buildApprovedList(flushedEdits);
     setApplying(true);
     try {
       const existingCheck = inspectDocxTemplate(source.binary);
@@ -2525,23 +3165,47 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               {editorMode !== 'TAG_TABLE' || isPdfOverlayMode ? (
                 <>
                   {!isPdfOverlayMode && editorMode === 'DOC_FRAME' && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLineFilterMode((m) =>
-                          m === 'ALL' ? 'TAGGED_OR_EDITED' : 'ALL'
-                        )
-                      }
-                      className={`h-8 px-2.5 rounded-md border text-xs font-medium whitespace-nowrap cursor-pointer ${
-                        lineFilterMode === 'TAGGED_OR_EDITED'
-                          ? 'bg-blue-50 border-blue-300 text-[#005aab]'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {lineFilterMode === 'TAGGED_OR_EDITED'
-                        ? 'Đang lọc: Dòng có biến'
-                        : 'Hiện: Toàn bộ văn bản'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLineFilterMode((m) =>
+                            m === 'ALL' ? 'TAGGED_OR_EDITED' : 'ALL'
+                          )
+                        }
+                        className={`h-8 px-2.5 rounded-md border text-xs font-medium whitespace-nowrap cursor-pointer ${
+                          lineFilterMode === 'TAGGED_OR_EDITED'
+                            ? 'bg-blue-50 border-blue-300 text-[#005aab]'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {lineFilterMode === 'TAGGED_OR_EDITED'
+                          ? 'Đang lọc: Dòng có biến'
+                          : 'Hiện: Toàn bộ văn bản'}
+                      </button>
+                      {renderedPageCount > 1 && (
+                        <select
+                          aria-label="Lọc theo trang"
+                          value={docFramePageFilter}
+                          onChange={(e) =>
+                            setDocFramePageFilter(
+                              e.target.value === 'ALL' ? 'ALL' : Number(e.target.value)
+                            )
+                          }
+                          className="h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold text-[#005aab] cursor-pointer"
+                        >
+                          <option value="ALL">Tất cả {renderedPageCount} trang</option>
+                          {Array.from({ length: renderedPageCount }, (_, idx) => idx + 1).map(
+                            (pNum) => (
+                              <option key={pNum} value={pNum}>
+                                Trang {pNum}
+                                {pageTagCounts[pNum] ? ` (${pageTagCounts[pNum]} biến)` : ''}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      )}
+                    </>
                   )}
 
                   <button
@@ -2785,8 +3449,13 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
       {/* Editor Body */}
       <div
+        ref={editorBodyRef}
         className={`${
-          isModal || inlineFullscreen
+          isPdfOverlayMode || (editorMode === 'WORD_PAGE' && !wordPreviewError)
+            ? isModal || inlineFullscreen
+              ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+              : 'h-[76vh] min-h-[560px] max-h-[820px] flex flex-col overflow-hidden'
+            : isModal || inlineFullscreen
             ? 'flex-1 min-h-0 overflow-y-auto overflow-x-hidden'
             : 'max-h-[680px] overflow-y-auto overflow-x-hidden'
         } bg-white`}
@@ -2798,7 +3467,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               AI đang đọc hợp đồng, bốc tách biến trộn &amp; dựng Khung chỉnh sửa...
             </div>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Hệ thống tự động nhận diện loại dịch vụ, thông tin Bên A/Bên B, giá trị hợp đồng, bảng thanh toán và các ô tích ☐.
+              Hệ thống tự động nhận diện loại dịch vụ, thông tin Bên A/Bên B, giá trị hợp đồng, bảng thanh toán và các ô tích ☐ trên toàn bộ các trang.
             </p>
           </div>
         ) : scanError && (!isPdfOverlayMode ? slots.length === 0 : pdfPages.length === 0) ? (
@@ -2820,24 +3489,55 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
             </button>
           </div>
         ) : (isPdfOverlayMode || (editorMode === 'WORD_PAGE' && !wordPreviewError)) ? (
-          <div className="flex flex-col lg:flex-row min-h-[460px] items-start">
+          <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
             <style>{`
               .vnpt-docx-preview-host .docx-wrapper {
                 background: transparent !important;
-                padding: 14px 8px 28px !important;
+                padding: 28px 10px 44px !important;
                 display: flex;
                 flex-direction: column;
                 align-items: center;
-                gap: 16px;
+                gap: 30px;
               }
               .vnpt-docx-preview-host section.docx {
-                box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12) !important;
+                box-shadow: 0 3px 14px rgba(15, 23, 42, 0.13) !important;
                 border: 1px solid #cbd5e1;
                 margin-bottom: 0 !important;
                 overflow-y: visible !important;
                 height: auto !important;
+                position: relative !important;
+                isolation: isolate;
                 user-select: text;
                 -webkit-user-select: text;
+              }
+              .vnpt-docx-preview-host section.docx[data-page-label]::before {
+                content: attr(data-page-label);
+                position: absolute;
+                top: -22px;
+                left: 2px;
+                font-family: system-ui, -apple-system, sans-serif;
+                font-size: 11px;
+                font-weight: 700;
+                color: #475569;
+                background: rgba(255, 255, 255, 0.92);
+                border: 1px solid #cbd5e1;
+                border-radius: 5px;
+                padding: 1px 8px;
+                line-height: 1.45;
+                pointer-events: none;
+                z-index: 4;
+              }
+              .vnpt-docx-preview-host section.docx > article {
+                position: relative;
+                z-index: 2;
+              }
+              .vnpt-docx-preview-host section.docx svg,
+              .vnpt-docx-preview-host section.docx img {
+                pointer-events: none;
+              }
+              .vnpt-docx-preview-host [data-slot-id] {
+                position: relative;
+                z-index: 2;
               }
               .vnpt-docx-preview-host .vnpt-word-p {
                 cursor: text;
@@ -2845,6 +3545,25 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               }
               .vnpt-docx-preview-host .vnpt-word-p:hover {
                 background-color: rgba(219, 234, 254, 0.35);
+              }
+              .vnpt-docx-preview-host .vnpt-word-p-editable {
+                cursor: text;
+                caret-color: #005aab;
+              }
+              .vnpt-docx-preview-host .vnpt-word-p-editable:focus {
+                outline: 1.5px solid rgba(0, 90, 171, 0.72);
+                outline-offset: 2px;
+                background-color: rgba(239, 246, 255, 0.55) !important;
+                border-radius: 2px;
+              }
+              .vnpt-docx-preview-host .vnpt-word-p-deleted {
+                display: none !important;
+              }
+              .vnpt-docx-preview-host .vnpt-word-p-active {
+                background-color: rgba(191, 219, 254, 0.42) !important;
+                outline: 1.5px solid rgba(0, 90, 171, 0.55);
+                outline-offset: 1px;
+                border-radius: 2px;
               }
               .vnpt-docx-preview-host .vnpt-word-p-edited {
                 box-shadow: -3px 0 0 #005aab;
@@ -2872,49 +3591,188 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               }
             `}</style>
 
-            {/* Left fluid pane: Either 100% Native PDF Overlay OR Authentic Microsoft Word Pages via docx-preview */}
+            {/* Left fluid pane: Independent true scroll container for ALL pages (Word or PDF) */}
             <div
               ref={wordScrollRef}
-              className={`w-full lg:flex-1 min-w-0 bg-slate-200/80 overflow-y-auto relative min-h-[460px] ${
+              onScroll={handleWordPaneScroll}
+              className={`w-full lg:flex-1 min-w-0 min-h-0 flex-1 bg-slate-200/80 overflow-y-auto relative ${
                 wordZoomMode === 'FIT' ? 'overflow-x-hidden' : 'overflow-x-auto'
               }`}
             >
+              {/* Sticky Multi-Page Navigator & Word Mode Bar */}
+              <div className="sticky top-0 z-30 bg-slate-200/95 backdrop-blur-xs border-b border-slate-300/80 px-3 py-2 space-y-1.5 shadow-2xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-slate-700">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    {!isPdfOverlayMode && !showSamplePreview && (
+                      <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 shadow-2xs shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectionChip(null);
+                            setFloatingPicker(null);
+                            setWordInteractionMode('DIRECT_EDIT');
+                          }}
+                          className={`h-6 px-2 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                            wordInteractionMode === 'DIRECT_EDIT'
+                              ? 'bg-[#005aab] text-white shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                          title="Bấm thẳng vào văn bản để gõ, bôi đen, nhấn Backspace/Delete xóa như Microsoft Word"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Gõ / Xóa như Word</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            flushPendingInlineDrafts();
+                            setSelectionChip(null);
+                            setWordInteractionMode('TAG_MODE');
+                          }}
+                          className={`h-6 px-2 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                            wordInteractionMode === 'TAG_MODE'
+                              ? 'bg-[#005aab] text-white shadow-2xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                          title="Quét chọn hoặc bấm đúp là mở ngay bảng chọn biến"
+                        >
+                          <Tag className="w-3 h-3" />
+                          <span>Quét gắn biến</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {!isPdfOverlayMode && !showSamplePreview && activeWordSlotId && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSlot(activeWordSlotId)}
+                        className="h-7 px-2 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        title="Xóa hẳn dòng đang chọn khỏi file Word (hoặc nhấn Backspace khi dòng trống)"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Xóa dòng đang chọn</span>
+                      </button>
+                    )}
+
+                    {!isPdfOverlayMode && deletedSlotIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleUndoLastDelete}
+                        className="h-7 px-2 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        title="Khôi phục lại dòng vừa xóa"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Hoàn tác xóa ({deletedSlotIds.length})</span>
+                      </button>
+                    )}
+
+                    <span className="hidden xl:inline-flex items-center gap-1 font-medium text-slate-600 truncate">
+                      <MousePointerClick className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                      {isPdfOverlayMode ? (
+                        <span className="truncate">
+                          <strong>Bấm chữ</strong> hoặc <strong>kéo khoanh vùng</strong> để đặt biến.
+                        </span>
+                      ) : wordInteractionMode === 'DIRECT_EDIT' ? (
+                        <span className="truncate">
+                          Bấm trực tiếp để <strong>gõ / nhấn Backspace xóa</strong> như Word · Bôi đen để <strong>Gắn biến</strong>.
+                        </span>
+                      ) : (
+                        <span className="truncate">
+                          <strong>Quét chọn</strong> hoặc <strong>bấm đúp</strong> vào chữ/dấu chấm để gắn biến.
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isPdfOverlayMode && wordPreviewRendering && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-blue-200 text-[#005aab] font-semibold">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Đang cập nhật...</span>
+                      </span>
+                    )}
+                    {renderedPageCount > 0 && (
+                      <div className="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-md px-1 py-0.5 shadow-2xs">
+                        {renderedPageCount > 1 && (
+                          <button
+                            type="button"
+                            disabled={activePageNumber <= 1}
+                            onClick={() => jumpToPage(activePageNumber - 1)}
+                            title="Trang trước"
+                            className="w-6 h-6 rounded hover:bg-slate-100 text-slate-700 inline-flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <span className="px-1.5 text-[11px] font-bold text-[#005aab] tabular-nums whitespace-nowrap">
+                          Trang {activePageNumber} / {renderedPageCount}
+                        </span>
+                        {renderedPageCount > 1 && (
+                          <button
+                            type="button"
+                            disabled={activePageNumber >= renderedPageCount}
+                            onClick={() => jumpToPage(activePageNumber + 1)}
+                            title="Trang sau"
+                            className="w-6 h-6 rounded hover:bg-slate-100 text-slate-700 inline-flex items-center justify-center disabled:opacity-35 cursor-pointer"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Quick Page Jump Strip for Multi-Page Contracts */}
+                {renderedPageCount > 1 && (
+                  <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                    <span className="text-[10.5px] font-semibold text-slate-500 shrink-0 mr-0.5">
+                      Nhảy tới trang:
+                    </span>
+                    {Array.from({ length: renderedPageCount }, (_, idx) => idx + 1).map((pNum) => {
+                      const isCurrent = activePageNumber === pNum;
+                      const varCount = pageTagCounts[pNum] || 0;
+                      return (
+                        <button
+                          key={pNum}
+                          type="button"
+                          onClick={() => jumpToPage(pNum)}
+                          title={`Đi tới Trang ${pNum}${varCount > 0 ? ` (${varCount} dòng/vị trí có biến)` : ''}`}
+                          className={`h-6 px-2 rounded text-[11px] font-semibold tabular-nums inline-flex items-center gap-1 shrink-0 transition cursor-pointer border ${
+                            isCurrent
+                              ? 'bg-[#005aab] border-[#005aab] text-white shadow-xs'
+                              : 'bg-white border-slate-300 text-slate-700 hover:border-[#005aab] hover:text-[#005aab]'
+                          }`}
+                        >
+                          <span>T{pNum}</span>
+                          {varCount > 0 && (
+                            <span
+                              className={`text-[9.5px] px-1 rounded-sm font-bold ${
+                                isCurrent
+                                  ? 'bg-white/25 text-white'
+                                  : 'bg-blue-50 text-[#005aab]'
+                              }`}
+                            >
+                              {varCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               {scanError && (
-                <div className="m-3 mb-0 px-3.5 py-2 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+                <div className="mx-3 mt-2.5 px-3.5 py-2 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>
                     {isPdfOverlayMode
-                      ? `AI chưa quét hết tự động (${scanError}). Bạn bấm trực tiếp lên chữ hoặc kéo khoanh vùng trên trang PDF để đặt biến.`
-                      : `AI chưa quét hết tự động (${scanError}). Bạn quét chọn hoặc bấm đúp trực tiếp trên trang Word dưới đây để đặt biến.`}
+                      ? `AI chưa quét hết tự động (${scanError}). Bạn bấm trực tiếp lên chữ hoặc kéo khoanh vùng trên bất kỳ trang PDF nào để đặt biến.`
+                      : `AI chưa quét hết tự động (${scanError}). Bạn quét chọn hoặc bấm đúp trực tiếp trên bất kỳ trang Word nào để đặt biến.`}
                   </span>
                 </div>
               )}
-
-              <div className="mx-3 mt-2.5 px-3 py-1.5 rounded-md bg-white/95 border border-slate-300 text-[11.5px] text-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
-                <span className="inline-flex items-center gap-1.5 font-medium">
-                  <MousePointerClick className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                  {isPdfOverlayMode ? (
-                    <span>
-                      <strong>Bấm vào bất kỳ chữ nào</strong> hoặc <strong>kéo chuột khoanh vùng trống</strong> trên bản PDF gốc để đặt/đổi biến. Khung viền, logo &amp; font chữ gốc được giữ 100%.
-                    </span>
-                  ) : (
-                    <span>
-                      <strong>Quét chọn</strong> chữ / dấu chấm <code className="font-mono">....</code> hoặc <strong>bấm đúp chuột</strong> vào bất kỳ chỗ nào (hoặc ô bảng) trên trang Word để đặt biến.
-                    </span>
-                  )}
-                </span>
-                {renderedPageCount > 0 && !wordPreviewRendering && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-[#005aab] font-bold tabular-nums shrink-0">
-                    Đủ {renderedPageCount} trang gốc
-                  </span>
-                )}
-                {!isPdfOverlayMode && wordPreviewRendering && (
-                  <span className="inline-flex items-center gap-1 text-[#005aab] font-semibold">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Đang cập nhật trang Word...</span>
-                  </span>
-                )}
-              </div>
 
               {isPdfOverlayMode ? (
                 <div className="p-3 flex flex-col items-center">
@@ -2944,6 +3802,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               ) : (
                 <div
                   ref={wordHostRef}
+                  onClick={handleWordSurfaceClick}
+                  onInput={handleWordSurfaceInput}
+                  onKeyDown={handleWordSurfaceKeyDown}
+                  onBlurCapture={handleWordSurfaceBlurCapture}
                   onMouseUp={handleWordSurfaceMouseUp}
                   onDoubleClick={handleWordSurfaceDoubleClick}
                   style={{ zoom: effectiveWordZoom }}
@@ -2952,20 +3814,26 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               )}
             </div>
 
-            {/* Right Sidebar: Fixed compact width so Word/PDF page keeps maximum horizontal space */}
-            <div className="w-full lg:w-[340px] xl:w-[360px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5 lg:sticky lg:top-0 lg:max-h-[calc(100vh-140px)]">
+            {/* Right Sidebar: Independently scrollable & permanently visible across ALL pages */}
+            <div className="w-full lg:w-[340px] xl:w-[360px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-200 bg-slate-50/70 p-3 flex flex-col gap-2.5 max-h-[42vh] lg:max-h-none lg:h-full overflow-y-auto">
               <div className="p-2.5 rounded-lg bg-white border border-slate-200 space-y-1.5">
                 <div className="text-[11px] font-bold text-slate-800 flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5">
                     <FileCode className="w-3.5 h-3.5 text-[#005aab]" />
                     <span>Kho biến trộn nhanh</span>
                   </span>
+                  {renderedPageCount > 1 && (
+                    <span className="text-[10.5px] font-semibold text-[#005aab] tabular-nums">
+                      Trang {activePageNumber}/{renderedPageCount}
+                    </span>
+                  )}
                 </div>
                 {isPdfOverlayMode ? (
                   selectedPdfFieldId && pdfFields.some((f) => f.id === selectedPdfFieldId) ? (
                     <div className="text-[11px] text-[#005aab] bg-blue-50 border border-blue-200 rounded px-2 py-1.5">
                       <div className="font-semibold truncate">
-                        Đang chọn ô PDF:{' '}
+                        Đang chọn ô PDF (Trang{' '}
+                        {(pdfFields.find((f) => f.id === selectedPdfFieldId)?.pageIndex || 0) + 1}):{' '}
                         <span className="font-mono">
                           {pdfFields.find((f) => f.id === selectedPdfFieldId)?.tag}
                         </span>
@@ -2976,7 +3844,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                     </div>
                   ) : (
                     <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
-                      <strong>Bấm trực tiếp</strong> lên chữ hoặc <strong>kéo khoanh vùng</strong> trên trang PDF bên trái để đặt biến <code className="font-mono">{'{...}'}</code>.
+                      <strong>Bấm trực tiếp</strong> lên chữ hoặc <strong>kéo khoanh vùng</strong> trên bất kỳ trang PDF nào bên trái để đặt biến <code className="font-mono">{'{...}'}</code>.
                     </div>
                   )
                 ) : floatingPicker ? (
@@ -2989,17 +3857,79 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                     </div>
                   </div>
                 ) : activeWordSlotId && slotMap.get(activeWordSlotId) ? (
-                  <div className="text-[11px] text-[#005aab] bg-blue-50 border border-blue-200 rounded px-2 py-1.5">
-                    <div className="font-semibold truncate">
-                      Vị trí vừa chạm: <span className="font-mono">{activeWordSlotId}</span>
+                  <div className="text-[11px] bg-blue-50/70 border border-blue-200 rounded p-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5 text-[#005aab]">
+                      <span className="font-bold truncate">
+                        Đang chọn: <span className="font-mono">{activeWordSlotId}</span>
+                        {slotPageMap[activeWordSlotId] ? ` · Trang ${slotPageMap[activeWordSlotId]}` : ''}
+                      </span>
+                      {Object.prototype.hasOwnProperty.call(manualLineEdits, activeWordSlotId) && (
+                        <button
+                          type="button"
+                          onClick={() => handleRevertLineText(activeWordSlotId)}
+                          className="text-[10px] font-semibold text-amber-700 hover:underline cursor-pointer shrink-0"
+                          title="Khôi phục dòng gốc"
+                        >
+                          Khôi phục
+                        </button>
+                      )}
                     </div>
-                    <div className="text-[10.5px] text-slate-600 truncate">
-                      {getSlotDisplayText(slotMap.get(activeWordSlotId)!) || '(Ô bảng trống)'}
-                    </div>
+                    {!showSamplePreview && (
+                      <>
+                        <textarea
+                          ref={(el) => {
+                            if (activeWordSlotId) {
+                              lineInputRefs.current[activeWordSlotId] = el;
+                            }
+                          }}
+                          rows={2}
+                          value={sidebarQuickText}
+                          onChange={(e) => setSidebarQuickText(e.target.value)}
+                          placeholder="Sửa trực tiếp nội dung dòng này hoặc bấm biến bên dưới để chèn..."
+                          className="w-full px-2 py-1 rounded border border-blue-300 bg-white text-[11.5px] text-slate-900 leading-snug focus:outline-none focus:border-[#005aab]"
+                        />
+                        <div className="flex items-center justify-between gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSlot(activeWordSlotId)}
+                            className="h-6 px-2 rounded bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            title="Xóa hẳn dòng này khỏi file Word"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Xóa dòng</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              sidebarQuickText ===
+                              getSlotDisplayText(slotMap.get(activeWordSlotId)!)
+                            }
+                            onClick={() => {
+                              setManualLineEdits((prev) => ({
+                                ...prev,
+                                [activeWordSlotId]: sidebarQuickText,
+                              }));
+                              showToast(
+                                `Đã lưu sửa đổi dòng ${activeWordSlotId}${
+                                  slotPageMap[activeWordSlotId]
+                                    ? ` (Trang ${slotPageMap[activeWordSlotId]})`
+                                    : ''
+                                }.`,
+                                'success'
+                              );
+                            }}
+                            className="h-6 px-2.5 rounded btn-primary-vnpt text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-45"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Lưu dòng</span>
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 ) : (
                   <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
-                    <strong>Quét chọn</strong> đoạn chữ/dấu chấm hoặc <strong>bấm đúp</strong> vào trang Word bên trái để mở bảng chọn biến ngay tại con trỏ.
+                    <strong>Bấm trực tiếp</strong> lên văn bản để gõ/xóa như Word, hoặc <strong>bôi đen</strong> chữ để gắn biến <code className="font-mono">{'{...}'}</code>.
                   </div>
                 )}
               </div>
@@ -3028,10 +3958,20 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                             ? 'bg-blue-50 border-[#005aab] text-[#005aab]'
                             : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
-                        onClick={() => setSelectedPdfFieldId(fld.id)}
+                        onClick={() => {
+                          setSelectedPdfFieldId(fld.id);
+                          jumpToPage((fld.pageIndex || 0) + 1);
+                        }}
                       >
                         <div className="min-w-0">
-                          <div className="font-mono font-bold truncate">{fld.tag}</div>
+                          <div className="font-mono font-bold truncate flex items-center gap-1">
+                            {renderedPageCount > 1 && (
+                              <span className="px-1 rounded bg-white border border-slate-200 text-[9.5px] text-slate-500 font-sans shrink-0">
+                                T{(fld.pageIndex || 0) + 1}
+                              </span>
+                            )}
+                            <span className="truncate">{fld.tag}</span>
+                          </div>
                           {fld.originalText && (
                             <div className="text-[10px] text-slate-500 truncate">
                               Gốc: {fld.originalText}
@@ -3184,21 +4124,112 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               </div>
             </div>
 
-            {/* Floating Selection / Double-Click Variable Picker Popover */}
-            {floatingPicker && (
+            {/* Non-intrusive mini action pill when highlighting text in Direct Word Edit mode */}
+            {wordInteractionMode === 'DIRECT_EDIT' && selectionChip && !floatingPicker && (() => {
+              const chipTop = Math.max(10, selectionChip.rect.top - 40);
+              const chipLeft = Math.min(
+                Math.max(12, selectionChip.rect.left),
+                Math.max(12, window.innerWidth - 260)
+              );
+              return (
+                <div
+                  style={{ top: `${chipTop}px`, left: `${chipLeft}px` }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  className="fixed z-[128] inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-900 text-white shadow-xl border border-slate-700 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chip = selectionChip;
+                      flushPendingInlineDrafts();
+                      setSelectionChip(null);
+                      const isSingleTag = /^\{[a-zA-Z0-9_.-]+\}$/.test(chip.selectedText);
+                      openPickerAtRect({
+                        slot: chip.slot,
+                        mode: isSingleTag ? 'EDIT_TAG' : 'REPLACE_SELECTION',
+                        selectedText: chip.selectedText,
+                        anchorText: chip.anchorText,
+                        beforeText: chip.beforeText,
+                        matchedRowId: isSingleTag
+                          ? findMatchedRowForTag(chip.slot.slotId, chip.selectedText)?.id
+                          : undefined,
+                        rect: chip.rect,
+                      });
+                    }}
+                    className="h-6 px-2 rounded bg-[#005aab] hover:bg-[#0068c7] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Tag className="w-3 h-3" />
+                    <span>Gắn biến</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chip = selectionChip;
+                      const currentDraft =
+                        pendingInlineDraftsRef.current[chip.slot.slotId] ??
+                        getSlotDisplayText(chip.slot);
+                      const updated = replaceSingleSnippet(
+                        currentDraft,
+                        chip.anchorText,
+                        chip.selectedText,
+                        ''
+                      ).replace(/\s{2,}/g, ' ');
+                      delete pendingInlineDraftsRef.current[chip.slot.slotId];
+                      setManualLineEdits((prev) => ({
+                        ...prev,
+                        [chip.slot.slotId]: updated,
+                      }));
+                      setSelectionChip(null);
+                      try {
+                        window.getSelection()?.removeAllRanges();
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="h-6 px-2 rounded bg-rose-600/90 hover:bg-rose-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    title="Xóa đoạn chữ đang bôi đen (hoặc nhấn phím Backspace/Delete trực tiếp)"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Xóa đoạn</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectionChip(null)}
+                    className="w-6 h-6 rounded hover:bg-white/15 inline-flex items-center justify-center text-slate-300 cursor-pointer"
+                    title="Đóng"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Floating Selection / Double-Click Variable Picker Popover (strictly clamped to viewport on all pages) */}
+            {floatingPicker && (() => {
+              const POPOVER_H = 420;
+              const POPOVER_W = 356;
+              const fitsBelow = floatingPicker.rect.bottom + POPOVER_H + 14 <= window.innerHeight;
+              const safeTop = fitsBelow
+                ? Math.max(12, floatingPicker.rect.bottom + 8)
+                : Math.max(
+                    12,
+                    Math.min(
+                      window.innerHeight - POPOVER_H - 12,
+                      floatingPicker.rect.top - POPOVER_H - 8
+                    )
+                  );
+              const safeLeft = Math.min(
+                Math.max(12, floatingPicker.rect.left),
+                Math.max(12, window.innerWidth - POPOVER_W - 12)
+              );
+              return (
               <div
                 ref={floatingPopoverRef}
                 style={{
-                  top:
-                    floatingPicker.rect.bottom + 390 < window.innerHeight
-                      ? `${Math.max(12, floatingPicker.rect.bottom + 8)}px`
-                      : `${Math.max(12, floatingPicker.rect.top - 385)}px`,
-                  left: `${Math.min(
-                    Math.max(12, floatingPicker.rect.left),
-                    Math.max(12, window.innerWidth - 372)
-                  )}px`,
+                  top: `${safeTop}px`,
+                  left: `${safeLeft}px`,
                 }}
-                className="fixed z-[130] w-[356px] max-w-[calc(100vw-24px)] bg-white rounded-lg border border-slate-300 shadow-2xl overflow-hidden flex flex-col"
+                className="fixed z-[130] w-[356px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] bg-white rounded-lg border border-slate-300 shadow-2xl overflow-hidden flex flex-col"
               >
                 <div className="px-3 py-2 bg-[#005aab] text-white flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -3380,7 +4411,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </div>
         ) : editorMode === 'DOC_FRAME' || (editorMode === 'WORD_PAGE' && wordPreviewError) ? (
           <div className="divide-y divide-slate-200">
@@ -3407,14 +4439,18 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                   ? renderSamplePreviewLine(displayText, samplePreviewMap)
                   : displayText;
                 const hasVars = /\{[a-zA-Z0-9_.-]+\}/.test(displayText);
-                const isEditingThis = editingSlotId === slot.slotId && !showSamplePreview;
-                const isPickerOpen = activeTagPickerSlotId === slot.slotId;
+                const isDeletedRow = deletedSlotIdSet.has(slot.slotId);
+                const isEditingThis =
+                  editingSlotId === slot.slotId && !showSamplePreview && !isDeletedRow;
+                const isPickerOpen = activeTagPickerSlotId === slot.slotId && !isDeletedRow;
 
                 return (
                   <div
                     key={slot.slotId}
                     className={`px-4 py-2.5 transition ${
-                      isManuallyEdited
+                      isDeletedRow
+                        ? 'bg-rose-50/45 opacity-65'
+                        : isManuallyEdited
                         ? 'bg-amber-50/40'
                         : hasVars || activeCount > 0
                         ? 'bg-blue-50/25'
@@ -3422,10 +4458,15 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                     }`}
                   >
                     <div className="flex items-start gap-2.5">
-                      <div className="w-12 shrink-0 pt-0.5">
-                        <span className="text-[11px] font-mono font-semibold text-slate-500 tabular-nums">
+                      <div className="w-14 shrink-0 pt-0.5 space-y-0.5">
+                        <div className="text-[11px] font-mono font-semibold text-slate-500 tabular-nums">
                           {slot.slotId}
-                        </span>
+                        </div>
+                        {slotPageMap[slot.slotId] && renderedPageCount > 1 && (
+                          <span className="inline-block px-1 py-0.2 rounded bg-slate-100 border border-slate-200 text-[9.5px] font-bold text-slate-600 tabular-nums">
+                            T{slotPageMap[slot.slotId]}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex-1 min-w-0 space-y-1">
@@ -3456,23 +4497,34 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                         ) : (
                           <div
                             onClick={() => {
-                              if (!showSamplePreview) setEditingSlotId(slot.slotId);
+                              if (!showSamplePreview && !isDeletedRow) setEditingSlotId(slot.slotId);
                             }}
                             title={
-                              showSamplePreview
+                              isDeletedRow
+                                ? 'Dòng này đã được đánh dấu xóa — bấm Khôi phục để giữ lại'
+                                : showSamplePreview
                                 ? 'Tắt chế độ xem thử để chỉnh sửa dòng này'
                                 : 'Bấm trực tiếp vào dòng để sửa chữ hoặc chèn {biến}'
                             }
                             className={`text-xs leading-relaxed break-words rounded px-1.5 py-1 -mx-1.5 ${
-                              !showSamplePreview
+                              isDeletedRow
+                                ? 'line-through text-rose-700/80 select-none'
+                                : !showSamplePreview
                                 ? 'cursor-text hover:bg-white hover:ring-1 hover:ring-slate-300'
                                 : ''
                             } ${
-                              showSamplePreview && hasVars
+                              !isDeletedRow && showSamplePreview && hasVars
                                 ? 'text-emerald-950 font-medium bg-emerald-50/60'
-                                : 'text-slate-900'
+                                : !isDeletedRow
+                                ? 'text-slate-900'
+                                : ''
                             }`}
                           >
+                            {isDeletedRow && (
+                              <span className="inline-block mr-1.5 px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[10px] font-bold no-underline">
+                                Đã xóa
+                              </span>
+                            )}
                             {previewOrLive ? (
                               showSamplePreview ? (
                                 previewOrLive
@@ -3541,40 +4593,62 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
                       {!showSamplePreview && (
                         <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setActiveTagPickerSlotId((cur) =>
-                                cur === slot.slotId ? null : slot.slotId
-                              )
-                            }
-                            className="h-7 px-2 rounded bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                            title="Chèn nhanh mã biến {tag} vào dòng này"
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>Chèn biến</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditingSlotId((cur) =>
-                                cur === slot.slotId ? null : slot.slotId
-                              )
-                            }
-                            className="w-7 h-7 rounded bg-white hover:bg-slate-100 border border-slate-300 text-slate-600 inline-flex items-center justify-center cursor-pointer"
-                            title="Sửa trực tiếp nội dung dòng"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          {isManuallyEdited && (
+                          {deletedSlotIdSet.has(slot.slotId) ? (
                             <button
                               type="button"
-                              onClick={() => handleRevertLineText(slot.slotId)}
-                              className="w-7 h-7 rounded bg-white hover:bg-amber-50 border border-amber-300 text-amber-700 inline-flex items-center justify-center cursor-pointer"
-                              title="Khôi phục dòng về đề xuất AI"
+                              onClick={() => handleRestoreDeletedSlot(slot.slotId)}
+                              className="h-7 px-2 rounded bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                              title="Khôi phục lại dòng đã xóa"
                             >
-                              <RotateCcw className="w-3.5 h-3.5" />
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Khôi phục</span>
                             </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveTagPickerSlotId((cur) =>
+                                    cur === slot.slotId ? null : slot.slotId
+                                  )
+                                }
+                                className="h-7 px-2 rounded bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                                title="Chèn nhanh mã biến {tag} vào dòng này"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Chèn biến</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingSlotId((cur) =>
+                                    cur === slot.slotId ? null : slot.slotId
+                                  )
+                                }
+                                className="w-7 h-7 rounded bg-white hover:bg-slate-100 border border-slate-300 text-slate-600 inline-flex items-center justify-center cursor-pointer"
+                                title="Sửa trực tiếp nội dung dòng"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSlot(slot.slotId)}
+                                className="w-7 h-7 rounded bg-white hover:bg-rose-50 border border-slate-300 hover:border-rose-300 text-slate-500 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                                title="Xóa hẳn dòng này khỏi hợp đồng Word"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                              {isManuallyEdited && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRevertLineText(slot.slotId)}
+                                  className="w-7 h-7 rounded bg-white hover:bg-amber-50 border border-amber-300 text-amber-700 inline-flex items-center justify-center cursor-pointer"
+                                  title="Khôi phục dòng về đề xuất AI"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       )}

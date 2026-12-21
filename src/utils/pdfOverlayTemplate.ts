@@ -192,7 +192,7 @@ function sampleCanvasPatchColor(
 
 export async function extractPdfOverlayDocument(
   pdfBinary: ArrayBuffer,
-  maxPages = 12
+  maxPages = 40
 ): Promise<PdfOverlayExtractedDoc> {
   if (!isPdfBinary(pdfBinary)) {
     throw new Error('File không phải định dạng PDF hợp lệ.');
@@ -215,7 +215,10 @@ export async function extractPdfOverlayDocument(
   for (let p = 1; p <= pageCount; p += 1) {
     const page = await pdfDoc.getPage(p);
     const vp1 = page.getViewport({ scale: 1 });
-    const renderScale = Math.min(2.6, Math.max(2.0, 1480 / Math.max(1, vp1.width)));
+    const maxScale = pageCount > 15 ? 2.0 : 2.6;
+    const minScale = pageCount > 15 ? 1.6 : 2.0;
+    const targetWidth = pageCount > 15 ? 1240 : 1480;
+    const renderScale = Math.min(maxScale, Math.max(minScale, targetWidth / Math.max(1, vp1.width)));
     const vpRender = page.getViewport({ scale: renderScale });
 
     const canvas = document.createElement('canvas');

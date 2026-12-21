@@ -988,51 +988,91 @@ export async function requestAiTemplateAutoTag(params: {
     example: string;
   }>;
 }): Promise<AiTemplateAutoTagResult> {
-  // Prioritize relevant slots when a large multi-page template exceeds 280 paragraphs
-  let selectedSlots = params.slots;
-  if (selectedSlots.length > 280) {
-    const scored = selectedSlots.map((s, idx) => {
+  // Split long multi-page contracts into sequential chunks so ALL pages (including later pages & appendices) are scanned by AI
+  const CHUNK_SIZE = 240;
+  const allSlots = params.slots;
+  const chunks: Array<typeof allSlots> = [];
+  if (allSlots.length <= CHUNK_SIZE) {
+    chunks.push(allSlots);
+  } else {
+    // Keep candidate-rich lines across EVERY section of the contract (no silent truncation after slot 300)
+    const prioritized = allSlots.filter((s, idx) => {
       const t = s.text || '';
       const hasBlankOrBox =
         s.isEmptyCell ||
-        /(\.{3,}|_{3,}|…{2,}|☐|□|☑|☒|\[\s*\]|:\s*$|ngày\s+.{1,4}tháng\s+.{1,4}năm)/i.test(t);
+        /(\.{2,}|_{2,}|…+|☐|□|☑|☒|\[\s*\]|:\s*$|ngày\s+.{1,6}tháng\s+.{1,6}năm)/i.test(t);
       const isSectionHeading =
-        idx < 30 ||
-        idx > selectedSlots.length - 30 ||
-        /(BÊN\s+[AB]|ĐẠI\s+DIỆN|MỤC\s+[IVX]+|ĐẦU\s+MỐI|THÔNG\s+TIN|ĐIỀU\s+1|ĐIỀU\s+2|GIÁ\s+TRỊ|THANH\s+TOÁN|BÀN\s+GIAO|NGHIỆM\s+THU|HỢP\s+ĐỒNG|PHỤ\s+LỤC)/i.test(
+        idx < 25 ||
+        idx > allSlots.length - 30 ||
+        /(BÊN\s+[AB]|ĐẠI\s+DIỆN|MỤC\s+[IVX]+|ĐẦU\s+MỐI|THÔNG\s+TIN|ĐIỀU\s+\d+|GIÁ\s+TRỊ|THANH\s+TOÁN|BÀN\s+GIAO|NGHIỆM\s+THU|HỢP\s+ĐỒNG|PHỤ\s+LỤC|KÝ\s+TÊN|XÁC\s+NHẬN)/i.test(
           t
         );
-      const isCompactField = t.length > 0 && t.length <= 200 && (t.includes(':') || /\d{4,}/.test(t));
-      return {
-        s,
-        idx,
-        keep: hasBlankOrBox || isSectionHeading || isCompactField || Boolean(s.contextHint),
-      };
+      const isCompactField = t.length > 0 && t.length <= 240 && (t.includes(':') || /\d{4,}/.test(t));
+      return hasBlankOrBox || isSectionHeading || isCompactField || Boolean(s.contextHint);
     });
-    const prioritized = scored.filter((x) => x.keep).map((x) => x.s);
-    selectedSlots =
-      prioritized.length >= 40 ? prioritized.slice(0, 300) : selectedSlots.slice(0, 300);
+    const scanPool = prioritized.length >= 30 ? prioritized : allSlots;
+    for (let i = 0; i < scanPool.length; i += CHUNK_SIZE) {
+      chunks.push(scanPool.slice(i, i + CHUNK_SIZE));
+    }
   }
 
-  const data = await postAiJsonWithRetry<AiTemplateAutoTagResult>(
-    '/api/ai/template-auto-tag',
-    {
-      templateName: params.templateName,
-      docKind: params.docKind,
-      serviceName: params.serviceName,
-      availableServices: params.availableServices || [],
-      slots: selectedSlots,
-      tagCatalog: params.tagCatalog,
-    },
-    'Không thể quét và gợi ý biến trộn tự động bằng AI.'
-  );
+  let templateSummary = '';
+  let detectedServiceName: string | undefined;
+  let detectedDocKind: AiTemplateAutoTagResult['detectedDocKind'];
+  let suggestedTemplateName: string | undefined;
+  const mergedMappings: AiTemplateAutoTagSuggestion[] = [];
+  const seenKey = new Set<string>();
+
+  for (let cIdx = 0; cIdx < chunks.length; cIdx += 1) {
+    const chunkSlots = chunks[cIdx];
+    const data = await postAiJsonWithRetry<AiTemplateAutoTagResult>(
+      '/api/ai/template-auto-tag',
+      {
+        templateName:
+          chunks.length > 1
+            ? `${params.templateName} (Phần ${cIdx + 1}/${chunks.length})`
+            : params.templateName,
+        docKind: params.docKind,
+        serviceName: params.serviceName,
+        availableServices: params.availableServices || [],
+        slots: chunkSlots,
+        tagCatalog: params.tagCatalog,
+      },
+      'Không thể quét và gợi ý biến trộn tự động bằng AI.'
+    );
+
+    if (cIdx === 0) {
+      templateSummary = data?.templateSummary || '';
+      detectedServiceName = data?.detectedServiceName || undefined;
+      detectedDocKind = data?.detectedDocKind || undefined;
+      suggestedTemplateName = data?.suggestedTemplateName || undefined;
+    } else {
+      if (!detectedServiceName && data?.detectedServiceName) {
+        detectedServiceName = data.detectedServiceName;
+      }
+      if (!detectedDocKind && data?.detectedDocKind) {
+        detectedDocKind = data.detectedDocKind;
+      }
+    }
+
+    const chunkMappings = Array.isArray(data?.mappings) ? data.mappings : [];
+    for (const m of chunkMappings) {
+      const dedupeKey = `${m.slotId}::${m.targetSnippet}::${m.suggestedTag}`;
+      if (seenKey.has(dedupeKey)) continue;
+      seenKey.add(dedupeKey);
+      mergedMappings.push({
+        ...m,
+        id: chunks.length > 1 ? `c${cIdx}_${m.id}` : m.id,
+      });
+    }
+  }
 
   return {
-    templateSummary: data?.templateSummary || '',
-    detectedServiceName: data?.detectedServiceName || undefined,
-    detectedDocKind: data?.detectedDocKind || undefined,
-    suggestedTemplateName: data?.suggestedTemplateName || undefined,
-    mappings: Array.isArray(data?.mappings) ? data.mappings : [],
+    templateSummary,
+    detectedServiceName,
+    detectedDocKind,
+    suggestedTemplateName,
+    mappings: mergedMappings,
   };
 }
 
@@ -1357,62 +1397,93 @@ export async function requestPdfOverlaySuggest(params: {
   suggestedTemplateName: string;
   fields: PdfOverlayField[];
 }> {
-  const data = await postAiJsonWithRetry<{
-    templateSummary: string;
-    detectedServiceName?: string;
-    detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE';
-    suggestedTemplateName?: string;
-    mappings: Array<{
-      spanId: string;
-      tag: string;
-      align?: 'left' | 'center' | 'right';
-      reason?: string;
-    }>;
-  }>(
-    '/api/ai/pdf-overlay-suggest',
-    {
-      fileName: params.fileName,
-      docKind: params.docKind,
-      serviceName: params.serviceName,
-      availableServices: params.availableServices,
-      spans: params.spans,
-      tagCatalog: params.tagCatalog,
-    },
-    'Không thể quét gợi ý gắn biến trên PDF.'
-  );
+  const SPAN_CHUNK_SIZE = 280;
+  const spanChunks: PdfExtractedSpan[][] = [];
+  if (params.spans.length <= SPAN_CHUNK_SIZE) {
+    spanChunks.push(params.spans);
+  } else {
+    for (let i = 0; i < params.spans.length; i += SPAN_CHUNK_SIZE) {
+      spanChunks.push(params.spans.slice(i, i + SPAN_CHUNK_SIZE));
+    }
+  }
 
   const spanById = new Map<string, PdfExtractedSpan>();
   params.spans.forEach((s) => spanById.set(s.id, s));
 
   const fields: PdfOverlayField[] = [];
-  for (const m of Array.isArray(data?.mappings) ? data.mappings : []) {
-    const sp = spanById.get(m.spanId);
-    if (!sp || !m.tag) continue;
-    fields.push({
-      id: `pdffld_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      pageIndex: sp.pageIndex,
-      xPct: sp.xPct,
-      yPct: sp.yPct,
-      wPct: sp.wPct,
-      hPct: sp.hPct,
-      tag: m.tag,
-      originalText: sp.text,
-      fontFamily: sp.fontFamily,
-      fontSizePt: sp.fontSizePt,
-      bold: sp.bold,
-      italic: sp.italic,
-      colorHex: sp.colorHex,
-      align: m.align || sp.align || 'left',
-      maskBgColor: sp.maskBgColor || '#ffffff',
-    });
+  const usedSpanIds = new Set<string>();
+  let templateSummary = '';
+  let detectedServiceName = 'ALL';
+  let detectedDocKind: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE' =
+    'CONTRACT';
+  let suggestedTemplateName = params.fileName.replace(/\.[^.]+$/, '').trim();
+
+  for (let cIdx = 0; cIdx < spanChunks.length; cIdx += 1) {
+    const data = await postAiJsonWithRetry<{
+      templateSummary: string;
+      detectedServiceName?: string;
+      detectedDocKind?: 'CONTRACT' | 'HANDOVER' | 'LIQUIDATION' | 'APPENDIX' | 'DRAFT_INVOICE';
+      suggestedTemplateName?: string;
+      mappings: Array<{
+        spanId: string;
+        tag: string;
+        align?: 'left' | 'center' | 'right';
+        reason?: string;
+      }>;
+    }>(
+      '/api/ai/pdf-overlay-suggest',
+      {
+        fileName:
+          spanChunks.length > 1
+            ? `${params.fileName} (Phần ${cIdx + 1}/${spanChunks.length})`
+            : params.fileName,
+        docKind: params.docKind,
+        serviceName: params.serviceName,
+        availableServices: params.availableServices,
+        spans: spanChunks[cIdx],
+        tagCatalog: params.tagCatalog,
+      },
+      'Không thể quét gợi ý gắn biến trên PDF.'
+    );
+
+    if (cIdx === 0) {
+      templateSummary = data?.templateSummary || '';
+      detectedServiceName = data?.detectedServiceName || 'ALL';
+      detectedDocKind = data?.detectedDocKind || 'CONTRACT';
+      suggestedTemplateName =
+        data?.suggestedTemplateName || params.fileName.replace(/\.[^.]+$/, '').trim();
+    }
+
+    for (const m of Array.isArray(data?.mappings) ? data.mappings : []) {
+      if (!m.spanId || usedSpanIds.has(m.spanId)) continue;
+      const sp = spanById.get(m.spanId);
+      if (!sp || !m.tag) continue;
+      usedSpanIds.add(m.spanId);
+      fields.push({
+        id: `pdffld_${Date.now()}_${cIdx}_${Math.random().toString(36).slice(2, 7)}`,
+        pageIndex: sp.pageIndex,
+        xPct: sp.xPct,
+        yPct: sp.yPct,
+        wPct: sp.wPct,
+        hPct: sp.hPct,
+        tag: m.tag,
+        originalText: sp.text,
+        fontFamily: sp.fontFamily,
+        fontSizePt: sp.fontSizePt,
+        bold: sp.bold,
+        italic: sp.italic,
+        colorHex: sp.colorHex,
+        align: m.align || sp.align || 'left',
+        maskBgColor: sp.maskBgColor || '#ffffff',
+      });
+    }
   }
 
   return {
-    templateSummary: data?.templateSummary || '',
-    detectedServiceName: data?.detectedServiceName || 'ALL',
-    detectedDocKind: data?.detectedDocKind || 'CONTRACT',
-    suggestedTemplateName:
-      data?.suggestedTemplateName || params.fileName.replace(/\.[^.]+$/, '').trim(),
+    templateSummary,
+    detectedServiceName,
+    detectedDocKind,
+    suggestedTemplateName,
     fields,
   };
 }
