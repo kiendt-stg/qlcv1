@@ -222,7 +222,9 @@ function renderSamplePreviewLine(
 }
 
 function normalizeWordDomText(input: string): string {
-  return input.replace(/[\u2003\u2002\u00A0\t]+/g, ' ');
+  return input
+    .replace(/[\u200B\u200C\u200D\u2060\uFEFF]/g, '')
+    .replace(/[\u2003\u2002\u00A0\t]+/g, ' ');
 }
 
 function getParagraphElementTextAndOffset(
@@ -347,14 +349,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [rows, setRows] = useState<EditableAutoTagRow[]>([]);
   const [manualLineEdits, setManualLineEdits] = useState<Record<string, string>>({});
   const [deletedSlotIds, setDeletedSlotIds] = useState<string[]>([]);
+  const [deleteHistory, setDeleteHistory] = useState<string[][]>([]);
   const [wordInteractionMode, setWordInteractionMode] = useState<'DIRECT_EDIT' | 'TAG_MODE'>(
     'DIRECT_EDIT'
   );
+  const [hoveredLineAction, setHoveredLineAction] = useState<{
+    slotId: string;
+    top: number;
+    left: number;
+    hasVars: boolean;
+  } | null>(null);
   const [selectionChip, setSelectionChip] = useState<{
     slot: DocxExtractedSlot;
     selectedText: string;
     anchorText: string;
     beforeText: string;
+    multiSlotIds?: string[];
     rect: { top: number; left: number; bottom: number };
   } | null>(null);
   const [editingSlotId, setEditingSlotId] = useState<string | null>(null);
@@ -423,6 +433,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const floatingPopoverRef = useRef<HTMLDivElement | null>(null);
   const pickerSearchInputRef = useRef<HTMLInputElement | null>(null);
   const pendingInlineDraftsRef = useRef<Record<string, string>>({});
+  const hoverHideTimerRef = useRef<number | null>(null);
   const samplePreviewMap = useMemo(() => getSampleWordMergePreviewMap(), []);
 
   const serviceOptions = useMemo(() => {
@@ -509,6 +520,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setRows([]);
     setManualLineEdits({});
     setDeletedSlotIds([]);
+    setDeleteHistory([]);
+    setHoveredLineAction(null);
     setSelectionChip(null);
     pendingInlineDraftsRef.current = {};
     setEditingSlotId(null);
@@ -1131,26 +1144,67 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     }));
   };
 
-  const handleDeleteSlot = (slotId: string) => {
-    if (!slotId) return;
-    delete pendingInlineDraftsRef.current[slotId];
-    setDeletedSlotIds((prev) => (prev.includes(slotId) ? prev : [...prev, slotId]));
+  const handleDeleteSlots = (rawSlotIds: string[], silent = false) => {
+    const uniqueIds = Array.from(new Set(rawSlotIds.filter(Boolean))).filter(
+      (id) => !deletedSlotIdSet.has(id)
+    );
+    if (uniqueIds.length === 0) return;
+
+    uniqueIds.forEach((id) => {
+      delete pendingInlineDraftsRef.current[id];
+    });
+    setDeletedSlotIds((prev) => {
+      const next = [...prev];
+      for (const id of uniqueIds) {
+        if (!next.includes(id)) next.push(id);
+      }
+      return next;
+    });
+    setDeleteHistory((prev) => [...prev, uniqueIds]);
     setSelectionChip(null);
-    if (floatingPicker?.slot.slotId === slotId) {
+    setHoveredLineAction((cur) => (cur && uniqueIds.includes(cur.slotId) ? null : cur));
+    if (floatingPicker && uniqueIds.includes(floatingPicker.slot.slotId)) {
       setFloatingPicker(null);
     }
-    if (activeWordSlotId === slotId) {
+    if (activeWordSlotId && uniqueIds.includes(activeWordSlotId)) {
       setActiveWordSlotId(null);
     }
-    showToast('Đã xóa dòng khỏi hợp đồng (có thể bấm Hoàn tác xóa).', 'info');
+    if (!silent) {
+      showToast(
+        uniqueIds.length === 1
+          ? 'Đã xóa dòng (bấm Hoàn tác xóa nếu cần khôi phục).'
+          : `Đã xóa ${uniqueIds.length} dòng đã chọn (bấm Hoàn tác xóa nếu cần khôi phục).`,
+        'info'
+      );
+    }
+  };
+
+  const handleDeleteSlot = (slotId: string) => {
+    handleDeleteSlots([slotId]);
   };
 
   const handleRestoreDeletedSlot = (slotId: string) => {
     setDeletedSlotIds((prev) => prev.filter((id) => id !== slotId));
+    setDeleteHistory((prev) =>
+      prev.map((batch) => batch.filter((id) => id !== slotId)).filter((b) => b.length > 0)
+    );
     showToast('Đã khôi phục lại dòng đã xóa.', 'success');
   };
 
   const handleUndoLastDelete = () => {
+    if (deleteHistory.length > 0) {
+      const lastBatch = deleteHistory[deleteHistory.length - 1];
+      const batchSet = new Set(lastBatch);
+      setDeleteHistory((prev) => prev.slice(0, -1));
+      setDeletedSlotIds((prev) => prev.filter((id) => !batchSet.has(id)));
+      showToast(
+        lastBatch.length === 1
+          ? 'Đã hoàn tác xóa 1 dòng.'
+          : `Đã hoàn tác xóa ${lastBatch.length} dòng.`,
+        'success'
+      );
+      return;
+    }
     setDeletedSlotIds((prev) => {
       if (prev.length === 0) return prev;
       return prev.slice(0, -1);
@@ -1350,12 +1404,16 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
   const livePatchedBuffer = useMemo(() => {
     if (!source || isPdfOverlayMode) return null;
-    const approved = buildApprovedList();
+    // When NOT in sample preview, skip DELETE_PARAGRAPH rebuilds so deleting a line hides it
+    // instantly in <1ms via CSS without wiping/flickering the entire docx-preview DOM!
+    const approved = buildApprovedList().filter(
+      (item) => showSamplePreview || item.actionType !== 'DELETE_PARAGRAPH'
+    );
     let workingBuffer = source.binary;
     if (approved.length > 0) {
       try {
         workingBuffer = applyDocxAutoTags(workingBuffer, approved, {
-          preserveDeletedForPreview: true,
+          preserveDeletedForPreview: !showSamplePreview,
         }).patchedBuffer;
       } catch {
         workingBuffer = source.binary;
@@ -1370,7 +1428,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     }
     return workingBuffer;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, rows, manualLineEdits, deletedSlotIds, slotMap, docFontFamily, docFontSizePt]);
+  }, [source, rows, manualLineEdits, showSamplePreview, slotMap, docFontFamily, docFontSizePt]);
 
   const pickerSuggestions = useMemo(() => {
     if (!floatingPicker) {
@@ -1442,6 +1500,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   useEffect(() => {
     if (!activeWordSlotId) {
       setSidebarQuickText('');
+      return;
+    }
+    const pending = pendingInlineDraftsRef.current[activeWordSlotId];
+    if (pending !== undefined) {
+      setSidebarQuickText(pending);
       return;
     }
     const slot = slotMap.get(activeWordSlotId);
@@ -2020,6 +2083,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   };
 
   const handleWordPaneScroll = () => {
+    setHoveredLineAction(null);
     if (renderedPageCount <= 1) return;
     if (wordScrollRafRef.current) return;
     wordScrollRafRef.current = window.requestAnimationFrame(() => {
@@ -2119,8 +2183,185 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setSelectionChip(null);
   };
 
+  const placeCaretInParagraph = (pEl: HTMLElement, atEnd: boolean) => {
+    pEl.focus();
+    try {
+      const sel = window.getSelection();
+      if (!sel) return;
+      const range = document.createRange();
+      range.selectNodeContents(pEl);
+      range.collapse(!atEnd);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch {
+      // ignore caret placement errors
+    }
+  };
+
+  const getIntersectedVisibleParagraphs = (range: Range): HTMLElement[] => {
+    const host = wordHostRef.current;
+    if (!host) return [];
+    const allPs = Array.from(
+      host.querySelectorAll('p[data-slot-id]:not(.vnpt-word-p-deleted)')
+    ) as HTMLElement[];
+    return allPs.filter((p) => {
+      try {
+        return range.intersectsNode(p);
+      } catch {
+        return false;
+      }
+    });
+  };
+
+  const applyRangeDeletionInPlace = (range: Range): boolean => {
+    const intersected = getIntersectedVisibleParagraphs(range);
+    if (intersected.length <= 1) return false;
+
+    const firstP = intersected[0];
+    const lastP = intersected[intersected.length - 1];
+    const toDeleteIds: string[] = [];
+
+    const firstId = firstP.getAttribute('data-slot-id') || '';
+    const lastId = lastP.getAttribute('data-slot-id') || '';
+
+    // Compute remaining prefix of first paragraph
+    let firstPrefix = '';
+    if (firstP.contains(range.startContainer)) {
+      const { fullText, offset } = getParagraphElementTextAndOffset(
+        firstP,
+        range.startContainer,
+        range.startOffset
+      );
+      firstPrefix = fullText.slice(0, offset);
+    }
+
+    // Compute remaining suffix of last paragraph
+    let lastSuffix = '';
+    if (lastP.contains(range.endContainer)) {
+      const { fullText, offset } = getParagraphElementTextAndOffset(
+        lastP,
+        range.endContainer,
+        range.endOffset
+      );
+      lastSuffix = fullText.slice(offset);
+    }
+
+    // Middle paragraphs are deleted completely
+    for (let i = 1; i < intersected.length - 1; i += 1) {
+      const midId = intersected[i].getAttribute('data-slot-id');
+      if (midId) toDeleteIds.push(midId);
+    }
+
+    // Handle first paragraph
+    if (firstId) {
+      if (firstPrefix.trim().length === 0) {
+        toDeleteIds.unshift(firstId);
+      } else {
+        firstP.textContent = firstPrefix;
+        firstP.classList.add('vnpt-word-p-edited');
+        pendingInlineDraftsRef.current[firstId] = firstPrefix;
+      }
+    }
+
+    // Handle last paragraph
+    if (lastId && lastId !== firstId) {
+      if (lastSuffix.trim().length === 0) {
+        toDeleteIds.push(lastId);
+      } else {
+        lastP.textContent = lastSuffix;
+        lastP.classList.add('vnpt-word-p-edited');
+        pendingInlineDraftsRef.current[lastId] = lastSuffix;
+      }
+    }
+
+    if (toDeleteIds.length > 0) {
+      handleDeleteSlots(toDeleteIds);
+    }
+    setSelectionChip(null);
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // ignore
+    }
+
+    // Focus surviving start/end paragraph cleanly
+    const focusTarget =
+      firstPrefix.trim().length > 0
+        ? firstP
+        : lastSuffix.trim().length > 0
+        ? lastP
+        : null;
+    if (focusTarget) {
+      window.requestAnimationFrame(() => {
+        placeCaretInParagraph(focusTarget, firstPrefix.trim().length > 0);
+        const fId = focusTarget.getAttribute('data-slot-id');
+        if (fId) setActiveWordSlotId(fId);
+      });
+    }
+    return true;
+  };
+
+  // Document-level Backspace/Delete fallback for multi-line drag-selections across separate <p> elements
+  useEffect(() => {
+    if (
+      isPdfOverlayMode ||
+      editorMode !== 'WORD_PAGE' ||
+      wordInteractionMode !== 'DIRECT_EDIT' ||
+      showSamplePreview ||
+      floatingPicker
+    ) {
+      return;
+    }
+    const onDocKeyDown = (e: KeyboardEvent) => {
+      const host = wordHostRef.current;
+      if (!host) return;
+      const activeTag = (document.activeElement as HTMLElement | null)?.tagName?.toLowerCase() || '';
+      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') return;
+
+      // Ctrl+Z / Cmd+Z undoes deleted lines when not actively editing inside a paragraph
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        const insideEditableP = Boolean((document.activeElement as HTMLElement | null)?.closest('p[data-slot-id]'));
+        if (!insideEditableP && deletedSlotIds.length > 0) {
+          e.preventDefault();
+          handleUndoLastDelete();
+        }
+        return;
+      }
+
+      if (e.key !== 'Backspace' && e.key !== 'Delete') return;
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      if (!host.contains(range.commonAncestorContainer)) return;
+
+      const intersected = getIntersectedVisibleParagraphs(range);
+      if (intersected.length > 1) {
+        e.preventDefault();
+        applyRangeDeletionInPlace(range);
+      }
+    };
+    document.addEventListener('keydown', onDocKeyDown);
+    return () => document.removeEventListener('keydown', onDocKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPdfOverlayMode, editorMode, wordInteractionMode, showSamplePreview, floatingPicker, deletedSlotIds, deleteHistory]);
+
   const handleWordSurfaceKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (wordInteractionMode !== 'DIRECT_EDIT' || showSamplePreview || !wordHostRef.current) return;
+
+    // 1. Multi-line drag-select + Backspace/Delete works seamlessly just like Microsoft Word
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+        const range = sel.getRangeAt(0);
+        const intersected = getIntersectedVisibleParagraphs(range);
+        if (intersected.length > 1) {
+          e.preventDefault();
+          applyRangeDeletionInPlace(range);
+          return;
+        }
+      }
+    }
+
     const target = e.target as HTMLElement | null;
     const pEl = target?.closest('p[data-slot-id]') as HTMLElement | null;
     if (!pEl) return;
@@ -2133,25 +2374,24 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       return;
     }
 
-    // Pressing Enter commits current line cleanly and moves caret to the next visible paragraph (just like stepping down in Word)
+    // Pressing Enter moves cleanly to the next visible paragraph WITHOUT flashing/rebuilding the whole Word DOM
     if (e.key === 'Enter') {
       e.preventDefault();
       const allEditable = Array.from(
         wordHostRef.current.querySelectorAll('p[data-slot-id]:not(.vnpt-word-p-deleted)')
       ) as HTMLElement[];
       const curIdx = allEditable.indexOf(pEl);
-      flushPendingInlineDrafts();
       if (curIdx >= 0 && curIdx + 1 < allEditable.length) {
         const nextP = allEditable[curIdx + 1];
-        nextP.focus();
+        placeCaretInParagraph(nextP, false);
         const nextSlotId = nextP.getAttribute('data-slot-id');
         if (nextSlotId) setActiveWordSlotId(nextSlotId);
       }
       return;
     }
 
-    // Pressing Backspace on an already-empty line removes the entire paragraph cleanly like Microsoft Word
-    if (e.key === 'Backspace') {
+    // Pressing Backspace OR Delete on an empty line removes the entire paragraph cleanly like Microsoft Word
+    if (e.key === 'Backspace' || e.key === 'Delete') {
       const currentPlain = normalizeWordDomText(pEl.textContent || '').trim();
       const sel = window.getSelection();
       const isCollapsed = !sel || sel.isCollapsed;
@@ -2161,29 +2401,102 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           wordHostRef.current.querySelectorAll('p[data-slot-id]:not(.vnpt-word-p-deleted)')
         ) as HTMLElement[];
         const curIdx = allEditable.indexOf(pEl);
-        const prevP = curIdx > 0 ? allEditable[curIdx - 1] : null;
+        const focusTarget =
+          e.key === 'Backspace'
+            ? curIdx > 0
+              ? allEditable[curIdx - 1]
+              : allEditable[curIdx + 1] || null
+            : curIdx + 1 < allEditable.length
+            ? allEditable[curIdx + 1]
+            : curIdx > 0
+            ? allEditable[curIdx - 1]
+            : null;
         handleDeleteSlot(slotId);
-        if (prevP) {
+        if (focusTarget) {
           window.requestAnimationFrame(() => {
-            prevP.focus();
-            const prevId = prevP.getAttribute('data-slot-id');
-            if (prevId) setActiveWordSlotId(prevId);
+            placeCaretInParagraph(focusTarget, e.key === 'Backspace');
+            const nextId = focusTarget.getAttribute('data-slot-id');
+            if (nextId) setActiveWordSlotId(nextId);
           });
+        }
+        return;
+      }
+
+      // Pressing Backspace at offset 0 of a non-empty line when the previous line is empty removes the empty line above (Word feel)
+      if (e.key === 'Backspace' && isCollapsed && sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const { offset } = getParagraphElementTextAndOffset(pEl, range.startContainer, range.startOffset);
+        if (offset === 0) {
+          const allEditable = Array.from(
+            wordHostRef.current.querySelectorAll('p[data-slot-id]:not(.vnpt-word-p-deleted)')
+          ) as HTMLElement[];
+          const curIdx = allEditable.indexOf(pEl);
+          const prevP = curIdx > 0 ? allEditable[curIdx - 1] : null;
+          if (prevP) {
+            const prevPlain = normalizeWordDomText(prevP.textContent || '').trim();
+            const prevId = prevP.getAttribute('data-slot-id') || '';
+            if (prevPlain.length === 0 && prevId) {
+              e.preventDefault();
+              handleDeleteSlot(prevId);
+            }
+          }
         }
       }
     }
   };
 
-  const handleWordSurfaceBlurCapture = (e: React.FocusEvent<HTMLDivElement>) => {
-    if (wordInteractionMode !== 'DIRECT_EDIT' || showSamplePreview) return;
-    const target = e.target as HTMLElement | null;
-    const pEl = target?.closest('p[data-slot-id]') as HTMLElement | null;
-    if (!pEl) return;
-    const slotId = pEl.getAttribute('data-slot-id') || '';
-    if (!slotId || !Object.prototype.hasOwnProperty.call(pendingInlineDraftsRef.current, slotId)) {
+  const handleWordSurfaceMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (
+      isPdfOverlayMode ||
+      editorMode !== 'WORD_PAGE' ||
+      wordInteractionMode !== 'DIRECT_EDIT' ||
+      showSamplePreview ||
+      floatingPicker
+    ) {
       return;
     }
-    flushPendingInlineDrafts();
+    const target = e.target as HTMLElement | null;
+    const pEl = target?.closest('p[data-slot-id]:not(.vnpt-word-p-deleted)') as HTMLElement | null;
+    if (!pEl) return;
+    const slotId = pEl.getAttribute('data-slot-id') || '';
+    if (!slotId) return;
+
+    if (hoverHideTimerRef.current) {
+      window.clearTimeout(hoverHideTimerRef.current);
+      hoverHideTimerRef.current = null;
+    }
+
+    if (hoveredLineAction?.slotId === slotId) return;
+    const rect = pEl.getBoundingClientRect();
+    const scrollRect = wordScrollRef.current?.getBoundingClientRect();
+    if (!scrollRect || rect.bottom < scrollRect.top + 48 || rect.top > scrollRect.bottom - 12) {
+      return;
+    }
+    const hasVars = /\{[a-zA-Z0-9_.-]+\}/.test(pEl.textContent || '');
+    const btnLeft = Math.min(
+      Math.max(scrollRect.left + 8, rect.right - 74),
+      scrollRect.right - 84
+    );
+    const btnTop = Math.max(scrollRect.top + 54, Math.min(rect.top + rect.height / 2 - 12, scrollRect.bottom - 32));
+    setHoveredLineAction({
+      slotId,
+      top: btnTop,
+      left: btnLeft,
+      hasVars,
+    });
+  };
+
+  const handleWordSurfaceMouseLeave = () => {
+    if (hoverHideTimerRef.current) window.clearTimeout(hoverHideTimerRef.current);
+    hoverHideTimerRef.current = window.setTimeout(() => {
+      setHoveredLineAction(null);
+    }, 180);
+  };
+
+  const handleWordSurfaceBlurCapture = () => {
+    // Intentionally keep inline drafts in pendingInlineDraftsRef WITHOUT wiping/re-rendering
+    // the docx-preview DOM when clicking from line to line! Drafts are automatically flushed on
+    // save, download, variable insert, sample preview, or view mode switch.
   };
 
   const handleWordSurfaceDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -2458,14 +2771,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     );
     const rect = resolveSafeAnchorRect(range.getBoundingClientRect(), e.clientX, e.clientY);
 
-    // In DIRECT_EDIT mode, show a sleek non-intrusive floating action chip (+ Gắn biến | Xóa đoạn)
-    // so the user can press Backspace/Delete immediately like Word WITHOUT a giant popup blocking them!
+    // In DIRECT_EDIT mode, show a sleek non-intrusive floating action chip
+    // Supports BOTH single-line (Gắn biến | Xóa đoạn | Xóa cả dòng) AND multi-line (Xóa N dòng)!
     if (wordInteractionMode === 'DIRECT_EDIT') {
+      const intersectedPs = getIntersectedVisibleParagraphs(range);
+      const multiIds =
+        intersectedPs.length > 1
+          ? intersectedPs
+              .map((el) => el.getAttribute('data-slot-id') || '')
+              .filter(Boolean)
+          : undefined;
       setSelectionChip({
         slot,
         selectedText: selectedClean,
         anchorText,
         beforeText: fullText.slice(0, offset + selectedClean.length),
+        multiSlotIds: multiIds,
         rect,
       });
       return;
@@ -3117,7 +3438,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 <div className="inline-flex rounded-md border border-slate-300 bg-slate-50 p-0.5 text-xs">
                   <button
                     type="button"
-                    onClick={() => setEditorMode('WORD_PAGE')}
+                    onClick={() => {
+                      flushPendingInlineDrafts();
+                      setEditorMode('WORD_PAGE');
+                    }}
                     className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       editorMode === 'WORD_PAGE'
                         ? 'bg-white text-[#005aab] shadow-xs'
@@ -3129,7 +3453,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditorMode('DOC_FRAME')}
+                    onClick={() => {
+                      flushPendingInlineDrafts();
+                      setEditorMode('DOC_FRAME');
+                    }}
                     className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       editorMode === 'DOC_FRAME'
                         ? 'bg-white text-[#005aab] shadow-xs'
@@ -3141,7 +3468,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setEditorMode('TAG_TABLE')}
+                    onClick={() => {
+                      flushPendingInlineDrafts();
+                      setEditorMode('TAG_TABLE');
+                    }}
                     className={`h-7 px-2.5 rounded font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       editorMode === 'TAG_TABLE'
                         ? 'bg-white text-[#005aab] shadow-xs'
@@ -3215,7 +3545,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setShowSamplePreview((v) => !v)}
+                    onClick={() => {
+                      flushPendingInlineDrafts();
+                      setHoveredLineAction(null);
+                      setSelectionChip(null);
+                      setShowSamplePreview((v) => !v);
+                    }}
                     className={`h-8 px-2.5 rounded-md border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       showSamplePreview
                         ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
@@ -3632,6 +3967,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                           onClick={() => {
                             flushPendingInlineDrafts();
                             setSelectionChip(null);
+                            setHoveredLineAction(null);
                             setWordInteractionMode('TAG_MODE');
                           }}
                           className={`h-6 px-2 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
@@ -3679,7 +4015,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                         </span>
                       ) : wordInteractionMode === 'DIRECT_EDIT' ? (
                         <span className="truncate">
-                          Bấm trực tiếp để <strong>gõ / nhấn Backspace xóa</strong> như Word · Bôi đen để <strong>Gắn biến</strong>.
+                          Bấm trực tiếp <strong>gõ / Backspace / Delete</strong> như Word · Quét nhiều dòng để xóa nhanh · Rê chuột bấm <strong>Xóa</strong>.
                         </span>
                       ) : (
                         <span className="truncate">
@@ -3807,14 +4143,17 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               ) : (
                 <div
                   ref={wordHostRef}
+                  tabIndex={-1}
                   onClick={handleWordSurfaceClick}
                   onInput={handleWordSurfaceInput}
                   onKeyDown={handleWordSurfaceKeyDown}
                   onBlurCapture={handleWordSurfaceBlurCapture}
                   onMouseUp={handleWordSurfaceMouseUp}
                   onDoubleClick={handleWordSurfaceDoubleClick}
+                  onMouseMove={handleWordSurfaceMouseMove}
+                  onMouseLeave={handleWordSurfaceMouseLeave}
                   style={{ zoom: effectiveWordZoom }}
-                  className="vnpt-docx-preview-host w-full min-h-[420px]"
+                  className="vnpt-docx-preview-host w-full min-h-[420px] outline-none"
                 />
               )}
             </div>
@@ -4129,74 +4468,165 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               </div>
             </div>
 
+            {/* 1-Click Hover Quick-Delete Pill on ANY Word line (zero double-clicking!) */}
+            {!isPdfOverlayMode &&
+              wordInteractionMode === 'DIRECT_EDIT' &&
+              !showSamplePreview &&
+              !floatingPicker &&
+              hoveredLineAction && (
+                <button
+                  type="button"
+                  style={{
+                    top: `${hoveredLineAction.top}px`,
+                    left: `${hoveredLineAction.left}px`,
+                  }}
+                  onMouseEnter={() => {
+                    if (hoverHideTimerRef.current) {
+                      window.clearTimeout(hoverHideTimerRef.current);
+                      hoverHideTimerRef.current = null;
+                    }
+                  }}
+                  onMouseLeave={handleWordSurfaceMouseLeave}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleDeleteSlot(hoveredLineAction.slotId)}
+                  className={`fixed z-[124] h-6 px-2 rounded-md border shadow-md text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer transition ${
+                    hoveredLineAction.hasVars
+                      ? 'bg-white/95 hover:bg-rose-50 border-rose-200 text-rose-600'
+                      : 'bg-rose-600 hover:bg-rose-700 border-rose-700 text-white'
+                  }`}
+                  title={
+                    hoveredLineAction.hasVars
+                      ? 'Xóa cả dòng này (đang có biến trộn)'
+                      : 'Xóa ngay dòng này khỏi hợp đồng (1 chạm, có thể Hoàn tác)'
+                  }
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Xóa</span>
+                </button>
+              )}
+
             {/* Non-intrusive mini action pill when highlighting text in Direct Word Edit mode */}
             {wordInteractionMode === 'DIRECT_EDIT' && selectionChip && !floatingPicker && (() => {
               const chipTop = Math.max(10, selectionChip.rect.top - 40);
               const chipLeft = Math.min(
                 Math.max(12, selectionChip.rect.left),
-                Math.max(12, window.innerWidth - 260)
+                Math.max(12, window.innerWidth - 310)
               );
+              const multiCount = selectionChip.multiSlotIds?.length || 0;
               return (
                 <div
                   style={{ top: `${chipTop}px`, left: `${chipLeft}px` }}
                   onMouseDown={(e) => e.preventDefault()}
                   className="fixed z-[128] inline-flex items-center gap-1 px-1.5 py-1 rounded-lg bg-slate-900 text-white shadow-xl border border-slate-700 text-[11px]"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const chip = selectionChip;
-                      flushPendingInlineDrafts();
-                      setSelectionChip(null);
-                      const isSingleTag = /^\{[a-zA-Z0-9_.-]+\}$/.test(chip.selectedText);
-                      openPickerAtRect({
-                        slot: chip.slot,
-                        mode: isSingleTag ? 'EDIT_TAG' : 'REPLACE_SELECTION',
-                        selectedText: chip.selectedText,
-                        anchorText: chip.anchorText,
-                        beforeText: chip.beforeText,
-                        matchedRowId: isSingleTag
-                          ? findMatchedRowForTag(chip.slot.slotId, chip.selectedText)?.id
-                          : undefined,
-                        rect: chip.rect,
-                      });
-                    }}
-                    className="h-6 px-2 rounded bg-[#005aab] hover:bg-[#0068c7] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Tag className="w-3 h-3" />
-                    <span>Gắn biến</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const chip = selectionChip;
-                      const currentDraft =
-                        pendingInlineDraftsRef.current[chip.slot.slotId] ??
-                        getSlotDisplayText(chip.slot);
-                      const updated = replaceSingleSnippet(
-                        currentDraft,
-                        chip.anchorText,
-                        chip.selectedText,
-                        ''
-                      ).replace(/\s{2,}/g, ' ');
-                      delete pendingInlineDraftsRef.current[chip.slot.slotId];
-                      setManualLineEdits((prev) => ({
-                        ...prev,
-                        [chip.slot.slotId]: updated,
-                      }));
-                      setSelectionChip(null);
-                      try {
-                        window.getSelection()?.removeAllRanges();
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                    className="h-6 px-2 rounded bg-rose-600/90 hover:bg-rose-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
-                    title="Xóa đoạn chữ đang bôi đen (hoặc nhấn phím Backspace/Delete trực tiếp)"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Xóa đoạn</span>
-                  </button>
+                  {multiCount > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sel = window.getSelection();
+                        if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+                          if (applyRangeDeletionInPlace(sel.getRangeAt(0))) return;
+                        }
+                        if (selectionChip.multiSlotIds) {
+                          handleDeleteSlots(selectionChip.multiSlotIds);
+                        }
+                      }}
+                      className="h-6 px-2.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      title="Xóa toàn bộ các dòng đang quét chọn (hoặc bấm phím Backspace / Delete)"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Xóa {multiCount} dòng đã chọn</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const chip = selectionChip;
+                          flushPendingInlineDrafts();
+                          setSelectionChip(null);
+                          const isSingleTag = /^\{[a-zA-Z0-9_.-]+\}$/.test(chip.selectedText);
+                          openPickerAtRect({
+                            slot: chip.slot,
+                            mode: isSingleTag ? 'EDIT_TAG' : 'REPLACE_SELECTION',
+                            selectedText: chip.selectedText,
+                            anchorText: chip.anchorText,
+                            beforeText: chip.beforeText,
+                            matchedRowId: isSingleTag
+                              ? findMatchedRowForTag(chip.slot.slotId, chip.selectedText)?.id
+                              : undefined,
+                            rect: chip.rect,
+                          });
+                        }}
+                        className="h-6 px-2 rounded bg-[#005aab] hover:bg-[#0068c7] text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Tag className="w-3 h-3" />
+                        <span>Gắn biến</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const chip = selectionChip;
+                          const sel = window.getSelection();
+                          const host = wordHostRef.current;
+                          if (sel && sel.rangeCount > 0 && !sel.isCollapsed && host) {
+                            const range = sel.getRangeAt(0);
+                            const pEl = host.querySelector(
+                              `p[data-slot-id="${chip.slot.slotId}"]`
+                            ) as HTMLElement | null;
+                            if (pEl && pEl.contains(range.commonAncestorContainer)) {
+                              range.deleteContents();
+                              const liveText = normalizeWordDomText(pEl.textContent || '');
+                              pendingInlineDraftsRef.current[chip.slot.slotId] = liveText;
+                              pEl.classList.add('vnpt-word-p-edited');
+                              if (activeWordSlotId === chip.slot.slotId) {
+                                setSidebarQuickText(liveText);
+                              }
+                              setSelectionChip(null);
+                              sel.removeAllRanges();
+                              return;
+                            }
+                          }
+                          const currentDraft =
+                            pendingInlineDraftsRef.current[chip.slot.slotId] ??
+                            getSlotDisplayText(chip.slot);
+                          const updated = replaceSingleSnippet(
+                            currentDraft,
+                            chip.anchorText,
+                            chip.selectedText,
+                            ''
+                          ).replace(/\s{2,}/g, ' ');
+                          pendingInlineDraftsRef.current[chip.slot.slotId] = updated;
+                          const pEl = host?.querySelector(
+                            `p[data-slot-id="${chip.slot.slotId}"]`
+                          ) as HTMLElement | null;
+                          if (pEl) {
+                            pEl.textContent = updated;
+                            pEl.classList.add('vnpt-word-p-edited');
+                          }
+                          setSelectionChip(null);
+                          try {
+                            window.getSelection()?.removeAllRanges();
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                        className="h-6 px-2 rounded bg-rose-600/90 hover:bg-rose-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        title="Xóa đoạn chữ đang bôi đen (hoặc bấm Backspace / Delete)"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Xóa đoạn</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSlot(selectionChip.slot.slotId)}
+                        className="h-6 px-2 rounded bg-slate-700 hover:bg-rose-700 text-slate-100 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        title="Xóa hẳn cả dòng này khỏi file Word"
+                      >
+                        <span>Xóa cả dòng</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => setSelectionChip(null)}
