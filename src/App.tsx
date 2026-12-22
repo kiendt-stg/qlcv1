@@ -211,6 +211,8 @@ import {
 } from './utils/telegramBotApi';
 import {
   DEFAULT_TAX_RATE_PCT,
+  canEditInvoiceDate,
+  canEditPaymentDate,
   compareRecordsByContractDateAsc,
   compareRecordsByContractDateDesc,
   computeRecordMetrics,
@@ -222,16 +224,21 @@ import {
   formatPeriodLabel,
   formatQtyVN,
   formatVND,
+  getDefaultDateInPeriod,
+  getRecordOriginMonth,
   getTodayISODate,
   getYearMonth,
   isPeriodLocked,
   isRecordLocked,
+  isRecordVisibleInPeriod,
   normalizeUnitHeader,
   parseRecordServices,
   parseTargetMoneyInput,
   parseVNDateInputToISO,
   parseVnIntegerInput,
+  rememberContractNumberPattern,
   resolveTaxRatePct,
+  shiftYearMonth,
   suggestNextContractNumber,
 } from './utils/formatters';
 import { ParsedEInvoiceData, parseEInvoiceFile } from './utils/invoiceParser';
@@ -504,13 +511,29 @@ export default function App() {
   );
 
   // Filters
-  const [selectedPeriod, setSelectedPeriod] = useState('ALL');
+  const [selectedPeriod, setSelectedPeriod] = useState<string>(() => {
+    const saved = safeStorage.getItem('vnpt_selected_period_v1');
+    if (saved === 'ALL' || (saved && /^\d{4}-\d{2}$/.test(saved))) {
+      return saved;
+    }
+    return getTodayISODate().slice(0, 7);
+  });
+  const [filterCarryOverOnly, setFilterCarryOverOnly] = useState(false);
   const [filterKeyword, setFilterKeyword] = useState('');
   const [filterService, setFilterService] = useState('ALL');
   const [filterDocStatus, setFilterDocStatus] = useState('ALL');
   const [filterInvoiceStatus, setFilterInvoiceStatus] = useState('ALL');
   const [filterPaymentStatus, setFilterPaymentStatus] = useState('ALL');
   const [filterRenewalStatus, setFilterRenewalStatus] = useState('ALL');
+
+  const handleSelectPeriod = useCallback((ym: string) => {
+    const normalized = ym === 'ALL' || /^\d{4}-\d{2}$/.test(ym) ? ym : 'ALL';
+    setSelectedPeriod(normalized);
+    safeStorage.setItem('vnpt_selected_period_v1', normalized);
+    if (normalized === 'ALL') {
+      setFilterCarryOverOnly(false);
+    }
+  }, []);
 
   // Popovers & Drawer
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -1860,9 +1883,13 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [targetUsername, isEditingModalOpen, isUserEditingInProgress, syncTargetFromCloud]);
 
-  // Available payroll periods
+  // Available payroll periods (includes current month, next month n+1, active selection, record months, locked periods)
   const availablePeriods = useMemo(() => {
-    const periodsSet = new Set<string>([getTodayISODate().slice(0, 7)]);
+    const todayYm = getTodayISODate().slice(0, 7);
+    const periodsSet = new Set<string>([todayYm, shiftYearMonth(todayYm, 1)]);
+    if (selectedPeriod !== 'ALL' && /^\d{4}-\d{2}$/.test(selectedPeriod)) {
+      periodsSet.add(selectedPeriod);
+    }
     records.forEach((r) => {
       const cm = getYearMonth(r.contractDate);
       const im = getYearMonth(r.invoiceDate);
@@ -1875,21 +1902,41 @@ export default function App() {
       if (ym && lockedPeriods[ym]) periodsSet.add(ym);
     });
     return Array.from(periodsSet).sort().reverse();
-  }, [records, lockedPeriods]);
+  }, [records, lockedPeriods, selectedPeriod]);
+
+  const periodBreakdown = useMemo(() => {
+    if (selectedPeriod === 'ALL') {
+      return { inMonthCount: records.length, carryOverUnpaidCount: 0, priorPaidNowCount: 0 };
+    }
+    let inMonthCount = 0;
+    let carryOverUnpaidCount = 0;
+    let priorPaidNowCount = 0;
+    records.forEach((rec) => {
+      if (!isRecordVisibleInPeriod(rec, selectedPeriod)) return;
+      const m = computeRecordMetrics(rec, selectedPeriod);
+      if (m.periodRole === 'PRIOR_MONTH_UNPAID') {
+        carryOverUnpaidCount += 1;
+      } else if (m.periodRole === 'PRIOR_MONTH_PAID_NOW') {
+        priorPaidNowCount += 1;
+      } else {
+        inMonthCount += 1;
+      }
+    });
+    return { inMonthCount, carryOverUnpaidCount, priorPaidNowCount };
+  }, [records, selectedPeriod]);
 
   // Filtered records & totals
   const filteredRecords = useMemo(() => {
     const kw = filterKeyword.trim().toLowerCase();
     return records
       .filter((rec) => {
+        if (!isRecordVisibleInPeriod(rec, selectedPeriod)) return false;
+
         const m = computeRecordMetrics(rec, selectedPeriod);
         const recServices = parseRecordServices(rec);
 
-        if (selectedPeriod !== 'ALL') {
-          const matchContract = m.contractMonth === selectedPeriod;
-          const matchInvoice = m.hasInvoiceDate && m.invoiceMonth === selectedPeriod;
-          const matchPaid = m.isPaid && m.paymentMonth === selectedPeriod;
-          if (!matchContract && !matchInvoice && !matchPaid) return false;
+        if (selectedPeriod !== 'ALL' && filterCarryOverOnly && m.periodRole !== 'PRIOR_MONTH_UNPAID') {
+          return false;
         }
 
         if (filterService !== 'ALL' && !recServices.includes(filterService)) return false;
@@ -1903,8 +1950,12 @@ export default function App() {
         if (filterInvoiceStatus === 'UNBILLED' && m.hasInvoiceDate) return false;
         if (filterInvoiceStatus === 'BILLED' && !m.hasInvoiceDate) return false;
 
-        if (filterPaymentStatus === 'UNPAID' && m.isPaid) return false;
-        if (filterPaymentStatus === 'PAID' && !m.isPaid) return false;
+        const paidAsOfPeriod =
+          selectedPeriod === 'ALL'
+            ? m.isPaid
+            : m.isPaid && (!m.paymentMonth || m.paymentMonth <= selectedPeriod);
+        if (filterPaymentStatus === 'UNPAID' && paidAsOfPeriod) return false;
+        if (filterPaymentStatus === 'PAID' && !paidAsOfPeriod) return false;
 
         if (filterRenewalStatus !== 'ALL') {
           const rInfo = computeRenewalInfo(rec);
@@ -1943,6 +1994,7 @@ export default function App() {
   }, [
     records,
     selectedPeriod,
+    filterCarryOverOnly,
     filterKeyword,
     filterService,
     filterDocStatus,
@@ -1972,21 +2024,36 @@ export default function App() {
 
     filteredRecords.forEach((rec) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
-      t.totalServiceQty += m.serviceQty;
-      t.totalEquipQty += m.equipQty;
+      const isRevenueInPeriod =
+        selectedPeriod === 'ALL' || m.periodRole === 'CURRENT_MONTH_CONTRACT';
+
+      if (isRevenueInPeriod) {
+        t.totalServiceQty += m.serviceQty;
+        t.totalEquipQty += m.equipQty;
+      }
 
       // Chỉ tính doanh thu và công nợ đối với thuê bao đã xuất hóa đơn
       if (m.hasInvoiceDate) {
-        t.billedCount += 1;
-        t.totalFeePreTax += m.feePreTax;
-        t.totalServiceTax += m.serviceTaxAmount;
-        t.totalFeeAfterTax += m.serviceAfterTax;
-        t.totalEquipFeePreTax += m.equipFeePreTax;
+        if (isRevenueInPeriod) {
+          t.billedCount += 1;
+          t.totalFeePreTax += m.feePreTax;
+          t.totalServiceTax += m.serviceTaxAmount;
+          t.totalFeeAfterTax += m.serviceAfterTax;
+          t.totalEquipFeePreTax += m.equipFeePreTax;
+        }
 
-        if (m.isPaid) {
-          t.paidAmount += m.feeAfterTax;
+        if (selectedPeriod === 'ALL') {
+          if (m.isPaid) {
+            t.paidAmount += m.feeAfterTax;
+          } else {
+            t.unpaidAmount += m.feeAfterTax;
+          }
         } else {
-          t.unpaidAmount += m.feeAfterTax;
+          if (m.isPaid && m.paymentMonth === selectedPeriod) {
+            t.paidAmount += m.feeAfterTax;
+          } else if (!m.isPaid || (m.paymentMonth && m.paymentMonth > selectedPeriod)) {
+            t.unpaidAmount += m.feeAfterTax;
+          }
         }
       } else {
         t.unbilledAmount += m.feeAfterTax;
@@ -2017,6 +2084,7 @@ export default function App() {
     if (filterInvoiceStatus !== 'ALL') count++;
     if (filterPaymentStatus !== 'ALL') count++;
     if (filterRenewalStatus !== 'ALL') count++;
+    if (filterCarryOverOnly) count++;
     if (selectedPeriod !== 'ALL') count++;
     return count;
   }, [
@@ -2026,6 +2094,7 @@ export default function App() {
     filterInvoiceStatus,
     filterPaymentStatus,
     filterRenewalStatus,
+    filterCarryOverOnly,
     selectedPeriod,
   ]);
 
@@ -2058,6 +2127,13 @@ export default function App() {
       isEdit ? 'Đã cập nhật công việc.' : 'Đã thêm công việc mới.',
       'success'
     );
+    if (stampedPayload.contractNumber?.trim()) {
+      rememberContractNumberPattern(
+        parseRecordServices(stampedPayload),
+        stampedPayload.contractNumber.trim(),
+        stampedPayload.contractDate
+      );
+    }
     await executeCloudMutation({ type: 'upsertRecord', record: stampedPayload });
     if (convertingContractId) {
       await markGeneratedContractConverted(convertingContractId, stampedPayload.id, targetUsername);
@@ -2076,7 +2152,14 @@ export default function App() {
     const rec = records.find((r) => r.id === recordId);
     if (!rec) return;
 
-    if (isRecordLocked(rec, lockedPeriods)) {
+    const canEditField =
+      field === 'paymentDate'
+        ? canEditPaymentDate(rec, lockedPeriods)
+        : field === 'invoiceDate' || field === 'invoiceNo'
+          ? canEditInvoiceDate(rec, lockedPeriods)
+          : !isRecordLocked(rec, lockedPeriods);
+
+    if (!canEditField) {
       showToast('Kỳ lương của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.', 'warning');
       return;
     }
@@ -2173,6 +2256,14 @@ export default function App() {
       }
     } else if (field === 'docStatus' || field === 'invoiceNo') {
       updated[field] = rawValue.trim();
+    } else if (field === 'contractNumber') {
+      const cleanNo = rawValue.trim();
+      if (cleanNo) {
+        updated.contractNumber = cleanNo;
+        rememberContractNumberPattern(parseRecordServices(updated), cleanNo, updated.contractDate);
+      } else {
+        delete updated.contractNumber;
+      }
     }
 
     updated.updatedAt = new Date().toISOString();
@@ -2181,6 +2272,25 @@ export default function App() {
       .sort(compareRecordsByContractDateAsc);
     setRecords(nextRecords);
     await executeCloudMutation({ type: 'upsertRecord', record: updated });
+    if (field === 'contractNumber') {
+      const cleanNo = rawValue.trim();
+      let touched = false;
+      for (const gc of generatedContracts) {
+        if (gc.recordId === updated.id || gc.convertedRecordId === updated.id) {
+          touched = true;
+          await updateGeneratedContractNumber(gc.id, cleanNo, targetUsername);
+        }
+      }
+      if (touched) {
+        await reloadGeneratedContracts();
+      }
+      showToast(
+        cleanNo
+          ? `Đã lưu số HĐ "${cleanNo}" và ghi nhớ mẫu gợi ý cho dịch vụ này.`
+          : 'Đã xóa số hợp đồng.',
+        'success'
+      );
+    }
   };
 
   const handleOpenEditModal = (rec: ContractRecord) => {
@@ -2758,6 +2868,10 @@ export default function App() {
       }
       await executeCloudMutation({ type: 'upsertRecord', record: updated });
 
+      if (cleanNo) {
+        rememberContractNumberPattern(parseRecordServices(updated), cleanNo, updated.contractDate);
+      }
+
       for (const gc of generatedContracts) {
         if (gc.recordId === updated.id || gc.convertedRecordId === updated.id) {
           touchedGenIds.add(gc.id);
@@ -2767,6 +2881,14 @@ export default function App() {
     }
 
     if (params.generatedContractId && !touchedGenIds.has(params.generatedContractId)) {
+      const gcTarget = generatedContracts.find((g) => g.id === params.generatedContractId);
+      if (gcTarget && cleanNo) {
+        const svcs = String(gcTarget.serviceName || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        rememberContractNumberPattern(svcs, cleanNo, gcTarget.contractDateISO);
+      }
       await updateGeneratedContractNumber(params.generatedContractId, cleanNo, targetUsername);
       touchedGenIds.add(params.generatedContractId);
     }
@@ -2777,7 +2899,7 @@ export default function App() {
 
     showToast(
       cleanNo
-        ? `Đã lưu số hợp đồng "${cleanNo}" và đồng bộ Xuất HĐ / Gợi ý số HĐ.`
+        ? `Đã lưu số hợp đồng "${cleanNo}" và ghi nhớ mẫu gợi ý cho dịch vụ này.`
         : 'Đã xóa số hợp đồng.',
       'success'
     );
@@ -3796,9 +3918,9 @@ export default function App() {
     const rec = records.find((r) => r.id === recordId);
     if (!rec) return;
 
-    if (isRecordLocked(rec, lockedPeriods)) {
+    if (!canEditPaymentDate(rec, lockedPeriods)) {
       showToast(
-        'Kỳ lương của hợp đồng này đã Chốt sổ. Không thể đổi trạng thái thanh toán.',
+        'Kỳ thanh toán của hợp đồng này đã Chốt sổ. Không thể đổi trạng thái thanh toán.',
         'warning'
       );
       return;
@@ -3813,17 +3935,20 @@ export default function App() {
 
     let nextPayDate = '';
     if (!currentlyPaid) {
-      const todayISO = getTodayISODate();
-      const todayPeriod = getYearMonth(todayISO);
-      if (isPeriodLocked(todayPeriod, lockedPeriods)) {
+      const targetISO = getDefaultDateInPeriod(selectedPeriod);
+      const targetPeriod = getYearMonth(targetISO);
+      if (isPeriodLocked(targetPeriod, lockedPeriods)) {
         showToast(
-          `Kỳ lương tháng ${formatPeriodLabel(todayPeriod)} đã Chốt sổ, không thể ghi nhận thanh toán mới.`,
+          `Kỳ lương tháng ${formatPeriodLabel(targetPeriod)} đã Chốt sổ, không thể ghi nhận thanh toán mới.`,
           'error'
         );
         return;
       }
-      nextPayDate = todayISO;
-      showToast(`Đã chuyển sang Đã TT • Ngày thanh toán: ${formatDateVN(todayISO)}`, 'success');
+      nextPayDate = targetISO;
+      showToast(
+        `Đã chuyển sang Đã TT • Ngày thanh toán: ${formatDateVN(targetISO)} (Tính HH kỳ T${formatPeriodLabel(targetPeriod)})`,
+        'success'
+      );
     } else {
       showToast('Đã chuyển trạng thái về Chưa TT và xóa ngày thanh toán.', 'info');
     }
@@ -3841,45 +3966,45 @@ export default function App() {
   };
 
   const handleQuickFillTodayInvoiceDate = (rec: ContractRecord): string | void => {
-    if (isRecordLocked(rec, lockedPeriods)) {
-      showToast('Kỳ lương của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.', 'warning');
+    if (!canEditInvoiceDate(rec, lockedPeriods)) {
+      showToast('Kỳ hóa đơn của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.', 'warning');
       return;
     }
-    const todayIso = getTodayISODate();
-    if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
+    const targetIso = getDefaultDateInPeriod(selectedPeriod);
+    if (isPeriodLocked(getYearMonth(targetIso), lockedPeriods)) {
       showToast(
-        `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
+        `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(getYearMonth(targetIso))} đã Chốt sổ.`,
         'error'
       );
       return;
     }
-    const todayVN = formatDateVN(todayIso);
-    void handleInlineFieldUpdate(rec.id, 'invoiceDate', todayIso);
-    showToast(`Đã điền ngày xuất hóa đơn hôm nay (${todayVN}).`, 'success');
-    return todayVN;
+    const targetVN = formatDateVN(targetIso);
+    void handleInlineFieldUpdate(rec.id, 'invoiceDate', targetIso);
+    showToast(`Đã điền ngày xuất hóa đơn (${targetVN}).`, 'success');
+    return targetVN;
   };
 
   const handleQuickFillTodayPaymentDate = (rec: ContractRecord): string | void => {
-    if (isRecordLocked(rec, lockedPeriods)) {
-      showToast('Kỳ lương của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.', 'warning');
+    if (!canEditPaymentDate(rec, lockedPeriods)) {
+      showToast('Kỳ thanh toán của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.', 'warning');
       return;
     }
     if (!rec.invoiceDate || !rec.invoiceDate.trim()) {
       showToast('Chưa có ngày hóa đơn — không thể xác nhận thanh toán.', 'warning');
       return;
     }
-    const todayIso = getTodayISODate();
-    if (isPeriodLocked(getYearMonth(todayIso), lockedPeriods)) {
+    const targetIso = getDefaultDateInPeriod(selectedPeriod);
+    if (isPeriodLocked(getYearMonth(targetIso), lockedPeriods)) {
       showToast(
-        `Kỳ lương tháng ${formatPeriodLabel(getYearMonth(todayIso))} đã Chốt sổ.`,
+        `Kỳ lương tháng ${formatPeriodLabel(getYearMonth(targetIso))} đã Chốt sổ.`,
         'error'
       );
       return;
     }
-    const todayVN = formatDateVN(todayIso);
-    void handleInlineFieldUpdate(rec.id, 'paymentDate', todayIso);
-    showToast(`Đã điền ngày thanh toán hôm nay (${todayVN}).`, 'success');
-    return todayVN;
+    const targetVN = formatDateVN(targetIso);
+    void handleInlineFieldUpdate(rec.id, 'paymentDate', targetIso);
+    showToast(`Đã điền ngày thanh toán (${targetVN}).`, 'success');
+    return targetVN;
   };
 
   const handlePruneExpiredTrash = useCallback(async () => {
@@ -4180,7 +4305,8 @@ export default function App() {
     setFilterInvoiceStatus('ALL');
     setFilterPaymentStatus('ALL');
     setFilterRenewalStatus('ALL');
-    setSelectedPeriod('ALL');
+    setFilterCarryOverOnly(false);
+    handleSelectPeriod('ALL');
     showToast('Đã đặt lại toàn bộ bộ lọc về mặc định.', 'info');
   };
 
@@ -7131,7 +7257,7 @@ export default function App() {
                     filterRenewalStatus={filterRenewalStatus}
                     filterDocStatus={filterDocStatus}
                     filterKeyword={filterKeyword}
-                    onSelectPeriod={(ym) => setSelectedPeriod(ym)}
+                    onSelectPeriod={(ym) => handleSelectPeriod(ym)}
                     onSelectService={(svc) => setFilterService(svc)}
                     onSelectStatusBucket={handleToggleStatusBucket}
                     onSelectRenewalBucket={handleToggleRenewalBucket}
@@ -7159,7 +7285,7 @@ export default function App() {
         <section
           className="studio-surface px-3 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
         >
-          {/* Group 1: Search & Period */}
+          {/* Group 1: Search & Single Month Selector */}
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full xl:w-auto xl:flex-1 min-w-0">
             <div className="relative flex items-center w-full sm:w-auto sm:flex-1 min-w-[180px] xl:max-w-[380px] 2xl:max-w-[460px]">
               <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 sm:left-3 pointer-events-none" />
@@ -7184,24 +7310,34 @@ export default function App() {
 
             <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
               <div
-                className={`h-10 sm:h-8 flex-1 sm:flex-initial flex items-center gap-1.5 border rounded-md px-2.5 sm:px-2 min-w-0 ${
+                className={`h-10 sm:h-8 flex-1 sm:flex-initial flex items-center gap-1 border rounded-md px-1.5 min-w-0 ${
                   selectedPeriod !== 'ALL'
                     ? 'bg-blue-50 border-blue-200'
                     : 'bg-slate-50 border-slate-300'
                 }`}
               >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base =
+                      selectedPeriod === 'ALL' ? getTodayISODate().slice(0, 7) : selectedPeriod;
+                    handleSelectPeriod(shiftYearMonth(base, -1));
+                  }}
+                  title="Tháng trước"
+                  className="h-7 sm:h-6 w-6 inline-flex items-center justify-center rounded text-slate-600 hover:bg-white hover:text-[#005aab] cursor-pointer shrink-0"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
                 <CalendarRange
                   className={`w-3.5 h-3.5 shrink-0 ${
                     selectedPeriod !== 'ALL' ? 'text-[#005aab]' : 'text-slate-500'
                   }`}
                 />
-                <span className="text-xs font-medium text-slate-600 whitespace-nowrap hidden 2xl:inline">
-                  Kỳ lương:
-                </span>
                 <select
+                  aria-label="Chọn tháng làm việc"
                   value={selectedPeriod}
-                  onChange={(e) => setSelectedPeriod(e.target.value)}
-                  className="w-full sm:w-auto bg-white border border-slate-300 rounded px-2 py-1 sm:py-0.5 text-xs font-semibold text-slate-800 truncate"
+                  onChange={(e) => handleSelectPeriod(e.target.value)}
+                  className="w-full sm:w-auto bg-white border border-slate-300 rounded px-2 py-1 sm:py-0.5 text-xs font-semibold text-slate-800 truncate cursor-pointer"
                 >
                   <option value="ALL">Tất cả các kỳ</option>
                   {availablePeriods.map((ym) => (
@@ -7211,9 +7347,21 @@ export default function App() {
                     </option>
                   ))}
                 </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base =
+                      selectedPeriod === 'ALL' ? getTodayISODate().slice(0, 7) : selectedPeriod;
+                    handleSelectPeriod(shiftYearMonth(base, 1));
+                  }}
+                  title="Tháng sau"
+                  className="h-7 sm:h-6 w-6 inline-flex items-center justify-center rounded text-slate-600 hover:bg-white hover:text-[#005aab] cursor-pointer shrink-0"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
 
                 {selectedPeriod !== 'ALL' && (
-                  <div className="hidden 2xl:flex items-center gap-1.5 pl-2 border-l border-blue-200 whitespace-nowrap">
+                  <div className="hidden 2xl:flex items-center gap-1.5 pl-2 ml-1 border-l border-blue-200 whitespace-nowrap">
                     <span className="text-[11px] font-medium text-slate-600">Lương nhận:</span>
                     <span className="text-xs font-bold text-emerald-700 tabular-nums">
                       {formatVND(totals.netSalaryTotal)}
@@ -7312,7 +7460,7 @@ export default function App() {
                       </label>
                       <select
                         value={selectedPeriod}
-                        onChange={(e) => setSelectedPeriod(e.target.value)}
+                        onChange={(e) => handleSelectPeriod(e.target.value)}
                         className="bg-white border border-slate-300 rounded-md px-2.5 py-1 text-xs font-semibold text-slate-800"
                       >
                         <option value="ALL">Tất cả các kỳ</option>
@@ -7507,16 +7655,35 @@ export default function App() {
         {/* Active Payroll Period Rule Banner */}
         {selectedPeriod !== 'ALL' && (
           <div className="bg-blue-50/85 border border-blue-200/80 rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="text-xs text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+            <div className="text-xs text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
               <span>
                 Kỳ lương <strong className="text-[#005aab]">T{formatPeriodLabel(selectedPeriod)}</strong>
               </span>
               {isSelectedPeriodLocked && (
                 <span className="text-[11px] font-semibold text-emerald-700">· Đã chốt sổ</span>
               )}
-              <span className="hidden xl:inline text-[11px] text-slate-500">
-                · Xuất HĐ trong tháng tính Lương ĐG · Thanh toán trong tháng tính Hoa hồng
+              <span className="text-[11px] text-slate-600 tabular-nums">
+                · Trong tháng: <strong>{periodBreakdown.inMonthCount}</strong>
               </span>
+              {periodBreakdown.carryOverUnpaidCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFilterCarryOverOnly((v) => !v)}
+                  title="Lọc nhanh các hợp đồng tồn từ các tháng trước chưa thanh toán"
+                  className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold tabular-nums cursor-pointer ${
+                    filterCarryOverOnly
+                      ? 'bg-amber-500 text-white border-amber-500'
+                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                  }`}
+                >
+                  Tồn kỳ trước: {periodBreakdown.carryOverUnpaidCount}
+                </button>
+              )}
+              {periodBreakdown.priorPaidNowCount > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 border border-purple-200 text-[11px] font-semibold tabular-nums">
+                  Thu tồn (HH): {periodBreakdown.priorPaidNowCount}
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2 tabular-nums">
               <span className="text-[11px] text-slate-600 hidden sm:inline">
@@ -7800,10 +7967,13 @@ export default function App() {
                     filteredRecords.map((rec, index) => {
                       const m = computeRecordMetrics(rec, selectedPeriod);
                       const locked = isRecordLocked(rec, lockedPeriods);
+                      const canEditInv = canEditInvoiceDate(rec, lockedPeriods);
+                      const canEditPay = canEditPaymentDate(rec, lockedPeriods);
                       const recServices = parseRecordServices(rec);
                       const rInfo = computeRenewalInfo(rec);
                       const hasInvoiceNo = Boolean(rec.invoiceNo && rec.invoiceNo.trim());
                       const canShowPaymentQr = hasInvoiceNo && Boolean(rec.paymentCode && rec.paymentCode.trim());
+                      const originMonth = getRecordOriginMonth(rec);
 
                       return (
                         <tr key={rec.id} className={`data-row ${m.rowClass} transition-colors`}>
@@ -7839,6 +8009,15 @@ export default function App() {
                               {m.statusLabel}
                             </div>
                             {selectedPeriod !== 'ALL' &&
+                              m.periodRole === 'PRIOR_MONTH_UNPAID' && (
+                                <div
+                                  title="Chuyển tự động từ tháng trước do khách chưa thanh toán — xác nhận TT trong tháng này để tự tính Hoa hồng"
+                                  className="inline-block text-[9.5px] font-semibold text-amber-800 bg-amber-100 border border-amber-200 rounded px-1 py-0.5 mt-0.5"
+                                >
+                                  Tồn từ T{formatPeriodLabel(originMonth)}
+                                </div>
+                              )}
+                            {selectedPeriod !== 'ALL' &&
                               m.hasInvoiceDate &&
                               m.invoiceMonth === selectedPeriod &&
                               m.contractMonth !== selectedPeriod && (
@@ -7848,8 +8027,11 @@ export default function App() {
                               )}
                             {selectedPeriod !== 'ALL' &&
                               m.periodRole === 'PRIOR_MONTH_PAID_NOW' && (
-                                <div className="text-[10px] font-medium text-purple-700 mt-0.5">
-                                  TT từ kỳ {formatPeriodLabel(m.invoiceMonth || m.contractMonth)}
+                                <div
+                                  title="Hợp đồng tháng trước đã thanh toán trong tháng này — Hoa hồng được tính vào kỳ này"
+                                  className="inline-block text-[9.5px] font-semibold text-purple-800 bg-purple-100 border border-purple-200 rounded px-1 py-0.5 mt-0.5"
+                                >
+                                  Thu từ T{formatPeriodLabel(m.invoiceMonth || m.contractMonth)} · Tính HH
                                 </div>
                               )}
                           </td>
@@ -7981,15 +8163,15 @@ export default function App() {
                             onDoubleClick={() => {
                               void handleQuickFillTodayInvoiceDate(rec);
                             }}
-                            title={locked ? 'Kỳ đã chốt sổ' : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
+                            title={!canEditInv ? 'Kỳ hóa đơn đã chốt sổ' : 'Nháy đúp chuột để điền nhanh ngày xuất hóa đơn'}
                             className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200 cursor-pointer"
                           >
                             <InlineTextCell
                               value={rec.invoiceDate ? formatDateVN(rec.invoiceDate) : ''}
                               placeholder="dd/mm/yyyy"
                               maxLength={10}
-                              disabled={locked}
-                              title={locked ? 'Kỳ đã chốt sổ' : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
+                              disabled={!canEditInv}
+                              title={!canEditInv ? 'Kỳ hóa đơn đã chốt sổ' : 'Nháy đúp chuột để điền nhanh ngày xuất hóa đơn'}
                               onDoubleClick={() => handleQuickFillTodayInvoiceDate(rec)}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'invoiceDate', val)
@@ -8001,7 +8183,7 @@ export default function App() {
                             <InlineTextCell
                               value={rec.invoiceNo || ''}
                               placeholder={m.hasInvoiceDate ? 'Số HĐ' : 'Khóa'}
-                              disabled={!m.hasInvoiceDate || locked}
+                              disabled={!m.hasInvoiceDate || !canEditInv}
                               onCommit={(val) => handleInlineFieldUpdate(rec.id, 'invoiceNo', val)}
                               className="cell-input w-[82px] 2xl:w-[86px]"
                             />
@@ -8010,15 +8192,15 @@ export default function App() {
                             onDoubleClick={() => {
                               void handleQuickFillTodayPaymentDate(rec);
                             }}
-                            title={locked ? 'Kỳ đã chốt sổ' : 'Nháy đúp chuột để điền ngày thanh toán hôm nay'}
+                            title={!canEditPay ? 'Kỳ thanh toán đã chốt sổ' : 'Nháy đúp chuột để điền nhanh ngày thanh toán'}
                             className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200 cursor-pointer"
                           >
                             <InlineTextCell
                               value={rec.paymentDate ? formatDateVN(rec.paymentDate) : ''}
                               placeholder="dd/mm/yyyy"
                               maxLength={10}
-                              disabled={locked}
-                              title={locked ? 'Kỳ đã chốt sổ' : 'Nháy đúp chuột để điền ngày thanh toán hôm nay'}
+                              disabled={!canEditPay}
+                              title={!canEditPay ? 'Kỳ thanh toán đã chốt sổ' : 'Nháy đúp chuột để điền nhanh ngày thanh toán'}
                               onDoubleClick={() => handleQuickFillTodayPaymentDate(rec)}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'paymentDate', val)
@@ -8029,19 +8211,21 @@ export default function App() {
                           <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-200">
                             <button
                               type="button"
-                              disabled={locked || (!m.isPaid && !m.hasInvoiceDate)}
+                              disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate)}
                               onClick={() => handleToggleQuickPayment(rec.id)}
                               title={
-                                locked
-                                  ? 'Kỳ đã chốt sổ'
+                                !canEditPay
+                                  ? 'Kỳ thanh toán đã chốt sổ'
                                   : !m.isPaid && !m.hasInvoiceDate
                                     ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
                                     : m.isPaid
                                       ? 'Nhấn để chuyển về Chưa TT'
-                                      : 'Nhấn để xác nhận Đã TT hôm nay'
+                                      : selectedPeriod !== 'ALL'
+                                        ? `Nhấn để xác nhận Đã TT trong T${formatPeriodLabel(selectedPeriod)} (tự tính Hoa hồng)`
+                                        : 'Nhấn để xác nhận Đã TT hôm nay'
                               }
                               className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${
-                                locked || (!m.isPaid && !m.hasInvoiceDate)
+                                !canEditPay || (!m.isPaid && !m.hasInvoiceDate)
                                   ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
                                   : m.isPaid
                                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
@@ -8307,6 +8491,9 @@ export default function App() {
                 filteredRecords.map((rec, index) => {
                   const m = computeRecordMetrics(rec, selectedPeriod);
                   const locked = isRecordLocked(rec, lockedPeriods);
+                  const canEditInv = canEditInvoiceDate(rec, lockedPeriods);
+                  const canEditPay = canEditPaymentDate(rec, lockedPeriods);
+                  const originMonth = getRecordOriginMonth(rec);
                   const recServices = parseRecordServices(rec);
                   const rInfo = computeRenewalInfo(rec);
                   const hasInvoiceNo = Boolean(rec.invoiceNo && rec.invoiceNo.trim());
@@ -8351,6 +8538,16 @@ export default function App() {
                             >
                               {m.statusLabel}
                             </span>
+                            {selectedPeriod !== 'ALL' && m.periodRole === 'PRIOR_MONTH_UNPAID' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-semibold">
+                                Tồn từ T{formatPeriodLabel(originMonth)}
+                              </span>
+                            )}
+                            {selectedPeriod !== 'ALL' && m.periodRole === 'PRIOR_MONTH_PAID_NOW' && (
+                              <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-semibold">
+                                Thu từ T{formatPeriodLabel(m.invoiceMonth || m.contractMonth)} · Tính HH
+                              </span>
+                            )}
                             {locked && <Lock className="w-3 h-3 text-slate-400" />}
                           </div>
 
@@ -8519,9 +8716,9 @@ export default function App() {
                               onDoubleClick={() => {
                                 void handleQuickFillTodayPaymentDate(rec);
                               }}
-                              title={locked ? undefined : 'Nháy đúp chuột để điền ngày thanh toán hôm nay'}
+                              title={!canEditPay ? undefined : 'Nháy đúp chuột để điền nhanh ngày thanh toán'}
                               className={
-                                locked ? '' : 'cursor-pointer rounded hover:bg-emerald-50/70 px-1 -mx-1 transition'
+                                !canEditPay ? '' : 'cursor-pointer rounded hover:bg-emerald-50/70 px-1 -mx-1 transition'
                               }
                             >
                               <div className="text-[10px] text-slate-500">Thanh toán</div>
@@ -8535,9 +8732,9 @@ export default function App() {
                               onDoubleClick={() => {
                                 void handleQuickFillTodayInvoiceDate(rec);
                               }}
-                              title={locked ? undefined : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
+                              title={!canEditInv ? undefined : 'Nháy đúp chuột để điền nhanh ngày xuất hóa đơn'}
                               className={
-                                locked ? '' : 'cursor-pointer rounded hover:bg-blue-50/70 px-1 -mx-1 transition'
+                                !canEditInv ? '' : 'cursor-pointer rounded hover:bg-blue-50/70 px-1 -mx-1 transition'
                               }
                             >
                               <div className="text-[10px] text-slate-500">Hóa đơn</div>
@@ -8586,17 +8783,17 @@ export default function App() {
                       <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
                         <button
                           type="button"
-                          disabled={locked || (!m.isPaid && !m.hasInvoiceDate)}
+                          disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate)}
                           onClick={() => handleToggleQuickPayment(rec.id)}
                           title={
-                            locked
-                              ? 'Kỳ đã chốt sổ'
+                            !canEditPay
+                              ? 'Kỳ thanh toán đã chốt sổ'
                               : !m.isPaid && !m.hasInvoiceDate
                                 ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
                                 : undefined
                           }
                           className={`min-h-[36px] px-2.5 rounded-md text-[11px] font-semibold transition ${
-                            locked || (!m.isPaid && !m.hasInvoiceDate)
+                            !canEditPay || (!m.isPaid && !m.hasInvoiceDate)
                               ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
                               : m.isPaid
                                 ? 'bg-emerald-600 text-white cursor-pointer'
@@ -9031,7 +9228,7 @@ export default function App() {
         themeMode={themeMode}
         displayMode={displayMode}
         isChartsVisible={!isKpiCollapsed && dashboardChartsOpen}
-        onSelectPeriod={(ym) => setSelectedPeriod(ym)}
+        onSelectPeriod={(ym) => handleSelectPeriod(ym)}
         onInspectRecord={(rec) => setDetailRecordId(rec.id)}
         onOpenNewRecord={() => {
           setEditingRecord(null);

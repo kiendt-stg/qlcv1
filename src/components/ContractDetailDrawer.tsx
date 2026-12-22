@@ -15,13 +15,16 @@ import {
 } from 'lucide-react';
 import { ContractRecord, ToastType } from '../types';
 import {
+  canEditInvoiceDate,
+  canEditPaymentDate,
   computeRecordMetrics,
   computeRenewalInfo,
   formatDateVN,
   formatPeriodLabel,
   formatQtyVN,
   formatVND,
-  getTodayISODate,
+  getDefaultDateInPeriod,
+  getRecordOriginMonth,
   getYearMonth,
   isPeriodLocked,
   isRecordLocked,
@@ -46,6 +49,7 @@ interface ContractDetailDrawerProps {
     recordId: string,
     field:
       | 'docStatus'
+      | 'contractNumber'
       | 'invoiceDate'
       | 'invoiceNo'
       | 'paymentDate'
@@ -86,6 +90,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   onDeleteRecord,
   showToast,
 }) => {
+  const [contractNumberDraft, setContractNumberDraft] = useState('');
   const [invoiceDateDraft, setInvoiceDateDraft] = useState('');
   const [invoiceNoDraft, setInvoiceNoDraft] = useState('');
   const [paymentDateDraft, setPaymentDateDraft] = useState('');
@@ -94,6 +99,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
 
   useEffect(() => {
     if (!record) return;
+    setContractNumberDraft(record.contractNumber || '');
     setInvoiceDateDraft(record.invoiceDate ? formatDateVN(record.invoiceDate) : '');
     setInvoiceNoDraft(record.invoiceNo || '');
     setPaymentDateDraft(record.paymentDate ? formatDateVN(record.paymentDate) : '');
@@ -115,6 +121,8 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
 
   const m = computeRecordMetrics(record, selectedPeriod);
   const locked = isRecordLocked(record, lockedPeriods);
+  const canEditInv = canEditInvoiceDate(record, lockedPeriods);
+  const canEditPay = canEditPaymentDate(record, lockedPeriods);
   const rInfo = computeRenewalInfo(record);
   const services = parseRecordServices(record);
   const hasInvoiceNo = Boolean(record.invoiceNo && record.invoiceNo.trim());
@@ -122,12 +130,12 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   const attachments = record.attachments || [];
 
   const handleFillTodayInvoiceDate = () => {
-    if (locked) {
-      showToast('Kỳ lương của hợp đồng này đã Chốt sổ.', 'warning');
+    if (!canEditInv) {
+      showToast('Kỳ lương của hóa đơn này đã Chốt sổ.', 'warning');
       return;
     }
-    const todayIso = getTodayISODate();
-    const ym = getYearMonth(todayIso);
+    const targetIso = getDefaultDateInPeriod(selectedPeriod);
+    const ym = getYearMonth(targetIso);
     if (isPeriodLocked(ym, lockedPeriods)) {
       showToast(
         `Ngày xuất hóa đơn thuộc kỳ lương tháng ${formatPeriodLabel(ym)} đã Chốt sổ.`,
@@ -135,23 +143,23 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
       );
       return;
     }
-    const todayVN = formatDateVN(todayIso);
-    setInvoiceDateDraft(todayVN);
-    void onInlineFieldUpdate(record.id, 'invoiceDate', todayIso);
-    showToast(`Đã điền ngày xuất hóa đơn hôm nay (${todayVN}).`, 'success');
+    const targetVN = formatDateVN(targetIso);
+    setInvoiceDateDraft(targetVN);
+    void onInlineFieldUpdate(record.id, 'invoiceDate', targetIso);
+    showToast(`Đã điền ngày xuất hóa đơn (${targetVN}).`, 'success');
   };
 
   const handleFillTodayPaymentDate = () => {
-    if (locked) {
-      showToast('Kỳ lương của hợp đồng này đã Chốt sổ.', 'warning');
+    if (!canEditPay) {
+      showToast('Kỳ thanh toán của hợp đồng này đã Chốt sổ.', 'warning');
       return;
     }
     if (!m.hasInvoiceDate) {
       showToast('Chưa có ngày hóa đơn — không thể xác nhận thanh toán.', 'warning');
       return;
     }
-    const todayIso = getTodayISODate();
-    const ym = getYearMonth(todayIso);
+    const targetIso = getDefaultDateInPeriod(selectedPeriod);
+    const ym = getYearMonth(targetIso);
     if (isPeriodLocked(ym, lockedPeriods)) {
       showToast(
         `Ngày thanh toán thuộc kỳ lương tháng ${formatPeriodLabel(ym)} đã Chốt sổ.`,
@@ -159,10 +167,10 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
       );
       return;
     }
-    const todayVN = formatDateVN(todayIso);
-    setPaymentDateDraft(todayVN);
-    void onInlineFieldUpdate(record.id, 'paymentDate', todayIso);
-    showToast(`Đã điền ngày thanh toán hôm nay (${todayVN}).`, 'success');
+    const targetVN = formatDateVN(targetIso);
+    setPaymentDateDraft(targetVN);
+    void onInlineFieldUpdate(record.id, 'paymentDate', targetIso);
+    showToast(`Đã điền ngày thanh toán (${targetVN}).`, 'success');
   };
 
   return (
@@ -235,6 +243,22 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               >
                 {m.statusLabel}
               </span>
+              {selectedPeriod !== 'ALL' && m.periodRole === 'PRIOR_MONTH_UNPAID' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                    Tồn từ T{formatPeriodLabel(getRecordOriginMonth(record))}
+                  </span>
+                </>
+              )}
+              {selectedPeriod !== 'ALL' && m.periodRole === 'PRIOR_MONTH_PAID_NOW' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">
+                    Thu từ T{formatPeriodLabel(m.invoiceMonth || m.contractMonth)} · Tính HH kỳ này
+                  </span>
+                </>
+              )}
               {locked && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -273,10 +297,10 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
 
             <button
               type="button"
-              disabled={locked || (!m.isPaid && !m.hasInvoiceDate)}
+              disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate)}
               onClick={() => void onToggleQuickPayment(record.id)}
               className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition ${
-                locked || (!m.isPaid && !m.hasInvoiceDate)
+                !canEditPay || (!m.isPaid && !m.hasInvoiceDate)
                   ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
                   : m.isPaid
                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
@@ -334,6 +358,26 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="col-span-2">
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  Số hợp đồng <span className="text-[10px] text-slate-400">(sửa để tự ghi nhớ mẫu gợi ý)</span>
+                </label>
+                <input
+                  type="text"
+                  value={contractNumberDraft}
+                  disabled={locked}
+                  placeholder="VD: 270101-01K/VNPT-CTO-NNM/HD VNPT CA"
+                  onChange={(e) => setContractNumberDraft(e.target.value)}
+                  onBlur={() => {
+                    const clean = contractNumberDraft.trim();
+                    if (clean !== (record.contractNumber || '').trim()) {
+                      void onInlineFieldUpdate(record.id, 'contractNumber', clean);
+                    }
+                  }}
+                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 text-xs font-mono text-slate-800 disabled:opacity-60"
+                />
+              </div>
+
+              <div className="col-span-2">
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
                   Trạng thái hồ sơ
                 </label>
                 <select
@@ -353,24 +397,24 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-medium text-slate-500">Ngày xuất HĐ</label>
-                  {!locked && (
+                  {canEditInv && (
                     <button
                       type="button"
                       onClick={handleFillTodayInvoiceDate}
                       className="text-[10.5px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                     >
                       <CalendarCheck2 className="w-3 h-3" />
-                      <span>Hôm nay</span>
+                      <span>Điền ngày</span>
                     </button>
                   )}
                 </div>
                 <input
                   type="text"
                   value={invoiceDateDraft}
-                  disabled={locked}
+                  disabled={!canEditInv}
                   maxLength={10}
                   placeholder="dd/mm/yyyy"
-                  title={locked ? undefined : 'Nháy đúp chuột để điền ngày xuất hóa đơn hôm nay'}
+                  title={!canEditInv ? undefined : 'Nháy đúp chuột để điền nhanh ngày xuất hóa đơn'}
                   onDoubleClick={handleFillTodayInvoiceDate}
                   onChange={(e) => setInvoiceDateDraft(e.target.value)}
                   onBlur={() => {
@@ -390,7 +434,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                 <input
                   type="text"
                   value={invoiceNoDraft}
-                  disabled={locked || !m.hasInvoiceDate}
+                  disabled={!canEditInv || !m.hasInvoiceDate}
                   placeholder={m.hasInvoiceDate ? 'Nhập số HĐ' : 'Chưa có ngày HĐ'}
                   onChange={(e) => setInvoiceNoDraft(e.target.value)}
                   onBlur={() => {
@@ -405,24 +449,28 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               <div className="col-span-2">
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-medium text-slate-500">Ngày thanh toán</label>
-                  {!locked && (
+                  {canEditPay && (
                     <button
                       type="button"
                       onClick={handleFillTodayPaymentDate}
                       className="text-[10.5px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                     >
                       <CalendarCheck2 className="w-3 h-3" />
-                      <span>Hôm nay</span>
+                      <span>
+                        {selectedPeriod !== 'ALL'
+                          ? `Điền ngày T${formatPeriodLabel(selectedPeriod)}`
+                          : 'Hôm nay'}
+                      </span>
                     </button>
                   )}
                 </div>
                 <input
                   type="text"
                   value={paymentDateDraft}
-                  disabled={locked}
+                  disabled={!canEditPay}
                   maxLength={10}
                   placeholder="dd/mm/yyyy"
-                  title={locked ? undefined : 'Nháy đúp chuột để điền ngày thanh toán hôm nay'}
+                  title={!canEditPay ? undefined : 'Nháy đúp chuột để điền nhanh ngày thanh toán'}
                   onDoubleClick={handleFillTodayPaymentDate}
                   onChange={(e) => setPaymentDateDraft(e.target.value)}
                   onBlur={() => {

@@ -161,7 +161,12 @@ export interface RecordMetrics {
   unitSalaryAmount: number;
   commissionAmount: number;
   netIncomeAmount: number;
-  periodRole: 'ALL' | 'CURRENT_MONTH_CONTRACT' | 'PRIOR_MONTH_PAID_NOW' | 'OUTSIDE';
+  periodRole:
+    | 'ALL'
+    | 'CURRENT_MONTH_CONTRACT'
+    | 'PRIOR_MONTH_PAID_NOW'
+    | 'PRIOR_MONTH_UNPAID'
+    | 'OUTSIDE';
   rowClass: string;
   cardClass: string;
   statusLabel: string;

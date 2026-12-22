@@ -269,6 +269,73 @@ export function formatPeriodLabel(ym?: string | null): string {
   return `${m}/${y}`;
 }
 
+export function shiftYearMonth(ym: string, deltaMonths: number): string {
+  const match = String(ym || '').match(/^(\d{4})-(\d{2})$/);
+  if (!match) return getTodayISODate().slice(0, 7);
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const d = new Date(year, month - 1 + deltaMonths, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function getDefaultDateInPeriod(selectedPeriod: string): string {
+  const todayISO = getTodayISODate();
+  if (!selectedPeriod || selectedPeriod === 'ALL' || todayISO.slice(0, 7) === selectedPeriod) {
+    return todayISO;
+  }
+  const match = selectedPeriod.match(/^(\d{4})-(\d{2})$/);
+  if (!match) return todayISO;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10);
+  const todayDay = parseInt(todayISO.slice(8, 10), 10) || 1;
+  const lastDayOfTargetMonth = new Date(year, month, 0).getDate();
+  const clampedDay = Math.min(todayDay, lastDayOfTargetMonth);
+  return `${match[1]}-${match[2]}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function getRecordOriginMonth(rec: Partial<ContractRecord>): string {
+  const cMonth = getYearMonth(rec.contractDate);
+  const iMonth = getYearMonth(rec.invoiceDate);
+  if (cMonth && iMonth) return cMonth < iMonth ? cMonth : iMonth;
+  return cMonth || iMonth || '';
+}
+
+export function isRecordVisibleInPeriod(rec: ContractRecord, selectedPeriod: string): boolean {
+  if (!selectedPeriod || selectedPeriod === 'ALL') return true;
+  const cMonth = getYearMonth(rec.contractDate);
+  const hasInvoiceDate = Boolean(rec.invoiceDate && rec.invoiceDate.trim());
+  const iMonth = hasInvoiceDate ? getYearMonth(rec.invoiceDate) : '';
+  const isPaid = Boolean(rec.paymentDate && rec.paymentDate.trim());
+  const pMonth = isPaid ? getYearMonth(rec.paymentDate) : '';
+
+  // 1. Hợp đồng hoặc hóa đơn được lập trong tháng đang chọn
+  if (cMonth === selectedPeriod || (hasInvoiceDate && iMonth === selectedPeriod)) {
+    return true;
+  }
+
+  // 2. Hợp đồng tháng trước nhưng khách thanh toán trong tháng đang chọn (tính hoa hồng tháng này)
+  if (isPaid && pMonth === selectedPeriod) {
+    return true;
+  }
+
+  // 3. Hợp đồng/hóa đơn lập ở các tháng trước nhưng chưa thanh toán tại thời điểm tháng đang chọn
+  // (hoặc chưa xuất hóa đơn) -> tự động chuyển tiếp sang tháng đang chọn
+  const originMonth = cMonth && iMonth ? (cMonth < iMonth ? cMonth : iMonth) : cMonth || iMonth;
+  if (originMonth && originMonth < selectedPeriod) {
+    if (!isPaid) return true;
+    if (pMonth && pMonth > selectedPeriod) return true;
+    if (!hasInvoiceDate) return true;
+    return false;
+  }
+
+  // Giữ hiển thị các bản ghi nháp chưa nhập ngày tạo/hóa đơn và chưa thanh toán
+  if (!originMonth && !isPaid) {
+    return true;
+  }
+
+  return false;
+}
+
 export function parseRecordServices(rec?: Partial<ContractRecord> | null): string[] {
   if (!rec) return [];
   if (Array.isArray(rec.services) && rec.services.length) {
@@ -429,6 +496,13 @@ export function computeRecordMetrics(rec: ContractRecord, selectedPeriod: string
   let periodRole: RecordMetrics['periodRole'] = 'ALL';
 
   if (selectedPeriod && selectedPeriod !== 'ALL') {
+    const originMonth =
+      contractMonth && invoiceMonth
+        ? contractMonth < invoiceMonth
+          ? contractMonth
+          : invoiceMonth
+        : contractMonth || invoiceMonth;
+
     if (hasInvoiceDate && invoiceMonth === selectedPeriod) {
       unitSalaryAmount = rawUnitSalary;
       commissionAmount = isPaid && paymentMonth === selectedPeriod ? rawCommission : 0;
@@ -437,6 +511,14 @@ export function computeRecordMetrics(rec: ContractRecord, selectedPeriod: string
       unitSalaryAmount = 0;
       commissionAmount = rawCommission;
       periodRole = 'PRIOR_MONTH_PAID_NOW';
+    } else if (
+      originMonth &&
+      originMonth < selectedPeriod &&
+      (!isPaid || (paymentMonth && paymentMonth > selectedPeriod) || !hasInvoiceDate)
+    ) {
+      unitSalaryAmount = 0;
+      commissionAmount = 0;
+      periodRole = 'PRIOR_MONTH_UNPAID';
     } else {
       unitSalaryAmount = 0;
       commissionAmount = 0;
@@ -515,6 +597,33 @@ export function isRecordLocked(
     isPeriodLocked(iMonth, lockedPeriods) ||
     isPeriodLocked(pMonth, lockedPeriods)
   );
+}
+
+/**
+ * Cho phép cập nhật ngày thanh toán đối với hợp đồng kỳ trước chưa thanh toán (chuyển tiếp sang kỳ mới)
+ * ngay cả khi kỳ lập hợp đồng/hóa đơn trước đó đã Chốt sổ, miễn là kỳ thanh toán hiện tại chưa bị khóa.
+ */
+export function canEditPaymentDate(
+  rec: ContractRecord | null | undefined,
+  lockedPeriods: Record<string, boolean>
+): boolean {
+  if (!rec) return false;
+  const pMonth = getYearMonth(rec.paymentDate);
+  if (!pMonth) return true;
+  return !isPeriodLocked(pMonth, lockedPeriods);
+}
+
+/**
+ * Cho phép bổ sung ngày/số hóa đơn đối với hợp đồng chưa xuất hóa đơn chuyển tiếp từ kỳ trước đã chốt sổ.
+ */
+export function canEditInvoiceDate(
+  rec: ContractRecord | null | undefined,
+  lockedPeriods: Record<string, boolean>
+): boolean {
+  if (!rec) return false;
+  const iMonth = getYearMonth(rec.invoiceDate);
+  if (!iMonth) return true;
+  return !isPeriodLocked(iMonth, lockedPeriods);
 }
 
 export function buildCustomerDirectory(
@@ -790,27 +899,47 @@ export function buildDefaultServiceContractCode(primaryService?: string): string
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd');
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
 
-  if (low.includes('smartca')) return 'VNPT SMARTCA';
-  if (low.includes('vnpt-ca') || low.includes('vnpt ca') || low.includes('chu ky so')) {
+  if (low.includes('smartca') || low.includes('smart ca')) return 'VNPT SMARTCA';
+  if (
+    low === 'ca' ||
+    low.includes('vnpt-ca') ||
+    low.includes('vnpt ca') ||
+    low.includes('vnptca') ||
+    low.includes('chu ky so')
+  ) {
     return 'VNPT CA';
   }
-  if (low.includes('bien lai')) return 'BLDT';
-  if (low.includes('hoc ba')) return 'HBDT';
+  if (low.includes('bien lai') || low === 'bldt') return 'BLDT';
+  if (low.includes('hoc ba') || low === 'hbdt') return 'HBDT';
   if (low.includes('econtract') || low.includes('hop dong dien tu')) return 'ECONTRACT';
-  if (low.includes('invoice') || low.includes('hoa don')) return 'VNPT HDDT';
-  if (low.includes('bhxh') || low.includes('bao hiem xa hoi')) return 'VNPT BHXH';
-  if (low.includes('hkd') || low.includes('ho kinh doanh')) return 'VNPT HKD';
-  if (low.includes('vnedu')) return 'VNEDU';
-  if (low.includes('vneid')) return 'VNPT VNEID';
-  if (low.includes('pos')) return 'VNPT POS';
-  if (low.includes('his') || low.includes('y te')) return 'VNPT HIS';
+  if (
+    low.includes('invoice') ||
+    low.includes('hoa don') ||
+    low.includes('hddt') ||
+    low.includes('cay xang') ||
+    low.includes('xang dau') ||
+    low.includes('may tinh tien') ||
+    low === 'mtt'
+  ) {
+    return 'HDDT';
+  }
+  if (low.includes('bhxh') || low.includes('bao hiem xa hoi')) return 'BHXH';
+  if (low.includes('hkd') || low.includes('ho kinh doanh')) return 'HKD';
+  if (low.includes('vnedu') || low.includes('giao duc')) return 'VNEDU';
+  if (low.includes('vneid')) return 'VNEID';
+  if (low === 'pos' || low.includes('vnpt pos') || low.includes('vnpt-pos')) return 'POS';
+  if (low === 'his' || low.includes('vnpt his') || low.includes('vnpt-his') || low.includes('y te')) {
+    return 'HIS';
+  }
   if (low.includes('fibervnn') || low.includes('internet') || low.includes('truyen so lieu')) {
     return 'FIBERVNN';
   }
   if (low.includes('cloud') || low.includes('vps') || low.includes('hosting')) {
-    return 'VNPT CLOUD';
+    return 'CLOUD';
   }
 
   // Strip parenthetical hints if main title already has multiple words
@@ -829,11 +958,13 @@ export function buildDefaultServiceContractCode(primaryService?: string): string
   const words = clean.split(' ').filter(Boolean);
   const meaningfulWords = words.filter(
     (w, idx) =>
-      !(idx === 0 && w === 'VNPT' && words.length >= 3) &&
+      !(idx === 0 && w === 'VNPT' && words.length >= 2) &&
       w !== 'DICH' &&
       w !== 'VU' &&
       w !== 'PHAN' &&
-      w !== 'MEM'
+      w !== 'MEM' &&
+      w !== 'HE' &&
+      w !== 'THONG'
   );
   const targetWords = meaningfulWords.length > 0 ? meaningfulWords : words;
   const joined = targetWords.join(' ');
@@ -860,28 +991,207 @@ function normalizeServiceToken(svc: string): string {
     .replace(/\s+/g, ' ');
 }
 
+const CONTRACT_NO_2027_RESET_ISO = '2027-01-01';
+const LEARNED_CONTRACT_PATTERNS_KEY = 'vnpt_contract_no_learned_patterns_v1';
+
+export interface ParsedContractNumberParts {
+  seq: number;
+  sep: string;
+  width: number;
+  letter: string;
+  suffix: string;
+}
+
+export interface LearnedContractNumberPattern {
+  sep: string;
+  width: number;
+  letter: string;
+  suffix: string;
+  is2027OrLater: boolean;
+  updatedAt: string;
+}
+
+function resolveCandidateDateISO(contractNumber: string, fallbackDate?: string): string {
+  const prefixMatch = String(contractNumber || '')
+    .trim()
+    .match(/^(\d{2})(\d{2})(\d{2})([-_/])/);
+  if (prefixMatch) {
+    const year = 2000 + parseInt(prefixMatch[1], 10);
+    const month = parseInt(prefixMatch[2], 10);
+    const day = parseInt(prefixMatch[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${prefixMatch[2]}-${prefixMatch[3]}`;
+    }
+  }
+  const sortKey = getContractDateSortKey({ contractDate: fallbackDate || '' });
+  if (sortKey && sortKey !== '9999-99-99' && /^\d{4}-\d{2}-\d{2}$/.test(sortKey)) {
+    return sortKey;
+  }
+  return '';
+}
+
+export function parseContractNumberParts(raw: string): ParsedContractNumberParts | null {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+
+  // Pattern 1: yymmdd-01K/VNPT-CTO-NNM/HDHDDT.MTT or yymmdd-01K/VNPT-CTO-NNM/HD VNPT CA
+  const fullMatch = clean.match(/^(\d{6})([-_/])(\d+)([A-Za-z]*)(\/.*)$/);
+  if (fullMatch) {
+    const seqNum = parseInt(fullMatch[3], 10);
+    if (Number.isFinite(seqNum)) {
+      return {
+        seq: seqNum,
+        sep: fullMatch[2] || '-',
+        width: Math.max(2, fullMatch[3].length),
+        letter: fullMatch[4] || '',
+        suffix: fullMatch[5] || '',
+      };
+    }
+  }
+
+  // Pattern 2: yymmdd-01K-... (non-slash suffix)
+  const partialMatch = clean.match(/^(\d{4,6})([-_/])(\d+)([A-Za-z]*)(.*)$/);
+  if (partialMatch) {
+    const seqNum = parseInt(partialMatch[3], 10);
+    if (Number.isFinite(seqNum)) {
+      return {
+        seq: seqNum,
+        sep: partialMatch[2] || '-',
+        width: Math.max(2, partialMatch[3].length),
+        letter: partialMatch[4] || '',
+        suffix: partialMatch[5] || '',
+      };
+    }
+  }
+
+  // Pattern 3: 01K/VNPT-CTO-NNM/HD...
+  const seqOnlyMatch = clean.match(/^(\d+)([A-Za-z]*)(\/.*)$/);
+  if (seqOnlyMatch) {
+    const seqNum = parseInt(seqOnlyMatch[1], 10);
+    if (Number.isFinite(seqNum)) {
+      return {
+        seq: seqNum,
+        sep: '-',
+        width: Math.max(2, seqOnlyMatch[1].length),
+        letter: seqOnlyMatch[2] || '',
+        suffix: seqOnlyMatch[3] || '',
+      };
+    }
+  }
+
+  return null;
+}
+
+function readLearnedContractPatterns(): Record<string, LearnedContractNumberPattern> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(LEARNED_CONTRACT_PATTERNS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function rememberContractNumberPattern(
+  services: string[],
+  contractNumber?: string | null,
+  docDateISO?: string | null
+): void {
+  const cleanNo = String(contractNumber || '').trim();
+  if (!cleanNo) return;
+  const primaryService = (services || []).map((s) => String(s || '').trim()).filter(Boolean)[0];
+  if (!primaryService) return;
+
+  const parts = parseContractNumberParts(cleanNo);
+  if (!parts || !parts.suffix.trim()) return;
+
+  const dateISO = resolveCandidateDateISO(cleanNo, docDateISO || '') || getTodayISODate();
+  const token = normalizeServiceToken(primaryService);
+  if (!token) return;
+
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const map = readLearnedContractPatterns();
+    map[token] = {
+      sep: parts.sep,
+      width: parts.width,
+      letter: parts.letter,
+      suffix: parts.suffix,
+      is2027OrLater: dateISO >= CONTRACT_NO_2027_RESET_ISO,
+      updatedAt: new Date().toISOString(),
+    };
+    window.localStorage.setItem(LEARNED_CONTRACT_PATTERNS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota / private mode errors
+  }
+}
+
+function extractContractTailServiceCode(raw: string): string {
+  const hdMatch = String(raw || '').match(/\/\s*HD(?:\s+|(?=[A-Za-z0-9]))(.+)$/i);
+  if (!hdMatch || !hdMatch[1]) return '';
+  return buildDefaultServiceContractCode(hdMatch[1].trim());
+}
+
+function normalizeSuffixKey(suffix: string): string {
+  return String(suffix || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
 export function suggestNextContractNumber(
   selectedServices: string[],
   docDateISO: string,
   allRecords: ContractRecord[],
-  generatedContracts: Array<{ serviceName?: string; contractNumber?: string }> = []
+  generatedContracts: Array<{
+    serviceName?: string;
+    contractNumber?: string;
+    contractDateISO?: string;
+    createdAt?: string;
+    updatedAt?: string;
+  }> = []
 ): string {
-  const dateMatch = String(docDateISO || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-  const now = new Date();
-  const yy = dateMatch ? dateMatch[1].slice(-2) : String(now.getFullYear()).slice(-2);
-  const mm = dateMatch ? dateMatch[2] : String(now.getMonth() + 1).padStart(2, '0');
-  const dd = dateMatch ? dateMatch[3] : String(now.getDate()).padStart(2, '0');
+  const parsedSortKey = getContractDateSortKey({ contractDate: docDateISO });
+  const effectiveDateISO =
+    parsedSortKey && parsedSortKey !== '9999-99-99' && /^\d{4}-\d{2}-\d{2}$/.test(parsedSortKey)
+      ? parsedSortKey
+      : getTodayISODate();
+
+  const [yyyy, mm, dd] = effectiveDateISO.split('-');
+  const yy = yyyy.slice(-2);
   const yymmdd = `${yy}${mm}${dd}`;
 
   const cleanSelected = selectedServices.map((s) => s.trim()).filter(Boolean);
-  const targetTokens = new Set(cleanSelected.map(normalizeServiceToken));
+  const primaryService = cleanSelected[0] || '';
+  const primaryToken = normalizeServiceToken(primaryService);
+  const primaryServiceCode = buildDefaultServiceContractCode(primaryService);
 
-  const candidates: Array<{ services: string[]; contractNumber: string }> = [];
+  const candidates: Array<{
+    services: string[];
+    primaryToken: string;
+    contractNumber: string;
+    dateISO: string;
+    sortStamp: string;
+    parts: ParsedContractNumberParts | null;
+  }> = [];
+
   allRecords.forEach((rec) => {
     const num = String(rec.contractNumber || '').trim();
     if (!num) return;
-    candidates.push({ services: parseRecordServices(rec), contractNumber: num });
+    const svcs = parseRecordServices(rec);
+    const dateISO = resolveCandidateDateISO(num, rec.contractDate);
+    candidates.push({
+      services: svcs,
+      primaryToken: normalizeServiceToken(svcs[0] || ''),
+      contractNumber: num,
+      dateISO,
+      sortStamp: String(rec.updatedAt || dateISO || ''),
+      parts: parseContractNumberParts(num),
+    });
   });
+
   generatedContracts.forEach((gc) => {
     const num = String(gc.contractNumber || '').trim();
     if (!num) return;
@@ -889,77 +1199,164 @@ export function suggestNextContractNumber(
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    candidates.push({ services: svcs, contractNumber: num });
+    const dateISO = resolveCandidateDateISO(num, gc.contractDateISO || gc.createdAt?.slice(0, 10));
+    candidates.push({
+      services: svcs,
+      primaryToken: normalizeServiceToken(svcs[0] || ''),
+      contractNumber: num,
+      dateISO,
+      sortStamp: String(gc.updatedAt || gc.createdAt || dateISO || ''),
+      parts: parseContractNumberParts(num),
+    });
   });
 
+  const learnedMap = readLearnedContractPatterns();
+  const storedPattern = primaryToken ? learnedMap[primaryToken] : undefined;
+
+  // Từ 01/01/2027 trở đi: reset số thứ tự về 01, mặc định theo định dạng
+  // yymmdd-sttK/VNPT-CTO-NNM/HD <MA_DICH_VU>
+  // Nếu người dùng đã chỉnh sửa mẫu số HĐ của dịch vụ đó (VD: .../HDHDDT.MTT),
+  // hệ thống sẽ tự ghi nhớ mẫu đã sửa và tiếp tục tăng stt (01K -> 02K -> 03K...) cho dịch vụ đó.
+  if (effectiveDateISO >= CONTRACT_NO_2027_RESET_ISO) {
+    const defaultSuffix = `/VNPT-CTO-NNM/HD ${primaryServiceCode}`;
+    let activeTemplate: {
+      sep: string;
+      width: number;
+      letter: string;
+      suffix: string;
+      isCustom: boolean;
+      stamp: string;
+    } = {
+      sep: '-',
+      width: 2,
+      letter: 'K',
+      suffix: defaultSuffix,
+      isCustom: false,
+      stamp: '',
+    };
+
+    if (storedPattern && storedPattern.is2027OrLater && storedPattern.suffix.trim()) {
+      activeTemplate = {
+        sep: storedPattern.sep || '-',
+        width: Math.max(2, storedPattern.width || 2),
+        letter: storedPattern.letter,
+        suffix: storedPattern.suffix,
+        isCustom: normalizeSuffixKey(storedPattern.suffix) !== normalizeSuffixKey(defaultSuffix),
+        stamp: storedPattern.updatedAt || '',
+      };
+    }
+
+    const post2027Candidates = candidates.filter(
+      (cand) => Boolean(cand.dateISO) && cand.dateISO >= CONTRACT_NO_2027_RESET_ISO
+    );
+
+    // Học tự động từ hợp đồng mới nhất của chính loại dịch vụ này (đồng bộ qua Cloud giữa các thiết bị)
+    if (primaryToken) {
+      for (const cand of post2027Candidates) {
+        if (cand.primaryToken !== primaryToken) continue;
+        if (!cand.parts || !cand.parts.suffix.trim()) continue;
+        if (!activeTemplate.stamp || cand.sortStamp >= activeTemplate.stamp) {
+          activeTemplate = {
+            sep: cand.parts.sep || '-',
+            width: Math.max(2, cand.parts.width || 2),
+            letter: cand.parts.letter,
+            suffix: cand.parts.suffix,
+            isCustom: normalizeSuffixKey(cand.parts.suffix) !== normalizeSuffixKey(defaultSuffix),
+            stamp: cand.sortStamp,
+          };
+        }
+      }
+    }
+
+    const activeSuffixNorm = normalizeSuffixKey(activeTemplate.suffix);
+    let maxSeq = 0;
+
+    for (const cand of post2027Candidates) {
+      if (!cand.parts) continue;
+
+      if (cleanSelected.length > 0) {
+        const candSuffixNorm = normalizeSuffixKey(cand.parts.suffix);
+        const matchesExactService = Boolean(primaryToken) && cand.primaryToken === primaryToken;
+        const matchesActiveSuffix = Boolean(activeSuffixNorm) && candSuffixNorm === activeSuffixNorm;
+
+        let matchesService = matchesExactService || matchesActiveSuffix;
+        if (!matchesService && !activeTemplate.isCustom) {
+          const tailCode = extractContractTailServiceCode(cand.contractNumber);
+          const hasCustomTailOnOtherSvc =
+            Boolean(cand.parts.suffix) &&
+            normalizeSuffixKey(cand.parts.suffix) !== normalizeSuffixKey(defaultSuffix) &&
+            Boolean(cand.primaryToken) &&
+            cand.primaryToken !== primaryToken;
+          if (!hasCustomTailOnOtherSvc) {
+            matchesService = tailCode
+              ? tailCode === primaryServiceCode
+              : cand.services.some(
+                  (svc) => buildDefaultServiceContractCode(svc) === primaryServiceCode
+                );
+          }
+        }
+
+        if (!matchesService) continue;
+      }
+
+      if (cand.parts.seq > maxSeq) {
+        maxSeq = cand.parts.seq;
+      }
+    }
+
+    const nextSeq = String(maxSeq + 1).padStart(activeTemplate.width, '0');
+    return `${yymmdd}${activeTemplate.sep}${nextSeq}${activeTemplate.letter}${activeTemplate.suffix}`;
+  }
+
+  // Trước 01/01/2027: giữ nguyên quy tắc kế thừa số hợp đồng cũ (+ lưu mẫu đã sửa nếu có)
+  const targetTokens = new Set(cleanSelected.map(normalizeServiceToken));
+  const pre2027Candidates = candidates.filter(
+    (cand) => !cand.dateISO || cand.dateISO < CONTRACT_NO_2027_RESET_ISO
+  );
   const matchingCandidates =
     targetTokens.size === 0
-      ? candidates
-      : candidates.filter((cand) =>
+      ? pre2027Candidates
+      : pre2027Candidates.filter((cand) =>
           cand.services.some((s) => targetTokens.has(normalizeServiceToken(s)))
         );
 
   let maxSeq = 0;
   let chosenSep = '-';
   let chosenWidth = 2;
+  let chosenLetter = '';
   let chosenSuffix = '';
+  let latestStamp = '';
   let foundPattern = false;
 
   for (const item of matchingCandidates) {
-    const raw = item.contractNumber;
-    const fullMatch = raw.match(/^(\d{6})([-_/])(\d+)([A-Za-z]*)(\/.*)$/);
-    if (fullMatch) {
-      const seqNum = parseInt(fullMatch[3], 10);
-      if (Number.isFinite(seqNum) && seqNum >= maxSeq) {
-        maxSeq = seqNum;
-        chosenSep = fullMatch[2] || '-';
-        chosenWidth = Math.max(2, fullMatch[3].length);
-        chosenSuffix = fullMatch[5];
-        foundPattern = true;
-      }
-      continue;
+    if (!item.parts) continue;
+    if (item.parts.seq > maxSeq) {
+      maxSeq = item.parts.seq;
     }
-
-    const partialMatch = raw.match(/^(\d{4,6})([-_/])(\d+)(.*)$/);
-    if (partialMatch) {
-      const seqNum = parseInt(partialMatch[3], 10);
-      if (Number.isFinite(seqNum) && seqNum >= maxSeq) {
-        maxSeq = seqNum;
-        chosenSep = partialMatch[2] || '-';
-        chosenWidth = Math.max(2, partialMatch[3].length);
-        chosenSuffix = partialMatch[4] || '';
-        foundPattern = true;
-      }
-      continue;
+    if (!foundPattern || item.sortStamp >= latestStamp) {
+      chosenSep = item.parts.sep || '-';
+      chosenWidth = Math.max(2, item.parts.width || 2);
+      chosenLetter = item.parts.letter;
+      chosenSuffix = item.parts.suffix;
+      latestStamp = item.sortStamp;
+      foundPattern = true;
     }
+  }
 
-    const seqOnlyMatch = raw.match(/^(\d+)([A-Za-z]*)(\/.*)$/);
-    if (seqOnlyMatch) {
-      const seqNum = parseInt(seqOnlyMatch[1], 10);
-      if (Number.isFinite(seqNum) && seqNum >= maxSeq) {
-        maxSeq = seqNum;
-        chosenSep = '-';
-        chosenWidth = Math.max(2, seqOnlyMatch[1].length);
-        chosenSuffix = seqOnlyMatch[3];
-        foundPattern = true;
-      }
+  if (storedPattern && !storedPattern.is2027OrLater && storedPattern.suffix.trim()) {
+    if (!latestStamp || storedPattern.updatedAt >= latestStamp) {
+      chosenSep = storedPattern.sep || '-';
+      chosenWidth = Math.max(2, storedPattern.width || 2);
+      chosenLetter = storedPattern.letter;
+      chosenSuffix = storedPattern.suffix;
+      foundPattern = true;
     }
   }
 
   if (foundPattern) {
     const nextSeq = String(maxSeq + 1).padStart(chosenWidth, '0');
-    let finalSuffix = chosenSuffix;
-    const hdTailMatch = finalSuffix.match(/^(\/.*\/\s*HD\s+)(.+)$/i);
-    if (hdTailMatch) {
-      const tail = hdTailMatch[2].trim();
-      const tailWords = tail.split(/\s+/).filter(Boolean);
-      if (tail.length > 14 && tailWords.length >= 3) {
-        finalSuffix = `${hdTailMatch[1]}${buildDefaultServiceContractCode(cleanSelected[0] || tail)}`;
-      }
-    }
-    return `${yymmdd}${chosenSep}${nextSeq}${finalSuffix}`;
+    return `${yymmdd}${chosenSep}${nextSeq}${chosenLetter}${chosenSuffix}`;
   }
 
-  const serviceCode = buildDefaultServiceContractCode(cleanSelected[0]);
-  return `${yymmdd}-01/VNPT VNP-CTO-NNM/HD ${serviceCode}`;
+  return `${yymmdd}-01/VNPT VNP-CTO-NNM/HD ${primaryServiceCode}`;
 }

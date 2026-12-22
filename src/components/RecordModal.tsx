@@ -3582,9 +3582,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       manualContractNumberRef.current = true;
                       setContractNumber(e.target.value);
                     }}
-                    placeholder="VD: 261211-02/VNPT VNP-CTO-NNM/HD VNPT CA"
+                    placeholder="VD: 270101-01K/VNPT-CTO-NNM/HD VNPT CA"
                     className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-mono"
                   />
+                  <p className="text-[10px] text-slate-400 mt-0.5">
+                    Có thể sửa trực tiếp — hệ thống tự lưu mẫu bạn sửa cho dịch vụ này ở các HĐ sau.
+                  </p>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">

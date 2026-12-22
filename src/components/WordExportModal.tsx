@@ -49,6 +49,7 @@ import {
   numberToVietnameseCurrencyWords,
   parseRecordServices,
   parseVnIntegerInput,
+  rememberContractNumberPattern,
   resolveTaxRatePct,
   suggestNextContractNumber,
 } from '../utils/formatters';
@@ -1257,6 +1258,9 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           ? { serviceTaxOverride: parseVnIntegerInput(serviceTaxOverride, 0, 0) }
           : { serviceTaxOverride: undefined }),
       });
+      if (documentNumber.trim()) {
+        rememberContractNumberPattern(services, documentNumber.trim(), documentDateISO);
+      }
     } finally {
       setSavingLegal(false);
     }
@@ -1405,6 +1409,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       );
       try {
         const binary = await exportedBlob.arrayBuffer();
+        if (formValues.documentNumber.trim()) {
+          rememberContractNumberPattern(
+            services,
+            formValues.documentNumber.trim(),
+            formValues.documentDateISO || activeRecord.contractDate
+          );
+        }
         const savedMeta = await saveGeneratedContract({
           ownerUsername: targetUsername,
           recordId: activeRecord.id,

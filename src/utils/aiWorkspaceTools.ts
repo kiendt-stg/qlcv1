@@ -538,11 +538,15 @@ export function buildAiAnalyticsContext(params: {
       if (!m.hasInvoiceDate) {
         unbilledAmount += m.feeAfterTax;
       } else {
-        totalFeePreTax += m.feePreTax;
-        totalFeeAfterTax += m.feeAfterTax;
-        if (!m.isPaid) {
+        if (period === 'ALL' || m.periodRole === 'CURRENT_MONTH_CONTRACT') {
+          totalFeePreTax += m.feePreTax;
+          totalFeeAfterTax += m.feeAfterTax;
+        }
+        const paidInOrBeforePeriod =
+          m.isPaid && (period === 'ALL' || !m.paymentMonth || m.paymentMonth <= period);
+        if (!paidInOrBeforePeriod) {
           unpaidAmount += m.feeAfterTax;
-        } else {
+        } else if (period === 'ALL' || m.paymentMonth === period) {
           paidAmount += m.feeAfterTax;
         }
       }
