@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertTriangle,
   BellRing,
+  Camera,
   History,
   LayoutDashboard,
   PieChart,
@@ -24,6 +25,7 @@ interface MobileBottomNavProps {
   renewalNeedActionCount: number;
   onSelectRecords: () => void;
   onOpenNewRecord: () => void;
+  onQuickCameraScan?: () => void;
   onOpenDebtModal: () => void;
   onOpenRenewalModal: () => void;
 }
@@ -40,6 +42,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   renewalNeedActionCount,
   onSelectRecords,
   onOpenNewRecord,
+  onQuickCameraScan,
   onOpenDebtModal,
   onOpenRenewalModal,
 }) => {
@@ -72,7 +75,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onSelectAdminTab(item.id)}
-                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] font-semibold tracking-tight transition-transform duration-150 active:scale-[0.96] cursor-pointer whitespace-nowrap ${
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] font-semibold tracking-tight active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                   active ? 'text-[#005aab]' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
@@ -82,7 +85,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                     className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-b-full bg-[#005aab]"
                   />
                 )}
-                <Icon className={`w-5 h-5 shrink-0 ${active ? 'vnpt-tab-pop' : ''}`} />
+                <Icon className="w-5 h-5 shrink-0" />
                 <span>{item.label}</span>
               </button>
             );
@@ -96,62 +99,52 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
   return (
     <nav
-      aria-label="Thanh điều hướng nhanh trên điện thoại"
+      aria-label="Thanh tạo nhanh và điều hướng trên điện thoại"
       className="lg:hidden print:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
     >
-      <div className="grid grid-cols-4 items-stretch h-[60px] max-w-xl mx-auto px-1">
+      <div
+        className={`grid items-stretch h-[62px] max-w-xl mx-auto px-1.5 ${
+          onQuickCameraScan ? 'grid-cols-5' : 'grid-cols-4'
+        }`}
+      >
         {/* 1. Công việc */}
         <button
           type="button"
           aria-current={isRecordsActive ? 'page' : undefined}
           onClick={onSelectRecords}
-          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] font-semibold tracking-tight transition-transform duration-150 active:scale-[0.96] cursor-pointer whitespace-nowrap ${
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold tracking-tight active:scale-[0.97] cursor-pointer whitespace-nowrap ${
             isRecordsActive ? 'text-[#005aab]' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
           {isRecordsActive && (
             <span
               aria-hidden="true"
-              className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-b-full bg-[#005aab]"
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2.5px] rounded-b-full bg-[#005aab]"
             />
           )}
-          <LayoutDashboard className={`w-5 h-5 shrink-0 ${isRecordsActive ? 'vnpt-tab-pop' : ''}`} />
+          <LayoutDashboard className="w-[19px] h-[19px] shrink-0" />
           <span>Công việc</span>
         </button>
 
-        {/* 2. Thêm nhanh */}
-        <button
-          type="button"
-          onClick={onOpenNewRecord}
-          aria-label="Thêm nhanh hợp đồng mới"
-          className="relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-semibold tracking-tight text-[#005aab] transition-transform duration-150 active:scale-[0.95] cursor-pointer whitespace-nowrap"
-        >
-          <span className="relative w-9 h-7 rounded-lg btn-primary-vnpt flex items-center justify-center shadow-xs">
-            <span aria-hidden="true" className="vnpt-cta-halo" />
-            <Plus className="relative z-10 w-4 h-4 stroke-[2.5]" />
-          </span>
-          <span>Thêm nhanh</span>
-        </button>
-
-        {/* 3. Công nợ */}
+        {/* 2. Công nợ */}
         <button
           type="button"
           aria-pressed={isDebtOpen}
           onClick={onOpenDebtModal}
-          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] font-semibold tracking-tight transition-transform duration-150 active:scale-[0.96] cursor-pointer whitespace-nowrap ${
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold tracking-tight active:scale-[0.97] cursor-pointer whitespace-nowrap ${
             isDebtOpen ? 'text-[#005aab]' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
           {isDebtOpen && (
             <span
               aria-hidden="true"
-              className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-b-full bg-[#005aab]"
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2.5px] rounded-b-full bg-[#005aab]"
             />
           )}
           <span className="relative inline-flex items-center justify-center">
-            <PieChart className={`w-5 h-5 shrink-0 ${isDebtOpen ? 'vnpt-tab-pop' : ''}`} />
+            <PieChart className="w-[19px] h-[19px] shrink-0" />
             {unpaidDebtCount > 0 && (
-              <span className="vnpt-badge-wiggle absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[9px] font-bold leading-none flex items-center justify-center tabular-nums">
+              <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[9px] font-bold leading-none flex items-center justify-center tabular-nums">
                 {unpaidDebtCount > 99 ? '99+' : unpaidDebtCount}
               </span>
             )}
@@ -159,25 +152,53 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
           <span>Công nợ</span>
         </button>
 
-        {/* 4. Gia hạn */}
+        {/* 3. Tạo hợp đồng nhanh (Primary Center CTA) */}
+        <button
+          type="button"
+          onClick={onOpenNewRecord}
+          aria-label="Tạo nhanh hợp đồng mới"
+          className="relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold tracking-tight text-[#005aab] active:scale-[0.96] cursor-pointer whitespace-nowrap"
+        >
+          <span className="w-10 h-7 rounded-lg bg-[#005aab] text-white flex items-center justify-center shadow-xs">
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+          </span>
+          <span>Tạo HĐ</span>
+        </button>
+
+        {/* 4. Quét ĐKKD / CCCD hiện trường */}
+        {onQuickCameraScan && (
+          <button
+            type="button"
+            onClick={onQuickCameraScan}
+            aria-label="Quét ĐKKD hoặc CCCD bằng camera"
+            className="relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold tracking-tight text-emerald-700 hover:text-emerald-800 active:scale-[0.97] cursor-pointer whitespace-nowrap"
+          >
+            <span className="w-8 h-7 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center">
+              <Camera className="w-4 h-4 shrink-0" />
+            </span>
+            <span>Quét ĐKKD</span>
+          </button>
+        )}
+
+        {/* 5. Gia hạn */}
         <button
           type="button"
           aria-pressed={isRenewalOpen}
           onClick={onOpenRenewalModal}
-          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] font-semibold tracking-tight transition-transform duration-150 active:scale-[0.96] cursor-pointer whitespace-nowrap ${
+          className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold tracking-tight active:scale-[0.97] cursor-pointer whitespace-nowrap ${
             isRenewalOpen ? 'text-[#005aab]' : 'text-slate-500 hover:text-slate-800'
           }`}
         >
           {isRenewalOpen && (
             <span
               aria-hidden="true"
-              className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-b-full bg-[#005aab]"
+              className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2.5px] rounded-b-full bg-[#005aab]"
             />
           )}
           <span className="relative inline-flex items-center justify-center">
-            <BellRing className={`w-5 h-5 shrink-0 ${isRenewalOpen ? 'vnpt-tab-pop' : ''}`} />
+            <BellRing className="w-[19px] h-[19px] shrink-0" />
             {renewalNeedActionCount > 0 && (
-              <span className="vnpt-badge-wiggle absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold leading-none flex items-center justify-center tabular-nums">
+              <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold leading-none flex items-center justify-center tabular-nums">
                 {renewalNeedActionCount > 99 ? '99+' : renewalNeedActionCount}
               </span>
             )}

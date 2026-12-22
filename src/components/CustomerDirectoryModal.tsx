@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Building2,
   Camera,
   Check,
   ChevronDown,
@@ -79,6 +80,7 @@ interface CustomerDirectoryModalProps {
   onDeleteSavedCustomer: (customerId: string) => Promise<void>;
   onCreateContractFromCustomer: (item: CustomerDirectoryItem) => void;
   onExportDraftContractForCustomer?: (item: CustomerDirectoryItem) => void;
+  onOpenCustomer360?: (item: CustomerDirectoryItem) => void;
   onOpenAiTaxCheck?: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
@@ -92,6 +94,7 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
   onDeleteSavedCustomer,
   onCreateContractFromCustomer,
   onExportDraftContractForCustomer,
+  onOpenCustomer360,
   onOpenAiTaxCheck,
   showToast,
 }) => {
@@ -1249,6 +1252,18 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                     <Pencil className="w-3.5 h-3.5 text-[#005aab]" />
                     <span>Sửa</span>
                   </button>
+
+                  {onOpenCustomer360 && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCustomer360(item)}
+                      title="Xem hồ sơ tổng hợp 360° (lịch sử hợp đồng, công nợ, dịch vụ đang dùng)"
+                      className="h-8 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#005aab] border border-blue-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Building2 className="w-3.5 h-3.5" />
+                      <span>Hồ sơ 360°</span>
+                    </button>
+                  )}
 
                   {onExportDraftContractForCustomer && (
                     <button

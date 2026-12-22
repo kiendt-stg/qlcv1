@@ -367,7 +367,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
       clonedArea.classList.remove('overflow-hidden', 'mt-4', 'rounded-xl', 'border');
 
       // Remove interactive/screen-only nodes & DOM watermark (canvas watermark paints cleanly per page)
-      clonedArea.querySelectorAll('.no-print, .payslip-dom-watermark').forEach((node) => {
+      clonedArea.querySelectorAll('.no-print, .no-pdf, .payslip-dom-watermark').forEach((node) => {
         node.remove();
       });
 
@@ -390,7 +390,7 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
       if (staffGrid) {
         staffGrid.style.display = 'grid';
         staffGrid.style.gridTemplateColumns = '3fr 2fr 2fr 3fr 2fr';
-        staffGrid.style.gap = '8px 20px';
+        staffGrid.style.gap = '6px 16px';
         Array.from(staffGrid.children).forEach((child) => {
           (child as HTMLElement).style.gridColumn = 'auto';
         });
@@ -511,6 +511,54 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
       const sigTopPx = sigTopDom >= 0 ? Math.round(sigTopDom * domToCanvasScale) : -1;
       const sigBottomPx = sigBottomDom >= 0 ? Math.round(sigBottomDom * domToCanvasScale) : -1;
 
+      // If content overflows 1 A4 landscape page by <= 8%, smoothly fit on 1 clean page
+      // instead of stranding a nearly-empty signature/footer on page 2.
+      const singlePageTolerancePx = Math.floor(maxSliceContentPx * 1.08);
+      if (canvas.height <= singlePageTolerancePx) {
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = canvas.width;
+        pageCanvas.height = fullPageCanvasHeightPx;
+        const ctx = pageCanvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+          const fitScale =
+            canvas.height > maxSliceContentPx ? maxSliceContentPx / canvas.height : 1;
+          const drawW = Math.round(canvas.width * fitScale);
+          const drawH = Math.round(canvas.height * fitScale);
+          const offsetX = Math.round((pageCanvas.width - drawW) / 2);
+          ctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, offsetX, 0, drawW, drawH);
+          paintPayslipCanvasWatermark(
+            ctx,
+            pageCanvas.width,
+            pageCanvas.height,
+            watermarkInfo,
+            0,
+            1,
+            periodText
+          );
+        }
+        const imgData = pageCanvas.toDataURL('image/png');
+        pdf.addImage(
+          imgData,
+          'PNG',
+          marginX,
+          marginTop,
+          contentWidthMm,
+          maxContentHeightMm + footerBandMm
+        );
+
+        const fileName = `PhieuLuong_VNPT_${selectedYm}.pdf`;
+        pdf.save(fileName);
+        showToast(
+          fromPrintFallback
+            ? `Khung xem trước đang chặn lệnh In — đã tự động tải file ${fileName} (A4 ngang, 1 trang).`
+            : `Đã xuất đầy đủ file PDF khổ A4 ngang (1 trang): ${fileName}`,
+          'success'
+        );
+        return;
+      }
+
       // Compute clean row-aware page slices first so totalPages is exact
       const slices: Array<{ startY: number; endY: number }> = [];
       let cursorY = 0;
@@ -619,10 +667,25 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
 
   const handlePrintPayslip = () => {
     let printDialogOpened = false;
+    document.body.setAttribute('data-print-doc', 'payslip');
+
+    const existingPageStyle = document.getElementById('dynamic-a4-print-page');
+    if (existingPageStyle) existingPageStyle.remove();
+    const pageStyle = document.createElement('style');
+    pageStyle.id = 'dynamic-a4-print-page';
+    pageStyle.textContent = '@page { size: A4 landscape; margin: 7mm 8mm; }';
+    document.head.appendChild(pageStyle);
+
+    const cleanup = () => {
+      document.body.removeAttribute('data-print-doc');
+      const injected = document.getElementById('dynamic-a4-print-page');
+      if (injected) injected.remove();
+    };
     const markOpened = () => {
       printDialogOpened = true;
     };
     window.addEventListener('beforeprint', markOpened, { once: true });
+    window.addEventListener('afterprint', cleanup, { once: true });
     try {
       window.print();
     } catch {
@@ -631,9 +694,10 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
     window.setTimeout(() => {
       window.removeEventListener('beforeprint', markOpened);
       if (!printDialogOpened) {
+        cleanup();
         void exportPayslipToPdf(true);
       }
-    }, 250);
+    }, 280);
   };
 
   return (
@@ -747,647 +811,681 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           </div>
         </div>
 
-        {/* A4 LANDSCAPE PAYSLIP PRINTABLE PREVIEW AREA */}
-        <div
-          id="payslipPrintArea"
-          className="relative overflow-hidden mt-4 bg-white border border-slate-300 rounded-xl p-4 sm:p-6 text-slate-900 space-y-4 font-sans tabular-nums"
-        >
-          {/* Repeating Diagonal Copyright Watermark (Screen + Window.Print) */}
-          {(() => {
-            const wm = buildPayslipWatermarkInfo(targetProfile, targetUsername);
-            return (
-              <div className="payslip-dom-watermark" aria-hidden="true">
-                {Array.from({ length: 6 }).map((_, idx) => (
-                  <div key={idx} className="payslip-dom-watermark-text">
-                    <div>© {wm.copyrightText}</div>
-                    {!wm.isCanonicalAuthor && (
-                      <div className="text-[11px] font-semibold opacity-80 mt-0.5">
-                        {wm.primaryText}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            );
-          })()}
-
-          {/* Document Header, Title & Compact Landscape Staff Strip */}
-          <div data-pdf-block="header" className="relative z-[5] space-y-3 pb-3.5 border-b-2 border-slate-800">
-            <div data-pdf-header-row className="flex flex-col sm:flex-row print:flex-row sm:items-start print:items-start justify-between gap-3">
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-white border border-blue-200 flex items-center justify-center shrink-0 p-1">
-                  <VnptLogo />
-                </div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-blue-700 break-words">
-                      {normalizeUnitHeader(targetProfile.unitHeader)}
-                    </span>
-                    {!unitEditorOpen && (
-                      <button
-                        type="button"
-                        onClick={openUnitEditor}
-                        title="Sửa nhanh tên đơn vị trên phiếu lương"
-                        className="no-print inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[10px] font-bold transition cursor-pointer shrink-0"
-                      >
-                        <Pencil className="w-2.5 h-2.5" />
-                        <span>Sửa đơn vị</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {unitEditorOpen && (
-                    <div className="no-print flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 pt-1">
-                      <input
-                        ref={unitInputRef}
-                        type="text"
-                        value={unitDraft}
-                        onChange={(e) => setUnitDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleSaveUnit();
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            setUnitEditorOpen(false);
-                          }
-                        }}
-                        placeholder="VIỄN THÔNG CẦN THƠ - VNPT NGÃ NĂM"
-                        className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-blue-400 bg-white text-xs font-bold text-slate-900"
-                      />
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={handleSaveUnit}
-                          className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition cursor-pointer"
-                        >
-                          Lưu tên
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setUnitEditorOpen(false)}
-                          className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
-                        >
-                          Hủy
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div data-pdf-header-meta className="flex sm:flex-col print:flex-col items-center sm:items-end print:items-end justify-between gap-0.5 text-[11px] shrink-0 sm:text-right print:text-right">
-                <div className="text-slate-600">
-                  Ngày lập phiếu:{' '}
-                  <strong className="text-slate-900">{formatDateVN(getTodayISODate())}</strong>
-                </div>
-                <div className="text-slate-600">
-                  Trạng thái kỳ:{' '}
-                  <strong className={locked ? 'text-emerald-700' : 'text-blue-700'}>
-                    {locked ? 'Đã chốt sổ đối soát' : 'Đang mở (Tạm tính)'}
-                  </strong>
-                </div>
-              </div>
-            </div>
-
-            <div className="text-center">
-              <h2 className="text-base sm:text-lg font-extrabold text-slate-950 uppercase tracking-tight leading-snug">
-                BẢNG KÊ ĐỐI SOÁT LƯƠNG ĐƠN GIÁ & HOA HỒNG THÁNG {formatPeriodLabel(selectedYm)}
-              </h2>
-            </div>
-
-            {/* Clean 1-Row Landscape Staff Info Strip */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 space-y-2">
-              <div className="no-print flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  Thông tin nhân sự
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onOpenProfileModal('personal')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition cursor-pointer"
-                >
-                  <Pencil className="w-2.5 h-2.5" />
-                  <span>Sửa thông tin</span>
-                </button>
-              </div>
-
-              <div data-pdf-staff-grid className="grid grid-cols-2 sm:grid-cols-12 print:grid-cols-12 gap-x-5 gap-y-2 text-[11px]">
-                <div className="min-w-0 sm:col-span-3 print:col-span-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Họ và tên
-                  </div>
-                  <div className="font-bold text-slate-950 truncate mt-0.5">
-                    {targetProfile.displayName || targetUsername}
-                  </div>
-                </div>
-
-                <div className="min-w-0 sm:col-span-2 print:col-span-2">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Mã nhân viên
-                  </div>
-                  <div className="font-bold text-slate-900 mt-0.5">
-                    {targetProfile.employeeCode || '—'}
-                  </div>
-                </div>
-
-                <div className="min-w-0 sm:col-span-2 print:col-span-2">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Chức danh
-                  </div>
-                  <div className="font-semibold text-slate-800 truncate mt-0.5">
-                    {targetProfile.jobTitle || '—'}
-                  </div>
-                </div>
-
-                <div className="min-w-0 col-span-2 sm:col-span-3 print:col-span-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Nơi làm việc
-                  </div>
-                  <div className="font-semibold text-slate-800 truncate mt-0.5">
-                    {targetProfile.workplace || '—'}
-                  </div>
-                </div>
-
-                <div className="min-w-0 sm:col-span-2 print:col-span-2">
-                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                    Tài khoản
-                  </div>
-                  <div className="font-semibold text-blue-700 truncate mt-0.5">
-                    @{targetUsername}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 3 Summary Boxes + Vietnamese Words */}
-          <div data-pdf-block="summary" className="space-y-2">
-            <div data-pdf-summary-grid className="grid grid-cols-1 sm:grid-cols-3 print:grid-cols-3 gap-3">
-              <div className="px-3.5 py-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
-                  1. Tổng lương đơn giá
-                </div>
-                <div className="text-base sm:text-lg font-extrabold text-indigo-900 mt-0.5">
-                  {formatVND(totalUnit)}
-                </div>
-                <div className="text-[10px] text-slate-500">
-                  Tính trên Phí DV trước thuế (HĐ xuất hóa đơn trong kỳ, trừ phí thiết bị)
-                </div>
-              </div>
-              <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                  2. Tổng hoa hồng thực nhận
-                </div>
-                <div className="text-base sm:text-lg font-extrabold text-emerald-800 mt-0.5">
-                  {formatVND(totalComm)}
-                </div>
-                <div className="text-[10px] text-slate-500">
-                  Tính trên Phí DV trước thuế (HĐ thanh toán trong kỳ, trừ phí thiết bị)
-                </div>
-              </div>
-              <div className="px-3.5 py-2.5 rounded-xl bg-slate-900 text-white print:bg-slate-100 print:text-slate-950 print:border-2 print:border-slate-800">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-300 print:text-slate-600">
-                  3. Tổng thu nhập thực lãnh
-                </div>
-                <div className="text-base sm:text-lg font-extrabold text-amber-400 print:text-slate-950 mt-0.5">
-                  {formatVND(netTotal)}
-                </div>
-                <div className="text-[10px] text-emerald-300 print:text-emerald-700 font-semibold">
-                  Tổng thực nhận kỳ {formatPeriodLabel(selectedYm)} (Mục 1 + Mục 2)
-                </div>
-              </div>
-            </div>
-            <div className="px-3.5 py-1.5 rounded-lg bg-amber-50/80 border border-amber-200 text-xs">
-              <span className="font-semibold text-slate-700">Số tiền bằng chữ: </span>
-              <strong className="italic text-slate-950">
-                {numberToVietnameseCurrencyWords(netTotal)}
-              </strong>
-            </div>
-          </div>
-
-          {/* Table 1 — Landscape Proportional Columns (Fits 100% A4 Landscape) */}
-          <div className="space-y-1.5">
-            <div data-pdf-block="t1-heading" className="flex items-center justify-between">
-              <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
-                I. Hợp đồng xuất hóa đơn trong kỳ ({formatPeriodLabel(selectedYm)})
-              </h4>
-              <span className="text-[11px] font-bold text-indigo-700">
-                {newInPeriod.length} hợp đồng
-              </span>
-            </div>
-            <div className="overflow-x-auto border border-slate-300 rounded-lg">
-              <table className="w-full min-w-[1060px] print:min-w-0 table-fixed text-left border-collapse text-[10.5px] print:text-[9.5px]">
-                <colgroup>
-                  <col style={{ width: '2.8%' }} />
-                  <col style={{ width: '6.2%' }} />
-                  <col style={{ width: '6.2%' }} />
-                  <col style={{ width: '7.6%' }} />
-                  <col style={{ width: '8.0%' }} />
-                  <col style={{ width: '17.4%' }} />
-                  <col style={{ width: '10.6%' }} />
-                  <col style={{ width: '3.2%' }} />
-                  <col style={{ width: '8.4%' }} />
-                  <col style={{ width: '3.8%' }} />
-                  <col style={{ width: '7.6%' }} />
-                  <col style={{ width: '6.5%' }} />
-                  <col style={{ width: '3.8%' }} />
-                  <col style={{ width: '7.9%' }} />
-                </colgroup>
-                <thead className="bg-slate-100 text-slate-900 border-b border-slate-300">
-                  <tr>
-                    <th className="px-1 py-2 font-bold text-center border-r border-slate-300">
-                      STT
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
-                      Ngày tạo HĐ
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
-                      Ngày xuất HĐ
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
-                      Mã thanh toán
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
-                      Mã thuê bao
-                    </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300">
-                      Khách hàng
-                    </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300">
-                      Dịch vụ
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
-                      SL
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
-                      Đơn giá trước thuế
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
-                      % ĐG
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
-                      Lương ĐG
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
-                      Ngày TT
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
-                      % HH
-                    </th>
-                    <th className="px-1 py-2 font-bold text-right leading-tight">Hoa hồng</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {newInPeriod.length === 0 ? (
-                    <tr>
-                      <td colSpan={14} className="py-4 text-center text-slate-400 italic">
-                        Không có hợp đồng xuất hóa đơn trong kỳ này.
-                      </td>
-                    </tr>
-                  ) : (
-                    newInPeriod.map(({ rec, m }, i) => (
-                      <tr key={rec.id}>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
-                          {i + 1}
-                        </td>
-                        <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num">
-                          {formatDateVN(rec.contractDate)}
-                        </td>
-                        <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num font-medium">
-                          {formatDateVN(rec.invoiceDate)}
-                        </td>
-                        <td className="px-1 py-1.5 border-r border-slate-300 break-words leading-snug">
-                          {rec.paymentCode}
-                        </td>
-                        <td className="px-1 py-1.5 border-r border-slate-300 text-slate-700 break-words leading-snug">
-                          {rec.subscriberCode}
-                        </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 font-semibold break-words leading-snug">
-                          {rec.customerName}
-                        </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 break-words leading-snug">
-                          {parseRecordServices(rec).join(', ')}
-                        </td>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num font-semibold">
-                          {formatQtyVN(m.serviceQty)}
-                        </td>
-                        <td className="px-1 py-1.5 text-right border-r border-slate-300 payslip-nowrap-num">
-                          {formatVND(m.feePreTax)}
-                        </td>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
-                          {m.unitSalaryPct}%
-                        </td>
-                        <td className="px-1 py-1.5 text-right font-bold border-r border-slate-300 payslip-nowrap-num">
-                          {formatVND(m.unitSalaryAmount)}
-                        </td>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
-                          {rec.paymentDate ? formatDateVN(rec.paymentDate) : 'Chưa TT'}
-                        </td>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
-                          {m.commissionPct}%
-                        </td>
-                        <td className="px-1 py-1.5 text-right font-bold payslip-nowrap-num">
-                          {formatVND(m.commissionAmount)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-                <tfoot className="bg-slate-50 font-bold border-t border-slate-300">
-                  <tr>
-                    <td colSpan={8} className="px-2 py-2 text-right border-r border-slate-300">
-                      Cộng mục I ({newInPeriod.length} HĐ):
-                    </td>
-                    <td className="px-1 py-2 text-right border-r border-slate-300 payslip-nowrap-num">
-                      {formatVND(t1Fee)}
-                    </td>
-                    <td className="px-1 py-2 border-r border-slate-300" />
-                    <td className="px-1 py-2 text-right text-indigo-800 border-r border-slate-300 payslip-nowrap-num">
-                      {formatVND(t1Unit)}
-                    </td>
-                    <td colSpan={2} className="px-1 py-2 border-r border-slate-300" />
-                    <td className="px-1 py-2 text-right text-emerald-800 payslip-nowrap-num">
-                      {formatVND(t1Comm)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-
-          {/* Table 2 — Landscape Proportional Columns (Fits 100% A4 Landscape) */}
-          <div className="space-y-1.5">
-            <div data-pdf-block="t2-heading" className="flex items-center justify-between">
-              <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
-                II. Hợp đồng kỳ trước khách thanh toán trong kỳ ({formatPeriodLabel(selectedYm)})
-              </h4>
-              <span className="text-[11px] font-bold text-emerald-700">
-                {priorPaidInPeriod.length} hợp đồng
-              </span>
-            </div>
-            <div className="overflow-x-auto border border-slate-300 rounded-lg">
-              <table className="w-full min-w-[1000px] print:min-w-0 table-fixed text-left border-collapse text-[10.5px] print:text-[9.5px]">
-                <colgroup>
-                  <col style={{ width: '3.0%' }} />
-                  <col style={{ width: '6.5%' }} />
-                  <col style={{ width: '6.8%' }} />
-                  <col style={{ width: '8.5%' }} />
-                  <col style={{ width: '9.0%' }} />
-                  <col style={{ width: '20.5%' }} />
-                  <col style={{ width: '12.5%' }} />
-                  <col style={{ width: '3.5%' }} />
-                  <col style={{ width: '9.2%' }} />
-                  <col style={{ width: '7.0%' }} />
-                  <col style={{ width: '4.3%' }} />
-                  <col style={{ width: '9.2%' }} />
-                </colgroup>
-                <thead className="bg-slate-100 text-slate-900 border-b border-slate-300">
-                  <tr>
-                    <th className="px-1 py-2 font-bold text-center border-r border-slate-300">
-                      STT
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
-                      Kỳ gốc
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
-                      Ngày xuất HĐ
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
-                      Mã thanh toán
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
-                      Mã thuê bao
-                    </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300">
-                      Khách hàng
-                    </th>
-                    <th className="px-1.5 py-2 font-bold border-r border-slate-300">
-                      Dịch vụ
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
-                      SL
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
-                      Đơn giá trước thuế
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
-                      Ngày TT
-                    </th>
-                    <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
-                      % HH
-                    </th>
-                    <th className="px-1 py-2 font-bold text-right leading-tight">
-                      Hoa hồng thực nhận
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {priorPaidInPeriod.length === 0 ? (
-                    <tr>
-                      <td colSpan={12} className="py-4 text-center text-slate-400 italic">
-                        Không có hợp đồng kỳ trước thanh toán trong kỳ này.
-                      </td>
-                    </tr>
-                  ) : (
-                    priorPaidInPeriod.map(({ rec, m }, i) => (
-                      <tr key={rec.id}>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
-                          {i + 1}
-                        </td>
-                        <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num text-slate-600 font-medium">
-                          Kỳ {formatPeriodLabel(m.invoiceMonth || m.contractMonth)}
-                        </td>
-                        <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num">
-                          {formatDateVN(rec.invoiceDate || rec.contractDate)}
-                        </td>
-                        <td className="px-1 py-1.5 border-r border-slate-300 break-words leading-snug">
-                          {rec.paymentCode}
-                        </td>
-                        <td className="px-1 py-1.5 border-r border-slate-300 text-slate-700 break-words leading-snug">
-                          {rec.subscriberCode}
-                        </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 font-semibold break-words leading-snug">
-                          {rec.customerName}
-                        </td>
-                        <td className="px-1.5 py-1.5 border-r border-slate-300 break-words leading-snug">
-                          {parseRecordServices(rec).join(', ')}
-                        </td>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num font-semibold">
-                          {formatQtyVN(m.serviceQty)}
-                        </td>
-                        <td className="px-1 py-1.5 text-right border-r border-slate-300 payslip-nowrap-num">
-                          {formatVND(m.feePreTax)}
-                        </td>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
-                          {formatDateVN(rec.paymentDate)}
-                        </td>
-                        <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
-                          {m.commissionPct}%
-                        </td>
-                        <td className="px-1 py-1.5 text-right font-bold payslip-nowrap-num">
-                          {formatVND(m.commissionAmount)}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-                <tfoot className="bg-slate-50 font-bold border-t border-slate-300">
-                  <tr>
-                    <td colSpan={8} className="px-2 py-2 text-right border-r border-slate-300">
-                      Cộng mục II ({priorPaidInPeriod.length} HĐ):
-                    </td>
-                    <td className="px-1 py-2 text-right border-r border-slate-300 payslip-nowrap-num">
-                      {formatVND(t2Fee)}
-                    </td>
-                    <td colSpan={2} className="px-1 py-2 border-r border-slate-300" />
-                    <td className="px-1 py-2 text-right text-emerald-800 payslip-nowrap-num">
-                      {formatVND(t2Comm)}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-
-          {/* Signature Block */}
-          <div
-            id="payslipSignatureBlock"
-            className="relative z-[5] grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-8 pt-3 text-center text-xs"
-          >
-            <div className="space-y-1 relative">
-              <div className="no-print mb-1.5 flex flex-wrap items-center justify-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onOpenProfileModal('personal')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 text-[10px] font-semibold transition cursor-pointer"
-                >
-                  <Pencil className="w-2.5 h-2.5" />
-                  <span>Sửa người lập phiếu</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={updatingSig}
-                  onClick={() => setSigModalOpen(true)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold transition cursor-pointer disabled:opacity-60"
-                >
-                  <Upload className="w-2.5 h-2.5" />
-                  <span>
-                    {targetProfile.preparerSignatureDataUrl ? 'Đổi chữ ký' : 'Add chữ ký'}
-                  </span>
-                </button>
-                {targetProfile.preparerSignatureDataUrl && (
-                  <button
-                    type="button"
-                    disabled={updatingSig}
-                    onClick={async () => {
-                      setUpdatingSig(true);
-                      try {
-                        await onSavePreparerSignature({
-                          preparerSignatureSigned: !targetProfile.preparerSignatureSigned,
-                        });
-                      } finally {
-                        setUpdatingSig(false);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold transition cursor-pointer disabled:opacity-60 ${
-                      targetProfile.preparerSignatureSigned
-                        ? 'bg-emerald-50 hover:bg-amber-50 text-emerald-700 hover:text-amber-700 border-emerald-200 hover:border-amber-300'
-                        : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs'
-                    }`}
-                    title={
-                      targetProfile.preparerSignatureSigned
-                        ? 'Nhấn để bỏ chữ ký khỏi phiếu lương'
-                        : 'Ký chữ ký đã lưu vào mục Người lập phiếu'
-                    }
-                  >
-                    {targetProfile.preparerSignatureSigned ? (
-                      <>
-                        <Check className="w-2.5 h-2.5" />
-                        <span>Đã ký · Bỏ ký</span>
-                      </>
-                    ) : (
-                      <>
-                        <PenTool className="w-2.5 h-2.5" />
-                        <span>Ký vào phiếu</span>
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-              <div className="font-bold uppercase text-slate-800">Người lập phiếu</div>
-              <div className="text-[11px] font-semibold text-slate-600">
-                {targetProfile.jobTitle || ''}
-              </div>
-              <div className="text-[11px] italic text-slate-500">(Ký và ghi rõ họ tên)</div>
-              <div className="h-16 flex items-center justify-center my-0.5">
-                {targetProfile.preparerSignatureDataUrl && targetProfile.preparerSignatureSigned ? (
-                  <img
-                    src={targetProfile.preparerSignatureDataUrl}
-                    alt={`Chữ ký ${targetProfile.displayName || targetUsername}`}
-                    className="max-h-14 max-w-[180px] object-contain select-none"
-                  />
-                ) : targetProfile.preparerSignatureDataUrl ? (
-                  <button
-                    type="button"
-                    disabled={updatingSig}
-                    onClick={async () => {
-                      setUpdatingSig(true);
-                      try {
-                        await onSavePreparerSignature({ preparerSignatureSigned: true });
-                      } finally {
-                        setUpdatingSig(false);
-                      }
-                    }}
-                    className="no-print px-3 py-1.5 rounded-lg border border-dashed border-emerald-400 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-60"
-                  >
-                    <PenTool className="w-3 h-3" />
-                    <span>Ký vào Người lập phiếu</span>
-                  </button>
-                ) : null}
-              </div>
-              <div className="font-bold text-slate-900">
-                {targetProfile.displayName || targetUsername}
-              </div>
-            </div>
-            <div className="space-y-1 relative">
-              <div className="no-print mb-1">
-                <button
-                  type="button"
-                  onClick={() => onOpenProfileModal('approver')}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 text-[10px] font-semibold transition cursor-pointer"
-                >
-                  <Pencil className="w-2.5 h-2.5" />
-                  <span>Sửa người ký duyệt</span>
-                </button>
-              </div>
-              <div className="font-bold uppercase text-slate-800">
-                {targetProfile.approverTitle || 'Xác nhận của Quản lý / Kế toán'}
-              </div>
-              <div className="text-[11px] font-semibold text-slate-600">
-                {targetProfile.approverJobTitle || ''}
-              </div>
-              <div className="text-[11px] italic text-slate-500">
-                (Ký, đóng dấu xác nhận đối soát)
-              </div>
-              <div className="h-12" />
-              <div
-                className={
-                  targetProfile.approverName
-                    ? 'font-bold text-slate-900'
-                    : 'font-semibold text-slate-400'
-                }
-              >
-                {targetProfile.approverName || '....................................................'}
-              </div>
-            </div>
-          </div>
-
-          <div className="relative z-[5] pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
-            <span>© Bản quyền hệ thống: {COPYRIGHT_WATERMARK_CANONICAL}</span>
-            <span>
-              Kỳ đối soát: {formatPeriodLabel(selectedYm)} · @{targetUsername || 'kiendt.stg'}
+        {/* A4 LANDSCAPE PAYSLIP PREVIEW TRAY */}
+        <div className="a4-preview-stage mt-4 rounded-xl p-3 sm:p-5 overflow-x-auto">
+          <div className="no-print flex items-center justify-between gap-2 max-w-[1123px] mx-auto mb-2.5 text-[11px] text-slate-600">
+            <span className="font-semibold">
+              Bản xem trước chuẩn khổ giấy A4 ngang (297 × 210 mm)
             </span>
+            <span className="hidden sm:inline text-slate-500">
+              Tự động lặp tiêu đề bảng và giữ nguyên khối ký khi in nhiều trang
+            </span>
+          </div>
+
+          <div
+            id="payslipPrintArea"
+            className="relative overflow-hidden w-full min-w-[1040px] max-w-[1123px] mx-auto bg-white border border-slate-300 shadow-sm p-6 sm:p-8 text-slate-900 space-y-4 font-sans tabular-nums"
+          >
+            {/* Repeating Diagonal Copyright Watermark (Screen + Window.Print) */}
+            {(() => {
+              const wm = buildPayslipWatermarkInfo(targetProfile, targetUsername);
+              return (
+                <div className="payslip-dom-watermark" aria-hidden="true">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="payslip-dom-watermark-text">
+                      <div>© {wm.copyrightText}</div>
+                      {!wm.isCanonicalAuthor && (
+                        <div className="text-[11px] font-semibold opacity-80 mt-0.5">
+                          {wm.primaryText}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+
+            {/* Document Header, Title & Compact Landscape Staff Strip */}
+            <div
+              data-pdf-block="header"
+              className="relative z-[5] space-y-3 pb-3.5 border-b-2 border-[#005aab]"
+            >
+              <div
+                data-pdf-header-row
+                className="flex flex-row items-start justify-between gap-4"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-lg bg-white border border-blue-200 flex items-center justify-center shrink-0 p-1">
+                    <VnptLogo />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#005aab] break-words">
+                        {normalizeUnitHeader(targetProfile.unitHeader)}
+                      </span>
+                      {!unitEditorOpen && (
+                        <button
+                          type="button"
+                          onClick={openUnitEditor}
+                          title="Sửa nhanh tên đơn vị trên phiếu lương"
+                          className="no-print inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[10px] font-bold transition cursor-pointer shrink-0"
+                        >
+                          <Pencil className="w-2.5 h-2.5" />
+                          <span>Sửa đơn vị</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] text-slate-600">
+                      {targetProfile.workplace || 'Hệ thống Quản lý Hợp đồng & Đối soát Thu nhập VNPT'}
+                    </div>
+
+                    {unitEditorOpen && (
+                      <div className="no-print flex flex-row items-center gap-1.5 pt-1">
+                        <input
+                          ref={unitInputRef}
+                          type="text"
+                          value={unitDraft}
+                          onChange={(e) => setUnitDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSaveUnit();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setUnitEditorOpen(false);
+                            }
+                          }}
+                          placeholder="VIỄN THÔNG CẦN THƠ - VNPT NGÃ NĂM"
+                          className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-blue-400 bg-white text-xs font-bold text-slate-900"
+                        />
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={handleSaveUnit}
+                            className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition cursor-pointer"
+                          >
+                            Lưu tên
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setUnitEditorOpen(false)}
+                            className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold transition cursor-pointer"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  data-pdf-header-meta
+                  className="flex flex-col items-end gap-0.5 text-[11px] shrink-0 text-right"
+                >
+                  <div className="text-slate-600">
+                    Ngày lập phiếu:{' '}
+                    <strong className="text-slate-900">{formatDateVN(getTodayISODate())}</strong>
+                  </div>
+                  <div className="text-slate-600">
+                    Kỳ đối soát:{' '}
+                    <strong className="text-slate-900">Tháng {formatPeriodLabel(selectedYm)}</strong>
+                  </div>
+                  <div className="text-slate-600">
+                    Trạng thái:{' '}
+                    <strong className={locked ? 'text-emerald-700' : 'text-[#005aab]'}>
+                      {locked ? 'Đã chốt sổ đối soát' : 'Đang mở (Tạm tính)'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-center pt-0.5">
+                <h2 className="text-base sm:text-[18px] font-extrabold text-slate-950 uppercase tracking-tight leading-snug">
+                  BẢNG KÊ ĐỐI SOÁT LƯƠNG ĐƠN GIÁ &amp; HOA HỒNG THÁNG {formatPeriodLabel(selectedYm)}
+                </h2>
+              </div>
+
+              {/* Clean 1-Row Landscape Staff Info Strip */}
+              <div className="bg-slate-50/70 border border-slate-300 rounded-md px-3.5 py-2.5 space-y-2">
+                <div className="no-print flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Thông tin nhân sự
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfileModal('personal')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold transition cursor-pointer"
+                  >
+                    <Pencil className="w-2.5 h-2.5" />
+                    <span>Sửa thông tin</span>
+                  </button>
+                </div>
+
+                <div
+                  data-pdf-staff-grid
+                  className="grid grid-cols-12 gap-x-4 gap-y-1.5 text-[11px]"
+                >
+                  <div className="min-w-0 col-span-3">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
+                      Họ và tên
+                    </div>
+                    <div className="font-bold text-slate-950 mt-0.5">
+                      {targetProfile.displayName || targetUsername}
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 col-span-2 border-l border-slate-200 pl-3">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
+                      Mã nhân viên
+                    </div>
+                    <div className="font-bold text-slate-900 mt-0.5 font-mono">
+                      {targetProfile.employeeCode || '—'}
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 col-span-2 border-l border-slate-200 pl-3">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
+                      Chức danh
+                    </div>
+                    <div className="font-semibold text-slate-800 mt-0.5">
+                      {targetProfile.jobTitle || '—'}
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 col-span-3 border-l border-slate-200 pl-3">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
+                      Nơi làm việc
+                    </div>
+                    <div className="font-semibold text-slate-800 mt-0.5">
+                      {targetProfile.workplace || '—'}
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 col-span-2 border-l border-slate-200 pl-3">
+                    <div className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
+                      Tài khoản
+                    </div>
+                    <div className="font-semibold text-[#005aab] mt-0.5">
+                      @{targetUsername}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 3 Ink-Friendly Summary Boxes + Vietnamese Words */}
+            <div data-pdf-block="summary" className="relative z-[5] space-y-2">
+              <div data-pdf-summary-grid className="grid grid-cols-3 gap-3">
+                <div className="px-3.5 py-2.5 rounded-md bg-indigo-50/70 border border-indigo-200">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                    1. Tổng lương đơn giá
+                  </div>
+                  <div className="text-base sm:text-lg font-extrabold text-indigo-900 mt-0.5">
+                    {formatVND(totalUnit)}
+                  </div>
+                  <div className="text-[10px] text-slate-600 leading-snug">
+                    Tính trên Phí DV trước thuế (HĐ xuất hóa đơn trong kỳ, trừ thiết bị)
+                  </div>
+                </div>
+
+                <div className="px-3.5 py-2.5 rounded-md bg-emerald-50/70 border border-emerald-200">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                    2. Tổng hoa hồng thực nhận
+                  </div>
+                  <div className="text-base sm:text-lg font-extrabold text-emerald-800 mt-0.5">
+                    {formatVND(totalComm)}
+                  </div>
+                  <div className="text-[10px] text-slate-600 leading-snug">
+                    Tính trên Phí DV trước thuế (HĐ thanh toán trong kỳ, trừ thiết bị)
+                  </div>
+                </div>
+
+                <div className="px-3.5 py-2.5 rounded-md bg-blue-50/70 border-2 border-[#005aab]">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#005aab]">
+                    3. Tổng thu nhập thực lãnh
+                  </div>
+                  <div className="text-base sm:text-lg font-extrabold text-slate-950 mt-0.5">
+                    {formatVND(netTotal)}
+                  </div>
+                  <div className="text-[10px] text-[#005aab] font-semibold leading-snug">
+                    Tổng thực nhận kỳ {formatPeriodLabel(selectedYm)} (Mục 1 + Mục 2)
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-3.5 py-1.5 rounded-md bg-amber-50/80 border border-amber-200 text-xs">
+                <span className="font-semibold text-slate-700">Số tiền bằng chữ: </span>
+                <strong className="italic text-slate-950">
+                  {numberToVietnameseCurrencyWords(netTotal)}
+                </strong>
+              </div>
+            </div>
+
+            {/* Table 1 — Landscape Proportional Columns (Fits 100% A4 Landscape) */}
+            <div className="relative z-[5] space-y-1.5">
+              <div data-pdf-block="t1-heading" className="flex items-center justify-between">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                  I. Hợp đồng xuất hóa đơn trong kỳ ({formatPeriodLabel(selectedYm)})
+                </h4>
+                <span className="text-[11px] font-bold text-indigo-700">
+                  {newInPeriod.length} hợp đồng
+                </span>
+              </div>
+              <div className="overflow-x-auto border border-slate-400 rounded-sm">
+                <table className="w-full table-fixed text-left border-collapse text-[10.5px] print:text-[8.5pt]">
+                  <colgroup>
+                    <col style={{ width: '2.8%' }} />
+                    <col style={{ width: '6.3%' }} />
+                    <col style={{ width: '6.3%' }} />
+                    <col style={{ width: '7.5%' }} />
+                    <col style={{ width: '7.8%' }} />
+                    <col style={{ width: '17.6%' }} />
+                    <col style={{ width: '10.6%' }} />
+                    <col style={{ width: '3.0%' }} />
+                    <col style={{ width: '8.3%' }} />
+                    <col style={{ width: '3.8%' }} />
+                    <col style={{ width: '7.8%' }} />
+                    <col style={{ width: '6.4%' }} />
+                    <col style={{ width: '3.8%' }} />
+                    <col style={{ width: '8.0%' }} />
+                  </colgroup>
+                  <thead className="bg-slate-100 text-slate-900 border-b border-slate-400">
+                    <tr>
+                      <th className="px-1 py-2 font-bold text-center border-r border-slate-300">
+                        STT
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
+                        Ngày tạo HĐ
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
+                        Ngày xuất HĐ
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
+                        Mã thanh toán
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
+                        Mã thuê bao
+                      </th>
+                      <th className="px-1.5 py-2 font-bold border-r border-slate-300">
+                        Khách hàng
+                      </th>
+                      <th className="px-1.5 py-2 font-bold border-r border-slate-300">
+                        Dịch vụ
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                        SL
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
+                        Đơn giá trước thuế
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                        % ĐG
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
+                        Lương ĐG
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                        Ngày TT
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                        % HH
+                      </th>
+                      <th className="px-1 py-2 font-bold text-right leading-tight">Hoa hồng</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {newInPeriod.length === 0 ? (
+                      <tr>
+                        <td colSpan={14} className="py-4 text-center text-slate-400 italic">
+                          Không có hợp đồng xuất hóa đơn trong kỳ này.
+                        </td>
+                      </tr>
+                    ) : (
+                      newInPeriod.map(({ rec, m }, i) => (
+                        <tr key={rec.id} className={i % 2 === 1 ? 'bg-slate-50/50' : ''}>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
+                            {i + 1}
+                          </td>
+                          <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num">
+                            {formatDateVN(rec.contractDate)}
+                          </td>
+                          <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num font-medium">
+                            {formatDateVN(rec.invoiceDate)}
+                          </td>
+                          <td className="px-1 py-1.5 border-r border-slate-300 break-words leading-snug">
+                            {rec.paymentCode}
+                          </td>
+                          <td className="px-1 py-1.5 border-r border-slate-300 text-slate-700 break-words leading-snug">
+                            {rec.subscriberCode}
+                          </td>
+                          <td className="px-1.5 py-1.5 border-r border-slate-300 font-semibold break-words leading-snug">
+                            {rec.customerName}
+                          </td>
+                          <td className="px-1.5 py-1.5 border-r border-slate-300 break-words leading-snug">
+                            {parseRecordServices(rec).join(', ')}
+                          </td>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num font-semibold">
+                            {formatQtyVN(m.serviceQty)}
+                          </td>
+                          <td className="px-1 py-1.5 text-right border-r border-slate-300 payslip-nowrap-num">
+                            {formatVND(m.feePreTax)}
+                          </td>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
+                            {m.unitSalaryPct}%
+                          </td>
+                          <td className="px-1 py-1.5 text-right font-bold border-r border-slate-300 payslip-nowrap-num">
+                            {formatVND(m.unitSalaryAmount)}
+                          </td>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
+                            {rec.paymentDate ? formatDateVN(rec.paymentDate) : 'Chưa TT'}
+                          </td>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
+                            {m.commissionPct}%
+                          </td>
+                          <td className="px-1 py-1.5 text-right font-bold payslip-nowrap-num">
+                            {formatVND(m.commissionAmount)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  <tfoot className="bg-slate-100/80 font-bold border-t-2 border-slate-400">
+                    <tr>
+                      <td colSpan={8} className="px-2 py-2 text-right border-r border-slate-300">
+                        Cộng mục I ({newInPeriod.length} HĐ):
+                      </td>
+                      <td className="px-1 py-2 text-right border-r border-slate-300 payslip-nowrap-num">
+                        {formatVND(t1Fee)}
+                      </td>
+                      <td className="px-1 py-2 border-r border-slate-300" />
+                      <td className="px-1 py-2 text-right text-indigo-800 border-r border-slate-300 payslip-nowrap-num">
+                        {formatVND(t1Unit)}
+                      </td>
+                      <td colSpan={2} className="px-1 py-2 border-r border-slate-300" />
+                      <td className="px-1 py-2 text-right text-emerald-800 payslip-nowrap-num">
+                        {formatVND(t1Comm)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
+            {/* Table 2 — Landscape Proportional Columns (Fits 100% A4 Landscape) */}
+            <div className="relative z-[5] space-y-1.5">
+              <div data-pdf-block="t2-heading" className="flex items-center justify-between">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+                  II. Hợp đồng kỳ trước khách thanh toán trong kỳ ({formatPeriodLabel(selectedYm)})
+                </h4>
+                <span className="text-[11px] font-bold text-emerald-700">
+                  {priorPaidInPeriod.length} hợp đồng
+                </span>
+              </div>
+              <div className="overflow-x-auto border border-slate-400 rounded-sm">
+                <table className="w-full table-fixed text-left border-collapse text-[10.5px] print:text-[8.5pt]">
+                  <colgroup>
+                    <col style={{ width: '3.0%' }} />
+                    <col style={{ width: '6.6%' }} />
+                    <col style={{ width: '6.8%' }} />
+                    <col style={{ width: '8.4%' }} />
+                    <col style={{ width: '8.8%' }} />
+                    <col style={{ width: '20.6%' }} />
+                    <col style={{ width: '12.5%' }} />
+                    <col style={{ width: '3.4%' }} />
+                    <col style={{ width: '9.2%' }} />
+                    <col style={{ width: '7.1%' }} />
+                    <col style={{ width: '4.3%' }} />
+                    <col style={{ width: '9.3%' }} />
+                  </colgroup>
+                  <thead className="bg-slate-100 text-slate-900 border-b border-slate-400">
+                    <tr>
+                      <th className="px-1 py-2 font-bold text-center border-r border-slate-300">
+                        STT
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
+                        Kỳ gốc
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
+                        Ngày xuất HĐ
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
+                        Mã thanh toán
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 leading-tight">
+                        Mã thuê bao
+                      </th>
+                      <th className="px-1.5 py-2 font-bold border-r border-slate-300">
+                        Khách hàng
+                      </th>
+                      <th className="px-1.5 py-2 font-bold border-r border-slate-300">
+                        Dịch vụ
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                        SL
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-right leading-tight">
+                        Đơn giá trước thuế
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                        Ngày TT
+                      </th>
+                      <th className="px-1 py-2 font-bold border-r border-slate-300 text-center leading-tight">
+                        % HH
+                      </th>
+                      <th className="px-1 py-2 font-bold text-right leading-tight">
+                        Hoa hồng thực nhận
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {priorPaidInPeriod.length === 0 ? (
+                      <tr>
+                        <td colSpan={12} className="py-4 text-center text-slate-400 italic">
+                          Không có hợp đồng kỳ trước thanh toán trong kỳ này.
+                        </td>
+                      </tr>
+                    ) : (
+                      priorPaidInPeriod.map(({ rec, m }, i) => (
+                        <tr key={rec.id} className={i % 2 === 1 ? 'bg-slate-50/50' : ''}>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
+                            {i + 1}
+                          </td>
+                          <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num text-slate-600 font-medium">
+                            Kỳ {formatPeriodLabel(m.invoiceMonth || m.contractMonth)}
+                          </td>
+                          <td className="px-1 py-1.5 border-r border-slate-300 payslip-nowrap-num">
+                            {formatDateVN(rec.invoiceDate || rec.contractDate)}
+                          </td>
+                          <td className="px-1 py-1.5 border-r border-slate-300 break-words leading-snug">
+                            {rec.paymentCode}
+                          </td>
+                          <td className="px-1 py-1.5 border-r border-slate-300 text-slate-700 break-words leading-snug">
+                            {rec.subscriberCode}
+                          </td>
+                          <td className="px-1.5 py-1.5 border-r border-slate-300 font-semibold break-words leading-snug">
+                            {rec.customerName}
+                          </td>
+                          <td className="px-1.5 py-1.5 border-r border-slate-300 break-words leading-snug">
+                            {parseRecordServices(rec).join(', ')}
+                          </td>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num font-semibold">
+                            {formatQtyVN(m.serviceQty)}
+                          </td>
+                          <td className="px-1 py-1.5 text-right border-r border-slate-300 payslip-nowrap-num">
+                            {formatVND(m.feePreTax)}
+                          </td>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
+                            {formatDateVN(rec.paymentDate)}
+                          </td>
+                          <td className="px-1 py-1.5 text-center border-r border-slate-300 payslip-nowrap-num">
+                            {m.commissionPct}%
+                          </td>
+                          <td className="px-1 py-1.5 text-right font-bold payslip-nowrap-num">
+                            {formatVND(m.commissionAmount)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  <tfoot className="bg-slate-100/80 font-bold border-t-2 border-slate-400">
+                    <tr>
+                      <td colSpan={8} className="px-2 py-2 text-right border-r border-slate-300">
+                        Cộng mục II ({priorPaidInPeriod.length} HĐ):
+                      </td>
+                      <td className="px-1 py-2 text-right border-r border-slate-300 payslip-nowrap-num">
+                        {formatVND(t2Fee)}
+                      </td>
+                      <td colSpan={2} className="px-1 py-2 border-r border-slate-300" />
+                      <td className="px-1 py-2 text-right text-emerald-800 payslip-nowrap-num">
+                        {formatVND(t2Comm)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+
+            {/* Signature Block — Perfectly Level 2-Column Baseline */}
+            <div
+              id="payslipSignatureBlock"
+              className="relative z-[5] grid grid-cols-2 gap-8 pt-3 text-center text-xs a4-avoid-break"
+            >
+              <div className="space-y-1 relative">
+                <div className="no-print mb-1.5 flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfileModal('personal')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 text-[10px] font-semibold transition cursor-pointer"
+                  >
+                    <Pencil className="w-2.5 h-2.5" />
+                    <span>Sửa người lập phiếu</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={updatingSig}
+                    onClick={() => setSigModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[10px] font-bold transition cursor-pointer disabled:opacity-60"
+                  >
+                    <Upload className="w-2.5 h-2.5" />
+                    <span>
+                      {targetProfile.preparerSignatureDataUrl ? 'Đổi chữ ký' : 'Add chữ ký'}
+                    </span>
+                  </button>
+                  {targetProfile.preparerSignatureDataUrl && (
+                    <button
+                      type="button"
+                      disabled={updatingSig}
+                      onClick={async () => {
+                        setUpdatingSig(true);
+                        try {
+                          await onSavePreparerSignature({
+                            preparerSignatureSigned: !targetProfile.preparerSignatureSigned,
+                          });
+                        } finally {
+                          setUpdatingSig(false);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold transition cursor-pointer disabled:opacity-60 ${
+                        targetProfile.preparerSignatureSigned
+                          ? 'bg-emerald-50 hover:bg-amber-50 text-emerald-700 hover:text-amber-700 border-emerald-200 hover:border-amber-300'
+                          : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs'
+                      }`}
+                      title={
+                        targetProfile.preparerSignatureSigned
+                          ? 'Nhấn để bỏ chữ ký khỏi phiếu lương'
+                          : 'Ký chữ ký đã lưu vào mục Người lập phiếu'
+                      }
+                    >
+                      {targetProfile.preparerSignatureSigned ? (
+                        <>
+                          <Check className="w-2.5 h-2.5" />
+                          <span>Đã ký · Bỏ ký</span>
+                        </>
+                      ) : (
+                        <>
+                          <PenTool className="w-2.5 h-2.5" />
+                          <span>Ký vào phiếu</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+                <div className="font-bold uppercase text-slate-900">Người lập phiếu</div>
+                <div className="text-[11px] font-semibold text-slate-600 min-h-[16px]">
+                  {targetProfile.jobTitle || '\u00A0'}
+                </div>
+                <div className="text-[11px] italic text-slate-500">(Ký và ghi rõ họ tên)</div>
+                <div className="h-16 flex items-center justify-center my-0.5">
+                  {targetProfile.preparerSignatureDataUrl && targetProfile.preparerSignatureSigned ? (
+                    <img
+                      src={targetProfile.preparerSignatureDataUrl}
+                      alt={`Chữ ký ${targetProfile.displayName || targetUsername}`}
+                      className="max-h-14 max-w-[180px] object-contain select-none"
+                    />
+                  ) : targetProfile.preparerSignatureDataUrl ? (
+                    <button
+                      type="button"
+                      disabled={updatingSig}
+                      onClick={async () => {
+                        setUpdatingSig(true);
+                        try {
+                          await onSavePreparerSignature({ preparerSignatureSigned: true });
+                        } finally {
+                          setUpdatingSig(false);
+                        }
+                      }}
+                      className="no-print px-3 py-1.5 rounded-lg border border-dashed border-emerald-400 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition disabled:opacity-60"
+                    >
+                      <PenTool className="w-3 h-3" />
+                      <span>Ký vào Người lập phiếu</span>
+                    </button>
+                  ) : null}
+                </div>
+                <div className="font-bold text-slate-950">
+                  {targetProfile.displayName || targetUsername}
+                </div>
+              </div>
+
+              <div className="space-y-1 relative">
+                <div className="no-print mb-1.5 flex items-center justify-center">
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfileModal('approver')}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700 border border-slate-200 text-[10px] font-semibold transition cursor-pointer"
+                  >
+                    <Pencil className="w-2.5 h-2.5" />
+                    <span>Sửa người ký duyệt</span>
+                  </button>
+                </div>
+                <div className="font-bold uppercase text-slate-900">
+                  {targetProfile.approverTitle || 'Xác nhận của Quản lý / Kế toán'}
+                </div>
+                <div className="text-[11px] font-semibold text-slate-600 min-h-[16px]">
+                  {targetProfile.approverJobTitle || '\u00A0'}
+                </div>
+                <div className="text-[11px] italic text-slate-500">
+                  (Ký, đóng dấu xác nhận đối soát)
+                </div>
+                <div className="h-16 my-0.5" />
+                <div
+                  className={
+                    targetProfile.approverName
+                      ? 'font-bold text-slate-950'
+                      : 'font-semibold text-slate-400'
+                  }
+                >
+                  {targetProfile.approverName || '....................................................'}
+                </div>
+              </div>
+            </div>
+
+            <div className="no-pdf relative z-[5] pt-2 border-t border-slate-200 flex items-center justify-between gap-2 text-[10px] text-slate-500">
+              <span>© Bản quyền hệ thống: {COPYRIGHT_WATERMARK_CANONICAL}</span>
+              <span>
+                Kỳ đối soát: {formatPeriodLabel(selectedYm)} · @{targetUsername || 'kiendt.stg'}
+              </span>
+            </div>
           </div>
         </div>
 

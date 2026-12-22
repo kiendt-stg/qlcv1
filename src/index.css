@@ -861,8 +861,20 @@ tr.data-row:hover td.sticky-col-stt {
 }
 
 #payslipPrintArea,
-#payslipPrintArea .bg-white {
+#payslipPrintArea .bg-white,
+#paymentNoticePrintArea,
+#paymentNoticePrintArea .bg-white {
   background-color: #ffffff !important;
+}
+
+.a4-preview-stage {
+  background-color: #eef2f6;
+  border: 1px solid #cbd5e1;
+}
+
+.a4-avoid-break {
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 
 .qr-light-frame,
@@ -881,22 +893,45 @@ tr.data-row:hover td.sticky-col-stt {
   white-space: nowrap;
 }
 
+/* Named A4 Page Rules: Landscape for Payslip, Portrait for Payment Notice */
+@page {
+  size: A4 landscape;
+  margin: 7mm 8mm;
+}
+@page payslip-a4 {
+  size: A4 landscape;
+  margin: 7mm 8mm;
+}
+@page notice-a4 {
+  size: A4 portrait;
+  margin: 10mm 11mm;
+}
+
 /* Payslip A4 Landscape Print Styles & Payment Notice A4 Portrait Print Styles */
 @media print {
-  @page {
-    size: A4 landscape;
-    margin: 7mm 8mm;
-  }
   html,
-  body {
+  body,
+  html.dark-theme,
+  body.dark-theme {
+    color-scheme: light !important;
     background: #ffffff !important;
+    color: #0f172a !important;
     height: auto !important;
     min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
     overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
   body * {
     visibility: hidden !important;
   }
+  .no-print {
+    display: none !important;
+  }
+
+  /* Isolate Payslip (A4 Landscape) */
   body:not([data-print-doc="payment-notice"]) #payslipModal,
   body:not([data-print-doc="payment-notice"]) #payslipPrintArea,
   body:not([data-print-doc="payment-notice"]) #payslipPrintArea * {
@@ -904,14 +939,13 @@ tr.data-row:hover td.sticky-col-stt {
   }
   body:not([data-print-doc="payment-notice"]) #payslipModal {
     position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    right: 0 !important;
-    bottom: auto !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
     background: #ffffff !important;
+    backdrop-filter: none !important;
     padding: 0 !important;
     margin: 0 !important;
     display: block !important;
@@ -921,6 +955,8 @@ tr.data-row:hover td.sticky-col-stt {
   body:not([data-print-doc="payment-notice"]) #payslipModalDialog {
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
     max-width: 100% !important;
     width: 100% !important;
     height: auto !important;
@@ -929,6 +965,7 @@ tr.data-row:hover td.sticky-col-stt {
     overflow: visible !important;
   }
 
+  /* Isolate Payment Notice (A4 Portrait) */
   body[data-print-doc="payment-notice"] #paymentNoticeModal,
   body[data-print-doc="payment-notice"] #paymentNoticePrintArea,
   body[data-print-doc="payment-notice"] #paymentNoticePrintArea * {
@@ -936,12 +973,13 @@ tr.data-row:hover td.sticky-col-stt {
   }
   body[data-print-doc="payment-notice"] #paymentNoticeModal {
     position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    right: 0 !important;
-    bottom: auto !important;
+    inset: 0 auto auto 0 !important;
+    width: 100% !important;
     height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
     background: #ffffff !important;
+    backdrop-filter: none !important;
     padding: 0 !important;
     margin: 0 !important;
     display: block !important;
@@ -951,18 +989,40 @@ tr.data-row:hover td.sticky-col-stt {
   body[data-print-doc="payment-notice"] #paymentNoticeModalDialog {
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
     max-width: 100% !important;
     width: 100% !important;
+    height: auto !important;
     padding: 0 !important;
     margin: 0 !important;
+    overflow: visible !important;
   }
-  .no-print {
-    display: none !important;
+
+  /* Strip screen-only paper tray chrome */
+  .a4-preview-stage {
+    background: transparent !important;
+    border: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    box-shadow: none !important;
   }
+
+  #payslipPrintArea {
+    page: payslip-a4;
+  }
+  #paymentNoticePrintArea {
+    page: notice-a4;
+  }
+
   #payslipPrintArea,
   #paymentNoticePrintArea {
     width: 100% !important;
+    min-width: 0 !important;
     max-width: 100% !important;
+    min-height: 0 !important;
     overflow: visible !important;
     margin: 0 !important;
     border: none !important;
@@ -971,15 +1031,16 @@ tr.data-row:hover td.sticky-col-stt {
     box-shadow: none !important;
     color: #0f172a !important;
     background: #ffffff !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
   #payslipPrintArea .overflow-x-auto,
   #paymentNoticePrintArea .overflow-x-auto {
     overflow: visible !important;
     max-width: 100% !important;
   }
-  #payslipPrintArea .truncate {
+  #payslipPrintArea .truncate,
+  #paymentNoticePrintArea .truncate {
     white-space: normal !important;
     overflow: visible !important;
     text-overflow: clip !important;
@@ -988,7 +1049,7 @@ tr.data-row:hover td.sticky-col-stt {
     width: 100% !important;
     min-width: 0 !important;
     table-layout: fixed !important;
-    font-size: 8.5pt !important;
+    font-size: 8.2pt !important;
     page-break-inside: auto;
   }
   #payslipPrintArea th,
@@ -1003,20 +1064,32 @@ tr.data-row:hover td.sticky-col-stt {
     word-break: normal !important;
   }
   #paymentNoticePrintArea table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed !important;
+    font-size: 9.5pt !important;
     page-break-inside: auto;
   }
   #payslipPrintArea thead,
   #paymentNoticePrintArea thead {
     display: table-header-group;
   }
+  #payslipPrintArea tfoot,
+  #paymentNoticePrintArea tfoot {
+    display: table-row-group;
+  }
   #payslipPrintArea tr,
   #paymentNoticePrintArea tr {
+    break-inside: avoid;
     page-break-inside: avoid;
     page-break-after: auto;
   }
-  #payslipSignatureBlock {
-    break-inside: avoid;
-    page-break-inside: avoid;
+  #payslipSignatureBlock,
+  #paymentNoticeSignatureBlock,
+  .a4-avoid-break,
+  [data-pdf-block] {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }
 
@@ -1735,6 +1808,10 @@ body.dark-theme {
 }
 
 /* Preserve Crisp White Paper Look Inside A4 Payslip & Payment Notice Previews */
+.dark-theme .a4-preview-stage {
+  background-color: #0b1220 !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+}
 .dark-theme #payslipPrintArea,
 .dark-theme #paymentNoticePrintArea {
   background-color: #ffffff !important;
@@ -1758,15 +1835,22 @@ body.dark-theme {
 .dark-theme #payslipPrintArea .text-slate-700,
 .dark-theme #payslipPrintArea .text-slate-600,
 .dark-theme #payslipPrintArea .text-slate-500,
+.dark-theme #payslipPrintArea .text-slate-400,
 .dark-theme #paymentNoticePrintArea .text-slate-700,
 .dark-theme #paymentNoticePrintArea .text-slate-600,
-.dark-theme #paymentNoticePrintArea .text-slate-500 {
+.dark-theme #paymentNoticePrintArea .text-slate-500,
+.dark-theme #paymentNoticePrintArea .text-slate-400 {
   color: #475569 !important;
 }
+.dark-theme #payslipPrintArea .text-blue-900,
+.dark-theme #payslipPrintArea .text-blue-800,
 .dark-theme #payslipPrintArea .text-blue-700,
+.dark-theme #payslipPrintArea .text-\[\#005aab\],
+.dark-theme #paymentNoticePrintArea .text-blue-900,
+.dark-theme #paymentNoticePrintArea .text-blue-800,
 .dark-theme #paymentNoticePrintArea .text-blue-700,
 .dark-theme #paymentNoticePrintArea .text-\[\#005aab\] {
-  color: #1d4ed8 !important;
+  color: #005aab !important;
 }
 .dark-theme #payslipPrintArea .bg-white,
 .dark-theme #paymentNoticePrintArea .bg-white {
@@ -1774,22 +1858,63 @@ body.dark-theme {
   color: #0f172a !important;
 }
 .dark-theme #payslipPrintArea .bg-slate-50,
+.dark-theme #payslipPrintArea .bg-slate-50\/50,
+.dark-theme #payslipPrintArea .bg-slate-50\/70,
+.dark-theme #payslipPrintArea .bg-slate-50\/80,
 .dark-theme #payslipPrintArea .bg-slate-50\/90,
 .dark-theme #payslipPrintArea .bg-slate-100,
+.dark-theme #payslipPrintArea .bg-slate-100\/80,
 .dark-theme #paymentNoticePrintArea .bg-slate-50,
-.dark-theme #paymentNoticePrintArea .bg-slate-100 {
+.dark-theme #paymentNoticePrintArea .bg-slate-50\/70,
+.dark-theme #paymentNoticePrintArea .bg-slate-50\/80,
+.dark-theme #paymentNoticePrintArea .bg-slate-100,
+.dark-theme #paymentNoticePrintArea .bg-slate-100\/80,
+.dark-theme #payslipPrintArea tfoot,
+.dark-theme #payslipPrintArea tfoot tr,
+.dark-theme #payslipPrintArea tfoot td,
+.dark-theme #paymentNoticePrintArea tfoot,
+.dark-theme #paymentNoticePrintArea tfoot tr,
+.dark-theme #paymentNoticePrintArea tfoot td {
   background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+.dark-theme #payslipPrintArea thead,
+.dark-theme #payslipPrintArea thead tr,
+.dark-theme #payslipPrintArea thead th,
+.dark-theme #paymentNoticePrintArea thead,
+.dark-theme #paymentNoticePrintArea thead tr,
+.dark-theme #paymentNoticePrintArea thead th {
+  background-color: #f1f5f9 !important;
   color: #0f172a !important;
 }
 .dark-theme #payslipPrintArea .border-slate-200,
 .dark-theme #payslipPrintArea .border-slate-200\/80,
 .dark-theme #payslipPrintArea .border-slate-300,
+.dark-theme #payslipPrintArea .divide-slate-200 > * + *,
 .dark-theme #paymentNoticePrintArea .border-slate-200,
-.dark-theme #paymentNoticePrintArea .border-slate-300 {
+.dark-theme #paymentNoticePrintArea .border-slate-300,
+.dark-theme #paymentNoticePrintArea .divide-slate-200 > * + * {
   border-color: #cbd5e1 !important;
+}
+.dark-theme #payslipPrintArea .bg-blue-50,
+.dark-theme #payslipPrintArea .bg-blue-50\/60,
+.dark-theme #payslipPrintArea .bg-blue-50\/70,
+.dark-theme #paymentNoticePrintArea .bg-blue-50,
+.dark-theme #paymentNoticePrintArea .bg-blue-50\/60,
+.dark-theme #paymentNoticePrintArea .bg-blue-50\/70 {
+  background-color: #eff6ff !important;
+}
+.dark-theme #payslipPrintArea .border-slate-400,
+.dark-theme #paymentNoticePrintArea .border-slate-400 {
+  border-color: #94a3b8 !important;
+}
+.dark-theme #payslipPrintArea .border-\[\#005aab\],
+.dark-theme #paymentNoticePrintArea .border-\[\#005aab\] {
+  border-color: #005aab !important;
 }
 .dark-theme #payslipPrintArea .bg-indigo-50\/70 {
   background-color: #eef2ff !important;
+  border-color: #c7d2fe !important;
 }
 .dark-theme #payslipPrintArea .text-indigo-900,
 .dark-theme #payslipPrintArea .text-indigo-800,
@@ -1798,6 +1923,7 @@ body.dark-theme {
 }
 .dark-theme #payslipPrintArea .bg-emerald-50\/70 {
   background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
 }
 .dark-theme #payslipPrintArea .text-emerald-800,
 .dark-theme #payslipPrintArea .text-emerald-700,
@@ -1817,8 +1943,10 @@ body.dark-theme {
   background-color: #e2e8f0 !important;
   color: #334155 !important;
 }
-.dark-theme #payslipPrintArea .bg-amber-50\/80 {
+.dark-theme #payslipPrintArea .bg-amber-50\/80,
+.dark-theme #paymentNoticePrintArea .bg-amber-50\/80 {
   background-color: #fffbeb !important;
+  border-color: #fde68a !important;
 }
 
 /* Official Google Sign-In Material Button */
@@ -3289,3 +3417,52 @@ body.dark-theme {
     animation: none !important;
   }
 }
+
+/* Compact Focus & Smooth Scroll Mode (reduces motion, accelerates large table/card scrolling) */
+.compact-smooth-mode button,
+.compact-smooth-mode a,
+.compact-smooth-mode select,
+.compact-smooth-mode summary,
+.compact-smooth-mode .interactive-tile,
+.compact-smooth-mode .studio-card-item,
+.compact-smooth-mode .studio-kpi-card,
+.compact-smooth-mode .table-scroll-container tbody tr {
+  transition-duration: 90ms !important;
+}
+
+.compact-smooth-mode .animate-dashboard-enter,
+.compact-smooth-mode .animate-tab-panel,
+.compact-smooth-mode .animate-collapse-reveal,
+.compact-smooth-mode .boat-stagger > *,
+.compact-smooth-mode .vnpt-cta-halo,
+.compact-smooth-mode .vnpt-badge-wiggle,
+.compact-smooth-mode .vnpt-tab-pop {
+  animation: none !important;
+}
+
+.compact-smooth-mode .studio-scroll-reveal {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+}
+
+.compact-smooth-mode .interactive-tile::before,
+.compact-smooth-mode .interactive-tile::after {
+  display: none !important;
+}
+
+.compact-smooth-mode .studio-card-item:hover,
+.compact-smooth-mode .interactive-tile:hover:not(:disabled) {
+  transform: none !important;
+}
+
+.table-scroll-container tbody tr.data-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
+.mobile-contract-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 156px;
+}
+

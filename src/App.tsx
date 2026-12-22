@@ -6,6 +6,9 @@ import {
   BarChart3,
   BellRing,
   Bot,
+  Building2,
+  Calculator,
+  Calendar,
   CalendarCheck,
   CalendarRange,
   Camera,
@@ -26,17 +29,21 @@ import {
   FolderArchive,
   HardDrive,
   Hash,
+  IdCard,
   Inbox,
   Layers,
   LayoutDashboard,
   LayoutGrid,
   Loader2,
   Lock,
+  Maximize2,
   Menu,
+  Minimize2,
   Moon,
   PanelRightOpen,
   Paperclip,
   Pencil,
+  Phone,
   PieChart,
   PlusCircle,
   Printer,
@@ -59,10 +66,19 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AdminMembersModal } from './components/AdminMembersModal';
 import { AuthorInfoModal } from './components/AuthorInfoModal';
 import { AuthScreen } from './components/AuthScreen';
+import {
+  BackupRestoreMode,
+  BackupSnapshotModal,
+  WorkspaceBackupPayload,
+} from './components/BackupSnapshotModal';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ContractDetailDrawer } from './components/ContractDetailDrawer';
+import {
+  Customer360Modal,
+  Customer360Target,
+} from './components/Customer360Modal';
 import {
   CustomerDirectoryModal,
   SaveCustomerDirectoryPayload,
@@ -70,6 +86,7 @@ import {
 import { CustomOptionModal } from './components/CustomOptionModal';
 import { DebtStatusModal } from './components/DebtStatusModal';
 import { DesktopMiniRail } from './components/DesktopMiniRail';
+import { DigitalCardModal } from './components/DigitalCardModal';
 import { DriveModal } from './components/DriveModal';
 import { ExcelExportModal } from './components/ExcelExportModal';
 import { AdminPortalTab, LeftSidebarDrawer } from './components/LeftSidebarDrawer';
@@ -78,7 +95,13 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PaymentNoticeModal } from './components/PaymentNoticeModal';
 import { PaymentQrModal } from './components/PaymentQrModal';
 import { PayslipModal } from './components/PayslipModal';
+import { PreCloseAuditModal } from './components/PreCloseAuditModal';
 import { ProfileInfoModal } from './components/ProfileInfoModal';
+import {
+  QuickVatCalcDraftPrefill,
+  QuickVatCalcModal,
+} from './components/QuickVatCalcModal';
+import { runPreCloseAudit } from './utils/preCloseAudit';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RecordAttachmentsModal } from './components/RecordAttachmentsModal';
 import { DraftConversionPrefill, RecordModal } from './components/RecordModal';
@@ -150,6 +173,7 @@ import {
 import {
   ADMIN_SUPPORT_PHONE,
   AUTO_SYNC_INTERVAL_MS,
+  COMPACT_FOCUS_MODE_STORAGE_KEY,
   CONTRACT_DATE_SORT_STORAGE_KEY,
   DASHBOARD_CHARTS_OPEN_KEY,
   DEFAULT_DOC_STATUSES,
@@ -335,10 +359,110 @@ const InlineTextCell: React.FC<InlineTextCellProps> = ({
         if (e.key === 'Enter') {
           e.preventDefault();
           (e.currentTarget as HTMLInputElement).blur();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          setDraft(value);
+          isFocusedRef.current = false;
+          (e.currentTarget as HTMLInputElement).blur();
         }
       }}
       className={className}
     />
+  );
+};
+
+interface InlineDateQuickCellProps {
+  isoValue: string;
+  placeholder?: string;
+  disabled?: boolean;
+  title?: string;
+  inputClassName?: string;
+  onCommit: (nextVal: string) => void;
+  onQuickToday?: () => string | void;
+}
+
+const InlineDateQuickCell: React.FC<InlineDateQuickCellProps> = ({
+  isoValue,
+  placeholder = 'dd/mm/yyyy',
+  disabled,
+  title,
+  inputClassName = '',
+  onCommit,
+  onQuickToday,
+}) => {
+  const formatted = isoValue ? formatDateVN(isoValue) : '';
+  const [draft, setDraft] = useState(formatted);
+  const isFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!isFocusedRef.current) {
+      setDraft(formatted);
+    }
+  }, [formatted]);
+
+  const handleBlur = () => {
+    isFocusedRef.current = false;
+    if (draft !== formatted) {
+      onCommit(draft);
+    }
+  };
+
+  return (
+    <div className="relative flex items-center w-full">
+      <input
+        type="text"
+        inputMode="numeric"
+        value={draft}
+        placeholder={placeholder}
+        maxLength={10}
+        disabled={disabled}
+        title={title}
+        onFocus={() => {
+          isFocusedRef.current = true;
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onDoubleClick={(e) => {
+          if (disabled || !onQuickToday) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const next = onQuickToday();
+          if (typeof next === 'string') setDraft(next);
+        }}
+        onBlur={handleBlur}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            (e.currentTarget as HTMLInputElement).blur();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            setDraft(formatted);
+            isFocusedRef.current = false;
+            (e.currentTarget as HTMLInputElement).blur();
+          }
+        }}
+        className={`${inputClassName} pr-5`}
+      />
+      {!disabled && (
+        <label
+          title="Chọn ngày trực tiếp trên lịch"
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-1 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#005aab] cursor-pointer p-0.5 flex items-center justify-center"
+        >
+          <Calendar className="w-3 h-3" />
+          <input
+            type="date"
+            tabIndex={-1}
+            value={isoValue || ''}
+            onChange={(e) => {
+              const iso = e.target.value;
+              setDraft(iso ? formatDateVN(iso) : '');
+              onCommit(iso);
+            }}
+            className="sr-only"
+          />
+        </label>
+      )}
+    </div>
   );
 };
 
@@ -497,17 +621,73 @@ export default function App() {
     }
     return KPI_METRICS_CONFIG.filter((m) => m.defaultVisible).map((m) => m.id);
   });
+  const [compactFocusMode, setCompactFocusMode] = useState<boolean>(
+    () => safeStorage.getItem(COMPACT_FOCUS_MODE_STORAGE_KEY) !== 'false'
+  );
   const [isKpiCollapsed, setIsKpiCollapsed] = useState<boolean>(
-    () => safeStorage.getItem(KPI_COLLAPSED_STORAGE_KEY) === 'true'
+    () => safeStorage.getItem(KPI_COLLAPSED_STORAGE_KEY) !== 'false'
   );
   const [dashboardChartsOpen, setDashboardChartsOpen] = useState<boolean>(
     () => safeStorage.getItem(DASHBOARD_CHARTS_OPEN_KEY) === 'true'
   );
+  const [autoOpenCameraInModal, setAutoOpenCameraInModal] = useState(false);
   const [flashedKpiId, setFlashedKpiId] = useState<KpiMetricId | null>(null);
   const kpiFlashTimerRef = useRef<number | null>(null);
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
   const [todayFocusCollapsed, setTodayFocusCollapsed] = useState<boolean>(
     () => safeStorage.getItem('vnpt_today_focus_collapsed_v2') !== 'false'
+  );
+
+  const toggleCompactFocusMode = useCallback(() => {
+    setCompactFocusMode((prev) => {
+      const next = !prev;
+      safeStorage.setItem(COMPACT_FOCUS_MODE_STORAGE_KEY, String(next));
+      if (next) {
+        setIsKpiCollapsed(true);
+        safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, 'true');
+        setDashboardChartsOpen(false);
+        safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'false');
+      }
+      return next;
+    });
+  }, []);
+
+  const customerPhoneLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sc of savedCustomers) {
+      const phone = String(sc.customerPhone || '').trim();
+      if (!phone) continue;
+      if (sc.taxId) map.set(`tax:${sc.taxId.trim().toLowerCase()}`, phone);
+      if (sc.customerName) map.set(`name:${sc.customerName.trim().toLowerCase()}`, phone);
+    }
+    for (const r of records) {
+      const phone = String(r.customerPhone || r.handoverContactPhone || '').trim();
+      if (!phone) continue;
+      if (r.taxId && !map.has(`tax:${r.taxId.trim().toLowerCase()}`)) {
+        map.set(`tax:${r.taxId.trim().toLowerCase()}`, phone);
+      }
+      if (r.customerName && !map.has(`name:${r.customerName.trim().toLowerCase()}`)) {
+        map.set(`name:${r.customerName.trim().toLowerCase()}`, phone);
+      }
+    }
+    return map;
+  }, [savedCustomers, records]);
+
+  const resolveCustomerPhone = useCallback(
+    (rec: ContractRecord): string => {
+      const direct = String(rec.customerPhone || rec.handoverContactPhone || '').trim();
+      if (direct) return direct;
+      if (rec.taxId) {
+        const byTax = customerPhoneLookup.get(`tax:${rec.taxId.trim().toLowerCase()}`);
+        if (byTax) return byTax;
+      }
+      if (rec.customerName) {
+        const byName = customerPhoneLookup.get(`name:${rec.customerName.trim().toLowerCase()}`);
+        if (byName) return byName;
+      }
+      return '';
+    },
+    [customerPhoneLookup]
   );
 
   // Filters
@@ -658,6 +838,11 @@ export default function App() {
   const [wordExportRecord, setWordExportRecord] = useState<ContractRecord | null>(null);
   const [attachmentRecord, setAttachmentRecord] = useState<ContractRecord | null>(null);
   const [customerDirModalOpen, setCustomerDirModalOpen] = useState(false);
+  const [customer360Target, setCustomer360Target] = useState<Customer360Target | null>(null);
+  const [preCloseAuditOpen, setPreCloseAuditOpen] = useState(false);
+  const [digitalCardModalOpen, setDigitalCardModalOpen] = useState(false);
+  const [quickVatCalcOpen, setQuickVatCalcOpen] = useState(false);
+  const [backupSnapshotModalOpen, setBackupSnapshotModalOpen] = useState(false);
   const [authorModalOpen, setAuthorModalOpen] = useState(false);
   const [prefillCustomerForModal, setPrefillCustomerForModal] =
     useState<CustomerDirectoryItem | null>(null);
@@ -979,6 +1164,11 @@ export default function App() {
     setWordExportRecord(null);
     setAttachmentRecord(null);
     setCustomerDirModalOpen(false);
+    setCustomer360Target(null);
+    setPreCloseAuditOpen(false);
+    setDigitalCardModalOpen(false);
+    setQuickVatCalcOpen(false);
+    setBackupSnapshotModalOpen(false);
     setPrefillCustomerForModal(null);
     setPrefillInvoiceForModal(null);
     setPrefillDraftForModal(null);
@@ -1925,6 +2115,14 @@ export default function App() {
     return { inMonthCount, carryOverUnpaidCount, priorPaidNowCount };
   }, [records, selectedPeriod]);
 
+  const preCloseAuditReport = useMemo(() => {
+    const periodRecords =
+      selectedPeriod === 'ALL'
+        ? records
+        : records.filter((rec) => isRecordVisibleInPeriod(rec, selectedPeriod));
+    return runPreCloseAudit(periodRecords, records, savedCustomers, selectedPeriod);
+  }, [records, savedCustomers, selectedPeriod]);
+
   // Filtered records & totals
   const filteredRecords = useMemo(() => {
     const kw = filterKeyword.trim().toLowerCase();
@@ -2197,6 +2395,15 @@ export default function App() {
       if (field === 'invoiceDate' && !nextIso) {
         updated.invoiceNo = '';
       }
+      if (
+        field === 'paymentDate' &&
+        nextIso &&
+        (!updated.invoiceDate || !updated.invoiceDate.trim()) &&
+        canEditInvoiceDate(rec, lockedPeriods) &&
+        !isPeriodLocked(getYearMonth(nextIso), lockedPeriods)
+      ) {
+        updated.invoiceDate = nextIso;
+      }
     } else if (field === 'serviceTaxOverride') {
       const curMetrics = computeRecordMetrics(rec, selectedPeriod);
       const trimmed = rawValue.trim();
@@ -2254,8 +2461,22 @@ export default function App() {
           delete updated.serviceTaxOverride;
         }
       }
-    } else if (field === 'docStatus' || field === 'invoiceNo') {
-      updated[field] = rawValue.trim();
+    } else if (field === 'docStatus') {
+      updated.docStatus = rawValue.trim();
+    } else if (field === 'invoiceNo') {
+      const cleanInvNo = rawValue.trim();
+      updated.invoiceNo = cleanInvNo;
+      if (cleanInvNo && (!updated.invoiceDate || !updated.invoiceDate.trim())) {
+        const autoInvIso = getDefaultDateInPeriod(selectedPeriod);
+        if (isPeriodLocked(getYearMonth(autoInvIso), lockedPeriods)) {
+          showToast(
+            `Kỳ lương tháng ${formatPeriodLabel(getYearMonth(autoInvIso))} đã Chốt sổ, không thể tự điền ngày xuất HĐ.`,
+            'error'
+          );
+          return;
+        }
+        updated.invoiceDate = autoInvIso;
+      }
     } else if (field === 'contractNumber') {
       const cleanNo = rawValue.trim();
       if (cleanNo) {
@@ -2272,7 +2493,32 @@ export default function App() {
       .sort(compareRecordsByContractDateAsc);
     setRecords(nextRecords);
     await executeCloudMutation({ type: 'upsertRecord', record: updated });
-    if (field === 'contractNumber') {
+    if (field === 'invoiceNo') {
+      const cleanInvNo = rawValue.trim();
+      const autoFilledDate = cleanInvNo && (!rec.invoiceDate || !rec.invoiceDate.trim());
+      showToast(
+        cleanInvNo
+          ? autoFilledDate
+            ? `Đã lưu Số HĐ "${cleanInvNo}" (tự điền ngày xuất ${formatDateVN(updated.invoiceDate)}).`
+            : `Đã lưu Số HĐ "${cleanInvNo}".`
+          : 'Đã xóa Số hóa đơn.',
+        'success'
+      );
+    } else if (field === 'paymentDate') {
+      showToast(
+        updated.paymentDate
+          ? `Đã lưu ngày thanh toán ${formatDateVN(updated.paymentDate)}.`
+          : 'Đã xóa ngày thanh toán.',
+        updated.paymentDate ? 'success' : 'info'
+      );
+    } else if (field === 'invoiceDate') {
+      showToast(
+        updated.invoiceDate
+          ? `Đã lưu ngày xuất HĐ ${formatDateVN(updated.invoiceDate)}.`
+          : 'Đã xóa ngày xuất hóa đơn.',
+        updated.invoiceDate ? 'success' : 'info'
+      );
+    } else if (field === 'contractNumber') {
       const cleanNo = rawValue.trim();
       let touched = false;
       for (const gc of generatedContracts) {
@@ -3928,12 +4174,9 @@ export default function App() {
 
     const currentlyPaid = Boolean(rec.paymentDate && rec.paymentDate.trim());
     const hasInvoiceDate = Boolean(rec.invoiceDate && rec.invoiceDate.trim());
-    if (!currentlyPaid && !hasInvoiceDate) {
-      showToast('Chưa có ngày hóa đơn — không thể xác nhận thanh toán.', 'warning');
-      return;
-    }
 
     let nextPayDate = '';
+    let nextInvoiceDate = rec.invoiceDate || '';
     if (!currentlyPaid) {
       const targetISO = getDefaultDateInPeriod(selectedPeriod);
       const targetPeriod = getYearMonth(targetISO);
@@ -3944,9 +4187,18 @@ export default function App() {
         );
         return;
       }
+      if (!hasInvoiceDate) {
+        if (!canEditInvoiceDate(rec, lockedPeriods)) {
+          showToast('Chưa có ngày hóa đơn — không thể xác nhận thanh toán.', 'warning');
+          return;
+        }
+        nextInvoiceDate = targetISO;
+      }
       nextPayDate = targetISO;
       showToast(
-        `Đã chuyển sang Đã TT • Ngày thanh toán: ${formatDateVN(targetISO)} (Tính HH kỳ T${formatPeriodLabel(targetPeriod)})`,
+        !hasInvoiceDate
+          ? `Đã thu hôm nay (${formatDateVN(targetISO)}) & tự điền ngày xuất HĐ.`
+          : `Đã chuyển sang Đã TT • Ngày thanh toán: ${formatDateVN(targetISO)} (Tính HH kỳ T${formatPeriodLabel(targetPeriod)})`,
         'success'
       );
     } else {
@@ -3955,6 +4207,7 @@ export default function App() {
 
     const updatedRecord: ContractRecord = {
       ...rec,
+      invoiceDate: nextInvoiceDate,
       paymentDate: nextPayDate,
       updatedAt: new Date().toISOString(),
     };
@@ -3980,7 +4233,6 @@ export default function App() {
     }
     const targetVN = formatDateVN(targetIso);
     void handleInlineFieldUpdate(rec.id, 'invoiceDate', targetIso);
-    showToast(`Đã điền ngày xuất hóa đơn (${targetVN}).`, 'success');
     return targetVN;
   };
 
@@ -3989,8 +4241,9 @@ export default function App() {
       showToast('Kỳ thanh toán của hợp đồng này đã Chốt sổ. Không thể chỉnh sửa trực tiếp.', 'warning');
       return;
     }
-    if (!rec.invoiceDate || !rec.invoiceDate.trim()) {
-      showToast('Chưa có ngày hóa đơn — không thể xác nhận thanh toán.', 'warning');
+    const hasInvoiceDate = Boolean(rec.invoiceDate && rec.invoiceDate.trim());
+    if (!hasInvoiceDate && !canEditInvoiceDate(rec, lockedPeriods)) {
+      showToast('Kỳ hóa đơn của hợp đồng này đã Chốt sổ — không thể tự điền ngày xuất hóa đơn.', 'warning');
       return;
     }
     const targetIso = getDefaultDateInPeriod(selectedPeriod);
@@ -4003,7 +4256,6 @@ export default function App() {
     }
     const targetVN = formatDateVN(targetIso);
     void handleInlineFieldUpdate(rec.id, 'paymentDate', targetIso);
-    showToast(`Đã điền ngày thanh toán (${targetVN}).`, 'success');
     return targetVN;
   };
 
@@ -4803,6 +5055,84 @@ export default function App() {
     showToast('Đã tạo file sao lưu dữ liệu thành công!', 'success');
   };
 
+  const handleRestoreBackup = async (
+    payload: WorkspaceBackupPayload,
+    mode: BackupRestoreMode
+  ) => {
+    let nextRecords: ContractRecord[];
+    let nextCustomers: SavedCustomerEntry[];
+    let nextServices: string[];
+    let nextDocStatuses: string[];
+    let nextLockedPeriods: Record<string, boolean>;
+
+    if (mode === 'replace') {
+      nextRecords = [...payload.records].sort(compareRecordsByContractDateAsc);
+      nextCustomers = [...payload.savedCustomers];
+      nextServices = payload.services.length > 0 ? [...payload.services] : services;
+      nextDocStatuses = payload.docStatuses.length > 0 ? [...payload.docStatuses] : docStatuses;
+      nextLockedPeriods = { ...payload.lockedPeriods };
+    } else {
+      const recMap = new Map<string, ContractRecord>();
+      records.forEach((r) => recMap.set(r.id, r));
+      payload.records.forEach((r) => {
+        if (!recMap.has(r.id)) recMap.set(r.id, r);
+      });
+      nextRecords = Array.from(recMap.values()).sort(compareRecordsByContractDateAsc);
+
+      const custMap = new Map<string, SavedCustomerEntry>();
+      savedCustomers.forEach((c) => custMap.set(c.id, c));
+      payload.savedCustomers.forEach((c) => {
+        if (!custMap.has(c.id)) custMap.set(c.id, c);
+      });
+      nextCustomers = Array.from(custMap.values());
+
+      nextServices = Array.from(new Set([...services, ...payload.services]));
+      nextDocStatuses = Array.from(new Set([...docStatuses, ...payload.docStatuses]));
+      nextLockedPeriods = { ...lockedPeriods, ...payload.lockedPeriods };
+    }
+
+    setRecords(nextRecords);
+    setSavedCustomers(nextCustomers);
+    setServices(nextServices);
+    setDocStatuses(nextDocStatuses);
+    setLockedPeriods(nextLockedPeriods);
+
+    await executeCloudMutation({
+      type: 'updateFields',
+      fields: {
+        records: nextRecords,
+        savedCustomers: nextCustomers,
+        services: nextServices,
+        docStatuses: nextDocStatuses,
+        lockedPeriods: nextLockedPeriods,
+      },
+    });
+
+    showToast(
+      mode === 'replace'
+        ? `Đã khôi phục nguyên trạng ${nextRecords.length} hợp đồng & ${nextCustomers.length} khách hàng!`
+        : `Đã gộp an toàn dữ liệu sao lưu (tổng ${nextRecords.length} hợp đồng & ${nextCustomers.length} khách hàng)!`,
+      'success'
+    );
+  };
+
+  const handleCreateContractFromVatCalc = (prefill: QuickVatCalcDraftPrefill) => {
+    setEditingRecord(null);
+    setPrefillCustomerForModal(null);
+    setPrefillInvoiceForModal(null);
+    setPrefillQuoteForModal(null);
+    setPrefillDraftForModal({
+      customerName: '',
+      taxId: '',
+      serviceQty: Math.max(1, prefill.serviceQty),
+      feePreTax: Math.max(0, prefill.feePreTax),
+      equipmentFee: Math.max(0, prefill.equipmentFee),
+      equipmentQty: prefill.equipmentFee > 0 ? 1 : 0,
+      note: `Tính từ máy tính VAT (${prefill.taxRatePct}%)`,
+    });
+    setRecordModalOpen(true);
+  };
+
   const toggleMobileCard = useCallback((id: string) => {
     setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
@@ -4984,6 +5314,9 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        setQuickVatCalcOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', handleGlobalShortcut);
@@ -5040,11 +5373,11 @@ export default function App() {
 
   const tableHScroll = useTableHorizontalScroll(
     tableScrollRef,
-    `${displayMode}-${filteredRecords.length}-${workspaceMenu}-${isKpiCollapsed}`
+    `${displayMode}-${filteredRecords.length}-${workspaceMenu}-${isKpiCollapsed}-${compactFocusMode}`
   );
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className={`min-h-screen flex flex-col ${compactFocusMode ? 'compact-smooth-mode' : ''}`}>
       <ToastContainer toasts={toasts} />
       <OfflineIndicator />
 
@@ -5183,6 +5516,11 @@ export default function App() {
         generatedContractsCount={generatedContracts.length}
         wordTemplatesCount={contractWordTemplatesCount}
         draftInvoiceTemplatesCount={draftInvoiceTemplatesCount}
+        compactFocusMode={compactFocusMode}
+        onToggleCompactFocusMode={toggleCompactFocusMode}
+        onOpenQuickVatCalc={() => setQuickVatCalcOpen(true)}
+        onOpenDigitalCard={() => setDigitalCardModalOpen(true)}
+        onOpenBackupSnapshots={() => setBackupSnapshotModalOpen(true)}
       />
 
       {/* Hidden Excel File Input (triggered from Left Sidebar Drawer) */}
@@ -5200,8 +5538,8 @@ export default function App() {
         {...dashBarEventProps}
         className="workspace-header boat-dashboard-bar boat-dashboard-bar--header sticky top-0 z-30"
       >
-        <VnptHeaderAmbientIcons />
-        <WorkspaceScrollProgressBar />
+        {!compactFocusMode && <VnptHeaderAmbientIcons />}
+        {!compactFocusMode && <WorkspaceScrollProgressBar />}
         <div className="relative z-10 max-w-[2400px] mx-auto px-2.5 sm:px-4 lg:px-5 2xl:px-6 h-12 flex items-center justify-between gap-2 sm:gap-2.5">
           {/* Brand + Drawer Trigger */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
@@ -5672,6 +6010,31 @@ export default function App() {
               <PWAInstallButton compact />
             </div>
 
+            {Boolean(activeUsername && !isRestoringSession && !isAdminPortalMode) && (
+              <button
+                type="button"
+                onClick={toggleCompactFocusMode}
+                title={
+                  compactFocusMode
+                    ? 'Đang ở chế độ Giao diện Gọn (nhẹ, mượt, ẩn cột phụ & biểu đồ) — Nhấn để mở Đầy đủ'
+                    : 'Đang ở chế độ Đầy đủ — Nhấn để chuyển sang Giao diện Gọn cho nhẹ & mượt hơn'
+                }
+                aria-pressed={compactFocusMode}
+                className={`h-8 px-2 sm:px-2.5 inline-flex items-center justify-center gap-1 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
+                  compactFocusMode
+                    ? 'bg-emerald-400/20 hover:bg-emerald-400/30 text-emerald-100 border-emerald-300/40'
+                    : 'header-action-btn border-transparent'
+                }`}
+              >
+                {compactFocusMode ? (
+                  <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline">{compactFocusMode ? 'Gọn' : 'Đầy đủ'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               {...dashBarEventProps}
@@ -5827,6 +6190,11 @@ export default function App() {
           }}
           onOpenProfileModal={() => setProfileModalState({ open: true, focus: 'personal' })}
           onLogout={handleLogout}
+          compactFocusMode={compactFocusMode}
+          onToggleCompactFocusMode={toggleCompactFocusMode}
+          onOpenQuickVatCalc={() => setQuickVatCalcOpen(true)}
+          onOpenDigitalCard={() => setDigitalCardModalOpen(true)}
+          onOpenBackupSnapshots={() => setBackupSnapshotModalOpen(true)}
         />
 
       {/* MAIN DASHBOARD & TABLE CONTENT */}
@@ -6811,48 +7179,51 @@ export default function App() {
           />
         ) : (
           <>
-        {/* 0. TODAY PRIORITY STRIP */}
-        <TodayFocusStrip
-          records={records}
-          collapsed={todayFocusCollapsed}
-          onToggleCollapse={() => {
-            setTodayFocusCollapsed((prev) => {
-              const next = !prev;
-              safeStorage.setItem('vnpt_today_focus_collapsed_v2', String(next));
-              return next;
-            });
-          }}
-          activeInvoiceFilter={filterInvoiceStatus}
-          activePaymentFilter={filterPaymentStatus}
-          pendingChatbotCount={routedPersonalContracts.length}
-          isAdminUser={isAdminUser}
-          onFilterUnbilled={() => {
-            if (filterInvoiceStatus === 'UNBILLED') {
-              setFilterInvoiceStatus('ALL');
-            } else {
-              setSelectedPeriod('ALL');
-              setFilterInvoiceStatus('UNBILLED');
-              setFilterPaymentStatus('ALL');
+        {/* 0. TODAY PRIORITY STRIP (hidden in Compact Focus Mode for clean, distraction-free view) */}
+        {!compactFocusMode && (
+          <TodayFocusStrip
+            records={records}
+            collapsed={todayFocusCollapsed}
+            onToggleCollapse={() => {
+              setTodayFocusCollapsed((prev) => {
+                const next = !prev;
+                safeStorage.setItem('vnpt_today_focus_collapsed_v2', String(next));
+                return next;
+              });
+            }}
+            activeInvoiceFilter={filterInvoiceStatus}
+            activePaymentFilter={filterPaymentStatus}
+            pendingChatbotCount={routedPersonalContracts.length}
+            isAdminUser={isAdminUser}
+            onFilterUnbilled={() => {
+              if (filterInvoiceStatus === 'UNBILLED') {
+                setFilterInvoiceStatus('ALL');
+              } else {
+                setSelectedPeriod('ALL');
+                setFilterInvoiceStatus('UNBILLED');
+                setFilterPaymentStatus('ALL');
+              }
+            }}
+            onFilterUnpaid={() => {
+              if (filterInvoiceStatus === 'BILLED' && filterPaymentStatus === 'UNPAID') {
+                setFilterInvoiceStatus('ALL');
+                setFilterPaymentStatus('ALL');
+              } else {
+                setSelectedPeriod('ALL');
+                setFilterInvoiceStatus('BILLED');
+                setFilterPaymentStatus('UNPAID');
+              }
+            }}
+            onOpenDebtModal={() => setDebtModalOpen(true)}
+            onOpenRenewalModal={() => setRenewalModalOpen(true)}
+            onOpenChatbotContracts={
+              !isAdminUser ? () => setChatbotContractsModalOpen(true) : undefined
             }
-          }}
-          onFilterUnpaid={() => {
-            if (filterInvoiceStatus === 'BILLED' && filterPaymentStatus === 'UNPAID') {
-              setFilterInvoiceStatus('ALL');
-              setFilterPaymentStatus('ALL');
-            } else {
-              setSelectedPeriod('ALL');
-              setFilterInvoiceStatus('BILLED');
-              setFilterPaymentStatus('UNPAID');
-            }
-          }}
-          onOpenDebtModal={() => setDebtModalOpen(true)}
-          onOpenRenewalModal={() => setRenewalModalOpen(true)}
-          onOpenChatbotContracts={
-            !isAdminUser ? () => setChatbotContractsModalOpen(true) : undefined
-          }
-        />
+          />
+        )}
 
-        {/* 1. KPI SUMMARY LEDGER STRIP */}
+        {/* 1. KPI SUMMARY LEDGER STRIP (hidden by default in Compact Mode when collapsed; 1-click toggle restores anytime) */}
+        {(!compactFocusMode || !isKpiCollapsed || dashboardChartsOpen) && (
         <ScrollReveal direction="up" className="shrink-0">
         <section className="studio-surface relative shrink-0">
           <div
@@ -7279,6 +7650,7 @@ export default function App() {
           )}
         </section>
         </ScrollReveal>
+        )}
 
         {/* 2. CLEAN SEARCH, PERIOD & DISPLAY BAR */}
         <ScrollReveal direction="up" delayMs={40} className="shrink-0">
@@ -7694,6 +8066,27 @@ export default function App() {
               </span>
               <button
                 type="button"
+                onClick={() => setPreCloseAuditOpen(true)}
+                title="Rà soát tự động trùng số HĐ, thiếu số hóa đơn, công nợ quá hạn trước khi chốt sổ"
+                className={`h-7 inline-flex items-center gap-1.5 px-2.5 rounded-md border text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  preCloseAuditReport.errorCount > 0
+                    ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                    : preCloseAuditReport.warningCount > 0
+                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {preCloseAuditReport.errorCount > 0
+                    ? `Rà soát (${preCloseAuditReport.errorCount} lỗi)`
+                    : preCloseAuditReport.warningCount > 0
+                      ? `Rà soát (${preCloseAuditReport.warningCount} lưu ý)`
+                      : 'Dữ liệu sạch'}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setPayslipModalOpen(true)}
                 className="h-7 inline-flex items-center gap-1.5 px-2.5 rounded-md btn-primary-vnpt text-[11px] font-semibold transition cursor-pointer whitespace-nowrap"
               >
@@ -7729,6 +8122,82 @@ export default function App() {
                     {contractDateSortOrder === 'asc' ? 'Cũ đến mới' : 'Mới đến cũ'}
                   </span>
                 </button>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={toggleCompactFocusMode}
+                  title={
+                    compactFocusMode
+                      ? 'Đang ẩn các cột phụ để cuộn nhanh hơn — nhấn để hiện đủ 25 cột'
+                      : 'Đang hiển thị đủ 25 cột — nhấn để thu gọn còn 13 cột chính'
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer ${
+                    compactFocusMode
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {compactFocusMode ? (
+                    <Minimize2 className="w-3 h-3 shrink-0" />
+                  ) : (
+                    <Maximize2 className="w-3 h-3 shrink-0" />
+                  )}
+                  <span>{compactFocusMode ? 'Bảng gọn (13 cột)' : 'Đầy đủ (25 cột)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickVatCalcOpen(true)}
+                  title="Máy tính nhanh tách VAT ngược 8%/10% và ước tính hoa hồng (Phím tắt Alt+C)"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 text-[10.5px] font-semibold text-slate-700 hover:text-[#005aab] cursor-pointer"
+                >
+                  <Calculator className="w-3 h-3 shrink-0 text-[#005aab]" />
+                  <span>Tính VAT</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDigitalCardModalOpen(true)}
+                  title="Mở Danh thiếp điện tử VNPT kèm mã QR Lưu Danh bạ vCard"
+                  className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 text-[10.5px] font-semibold text-slate-700 hover:text-[#005aab] cursor-pointer"
+                >
+                  <IdCard className="w-3 h-3 shrink-0 text-[#005aab]" />
+                  <span>Danh thiếp QR</span>
+                </button>
+                {selectedPeriod === 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setPreCloseAuditOpen(true)}
+                    title="Quét nhanh trùng số HĐĐT, trùng số hợp đồng, thiếu thông tin"
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer ${
+                      preCloseAuditReport.errorCount > 0
+                        ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+                        : preCloseAuditReport.warningCount > 0
+                          ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                          : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                    <span>
+                      {preCloseAuditReport.errorCount > 0
+                        ? `Rà soát (${preCloseAuditReport.errorCount} lỗi)`
+                        : preCloseAuditReport.warningCount > 0
+                          ? `Rà soát (${preCloseAuditReport.warningCount})`
+                          : 'Rà soát sạch'}
+                    </span>
+                  </button>
+                )}
+                {compactFocusMode && isKpiCollapsed && !dashboardChartsOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsKpiCollapsed(false);
+                      safeStorage.setItem(KPI_COLLAPSED_STORAGE_KEY, 'false');
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 text-[10.5px] font-semibold text-[#005aab] cursor-pointer"
+                  >
+                    <BarChart3 className="w-3 h-3 shrink-0" />
+                    <span>Hiện KPI / Biểu đồ</span>
+                  </button>
+                )}
                 <div
                   ref={tableHScroll.controlsWrapRef}
                   style={{ display: 'none' }}
@@ -7838,48 +8307,62 @@ export default function App() {
                     >
                       Ngày tạo HĐ
                     </th>
-                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">
-                      Trạng thái hồ sơ
-                    </th>
+                    {!compactFocusMode && (
+                      <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">
+                        Trạng thái hồ sơ
+                      </th>
+                    )}
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Mã thanh toán</th>
-                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Mã thuê bao</th>
+                    {!compactFocusMode && (
+                      <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Mã thuê bao</th>
+                    )}
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 min-w-[130px] max-w-[185px]">
                       Loại dịch vụ
                     </th>
-                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">MST / CCCD</th>
+                    {!compactFocusMode && (
+                      <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">MST / CCCD</th>
+                    )}
                     <th className="sticky-col-customer px-2.5 py-2.5 font-semibold border-r border-slate-200/90 min-w-[175px] max-w-[250px]">
                       Tên khách hàng
                     </th>
-                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 min-w-[110px] max-w-[155px]">
-                      Gói cước
-                    </th>
-                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
-                      Phí DV trước thuế
-                    </th>
-                    <th
-                      title="Số lượng dịch vụ khách hàng sử dụng (có thể nhấn để sửa trực tiếp)"
-                      className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center"
-                    >
-                      SL dịch vụ
-                    </th>
-                    <th
-                      title="Đơn giá trước thuế = Phí DV trước thuế × SL dịch vụ"
-                      className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right"
-                    >
-                      Đơn giá trước thuế
-                    </th>
+                    {!compactFocusMode && (
+                      <>
+                        <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 min-w-[110px] max-w-[155px]">
+                          Gói cước
+                        </th>
+                        <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
+                          Phí DV trước thuế
+                        </th>
+                        <th
+                          title="Số lượng dịch vụ khách hàng sử dụng (có thể nhấn để sửa trực tiếp)"
+                          className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center"
+                        >
+                          SL dịch vụ
+                        </th>
+                        <th
+                          title="Đơn giá trước thuế = Phí DV trước thuế × SL dịch vụ"
+                          className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right"
+                        >
+                          Đơn giá trước thuế
+                        </th>
+                      </>
+                    )}
                     <th
                       title="Tổng tiền sau thuế = Đơn giá trước thuế + Thuế GTGT"
                       className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right"
                     >
                       Tổng tiền sau thuế
                     </th>
-                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
-                      Phí thiết bị
-                    </th>
-                    <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
-                      SL TB
-                    </th>
+                    {!compactFocusMode && (
+                      <>
+                        <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
+                          Phí thiết bị
+                        </th>
+                        <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
+                          SL TB
+                        </th>
+                      </>
+                    )}
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Ngày xuất HĐ</th>
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">Số hóa đơn</th>
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90">
@@ -7888,18 +8371,24 @@ export default function App() {
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-center">
                       Xác nhận TT
                     </th>
-                    <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-center">
-                      Chu kỳ / Hết hạn
-                    </th>
-                    <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
-                      % Lương ĐG
-                    </th>
+                    {!compactFocusMode && (
+                      <>
+                        <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-center">
+                          Chu kỳ / Hết hạn
+                        </th>
+                        <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
+                          % Lương ĐG
+                        </th>
+                      </>
+                    )}
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
                       Lương đơn giá
                     </th>
-                    <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
-                      % Hoa hồng
-                    </th>
+                    {!compactFocusMode && (
+                      <th className="px-2 py-2.5 font-semibold border-r border-slate-200/90 text-center">
+                        % Hoa hồng
+                      </th>
+                    )}
                     <th className="px-2.5 py-2.5 font-semibold border-r border-slate-200/90 text-right">
                       Hoa hồng
                     </th>
@@ -7909,7 +8398,7 @@ export default function App() {
                 <tbody className="divide-y divide-slate-200">
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan={25} className="py-8 text-center text-slate-400">
+                      <td colSpan={compactFocusMode ? 13 : 25} className="py-8 text-center text-slate-400">
                         <div className="flex flex-col items-center justify-center gap-2.5 max-w-md mx-auto px-4">
                           <IllustratedEmblem kind="ledger" size={40} rounded="xl" />
                           <p className="text-sm font-semibold text-slate-700">
@@ -8035,22 +8524,24 @@ export default function App() {
                                 </div>
                               )}
                           </td>
-                          <td className="px-2 py-2 border-r border-slate-200">
-                            <select
-                              value={rec.docStatus || 'Đủ hồ sơ'}
-                              disabled={locked}
-                              onChange={(e) =>
-                                handleInlineFieldUpdate(rec.id, 'docStatus', e.target.value)
-                              }
-                              className="cell-input font-medium min-w-[110px]"
-                            >
-                              {docStatuses.map((st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
+                          {!compactFocusMode && (
+                            <td className="px-2 py-2 border-r border-slate-200">
+                              <select
+                                value={rec.docStatus || 'Đủ hồ sơ'}
+                                disabled={locked}
+                                onChange={(e) =>
+                                  handleInlineFieldUpdate(rec.id, 'docStatus', e.target.value)
+                                }
+                                className="cell-input font-medium min-w-[110px]"
+                              >
+                                {docStatuses.map((st) => (
+                                  <option key={st} value={st}>
+                                    {st}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                          )}
                           <td className="px-2 py-2 2xl:px-2.5 font-medium whitespace-nowrap border-r border-slate-200">
                             {canShowPaymentQr ? (
                               <button
@@ -8080,9 +8571,11 @@ export default function App() {
                               </span>
                             )}
                           </td>
-                          <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200">
-                            {rec.subscriberCode}
-                          </td>
+                          {!compactFocusMode && (
+                            <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200">
+                              {rec.subscriberCode}
+                            </td>
+                          )}
                           <td
                             title={recServices.length > 0 ? recServices.join(', ') : undefined}
                             className="px-2 py-2 2xl:px-2.5 border-r border-slate-200 text-slate-700 font-medium min-w-[130px] max-w-[185px] leading-snug"
@@ -8091,55 +8584,107 @@ export default function App() {
                               {recServices.length > 0 ? recServices.join(', ') : '-'}
                             </div>
                           </td>
-                          <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200 text-slate-700">
-                            {rec.taxId || '-'}
-                          </td>
+                          {!compactFocusMode && (
+                            <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200 text-slate-700">
+                              {rec.taxId ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCustomer360Target({
+                                      taxId: rec.taxId,
+                                      customerName: rec.customerName,
+                                    })
+                                  }
+                                  title="Mở hồ sơ tổng hợp 360° của khách hàng này"
+                                  className="hover:text-[#005aab] hover:underline cursor-pointer"
+                                >
+                                  {rec.taxId}
+                                </button>
+                              ) : (
+                                '-'
+                              )}
+                            </td>
+                          )}
                           <td
                             title={[rec.customerName, rec.note].filter(Boolean).join(' — ')}
                             className="sticky-col-customer px-2 py-2 2xl:px-2.5 font-semibold border-r border-slate-200 text-slate-900 min-w-[180px] max-w-[260px] leading-snug"
                           >
-                            <button
-                              type="button"
-                              onClick={() => setDetailRecordId(rec.id)}
-                              title="Mở bảng chi tiết & cập nhật nhanh ở cạnh phải"
-                              className="group/cust w-full text-left flex items-start justify-between gap-1.5 cursor-pointer hover:text-[#005aab] transition-colors"
-                            >
-                              <span className="line-clamp-2 flex-1">{rec.customerName}</span>
-                              <PanelRightOpen className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400 opacity-0 group-hover/cust:opacity-100 group-hover/cust:text-[#005aab] transition-opacity" />
-                            </button>
+                            <div className="flex items-start justify-between gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setDetailRecordId(rec.id)}
+                                title="Mở bảng chi tiết & cập nhật nhanh ở cạnh phải"
+                                className="group/cust flex-1 min-w-0 text-left flex items-start justify-between gap-1 cursor-pointer hover:text-[#005aab] transition-colors"
+                              >
+                                <span className="line-clamp-2 flex-1">{rec.customerName}</span>
+                                <PanelRightOpen className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400 opacity-0 group-hover/cust:opacity-100 group-hover/cust:text-[#005aab] transition-opacity" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCustomer360Target({
+                                    taxId: rec.taxId,
+                                    customerName: rec.customerName,
+                                  })
+                                }
+                                title="Mở Hồ sơ Khách hàng 360° (lịch sử hợp đồng, doanh thu, công nợ)"
+                                className="w-6 h-6 rounded-md text-slate-400 hover:text-[#005aab] hover:bg-blue-50 inline-flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                <Building2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            {compactFocusMode && rec.taxId && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCustomer360Target({
+                                    taxId: rec.taxId,
+                                    customerName: rec.customerName,
+                                  })
+                                }
+                                title="Mở Hồ sơ Khách hàng 360°"
+                                className="text-[10px] font-mono font-normal text-slate-500 hover:text-[#005aab] hover:underline mt-0.5 block cursor-pointer"
+                              >
+                                MST: {rec.taxId}
+                              </button>
+                            )}
                             {rec.note && (
                               <div className="text-[10px] font-normal text-slate-500 mt-0.5 line-clamp-1">
                                 {rec.note}
                               </div>
                             )}
                           </td>
-                          <td
-                            title={rec.packageName || undefined}
-                            className="px-2 py-2 2xl:px-2.5 font-medium border-r border-slate-200 text-slate-700 min-w-[110px] max-w-[160px] leading-snug"
-                          >
-                            <div className="line-clamp-2">{rec.packageName || '-'}</div>
-                          </td>
-                          <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200 tabular-nums">
-                            {formatVND(m.unitFeePreTax)}
-                          </td>
-                          <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                            <InlineNumberCell
-                              value={m.serviceQty}
-                              min={1}
-                              max={100000000}
-                              step={1}
-                              formatThousands
-                              disabled={locked}
-                              title={locked ? 'Kỳ đã chốt sổ' : 'Nhập số lượng dịch vụ khách hàng sử dụng (VD: 20.000 hoặc 100.000)'}
-                              onCommit={(val) =>
-                                handleInlineFieldUpdate(rec.id, 'serviceQty', val)
-                              }
-                              className="cell-input w-[90px] min-w-[82px] text-center font-semibold tabular-nums"
-                            />
-                          </td>
-                          <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200 tabular-nums">
-                            {formatVND(m.feePreTax)}
-                          </td>
+                          {!compactFocusMode && (
+                            <>
+                              <td
+                                title={rec.packageName || undefined}
+                                className="px-2 py-2 2xl:px-2.5 font-medium border-r border-slate-200 text-slate-700 min-w-[110px] max-w-[160px] leading-snug"
+                              >
+                                <div className="line-clamp-2">{rec.packageName || '-'}</div>
+                              </td>
+                              <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200 tabular-nums">
+                                {formatVND(m.unitFeePreTax)}
+                              </td>
+                              <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
+                                <InlineNumberCell
+                                  value={m.serviceQty}
+                                  min={1}
+                                  max={100000000}
+                                  step={1}
+                                  formatThousands
+                                  disabled={locked}
+                                  title={locked ? 'Kỳ đã chốt sổ' : 'Nhập số lượng dịch vụ khách hàng sử dụng (VD: 20.000 hoặc 100.000)'}
+                                  onCommit={(val) =>
+                                    handleInlineFieldUpdate(rec.id, 'serviceQty', val)
+                                  }
+                                  className="cell-input w-[90px] min-w-[82px] text-center font-semibold tabular-nums"
+                                />
+                              </td>
+                              <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200 tabular-nums">
+                                {formatVND(m.feePreTax)}
+                              </td>
+                            </>
+                          )}
                           <td
                             title={`Thuế ${m.taxRatePct}%: ${formatVND(m.serviceTaxAmount)} (Sửa thuế trong bảng chi tiết hoặc Sửa hợp đồng)`}
                             className="px-2 py-2 2xl:px-2.5 text-right whitespace-nowrap border-r border-slate-200 tabular-nums"
@@ -8153,79 +8698,78 @@ export default function App() {
                               </div>
                             )}
                           </td>
-                          <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200 tabular-nums">
-                            {formatVND(m.equipFeePreTax)}
-                          </td>
-                          <td className="px-2 py-2 text-center font-medium border-r border-slate-200">
-                            {m.equipQty}
-                          </td>
+                          {!compactFocusMode && (
+                            <>
+                              <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200 tabular-nums">
+                                {formatVND(m.equipFeePreTax)}
+                              </td>
+                              <td className="px-2 py-2 text-center font-medium border-r border-slate-200">
+                                {m.equipQty}
+                              </td>
+                            </>
+                          )}
                           <td
-                            onDoubleClick={() => {
-                              void handleQuickFillTodayInvoiceDate(rec);
-                            }}
-                            title={!canEditInv ? 'Kỳ hóa đơn đã chốt sổ' : 'Nháy đúp chuột để điền nhanh ngày xuất hóa đơn'}
-                            className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200 cursor-pointer"
+                            title={!canEditInv ? 'Kỳ hóa đơn đã chốt sổ' : 'Nhập ngày, chọn lịch hoặc nháy đúp để điền hôm nay'}
+                            className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200"
                           >
-                            <InlineTextCell
-                              value={rec.invoiceDate ? formatDateVN(rec.invoiceDate) : ''}
+                            <InlineDateQuickCell
+                              isoValue={rec.invoiceDate || ''}
                               placeholder="dd/mm/yyyy"
-                              maxLength={10}
                               disabled={!canEditInv}
-                              title={!canEditInv ? 'Kỳ hóa đơn đã chốt sổ' : 'Nháy đúp chuột để điền nhanh ngày xuất hóa đơn'}
-                              onDoubleClick={() => handleQuickFillTodayInvoiceDate(rec)}
+                              title={!canEditInv ? 'Kỳ hóa đơn đã chốt sổ' : 'Nhập ngày, chọn lịch hoặc nháy đúp để điền hôm nay'}
+                              onQuickToday={() => handleQuickFillTodayInvoiceDate(rec)}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'invoiceDate', val)
                               }
-                              className="cell-input w-full min-w-[82px] 2xl:min-w-[86px] text-center"
+                              inputClassName="cell-input w-[104px] text-center"
                             />
                           </td>
                           <td className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200">
                             <InlineTextCell
                               value={rec.invoiceNo || ''}
-                              placeholder={m.hasInvoiceDate ? 'Số HĐ' : 'Khóa'}
-                              disabled={!m.hasInvoiceDate || !canEditInv}
+                              placeholder="Nhập số HĐ"
+                              disabled={!canEditInv}
+                              title={
+                                !canEditInv
+                                  ? 'Kỳ hóa đơn đã chốt sổ'
+                                  : 'Nhập trực tiếp số hóa đơn (tự điền ngày xuất HĐ nếu chưa có)'
+                              }
                               onCommit={(val) => handleInlineFieldUpdate(rec.id, 'invoiceNo', val)}
-                              className="cell-input w-[82px] 2xl:w-[86px]"
+                              className="cell-input w-[92px] font-mono text-[11px]"
                             />
                           </td>
                           <td
-                            onDoubleClick={() => {
-                              void handleQuickFillTodayPaymentDate(rec);
-                            }}
-                            title={!canEditPay ? 'Kỳ thanh toán đã chốt sổ' : 'Nháy đúp chuột để điền nhanh ngày thanh toán'}
-                            className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200 cursor-pointer"
+                            title={!canEditPay ? 'Kỳ thanh toán đã chốt sổ' : 'Nhập ngày, chọn lịch hoặc nháy đúp để điền hôm nay'}
+                            className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200"
                           >
-                            <InlineTextCell
-                              value={rec.paymentDate ? formatDateVN(rec.paymentDate) : ''}
+                            <InlineDateQuickCell
+                              isoValue={rec.paymentDate || ''}
                               placeholder="dd/mm/yyyy"
-                              maxLength={10}
                               disabled={!canEditPay}
-                              title={!canEditPay ? 'Kỳ thanh toán đã chốt sổ' : 'Nháy đúp chuột để điền nhanh ngày thanh toán'}
-                              onDoubleClick={() => handleQuickFillTodayPaymentDate(rec)}
+                              title={!canEditPay ? 'Kỳ thanh toán đã chốt sổ' : 'Nhập ngày, chọn lịch hoặc nháy đúp để điền hôm nay'}
+                              onQuickToday={() => handleQuickFillTodayPaymentDate(rec)}
                               onCommit={(val) =>
                                 handleInlineFieldUpdate(rec.id, 'paymentDate', val)
                               }
-                              className="cell-input w-full min-w-[82px] 2xl:min-w-[86px] text-center"
+                              inputClassName="cell-input w-[104px] text-center"
                             />
                           </td>
                           <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-200">
                             <button
                               type="button"
-                              disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate)}
+                              disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)}
                               onClick={() => handleToggleQuickPayment(rec.id)}
                               title={
                                 !canEditPay
                                   ? 'Kỳ thanh toán đã chốt sổ'
-                                  : !m.isPaid && !m.hasInvoiceDate
-                                    ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
-                                    : m.isPaid
-                                      ? 'Nhấn để chuyển về Chưa TT'
-                                      : selectedPeriod !== 'ALL'
-                                        ? `Nhấn để xác nhận Đã TT trong T${formatPeriodLabel(selectedPeriod)} (tự tính Hoa hồng)`
-                                        : 'Nhấn để xác nhận Đã TT hôm nay'
+                                  : m.isPaid
+                                    ? 'Nhấn để chuyển về Chưa TT'
+                                    : selectedPeriod !== 'ALL'
+                                      ? `Nhấn để xác nhận Đã TT trong T${formatPeriodLabel(selectedPeriod)} (tự tính Hoa hồng)`
+                                      : 'Nhấn để xác nhận Đã TT hôm nay'
                               }
                               className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${
-                                !canEditPay || (!m.isPaid && !m.hasInvoiceDate)
+                                !canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)
                                   ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
                                   : m.isPaid
                                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
@@ -8235,61 +8779,67 @@ export default function App() {
                               {m.isPaid ? 'Đã TT' : 'Chưa TT'}
                             </button>
                           </td>
-                          <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                            {!rInfo.hasCycle ? (
-                              <span className="text-[11px] text-slate-400">Không TH</span>
-                            ) : rInfo.status === 'EXPIRED' ? (
-                              <div className="inline-flex flex-col items-center">
-                                <span className="text-[10.5px] font-semibold text-rose-700">
-                                  Hết hạn ({Math.abs(rInfo.daysLeft ?? 0)}n)
-                                </span>
-                                <span className="text-[10px] text-slate-500 mt-0.5">
-                                  {rInfo.expiryVN}
-                                </span>
-                              </div>
-                            ) : rInfo.status === 'EXPIRING_60' ? (
-                              <div className="inline-flex flex-col items-center">
-                                <span className="text-[10.5px] font-semibold text-amber-700">
-                                  Còn {rInfo.daysLeft} ngày
-                                </span>
-                                <span className="text-[10px] text-slate-500 mt-0.5">
-                                  {rInfo.expiryVN}
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="inline-flex flex-col items-center">
-                                <span className="text-[10.5px] font-medium text-emerald-700">
-                                  {rec.cycleMonths}T · Còn {rInfo.daysLeft}n
-                                </span>
-                                <span className="text-[10px] text-slate-500 mt-0.5">
-                                  {rInfo.expiryVN}
-                                </span>
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                            <InlineNumberCell
-                              value={Number(rec.unitSalaryPct) || 0}
-                              disabled={locked}
-                              onCommit={(val) =>
-                                handleInlineFieldUpdate(rec.id, 'unitSalaryPct', val)
-                              }
-                              className="cell-input w-[44px] text-center font-semibold"
-                            />
-                          </td>
+                          {!compactFocusMode && (
+                            <>
+                              <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
+                                {!rInfo.hasCycle ? (
+                                  <span className="text-[11px] text-slate-400">Không TH</span>
+                                ) : rInfo.status === 'EXPIRED' ? (
+                                  <div className="inline-flex flex-col items-center">
+                                    <span className="text-[10.5px] font-semibold text-rose-700">
+                                      Hết hạn ({Math.abs(rInfo.daysLeft ?? 0)}n)
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 mt-0.5">
+                                      {rInfo.expiryVN}
+                                    </span>
+                                  </div>
+                                ) : rInfo.status === 'EXPIRING_60' ? (
+                                  <div className="inline-flex flex-col items-center">
+                                    <span className="text-[10.5px] font-semibold text-amber-700">
+                                      Còn {rInfo.daysLeft} ngày
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 mt-0.5">
+                                      {rInfo.expiryVN}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex flex-col items-center">
+                                    <span className="text-[10.5px] font-medium text-emerald-700">
+                                      {rec.cycleMonths}T · Còn {rInfo.daysLeft}n
+                                    </span>
+                                    <span className="text-[10px] text-slate-500 mt-0.5">
+                                      {rInfo.expiryVN}
+                                    </span>
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
+                                <InlineNumberCell
+                                  value={Number(rec.unitSalaryPct) || 0}
+                                  disabled={locked}
+                                  onCommit={(val) =>
+                                    handleInlineFieldUpdate(rec.id, 'unitSalaryPct', val)
+                                  }
+                                  className="cell-input w-[44px] text-center font-semibold"
+                                />
+                              </td>
+                            </>
+                          )}
                           <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
                             {formatVND(m.unitSalaryAmount)}
                           </td>
-                          <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                            <InlineNumberCell
-                              value={Number(rec.commissionPct) || 0}
-                              disabled={locked}
-                              onCommit={(val) =>
-                                handleInlineFieldUpdate(rec.id, 'commissionPct', val)
-                              }
-                              className="cell-input w-[44px] text-center font-semibold"
-                            />
-                          </td>
+                          {!compactFocusMode && (
+                            <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
+                              <InlineNumberCell
+                                value={Number(rec.commissionPct) || 0}
+                                disabled={locked}
+                                onCommit={(val) =>
+                                  handleInlineFieldUpdate(rec.id, 'commissionPct', val)
+                                }
+                                className="cell-input w-[44px] text-center font-semibold"
+                              />
+                            </td>
+                          )}
                           <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
                             {formatVND(m.commissionAmount)}
                           </td>
@@ -8353,51 +8903,87 @@ export default function App() {
                     <td className="sticky-col-stt px-2 py-2.5 text-center bg-slate-950 border-r border-slate-700 whitespace-nowrap">
                       {totals.count}
                     </td>
-                    <td
-                      colSpan={8}
-                      title="Chỉ cộng doanh thu từ các thuê bao đã xuất hóa đơn"
-                      className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
-                    >
-                      Tổng cộng ({totals.count} HĐ
-                      {totals.billedCount < totals.count
-                        ? ` · tính DT ${totals.billedCount} đã xuất HĐ`
-                        : ''}
-                      ):
-                    </td>
-                    <td className="px-2.5 py-2.5 text-right text-slate-400 whitespace-nowrap border-r border-slate-700">
-                      —
-                    </td>
-                    <td className="px-2 py-2.5 text-center text-sky-300 border-r border-slate-700">
-                      {formatQtyVN(totals.totalServiceQty)}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-right text-amber-300 whitespace-nowrap border-r border-slate-700">
-                      {formatVND(totals.totalFeePreTax)}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-right text-sky-300 whitespace-nowrap border-r border-slate-700">
-                      {formatVND(totals.totalFeeAfterTax)}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-right text-slate-200 whitespace-nowrap border-r border-slate-700">
-                      {formatVND(totals.totalEquipFeePreTax)}
-                    </td>
-                    <td className="px-2 py-2.5 text-center text-sky-300 border-r border-slate-700">
-                      {formatQtyVN(totals.totalEquipQty)}
-                    </td>
-                    <td
-                      colSpan={6}
-                      className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
-                    >
-                      Tổng lương ĐG + Hoa hồng:
-                    </td>
-                    <td className="px-2.5 py-2.5 text-right text-indigo-300 whitespace-nowrap border-r border-slate-700">
-                      {formatVND(totals.unitSalaryTotal)}
-                    </td>
-                    <td className="px-2 py-2.5 border-r border-slate-700" />
-                    <td className="px-2.5 py-2.5 text-right text-emerald-300 whitespace-nowrap border-r border-slate-700">
-                      {formatVND(totals.commissionTotal)}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-center text-emerald-300 font-bold whitespace-nowrap">
-                      {formatVND(totals.netSalaryTotal)}
-                    </td>
+                    {compactFocusMode ? (
+                      <>
+                        <td
+                          colSpan={4}
+                          title="Chỉ cộng doanh thu từ các thuê bao đã xuất hóa đơn"
+                          className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
+                        >
+                          Tổng cộng ({totals.count} HĐ
+                          {totals.billedCount < totals.count
+                            ? ` · tính DT ${totals.billedCount} đã xuất HĐ`
+                            : ''}
+                          ):
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-sky-300 whitespace-nowrap border-r border-slate-700">
+                          {formatVND(totals.totalFeeAfterTax)}
+                        </td>
+                        <td
+                          colSpan={4}
+                          className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
+                        >
+                          Tổng lương ĐG + Hoa hồng:
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-indigo-300 whitespace-nowrap border-r border-slate-700">
+                          {formatVND(totals.unitSalaryTotal)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-emerald-300 whitespace-nowrap border-r border-slate-700">
+                          {formatVND(totals.commissionTotal)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center text-emerald-300 font-bold whitespace-nowrap">
+                          {formatVND(totals.netSalaryTotal)}
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td
+                          colSpan={8}
+                          title="Chỉ cộng doanh thu từ các thuê bao đã xuất hóa đơn"
+                          className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
+                        >
+                          Tổng cộng ({totals.count} HĐ
+                          {totals.billedCount < totals.count
+                            ? ` · tính DT ${totals.billedCount} đã xuất HĐ`
+                            : ''}
+                          ):
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-slate-400 whitespace-nowrap border-r border-slate-700">
+                          —
+                        </td>
+                        <td className="px-2 py-2.5 text-center text-sky-300 border-r border-slate-700">
+                          {formatQtyVN(totals.totalServiceQty)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-amber-300 whitespace-nowrap border-r border-slate-700">
+                          {formatVND(totals.totalFeePreTax)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-sky-300 whitespace-nowrap border-r border-slate-700">
+                          {formatVND(totals.totalFeeAfterTax)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-slate-200 whitespace-nowrap border-r border-slate-700">
+                          {formatVND(totals.totalEquipFeePreTax)}
+                        </td>
+                        <td className="px-2 py-2.5 text-center text-sky-300 border-r border-slate-700">
+                          {formatQtyVN(totals.totalEquipQty)}
+                        </td>
+                        <td
+                          colSpan={6}
+                          className="px-2.5 py-2.5 text-right text-slate-300 border-r border-slate-700"
+                        >
+                          Tổng lương ĐG + Hoa hồng:
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right text-indigo-300 whitespace-nowrap border-r border-slate-700">
+                          {formatVND(totals.unitSalaryTotal)}
+                        </td>
+                        <td className="px-2 py-2.5 border-r border-slate-700" />
+                        <td className="px-2.5 py-2.5 text-right text-emerald-300 whitespace-nowrap border-r border-slate-700">
+                          {formatVND(totals.commissionTotal)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-center text-emerald-300 font-bold whitespace-nowrap">
+                          {formatVND(totals.netSalaryTotal)}
+                        </td>
+                      </>
+                    )}
                   </tr>
                 </tfoot>
               </table>
@@ -8497,7 +9083,11 @@ export default function App() {
                   const recServices = parseRecordServices(rec);
                   const rInfo = computeRenewalInfo(rec);
                   const hasInvoiceNo = Boolean(rec.invoiceNo && rec.invoiceNo.trim());
-                  const canShowPaymentQr = hasInvoiceNo && Boolean(rec.paymentCode && rec.paymentCode.trim());
+                  const hasPaymentCode = Boolean(rec.paymentCode && rec.paymentCode.trim());
+                  const customerPhoneNum = resolveCustomerPhone(rec);
+                  const telHref = customerPhoneNum
+                    ? `tel:${customerPhoneNum.replace(/[^\d+]/g, '')}`
+                    : '';
                   const isExpanded = Boolean(expandedCardIds[rec.id]);
                   const serviceSummary =
                     recServices.length > 1
@@ -8505,15 +9095,11 @@ export default function App() {
                       : recServices[0] || 'Chưa chọn dịch vụ';
 
                   return (
-                    <ScrollReveal
-                      key={rec.id}
-                      direction="up"
-                      delayMs={Math.min(index % 8, 6) * 35}
-                    >
                     <div
-                      className={`studio-card-item p-3.5 sm:p-4 border space-y-3 h-full ${m.cardClass}`}
+                      key={rec.id}
+                      className={`mobile-contract-card studio-card-item p-3 sm:p-3.5 border space-y-2.5 h-full ${m.cardClass}`}
                     >
-                      {/* Compact Top Row */}
+                      {/* Compact Header Row: Meta + Customer Name + Amount */}
                       <div className="flex items-start justify-between gap-2 font-sans tabular-nums">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
@@ -8545,7 +9131,7 @@ export default function App() {
                             )}
                             {selectedPeriod !== 'ALL' && m.periodRole === 'PRIOR_MONTH_PAID_NOW' && (
                               <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-semibold">
-                                Thu từ T{formatPeriodLabel(m.invoiceMonth || m.contractMonth)} · Tính HH
+                                Thu từ T{formatPeriodLabel(m.invoiceMonth || m.contractMonth)} · HH
                               </span>
                             )}
                             {locked && <Lock className="w-3 h-3 text-slate-400" />}
@@ -8555,309 +9141,262 @@ export default function App() {
                             type="button"
                             onClick={() => setDetailRecordId(rec.id)}
                             title="Mở bảng chi tiết hợp đồng"
-                            className="text-left block w-full text-[14px] font-semibold text-slate-900 hover:text-[#005aab] mt-1 leading-snug cursor-pointer transition-colors"
+                            className="text-left block w-full text-[13.5px] font-bold text-slate-900 hover:text-[#005aab] mt-0.5 leading-snug cursor-pointer"
                           >
                             {rec.customerName}
                           </button>
 
-                          <div className="text-[11px] text-slate-500 mt-0.5 truncate">
-                            {serviceSummary}
-                            {rec.packageName ? ` · Gói ${rec.packageName}` : ''}
-                          </div>
-
-                          {rec.paymentCode && (
-                            <div className="mt-1.5">
-                              {canShowPaymentQr ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handlePaymentCodeClick(rec)}
-                                  title={
-                                    m.isPaid
-                                      ? 'Khách đã thanh toán, không cần tạo mã'
-                                      : `Nhấn để mở mã QR SHB (Số HĐ: ${rec.invoiceNo})`
-                                  }
-                                  className={
-                                    m.isPaid
-                                      ? 'min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 text-emerald-700 border border-slate-200 text-[11px] font-semibold transition cursor-pointer'
-                                      : 'min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white hover:bg-[#005aab] text-[#005aab] hover:text-white border border-slate-200 text-[11px] font-semibold transition cursor-pointer'
-                                  }
-                                >
-                                  {m.isPaid ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                                  ) : (
-                                    <QrCode className="w-3.5 h-3.5 shrink-0" />
-                                  )}
-                                  <span>
-                                    {m.isPaid
-                                      ? `Mã TT: ${rec.paymentCode} (Đã TT)`
-                                      : `QR Mã TT: ${rec.paymentCode}`}
-                                  </span>
-                                </button>
-                              ) : (
-                                <span className="text-[11px] font-mono text-slate-500">
-                                  Mã TT: {rec.paymentCode}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setNoticeRecord(rec)}
-                            title="Xuất Giấy báo phí / Đề nghị thanh toán"
-                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md bg-white text-[#005aab] hover:bg-blue-50 border border-slate-200 cursor-pointer"
-                          >
-                            <FileText className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setWordExportRecord(rec)}
-                            title="Xuất Hợp đồng / Biên bản Word (.docx)"
-                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md bg-white text-indigo-700 hover:bg-indigo-50 border border-slate-200 cursor-pointer"
-                          >
-                            <FileSignature className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setAttachmentRecord(rec)}
-                            title={
-                              (rec.attachments?.length || 0) > 0
-                                ? `Xem ${rec.attachments?.length} chứng từ (UNC)`
-                                : 'Đính kèm ảnh chuyển khoản (UNC)'
-                            }
-                            className={`relative min-h-[36px] min-w-[36px] px-2 inline-flex items-center justify-center gap-1 rounded-md border cursor-pointer ${
-                              (rec.attachments?.length || 0) > 0
-                                ? 'bg-white text-[#005aab] border-slate-200'
-                                : 'bg-white text-slate-500 border-slate-200'
-                            }`}
-                          >
-                            <Paperclip className="w-4 h-4" />
-                            {(rec.attachments?.length || 0) > 0 && (
-                              <span className="text-[11px] font-bold tabular-nums">
-                                {rec.attachments?.length}
-                              </span>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditModal(rec)}
-                            title="Chỉnh sửa hợp đồng"
-                            className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md bg-white text-slate-600 hover:text-[#005aab] border border-slate-200 cursor-pointer"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                          {!locked && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+                            <span className="truncate">
+                              {serviceSummary}
+                              {rec.taxId ? ` · MST ${rec.taxId}` : ''}
+                            </span>
                             <button
                               type="button"
-                              onClick={() => handleDeleteRecord(rec)}
-                              title="Chuyển vào thùng rác"
-                              className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md bg-white text-red-600 border border-slate-200 cursor-pointer"
+                              onClick={() =>
+                                setCustomer360Target({
+                                  taxId: rec.taxId,
+                                  customerName: rec.customerName,
+                                })
+                              }
+                              title="Xem Hồ sơ Khách hàng 360°"
+                              className="text-[10.5px] font-semibold text-[#005aab] hover:underline shrink-0 cursor-pointer"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              · 360°
                             </button>
-                          )}
+                          </div>
                         </div>
-                      </div>
 
-                      {/* Compact Financial Row */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2.5 border-t border-slate-100 text-[11px] tabular-nums">
-                        <div>
-                          <div className="text-[10.5px] text-slate-500">
-                            Phí DV trước thuế (SL: {formatQtyVN(m.serviceQty)})
-                          </div>
-                          <div className="font-semibold text-[12.5px] text-slate-800 mt-0.5">
-                            {formatVND(m.unitFeePreTax)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10.5px] text-slate-500">Đơn giá trước thuế</div>
-                          <div className="font-semibold text-[12.5px] text-slate-900 mt-0.5">
-                            {formatVND(m.feePreTax)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10.5px] text-slate-500">
-                            Sau thuế ({m.taxRatePct}%)
-                          </div>
-                          <div className="font-bold text-[12.5px] text-[#005aab] mt-0.5">
+                        <div className="text-right shrink-0">
+                          <div className="font-bold text-[13.5px] text-[#005aab] leading-tight">
                             {formatVND(m.serviceAfterTax)}
                           </div>
-                          <div className="text-[10px] text-slate-500">
-                            Thuế: {formatVND(m.serviceTaxAmount)}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10.5px] text-slate-500">Lương ĐG + Hoa hồng</div>
-                          <div className="font-semibold text-[12.5px] text-emerald-700 mt-0.5">
-                            {formatVND(m.netIncomeAmount)}
+                          <div className="text-[10.5px] font-semibold text-emerald-700 mt-0.5">
+                            TN: {formatVND(m.netIncomeAmount)}
                           </div>
                         </div>
                       </div>
 
-                      {/* Expandable Full Details Panel */}
-                      {isExpanded && (
-                        <div className="pt-2.5 border-t border-slate-100 text-[11px] tabular-nums space-y-2">
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <div>
-                              <div className="text-[10px] text-slate-500">MST / CCCD</div>
-                              <div className="font-medium text-slate-800">{rec.taxId || '-'}</div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Mã thuê bao</div>
-                              <div className="font-medium text-slate-800">{rec.subscriberCode || '-'}</div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Trạng thái hồ sơ</div>
-                              <div className="font-medium text-slate-800">{rec.docStatus || 'Đủ hồ sơ'}</div>
-                            </div>
-                            <div
-                              onDoubleClick={() => {
-                                void handleQuickFillTodayPaymentDate(rec);
-                              }}
-                              title={!canEditPay ? undefined : 'Nháy đúp chuột để điền nhanh ngày thanh toán'}
-                              className={
-                                !canEditPay ? '' : 'cursor-pointer rounded hover:bg-emerald-50/70 px-1 -mx-1 transition'
-                              }
-                            >
-                              <div className="text-[10px] text-slate-500">Thanh toán</div>
-                              <div className="font-medium text-slate-800">
-                                {m.isPaid
-                                  ? `Đã TT: ${formatDateVN(rec.paymentDate)}`
-                                  : 'Chưa thanh toán'}
-                              </div>
-                            </div>
-                            <div
-                              onDoubleClick={() => {
-                                void handleQuickFillTodayInvoiceDate(rec);
-                              }}
-                              title={!canEditInv ? undefined : 'Nháy đúp chuột để điền nhanh ngày xuất hóa đơn'}
-                              className={
-                                !canEditInv ? '' : 'cursor-pointer rounded hover:bg-blue-50/70 px-1 -mx-1 transition'
-                              }
-                            >
-                              <div className="text-[10px] text-slate-500">Hóa đơn</div>
-                              <div className="font-medium text-slate-800">
-                                {m.hasInvoiceDate
-                                  ? `${formatDateVN(rec.invoiceDate)} (${rec.invoiceNo || 'Chưa số'})`
-                                  : 'Chưa xuất HĐ'}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Chu kỳ / Hết hạn</div>
-                              <div className="font-medium text-slate-800">
-                                {rInfo.hasCycle
-                                  ? `${rec.cycleMonths}T · ${rInfo.expiryVN}`
-                                  : 'Không thời hạn'}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Thiết bị ({m.equipQty} TB)</div>
-                              <div className="font-medium text-slate-800">{formatVND(m.equipFeePreTax)}</div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Tỷ lệ % ĐG / % HH</div>
-                              <div className="font-medium text-slate-800">
-                                {Number(rec.unitSalaryPct) || 0}% / {Number(rec.commissionPct) || 0}%
-                              </div>
-                            </div>
+                      {/* Inline Quick Edit: Số HĐ & Ngày thanh toán directly on card */}
+                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-[11px] tabular-nums">
+                        <div>
+                          <div className="text-[10px] font-medium text-slate-500 mb-0.5">
+                            Số hóa đơn
                           </div>
-
-                          {recServices.length > 0 && (
-                            <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-700">
-                              <span className="text-slate-500">Dịch vụ: </span>
-                              <span className="font-medium">{recServices.join(', ')}</span>
-                            </div>
-                          )}
-
-                          {rec.note && (
-                            <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                              Ghi chú: {rec.note}
-                            </div>
-                          )}
+                          <InlineTextCell
+                            value={rec.invoiceNo || ''}
+                            placeholder="Nhập số HĐ"
+                            disabled={!canEditInv}
+                            onCommit={(val) => handleInlineFieldUpdate(rec.id, 'invoiceNo', val)}
+                            className="cell-input w-full h-8 px-2 font-mono text-[11.5px] bg-white"
+                          />
                         </div>
-                      )}
+                        <div>
+                          <div className="text-[10px] font-medium text-slate-500 mb-0.5">
+                            Ngày thanh toán
+                          </div>
+                          <InlineDateQuickCell
+                            isoValue={rec.paymentDate || ''}
+                            placeholder="dd/mm/yyyy"
+                            disabled={!canEditPay}
+                            onQuickToday={() => handleQuickFillTodayPaymentDate(rec)}
+                            onCommit={(val) =>
+                              handleInlineFieldUpdate(rec.id, 'paymentDate', val)
+                            }
+                            inputClassName="cell-input w-full h-8 px-2 text-[11.5px] bg-white"
+                          />
+                        </div>
+                      </div>
 
-                      {/* Compact Bottom Actions Row */}
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
+                      {/* 1-Tap Field Action Bar: Đã thu | VietQR | Gọi | Chi tiết */}
+                      <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-100">
                         <button
                           type="button"
-                          disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate)}
+                          disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)}
                           onClick={() => handleToggleQuickPayment(rec.id)}
-                          title={
-                            !canEditPay
-                              ? 'Kỳ thanh toán đã chốt sổ'
-                              : !m.isPaid && !m.hasInvoiceDate
-                                ? 'Chưa có ngày hóa đơn — không thể xác nhận thanh toán'
-                                : undefined
-                          }
-                          className={`min-h-[36px] px-2.5 rounded-md text-[11px] font-semibold transition ${
-                            !canEditPay || (!m.isPaid && !m.hasInvoiceDate)
+                          className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1 transition ${
+                            !canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)
                               ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
                               : m.isPaid
-                                ? 'bg-emerald-600 text-white cursor-pointer'
-                                : 'bg-white text-slate-800 border border-slate-300 cursor-pointer'
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
+                                : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border border-amber-300 cursor-pointer'
                           }`}
                         >
-                          {m.isPaid ? 'Đã TT' : 'Xác nhận TT'}
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{m.isPaid ? 'Đã thu' : 'Thu tiền'}</span>
                         </button>
 
                         <button
                           type="button"
-                          onClick={() => setAttachmentRecord(rec)}
-                          className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 rounded-md border text-[11px] font-semibold transition cursor-pointer ${
-                            (rec.attachments?.length || 0) > 0
-                              ? 'bg-white text-[#005aab] border-slate-200'
-                              : 'bg-white text-slate-700 border-slate-200'
+                          onClick={() => {
+                            if (!hasPaymentCode || !hasInvoiceNo) {
+                              showToast(
+                                !hasPaymentCode
+                                  ? 'Hợp đồng chưa có Mã thanh toán để tạo mã VietQR.'
+                                  : 'Vui lòng nhập Số hóa đơn ở ô trên để mở mã VietQR.',
+                                'warning'
+                              );
+                              return;
+                            }
+                            handlePaymentCodeClick(rec);
+                          }}
+                          className={`min-h-[38px] px-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                            hasPaymentCode && hasInvoiceNo && !m.isPaid
+                              ? 'bg-blue-50 hover:bg-[#005aab] text-[#005aab] hover:text-white border-blue-200'
+                              : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
                           }`}
                         >
-                          <Camera className="w-3.5 h-3.5 shrink-0 text-slate-500" />
-                          <span>
-                            {(rec.attachments?.length || 0) > 0
-                              ? `Minh chứng (${rec.attachments?.length})`
-                              : 'Chụp / File'}
-                          </span>
+                          <QrCode className="w-3.5 h-3.5 shrink-0" />
+                          <span>VietQR</span>
                         </button>
+
+                        {telHref ? (
+                          <a
+                            href={telHref}
+                            title={`Gọi khách hàng: ${customerPhoneNum}`}
+                            className="min-h-[38px] px-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+                          >
+                            <Phone className="w-3.5 h-3.5 shrink-0" />
+                            <span>Gọi</span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              showToast(
+                                'Khách hàng chưa lưu SĐT. Đang mở chỉnh sửa để bổ sung SĐT.',
+                                'info'
+                              );
+                              handleOpenEditModal(rec);
+                            }}
+                            className="min-h-[38px] px-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-500 border border-slate-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Phone className="w-3.5 h-3.5 shrink-0" />
+                            <span>Gọi</span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
                           onClick={() => toggleMobileCard(rec.id)}
                           aria-expanded={isExpanded}
-                          className="min-h-[36px] inline-flex items-center gap-1 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-[11px] font-semibold transition cursor-pointer"
+                          className="min-h-[38px] px-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          <span>{isExpanded ? 'Thu gọn' : 'Chi tiết'}</span>
+                          <span>{isExpanded ? 'Gọn' : 'Thêm'}</span>
                           {isExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5" />
+                            <ChevronUp className="w-3.5 h-3.5 shrink-0" />
                           ) : (
-                            <ChevronDown className="w-3.5 h-3.5" />
+                            <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                           )}
                         </button>
                       </div>
+
+                      {/* Expandable Full Details & Secondary Document Actions */}
+                      {isExpanded && (
+                        <div className="pt-2.5 border-t border-slate-100 text-[11px] tabular-nums space-y-2.5">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <div className="text-[10px] text-slate-500">Trước thuế (SL: {formatQtyVN(m.serviceQty)})</div>
+                              <div className="font-semibold text-slate-800">{formatVND(m.feePreTax)}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-500">Mã thanh toán</div>
+                              <div className="font-mono font-medium text-slate-800 truncate">{rec.paymentCode || '-'}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-500">Ngày xuất HĐ</div>
+                              <div className="font-medium text-slate-800">
+                                {rec.invoiceDate ? formatDateVN(rec.invoiceDate) : 'Chưa xuất HĐ'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-500">Chu kỳ / Hết hạn</div>
+                              <div className="font-medium text-slate-800">
+                                {rInfo.hasCycle ? `${rec.cycleMonths}T · ${rInfo.expiryVN}` : 'Không thời hạn'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-500">SĐT liên hệ</div>
+                              <div className="font-medium text-slate-800">{customerPhoneNum || 'Chưa lưu'}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] text-slate-500">Hồ sơ</div>
+                              <div className="font-medium text-slate-800">{rec.docStatus || 'Đủ hồ sơ'}</div>
+                            </div>
+                          </div>
+
+                          {rec.note && (
+                            <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                              Ghi chú: {rec.note}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => setNoticeRecord(rec)}
+                              className="h-8 px-2.5 rounded-md bg-white text-[#005aab] hover:bg-blue-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Giấy báo phí</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setWordExportRecord(rec)}
+                              className="h-8 px-2.5 rounded-md bg-white text-indigo-700 hover:bg-indigo-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <FileSignature className="w-3.5 h-3.5" />
+                              <span>Word HĐ</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAttachmentRecord(rec)}
+                              className="h-8 px-2.5 rounded-md bg-white text-slate-700 hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Paperclip className="w-3.5 h-3.5" />
+                              <span>UNC ({rec.attachments?.length || 0})</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(rec)}
+                              className="h-8 px-2.5 rounded-md bg-white text-slate-700 hover:text-[#005aab] border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Sửa</span>
+                            </button>
+                            {!locked && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRecord(rec)}
+                                className="h-8 px-2 rounded-md bg-white text-red-600 hover:bg-red-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    </ScrollReveal>
                   );
                 })
               )}
             </div>
 
-            <ScrollReveal direction="up">
-              <div className="bg-slate-900 text-white rounded-2xl p-3.5 text-xs tabular-nums shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    Tổng: <strong>{totals.count} HĐ</strong> ({formatQtyVN(totals.totalServiceQty)} SL) · Trước thuế:{' '}
-                    <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong> · Sau thuế:{' '}
-                    <strong className="text-sky-300">{formatVND(totals.totalFeeAfterTax)}</strong>
-                  </span>
-                  <span>
-                    Thực nhận:{' '}
-                    <strong className="text-emerald-400 text-sm">
-                      {formatVND(totals.netSalaryTotal)}
-                    </strong>
-                  </span>
-                </div>
+            <div className="bg-slate-900 text-white rounded-2xl p-3.5 text-xs tabular-nums shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Tổng: <strong>{totals.count} HĐ</strong> ({formatQtyVN(totals.totalServiceQty)} SL) · Trước thuế:{' '}
+                  <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong> · Sau thuế:{' '}
+                  <strong className="text-sky-300">{formatVND(totals.totalFeeAfterTax)}</strong>
+                </span>
+                <span>
+                  Thực nhận:{' '}
+                  <strong className="text-emerald-400 text-sm">
+                    {formatVND(totals.netSalaryTotal)}
+                  </strong>
+                </span>
               </div>
-            </ScrollReveal>
+            </div>
           </section>
         )}
           </>
@@ -8909,6 +9448,16 @@ export default function App() {
           setPrefillInvoiceForModal(null);
           setPrefillDraftForModal(null);
           setPrefillQuoteForModal(null);
+          setAutoOpenCameraInModal(false);
+          setRecordModalOpen(true);
+        }}
+        onQuickCameraScan={() => {
+          setEditingRecord(null);
+          setPrefillCustomerForModal(null);
+          setPrefillInvoiceForModal(null);
+          setPrefillDraftForModal(null);
+          setPrefillQuoteForModal(null);
+          setAutoOpenCameraInModal(true);
           setRecordModalOpen(true);
         }}
         onOpenDebtModal={() => {
@@ -8948,6 +9497,7 @@ export default function App() {
         }}
         onClose={() => {
           setRecordModalOpen(false);
+          setAutoOpenCameraInModal(false);
           setEditingRecord(null);
           setPrefillCustomerForModal(null);
           setPrefillInvoiceForModal(null);
@@ -8958,6 +9508,8 @@ export default function App() {
         onOpenCustomOption={(t) => setCustomOptionModalType(t)}
         onQuickAddService={handleQuickAddService}
         onLinkCustomer={handleUpsertSavedCustomer}
+        autoOpenCamera={autoOpenCameraInModal}
+        onAutoOpenCameraConsumed={() => setAutoOpenCameraInModal(false)}
         showToast={showToast}
       />
 
@@ -9173,7 +9725,72 @@ export default function App() {
         onDeleteSavedCustomer={handleDeleteSavedCustomer}
         onCreateContractFromCustomer={handleCreateContractFromCustomer}
         onExportDraftContractForCustomer={handleExportDraftContractForCustomer}
+        onOpenCustomer360={(item) => {
+          setCustomerDirModalOpen(false);
+          setCustomer360Target({ taxId: item.taxId, customerName: item.customerName });
+        }}
         onOpenAiTaxCheck={() => handleOpenAiAssistantTab('taxCheck')}
+        showToast={showToast}
+      />
+
+      <Customer360Modal
+        target={customer360Target}
+        records={records}
+        savedCustomers={savedCustomers}
+        availableServices={services}
+        lockedPeriods={lockedPeriods}
+        onClose={() => setCustomer360Target(null)}
+        onCreateContractForCustomer={handleCreateContractFromCustomer}
+        onInspectRecord={(rec) => setDetailRecordId(rec.id)}
+        onEditRecord={handleOpenEditModal}
+        onOpenPaymentNotice={(rec) => setNoticeRecord(rec)}
+        onOpenQr={(rec) => setQrRecord(rec)}
+        onToggleQuickPayment={handleToggleQuickPayment}
+        showToast={showToast}
+      />
+
+      <PreCloseAuditModal
+        open={preCloseAuditOpen}
+        selectedPeriod={selectedPeriod}
+        isSelectedPeriodLocked={isSelectedPeriodLocked}
+        report={preCloseAuditReport}
+        onClose={() => setPreCloseAuditOpen(false)}
+        onEditRecord={handleOpenEditModal}
+        onInspectRecord={(rec) => setDetailRecordId(rec.id)}
+        onOpenPaymentNotice={(rec) => setNoticeRecord(rec)}
+        onOpenCustomer360={(rec) =>
+          setCustomer360Target({ taxId: rec.taxId, customerName: rec.customerName })
+        }
+        onToggleLockPeriod={handleToggleLockPeriod}
+        onOpenPayslip={() => setPayslipModalOpen(true)}
+      />
+
+      <DigitalCardModal
+        open={digitalCardModalOpen}
+        username={targetUsername || activeUsername}
+        profile={targetProfile}
+        onClose={() => setDigitalCardModalOpen(false)}
+        showToast={showToast}
+      />
+
+      <QuickVatCalcModal
+        open={quickVatCalcOpen}
+        onClose={() => setQuickVatCalcOpen(false)}
+        onCreateContractFromCalc={handleCreateContractFromVatCalc}
+        showToast={showToast}
+      />
+
+      <BackupSnapshotModal
+        open={backupSnapshotModalOpen}
+        username={targetUsername || activeUsername}
+        records={records}
+        savedCustomers={savedCustomers}
+        services={services}
+        docStatuses={docStatuses}
+        lockedPeriods={lockedPeriods}
+        monthlyTarget={monthlyTarget}
+        onClose={() => setBackupSnapshotModalOpen(false)}
+        onRestoreBackup={handleRestoreBackup}
         showToast={showToast}
       />
 
@@ -9212,6 +9829,10 @@ export default function App() {
         onOpenPaymentNotice={(rec) => setNoticeRecord(rec)}
         onOpenWordExport={(rec) => setWordExportRecord(rec)}
         onOpenAttachments={(rec) => setAttachmentRecord(rec)}
+        onOpenCustomer360={(rec) => {
+          setDetailRecordId(null);
+          setCustomer360Target({ taxId: rec.taxId, customerName: rec.customerName });
+        }}
         onDeleteRecord={handleDeleteRecord}
         showToast={showToast}
       />

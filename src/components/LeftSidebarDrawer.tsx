@@ -6,6 +6,7 @@ import {
   BarChart3,
   BellRing,
   Bot,
+  Calculator,
   Check,
   ChevronDown,
   ChevronUp,
@@ -133,6 +134,11 @@ interface LeftSidebarDrawerProps {
   generatedContractsCount?: number;
   wordTemplatesCount?: number;
   draftInvoiceTemplatesCount?: number;
+  compactFocusMode?: boolean;
+  onToggleCompactFocusMode?: () => void;
+  onOpenQuickVatCalc?: () => void;
+  onOpenDigitalCard?: () => void;
+  onOpenBackupSnapshots?: () => void;
 }
 
 export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
@@ -199,9 +205,15 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   generatedContractsCount = 0,
   wordTemplatesCount = 0,
   draftInvoiceTemplatesCount = 0,
+  compactFocusMode = true,
+  onToggleCompactFocusMode,
+  onOpenQuickVatCalc,
+  onOpenDigitalCard,
+  onOpenBackupSnapshots,
 }) => {
   const targetStorageKey = `vnpt_rev_target_v1_${activeUsername || 'default'}`;
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('workspace');
+  const [aiSubmenuOpen, setAiSubmenuOpen] = useState(workspaceMenu === 'aiAssistant');
   const [localTarget, setLocalTarget] = useState<number>(() => {
     const raw = Number(safeStorage.getItem(`vnpt_rev_target_v1_${activeUsername || 'default'}`));
     return Number.isFinite(raw) && raw > 0 ? raw : 30_000_000;
@@ -429,32 +441,14 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => runAction(() => onSelectWorkspaceMenu('records'))}
-                      className={`h-8 px-2 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer border ${
+                      className={`h-8 px-2 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer border col-span-2 ${
                         workspaceMenu === 'records'
                           ? 'bg-blue-50 text-[#005aab] border-blue-200'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                       }`}
                     >
                       <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">Bảng công việc</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        runAction(() =>
-                          onSelectWorkspaceMenu(
-                            workspaceMenu === 'aiAssistant' ? 'records' : 'aiAssistant'
-                          )
-                        )
-                      }
-                      className={`h-8 px-2 rounded-md text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer border ${
-                        workspaceMenu === 'aiAssistant'
-                          ? 'bg-blue-50 text-[#005aab] border-blue-200'
-                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">Trợ lý AI</span>
+                      <span className="truncate">Bảng công việc chính</span>
                     </button>
                     <button
                       type="button"
@@ -761,21 +755,6 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => runAction(onToggleDashboardCharts)}
-                  className={`w-full h-8 px-2.5 rounded-md border text-[12px] font-medium flex items-center justify-between cursor-pointer ${
-                    isChartsVisible
-                      ? 'bg-blue-50 border-blue-200 text-[#005aab] font-semibold'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 shrink-0" />
-                    <span>Biểu đồ KPI</span>
-                  </span>
-                  <span className="text-[10px]">{isChartsVisible ? 'Đang bật' : 'Tắt'}</span>
-                </button>
-                <button
-                  type="button"
                   onClick={() => runAction(onOpenDebtModal)}
                   className="w-full h-8 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-[12px] font-medium text-slate-700 flex items-center gap-2 cursor-pointer"
                 >
@@ -805,30 +784,117 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>Phiếu lương tháng</span>
                 </button>
-                {onOpenChatbotContracts && (
-                  <button
-                    type="button"
-                    onClick={() => runAction(onOpenChatbotContracts)}
-                    className="w-full h-8 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-[12px] font-medium text-slate-700 flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Bot className="w-4 h-4 text-[#005aab] shrink-0" />
-                      <span>Hợp đồng từ ChatBot</span>
-                    </span>
+              </div>
+
+              {/* Collapsible Secondary AI & Analytics Submenu */}
+              <div className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setAiSubmenuOpen((prev) => !prev)}
+                  aria-expanded={aiSubmenuOpen}
+                  className={`w-full h-8 px-2.5 rounded-md border text-[12px] font-semibold flex items-center justify-between cursor-pointer ${
+                    workspaceMenu === 'aiAssistant' || isChartsVisible
+                      ? 'bg-blue-50/70 border-blue-200 text-[#005aab]'
+                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span className="truncate">Công cụ AI &amp; Mở rộng</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
                     {chatbotPendingCount > 0 && (
                       <span className="px-1.5 py-0.5 rounded bg-[#005aab] text-white text-[10px] font-bold tabular-nums">
                         {chatbotPendingCount}
                       </span>
                     )}
-                  </button>
+                    {aiSubmenuOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                  </span>
+                </button>
+
+                {aiSubmenuOpen && (
+                  <div className="pl-2.5 ml-2 border-l border-slate-200 space-y-1 pt-0.5">
+                    {onSelectWorkspaceMenu && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runAction(() =>
+                            onSelectWorkspaceMenu(
+                              workspaceMenu === 'aiAssistant' ? 'records' : 'aiAssistant'
+                            )
+                          )
+                        }
+                        className={`w-full h-8 px-2.5 rounded-md border text-[11.5px] font-medium flex items-center justify-between cursor-pointer ${
+                          workspaceMenu === 'aiAssistant'
+                            ? 'bg-blue-50 border-blue-200 text-[#005aab] font-semibold'
+                            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Sparkles className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                          <span className="truncate">Trợ lý AI (Zalo, Báo giá...)</span>
+                        </span>
+                      </button>
+                    )}
+                    {onOpenChatbotContracts && (
+                      <button
+                        type="button"
+                        onClick={() => runAction(onOpenChatbotContracts)}
+                        className="w-full h-8 px-2.5 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-[11.5px] font-medium text-slate-700 flex items-center justify-between cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Bot className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                          <span className="truncate">Hợp đồng từ ChatBot</span>
+                        </span>
+                        {chatbotPendingCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#005aab] text-white text-[10px] font-bold tabular-nums">
+                            {chatbotPendingCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => runAction(onToggleDashboardCharts)}
+                      className={`w-full h-8 px-2.5 rounded-md border text-[11.5px] font-medium flex items-center justify-between cursor-pointer ${
+                        isChartsVisible
+                          ? 'bg-blue-50 border-blue-200 text-[#005aab] font-semibold'
+                          : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Biểu đồ KPI</span>
+                      </span>
+                      <span className="text-[10px]">{isChartsVisible ? 'Bật' : 'Tắt'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
               {/* Display Controls */}
               <div className="space-y-1">
                 <div className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Hiển thị bảng
+                  Hiển thị &amp; Tốc độ
                 </div>
+                {onToggleCompactFocusMode && (
+                  <button
+                    type="button"
+                    onClick={onToggleCompactFocusMode}
+                    className={`w-full h-8 px-2.5 rounded-md border text-[11.5px] font-semibold flex items-center justify-between cursor-pointer ${
+                      compactFocusMode
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <span>Chế độ Giao diện Gọn</span>
+                    <span className="text-[10.5px]">{compactFocusMode ? 'Đang bật' : 'Đầy đủ'}</span>
+                  </button>
+                )}
                 <div className="grid grid-cols-3 gap-1">
                   <button
                     type="button"
@@ -915,12 +981,32 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => runAction(onDownloadBackupJson)}
+                    onClick={() => runAction(onOpenBackupSnapshots || onDownloadBackupJson)}
                     className="h-8 px-2 rounded-md bg-white border border-slate-200 hover:bg-slate-50 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
                   >
                     <DatabaseBackup className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                    <span className="truncate">Sao lưu JSON</span>
+                    <span className="truncate">Sao lưu &amp; Mốc</span>
                   </button>
+                  {onOpenQuickVatCalc && (
+                    <button
+                      type="button"
+                      onClick={() => runAction(onOpenQuickVatCalc)}
+                      className="h-8 px-2 rounded-md bg-white border border-slate-200 hover:bg-blue-50 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Calculator className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                      <span className="truncate">Tính VAT nhanh</span>
+                    </button>
+                  )}
+                  {onOpenDigitalCard && (
+                    <button
+                      type="button"
+                      onClick={() => runAction(onOpenDigitalCard)}
+                      className="h-8 px-2 rounded-md bg-white border border-slate-200 hover:bg-blue-50 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <IdCard className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                      <span className="truncate">Danh thiếp QR</span>
+                    </button>
+                  )}
                 </div>
 
                 <button

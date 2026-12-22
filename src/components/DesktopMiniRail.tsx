@@ -4,9 +4,11 @@ import {
   BarChart3,
   BellRing,
   Bot,
+  Calculator,
   ChevronDown,
   ClipboardList,
   Contact,
+  DatabaseBackup,
   Download,
   FileCheck2,
   FileCode2,
@@ -73,6 +75,11 @@ interface DesktopMiniRailProps {
   onForceCloudSync: () => void;
   onOpenProfileModal: () => void;
   onLogout: () => void;
+  compactFocusMode?: boolean;
+  onToggleCompactFocusMode?: () => void;
+  onOpenQuickVatCalc?: () => void;
+  onOpenDigitalCard?: () => void;
+  onOpenBackupSnapshots?: () => void;
 }
 
 interface TooltipState {
@@ -215,6 +222,11 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
   onForceCloudSync,
   onOpenProfileModal,
   onLogout,
+  compactFocusMode = true,
+  onToggleCompactFocusMode,
+  onOpenQuickVatCalc,
+  onOpenDigitalCard,
+  onOpenBackupSnapshots,
 }) => {
   const [expanded, setExpanded] = useState<boolean>(
     () => safeStorage.getItem(RAIL_EXPANDED_STORAGE_KEY) === 'true'
@@ -546,20 +558,6 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                       })}
                     </div>
                   )}
-
-                  <RailNavButton
-                    icon={Sparkles}
-                    label="Trợ lý AI"
-                    active={workspaceMenu === 'aiAssistant'}
-                    expanded={expanded}
-                    onClick={() =>
-                      onSelectWorkspaceMenu(
-                        workspaceMenu === 'aiAssistant' ? 'records' : 'aiAssistant'
-                      )
-                    }
-                    onShowTooltip={showTooltip}
-                    onHideTooltip={hideTooltip}
-                  />
                 </div>
               )}
 
@@ -623,7 +621,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
               !expanded &&
               showTooltip(
                 e,
-                'Tiện ích khác',
+                'Tiện ích & AI',
                 chatbotPendingCount > 0
                   ? `${chatbotPendingCount} HĐ ChatBot`
                   : activeTrashCount > 0
@@ -635,7 +633,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
               !expanded &&
               showTooltip(
                 e,
-                'Tiện ích khác',
+                'Tiện ích & AI',
                 chatbotPendingCount > 0
                   ? `${chatbotPendingCount} HĐ ChatBot`
                   : activeTrashCount > 0
@@ -645,13 +643,13 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
             }
             onMouseLeave={hideTooltip}
             onBlur={hideTooltip}
-            aria-label="Tiện ích khác"
+            aria-label="Tiện ích và Trợ lý AI"
             aria-expanded={toolsOpen}
             aria-haspopup="menu"
             className={`relative flex items-center h-9 rounded-xl transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005aab]/40 ${
               expanded ? 'w-full px-2.5 gap-2.5 justify-start' : 'w-9 mx-auto justify-center'
             } ${
-              toolsOpen
+              toolsOpen || workspaceMenu === 'aiAssistant'
                 ? 'studio-rail-pill-active text-[#005aab] font-semibold'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-white/75'
             }`}
@@ -660,7 +658,7 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
             {expanded && (
               <>
                 <span className="text-[12.5px] leading-none truncate flex-1 text-left">
-                  Tiện ích khác
+                  Tiện ích &amp; AI
                 </span>
                 {chatbotPendingCount > 0 ? (
                   <span className="min-w-[18px] h-[18px] px-1.5 rounded-md bg-[#005aab] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
@@ -775,11 +773,59 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
           className="animate-collapse-reveal fixed z-50 w-64 rounded-2xl bg-white border border-slate-200/80 shadow-xl p-1.5 text-slate-800 space-y-0.5"
         >
           <div className="px-2.5 py-1 text-[10.5px] font-semibold text-slate-400">
-            Tra cứu &amp; Phân tích
+            Công cụ AI &amp; Hiển thị
           </div>
 
           {!isAdminPortalMode && (
             <>
+              {onSelectWorkspaceMenu && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() =>
+                    runTool(() =>
+                      onSelectWorkspaceMenu(
+                        workspaceMenu === 'aiAssistant' ? 'records' : 'aiAssistant'
+                      )
+                    )
+                  }
+                  className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    workspaceMenu === 'aiAssistant'
+                      ? 'bg-blue-50 text-[#005aab] font-semibold'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Sparkles className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span className="truncate">Trợ lý AI (Zalo, Báo giá...)</span>
+                  </span>
+                  {workspaceMenu === 'aiAssistant' && (
+                    <span className="text-[10.5px] text-[#005aab] shrink-0">Đang mở</span>
+                  )}
+                </button>
+              )}
+
+              {onToggleCompactFocusMode && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runTool(onToggleCompactFocusMode)}
+                  className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    compactFocusMode
+                      ? 'bg-emerald-50 text-emerald-800 font-semibold'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <LayoutDashboard className="w-4 h-4 opacity-80 shrink-0" />
+                    <span className="truncate">Chế độ Giao diện Gọn</span>
+                  </span>
+                  <span className="text-[10.5px] shrink-0">
+                    {compactFocusMode ? 'Đang bật' : 'Đầy đủ'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 role="menuitem"
@@ -808,6 +854,33 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                 <Contact className="w-4 h-4 text-slate-500 shrink-0" />
                 <span className="truncate flex-1">Danh bạ khách hàng</span>
               </button>
+
+              {onOpenQuickVatCalc && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runTool(onOpenQuickVatCalc)}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Calculator className="w-4 h-4 text-[#005aab] shrink-0" />
+                    <span className="truncate">Máy tính VAT &amp; Hoa hồng</span>
+                  </span>
+                  <kbd className="text-[10px] font-mono text-slate-400 shrink-0">Alt+C</kbd>
+                </button>
+              )}
+
+              {onOpenDigitalCard && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runTool(onOpenDigitalCard)}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <IdCard className="w-4 h-4 text-[#005aab] shrink-0" />
+                  <span className="truncate flex-1">Danh thiếp VNPT (QR vCard)</span>
+                </button>
+              )}
 
               {onOpenChatbotContracts && (
                 <button
@@ -904,6 +977,18 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                 <Download className="w-4 h-4 text-slate-500 shrink-0" />
                 <span className="truncate flex-1">Xuất bảng kê Excel</span>
               </button>
+
+              {onOpenBackupSnapshots && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => runTool(onOpenBackupSnapshots)}
+                  className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2.5 cursor-pointer transition-colors"
+                >
+                  <DatabaseBackup className="w-4 h-4 text-[#005aab] shrink-0" />
+                  <span className="truncate flex-1">Sao lưu &amp; Khôi phục mốc</span>
+                </button>
+              )}
 
               <button
                 type="button"

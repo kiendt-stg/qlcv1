@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Building2,
   CalendarCheck2,
   CheckCircle2,
   ChevronLeft,
@@ -64,6 +65,7 @@ interface ContractDetailDrawerProps {
   onOpenPaymentNotice: (rec: ContractRecord) => void;
   onOpenWordExport: (rec: ContractRecord) => void;
   onOpenAttachments: (rec: ContractRecord) => void;
+  onOpenCustomer360?: (rec: ContractRecord) => void;
   onDeleteRecord: (rec: ContractRecord) => void;
   showToast: (msg: string, type: ToastType) => void;
 }
@@ -87,6 +89,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   onOpenPaymentNotice,
   onOpenWordExport,
   onOpenAttachments,
+  onOpenCustomer360,
   onDeleteRecord,
   showToast,
 }) => {
@@ -270,9 +273,22 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               )}
             </div>
 
-            <h2 className="text-base font-bold text-slate-900 mt-1 leading-snug">
-              {record.customerName || 'Khách hàng lẻ'}
-            </h2>
+            <div className="flex items-start justify-between gap-2 mt-1">
+              <h2 className="text-base font-bold text-slate-900 leading-snug">
+                {record.customerName || 'Khách hàng lẻ'}
+              </h2>
+              {onOpenCustomer360 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCustomer360(record)}
+                  title="Mở hồ sơ tổng hợp 360° của khách hàng này"
+                  className="h-7 px-2 rounded-md bg-blue-50 hover:bg-blue-100 text-[#005aab] border border-blue-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer whitespace-nowrap"
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>Hồ sơ 360°</span>
+                </button>
+              )}
+            </div>
 
             <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-slate-600 font-mono">
               {record.taxId && <span>MST: {record.taxId}</span>}

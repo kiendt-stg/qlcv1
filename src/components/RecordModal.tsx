@@ -9,11 +9,13 @@ import {
   ChevronUp,
   Contact,
   Download,
+  ExternalLink,
   FileCode2,
   FilePlus2,
   FileSignature,
   Globe,
   Loader2,
+  MapPin,
   Paperclip,
   Plus,
   PlusCircle,
@@ -23,12 +25,16 @@ import {
   Search,
   Sparkles,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
+  EnterpriseSearchCandidate,
+  EnterpriseSearchLookupResult,
   TaxMatchCheckResult,
   isEnterpriseTaxIdFormat,
   lookupEnterpriseByTaxId,
+  lookupEnterpriseWithSearchGrounding,
   verifySingleTaxMatch,
 } from '../utils/taxLookup';
 import {
@@ -190,6 +196,8 @@ interface RecordModalProps {
     handoverContactIdDate?: string;
     attachments: ContractAttachment[];
   }) => Promise<void> | void;
+  autoOpenCamera?: boolean;
+  onAutoOpenCameraConsumed?: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -216,6 +224,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   onOpenCustomOption,
   onQuickAddService,
   onLinkCustomer,
+  autoOpenCamera = false,
+  onAutoOpenCameraConsumed,
   showToast,
 }) => {
   const [contractDate, setContractDate] = useState(getTodayISODate());
@@ -304,6 +314,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   // E-Invoice XML / PDF & Camera Field OCR import state
   const [invoiceParsing, setInvoiceParsing] = useState(false);
   const [taxOnlineLookingUp, setTaxOnlineLookingUp] = useState(false);
+  const [aiEnterpriseQuery, setAiEnterpriseQuery] = useState('');
+  const [aiEnterpriseLoading, setAiEnterpriseLoading] = useState(false);
+  const [aiEnterpriseResult, setAiEnterpriseResult] = useState<EnterpriseSearchLookupResult | null>(
+    null
+  );
+  const [aiEnterpriseError, setAiEnterpriseError] = useState('');
+  const [selectedGroundedKey, setSelectedGroundedKey] = useState('');
   const [taxMatchCheck, setTaxMatchCheck] = useState<{
     loading: boolean;
     result: TaxMatchCheckResult | null;
@@ -317,6 +334,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const custDirWrapperRef = useRef<HTMLDivElement>(null);
   const multiSvcWrapperRef = useRef<HTMLDivElement>(null);
   const svcSearchInputRef = useRef<HTMLInputElement>(null);
+  const aiEnterpriseInputRef = useRef<HTMLInputElement>(null);
   const feePreTaxRef = useRef<HTMLInputElement>(null);
   const invoiceDateRef = useRef<HTMLInputElement>(null);
   const paymentDateRef = useRef<HTMLInputElement>(null);
@@ -349,10 +367,22 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   }, [open, taxId, customerName]);
 
   useEffect(() => {
+    if (open && autoOpenCamera) {
+      setFieldCameraModalOpen(true);
+      onAutoOpenCameraConsumed?.();
+    }
+  }, [open, autoOpenCamera, onAutoOpenCameraConsumed]);
+
+  useEffect(() => {
     if (!open) {
       initializedSessionKeyRef.current = null;
       setShowEquipmentFields(false);
       setActiveModalTab('core');
+      setAiEnterpriseQuery('');
+      setAiEnterpriseLoading(false);
+      setAiEnterpriseResult(null);
+      setAiEnterpriseError('');
+      setSelectedGroundedKey('');
       return;
     }
 
@@ -377,6 +407,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     setCustDirOpen(false);
     setSvcDropdownOpen(false);
     setSvcSearch('');
+    setAiEnterpriseQuery('');
+    setAiEnterpriseLoading(false);
+    setAiEnterpriseResult(null);
+    setAiEnterpriseError('');
+    setSelectedGroundedKey('');
 
     if (editingRecord) {
       setContractDate(editingRecord.contractDate || getTodayISODate());
@@ -1120,6 +1155,134 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       );
     } finally {
       setTaxOnlineLookingUp(false);
+    }
+  };
+
+  const applyGroundedEnterpriseCandidate = (
+    candidate: EnterpriseSearchCandidate,
+    notify = true
+  ) => {
+    const filledFields: string[] = [];
+    if (candidate.taxId) {
+      setTaxId(candidate.taxId);
+      filledFields.push('MST');
+    }
+    if (candidate.customerName) {
+      setCustomerName(candidate.customerName);
+      filledFields.push('Tên công ty');
+    }
+    if (candidate.address) {
+      setCustomerAddress(candidate.address);
+      filledFields.push('Địa chỉ');
+      setShowLegalDetails(true);
+    }
+    if (candidate.representativeName) {
+      setRepresentativeName(candidate.representativeName);
+      filledFields.push('Đại diện PL');
+      setShowLegalDetails(true);
+    }
+    if (candidate.representativeTitle) {
+      setRepresentativeTitle(candidate.representativeTitle);
+    }
+    const licenseNo = candidate.businessLicenseNo || candidate.taxId;
+    if (licenseNo) {
+      setBusinessLicenseNo(licenseNo);
+    }
+    if (candidate.phone && !customerPhone.trim()) {
+      setCustomerPhone(candidate.phone);
+    }
+    if (customerCategory === 'INDIVIDUAL') {
+      setCustomerCategory('INDIVIDUAL_IN_ORG');
+    }
+    setSelectedGroundedKey(candidate.taxId || candidate.customerName);
+
+    if (notify) {
+      const lowerStatus = (candidate.status || '').toLowerCase();
+      if (
+        lowerStatus.includes('ngừng') ||
+        lowerStatus.includes('tạm') ||
+        lowerStatus.includes('khóa') ||
+        lowerStatus.includes('giải thể')
+      ) {
+        showToast(
+          `Đã điền ${filledFields.join(', ')} cho "${candidate.customerName || candidate.taxId}". Lưu ý trạng thái thuế: ${candidate.status}`,
+          'warning'
+        );
+      } else {
+        showToast(
+          `Đã điền ${filledFields.join(', ')} từ Google Search: ${candidate.customerName || candidate.taxId}`,
+          'success'
+        );
+      }
+    }
+  };
+
+  const handleGoogleEnterpriseLookup = async () => {
+    if (aiEnterpriseLoading) return;
+    const typedBox = aiEnterpriseQuery.trim();
+    const fallbackTax = taxId.trim();
+    const fallbackName = customerName.trim();
+
+    let reqQuery = '';
+    let reqTaxId = '';
+
+    if (typedBox) {
+      if (isEnterpriseTaxIdFormat(typedBox)) {
+        reqTaxId = typedBox;
+      } else {
+        reqQuery = typedBox;
+      }
+    } else {
+      if (isEnterpriseTaxIdFormat(fallbackTax)) {
+        reqTaxId = fallbackTax;
+      }
+      if (fallbackName) {
+        reqQuery = fallbackName;
+      } else if (fallbackTax && !reqTaxId) {
+        reqQuery = fallbackTax;
+      }
+    }
+
+    if (!reqQuery && !reqTaxId) {
+      setAiEnterpriseError('Nhập Tên công ty hoặc MST vào ô tra cứu (hoặc ô Khách hàng / MST bên dưới).');
+      aiEnterpriseInputRef.current?.focus();
+      return;
+    }
+
+    setAiEnterpriseLoading(true);
+    setAiEnterpriseError('');
+    try {
+      const res = await lookupEnterpriseWithSearchGrounding({
+        query: reqQuery || undefined,
+        taxId: reqTaxId || undefined,
+      });
+      setAiEnterpriseResult(res);
+      setSelectedGroundedKey('');
+
+      if (!res.found || res.candidates.length === 0) {
+        setAiEnterpriseError(
+          `Không tìm thấy thông tin doanh nghiệp khớp "${res.searchedQuery}" trên Google Search. Hãy thử ghi thêm tỉnh/thành phố hoặc nhập đúng MST 10 số.`
+        );
+        return;
+      }
+
+      if (res.candidates.length === 1) {
+        applyGroundedEnterpriseCandidate(res.candidates[0], true);
+      } else {
+        showToast(
+          `Tìm thấy ${res.candidates.length} doanh nghiệp từ Google Search. Chọn đúng đơn vị để tự động điền.`,
+          'info'
+        );
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Không thể tra cứu doanh nghiệp qua Google Search lúc này.';
+      setAiEnterpriseError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setAiEnterpriseLoading(false);
     }
   };
 
@@ -2417,6 +2580,211 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   </div>
                 </div>
 
+                {/* Google Search Grounding Enterprise Lookup Bar */}
+                <div className="rounded-lg border border-blue-200/90 bg-blue-50/45 p-2 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
+                    <div className="relative flex-1 min-w-0">
+                      <Sparkles className="w-3.5 h-3.5 text-[#005aab] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        ref={aiEnterpriseInputRef}
+                        type="text"
+                        value={aiEnterpriseQuery}
+                        onChange={(e) => {
+                          setAiEnterpriseQuery(e.target.value);
+                          if (aiEnterpriseError) setAiEnterpriseError('');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleGoogleEnterpriseLookup();
+                          }
+                        }}
+                        placeholder="Tra cứu doanh nghiệp qua Google Search (gõ Tên công ty hoặc MST — tự điền MST, tên, địa chỉ, đại diện PL)..."
+                        className="w-full h-8 pl-8 pr-7 rounded-lg border border-blue-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005aab]"
+                      />
+                      {aiEnterpriseQuery && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAiEnterpriseQuery('');
+                            setAiEnterpriseError('');
+                          }}
+                          title="Xóa từ khóa tra cứu"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={aiEnterpriseLoading}
+                      onClick={() => void handleGoogleEnterpriseLookup()}
+                      title="Dùng Google Search AI tra cứu MST, tên công ty, địa chỉ trụ sở và đại diện pháp luật"
+                      className="h-8 px-3 rounded-lg bg-[#005aab] hover:bg-[#004687] disabled:opacity-60 text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer whitespace-nowrap"
+                    >
+                      {aiEnterpriseLoading ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span>Đang tra Google...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Globe className="w-3.5 h-3.5 shrink-0" />
+                          <span>Tra Google AI</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {aiEnterpriseError && (
+                    <div className="px-2.5 py-1.5 rounded-md bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>{aiEnterpriseError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setAiEnterpriseError('')}
+                        className="text-amber-700 hover:text-amber-900 p-0.5 shrink-0 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+
+                  {aiEnterpriseResult && aiEnterpriseResult.found && aiEnterpriseResult.candidates.length > 0 && (
+                    <div className="rounded-lg bg-white border border-blue-200/80 p-2 space-y-2">
+                      <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-100">
+                        <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5 min-w-0">
+                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="truncate">
+                            {aiEnterpriseResult.candidates.length === 1
+                              ? 'Đã tìm thấy & điền tự động từ Google Search'
+                              : `Tìm thấy ${aiEnterpriseResult.candidates.length} doanh nghiệp — chọn đơn vị để điền vào hợp đồng`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveModalTab('legal');
+                              setShowLegalDetails(true);
+                            }}
+                            className="text-[10.5px] font-semibold text-[#005aab] hover:underline cursor-pointer"
+                          >
+                            Mở Hồ sơ Bên A
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAiEnterpriseResult(null)}
+                            title="Ẩn kết quả tra cứu"
+                            className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                        {aiEnterpriseResult.candidates.map((cand, idx) => {
+                          const candKey = cand.taxId || cand.customerName || String(idx);
+                          const isApplied = selectedGroundedKey === candKey;
+                          const statusLower = (cand.status || '').toLowerCase();
+                          const isInactive =
+                            statusLower.includes('ngừng') ||
+                            statusLower.includes('tạm') ||
+                            statusLower.includes('khóa') ||
+                            statusLower.includes('giải thể');
+                          return (
+                            <div
+                              key={`${candKey}-${idx}`}
+                              className={`rounded-md border p-2 text-[11px] transition ${
+                                isApplied
+                                  ? 'border-emerald-300 bg-emerald-50/55'
+                                  : 'border-slate-200 bg-slate-50/50 hover:border-blue-300 hover:bg-blue-50/30'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span className="font-bold text-slate-900">
+                                      {cand.customerName || '(Chưa rõ tên công ty)'}
+                                    </span>
+                                    {cand.taxId && (
+                                      <span className="font-semibold tabular-nums text-[#005aab]">
+                                        MST: {cand.taxId}
+                                      </span>
+                                    )}
+                                    {cand.status && (
+                                      <span
+                                        className={`text-[10.5px] font-semibold ${
+                                          isInactive ? 'text-rose-700' : 'text-emerald-700'
+                                        }`}
+                                      >
+                                        · {cand.status}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5 text-slate-600">
+                                    <div className="flex items-start gap-1 min-w-0">
+                                      <UserCheck className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                                      <span className="min-w-0">
+                                        ĐDPL:{' '}
+                                        <strong className="text-slate-800">
+                                          {cand.representativeName || 'Chưa có thông tin công khai'}
+                                        </strong>
+                                        {cand.representativeTitle ? ` (${cand.representativeTitle})` : ''}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-start gap-1 min-w-0">
+                                      <MapPin className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                                      <span className="min-w-0 break-words">
+                                        {cand.address || 'Chưa có địa chỉ công khai'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => applyGroundedEnterpriseCandidate(cand, true)}
+                                  className={`h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition cursor-pointer ${
+                                    isApplied
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-white hover:bg-[#005aab] text-[#005aab] hover:text-white border border-blue-300'
+                                  }`}
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>{isApplied ? 'Đã điền' : 'Áp dụng'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {aiEnterpriseResult.citations.length > 0 && (
+                        <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-slate-500">
+                          <span className="font-semibold text-slate-600">Nguồn xác thực:</span>
+                          {aiEnterpriseResult.citations.slice(0, 5).map((cite, idx) => (
+                            <a
+                              key={`${cite.url}-${idx}`}
+                              href={cite.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-[#005aab] hover:underline max-w-[200px] truncate"
+                              title={cite.title || cite.url}
+                            >
+                              <span className="truncate">{cite.title || cite.url}</span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {/* Row 1: Customer Name + Tax ID + Contract Date */}
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                   <div className="sm:col-span-6">
@@ -3538,9 +3906,30 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     Tự động trộn vào file Word hợp đồng, biên bản bàn giao và lưu vào danh bạ khách hàng.
                   </p>
                 </div>
-                <span className="text-[11px] font-semibold text-[#005aab] tabular-nums">
-                  Đã điền {legalFilledCount}/6 mục chính
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={aiEnterpriseLoading}
+                    onClick={() => void handleGoogleEnterpriseLookup()}
+                    title="Dùng Google Search AI tra cứu MST, địa chỉ trụ sở và đại diện pháp luật từ Tên công ty / MST đã nhập"
+                    className="h-7 px-2.5 rounded-lg bg-[#005aab] hover:bg-[#004687] disabled:opacity-60 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                  >
+                    {aiEnterpriseLoading ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <span>Đang tra Google...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Globe className="w-3.5 h-3.5 shrink-0" />
+                        <span>Tra Google AI điền Bên A</span>
+                      </>
+                    )}
+                  </button>
+                  <span className="text-[11px] font-semibold text-[#005aab] tabular-nums">
+                    Đã điền {legalFilledCount}/6 mục chính
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
