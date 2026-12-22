@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -6,6 +6,8 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   LogIn,
@@ -17,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ACCENT_THEME_OPTIONS,
   ADMIN_SUPPORT_PHONE,
   DEFAULT_DOC_STATUSES,
   DEFAULT_SERVICES,
@@ -34,30 +37,33 @@ import {
   getOrCreateDemoAccount,
   saveFullUserData,
 } from '../services/storage';
-import { UserAccountData } from '../types';
+import { AccentTheme, ThemeMode, UserAccountData } from '../types';
 import {
   createDefaultProfile,
   generateRandomNumericPassword,
   isValidPhoneVN,
   normalizePhoneVN,
 } from '../utils/formatters';
-import {
-  AuthFlashlightToggle,
-  AuthMountainScene,
-  AuthPeekingOwl,
-  FullPageFlashlightOverlay,
-} from './AuthSceneVisuals';
+import { VnptLogo } from './VnptLogo';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserAccountData) => Promise<void> | void;
   idleLogoutMessage?: string;
   onClearIdleLogoutMessage?: () => void;
+  themeMode?: ThemeMode;
+  onToggleThemeMode?: () => void;
+  accentTheme?: AccentTheme;
+  onChangeAccentTheme?: (accent: AccentTheme) => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onLoginSuccess,
   idleLogoutMessage = '',
   onClearIdleLogoutMessage,
+  themeMode = 'light',
+  onToggleThemeMode,
+  accentTheme = 'vnpt',
+  onChangeAccentTheme,
 }) => {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [errorMsg, setErrorMsg] = useState('');
@@ -65,6 +71,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
 
   const [regUsername, setRegUsername] = useState('');
@@ -72,6 +79,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
   const [regLoading, setRegLoading] = useState(false);
   const [domainPopupOpen, setDomainPopupOpen] = useState(false);
   const [lockedPopupOpen, setLockedPopupOpen] = useState(false);
@@ -92,87 +100,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     tempPassword: string;
   } | null>(null);
   const [copiedIssuedPwd, setCopiedIssuedPwd] = useState(false);
-
   const [demoLoading, setDemoLoading] = useState(false);
 
-  // Interactive Reference Scene State (Night <-> Day, Full-Page Flashlight, Hidden Owls)
-  const [isNightScene, setIsNightScene] = useState(true);
-  const [flashlightOn, setFlashlightOn] = useState(false);
-  const [showDayPassword, setShowDayPassword] = useState(false);
-  const [isShiningOnPassword, setIsShiningOnPassword] = useState(false);
-  const [topOwlLit, setTopOwlLit] = useState(0);
-  const [bottomOwlLit, setBottomOwlLit] = useState(0);
-  const [flashlightOrigin, setFlashlightOrigin] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [beamTarget, setBeamTarget] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [usernameFocused, setUsernameFocused] = useState(false);
-  const [passwordFocused, setPasswordFocused] = useState(false);
-  const [owlHover, setOwlHover] = useState(false);
-  const [owlLook, setOwlLook] = useState<{ x: number; y: number }>({ x: 0, y: 0.3 });
-
-  const flashlightBtnRef = useRef<HTMLButtonElement>(null);
-  const passwordWrapRef = useRef<HTMLDivElement>(null);
-  const topOwlRef = useRef<HTMLDivElement>(null);
-  const bottomOwlRef = useRef<HTMLDivElement>(null);
-
-  const measureFlashlightOrigin = useCallback(() => {
-    const rect = flashlightBtnRef.current?.getBoundingClientRect();
-    if (!rect) return null;
-    const next = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    setFlashlightOrigin(next);
-    return next;
-  }, []);
-
-  const evaluateBeamHits = useCallback((tx: number, ty: number) => {
-    // 1. Check if beam spotlight is shining onto the Password box
-    const pwdRect = passwordWrapRef.current?.getBoundingClientRect();
-    if (pwdRect) {
-      const pad = 30;
-      const hitPwd =
-        tx >= pwdRect.left - pad &&
-        tx <= pwdRect.right + pad &&
-        ty >= pwdRect.top - pad &&
-        ty <= pwdRect.bottom + pad;
-      setIsShiningOnPassword(hitPwd);
-    } else {
-      setIsShiningOnPassword(false);
-    }
-
-    // 2. Compute illumination intensity (0..1) for Top Owl & Bottom Owl
-    const calcLit = (el: HTMLDivElement | null) => {
-      if (!el) return 0;
-      const r = el.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const d = Math.hypot(tx - cx, ty - cy);
-      return Math.max(0, Math.min(1, 1 - (d - 45) / 145));
-    };
-
-    setTopOwlLit(calcLit(topOwlRef.current));
-    setBottomOwlLit(calcLit(bottomOwlRef.current));
-  }, []);
-
-  useEffect(() => {
-    if (!flashlightOn || !isNightScene) return;
-    const onResizeOrScroll = () => {
-      measureFlashlightOrigin();
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setFlashlightOn(false);
-        setIsShiningOnPassword(false);
-        setTopOwlLit(0);
-        setBottomOwlLit(0);
-      }
-    };
-    window.addEventListener('resize', onResizeOrScroll);
-    window.addEventListener('scroll', onResizeOrScroll, true);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('resize', onResizeOrScroll);
-      window.removeEventListener('scroll', onResizeOrScroll, true);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [flashlightOn, isNightScene, measureFlashlightOrigin]);
+  const isDark = themeMode === 'dark';
 
   useEffect(() => {
     if (tab === 'register') {
@@ -483,243 +413,277 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setForgotLoading(true);
     try {
-      const matches = await findActiveUsersByPhone(phone);
-      if (matches.length === 0) {
+      await ensureDefaultAdminAccount();
+      await ensureAuthSignedIn();
+
+      const matchedUsers = await findActiveUsersByPhone(phone);
+      if (matchedUsers.length === 0) {
         const nextMiss = forgotMissCount + 1;
         setForgotMissCount(nextMiss);
-        if (nextMiss >= 5) {
-          setForgotCooldownUntil(Date.now() + 60_000);
+        if (nextMiss >= 3) {
+          setForgotCooldownUntil(Date.now() + 30 * 1000);
           setForgotError(
-            'Không tìm thấy tài khoản khớp số điện thoại này. Tạm dừng tra cứu 60 giây để bảo mật.'
+            'Không tìm thấy tài khoản khớp số điện thoại này. Vui lòng đợi 30 giây trước khi thử lại hoặc liên hệ Admin Kiendtstg (0886307040).'
           );
         } else {
           setForgotError(
-            `Không tìm thấy nhân viên nào đăng ký số điện thoại ${phone}. Vui lòng kiểm tra lại hoặc liên hệ Admin (${ADMIN_SUPPORT_PHONE}).`
+            'Không tìm thấy tài khoản nào đăng ký bằng số điện thoại này. Vui lòng kiểm tra lại hoặc liên hệ Admin Kiendtstg (0886307040).'
           );
         }
         return;
       }
 
-      if (matches.length > 1) {
-        const preferred = loginUsername.trim().toLowerCase();
-        const preferredMatch = preferred
-          ? matches.find((m) => m.username.toLowerCase() === preferred)
-          : undefined;
-        if (preferredMatch) {
-          await issueTempPasswordForAccount(preferredMatch, phone);
-        } else {
-          setForgotMatchedCandidates(matches);
-        }
+      if (matchedUsers.length > 1) {
+        setForgotMatchedCandidates(matchedUsers);
         return;
       }
 
-      await issueTempPasswordForAccount(matches[0], phone);
+      await issueTempPasswordForAccount(matchedUsers[0], phone);
+    } catch {
+      setForgotError('Không thể tra cứu số điện thoại lúc này. Vui lòng thử lại sau.');
     } finally {
       setForgotLoading(false);
     }
   };
 
-  const handleDemoLogin = async () => {
-    setErrorMsg('');
-    setDemoLoading(true);
+  const handlePickForgotCandidate = async (candidate: UserAccountData) => {
+    setForgotError('');
+    setForgotLoading(true);
     try {
-      const demoUser = await getOrCreateDemoAccount();
-      await onLoginSuccess(demoUser);
+      await issueTempPasswordForAccount(candidate, normalizePhoneVN(forgotPhone));
+    } catch {
+      setForgotError('Không thể cấp mật khẩu tạm lúc này. Vui lòng thử lại.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleCopyIssuedPassword = async () => {
+    if (!forgotIssuedResult) return;
+    try {
+      await navigator.clipboard.writeText(forgotIssuedResult.tempPassword);
+      setCopiedIssuedPwd(true);
+      setTimeout(() => setCopiedIssuedPwd(false), 2000);
+    } catch {
+      setCopiedIssuedPwd(false);
+    }
+  };
+
+  const handleUseIssuedPasswordToLogin = () => {
+    if (!forgotIssuedResult) return;
+    setLoginUsername(forgotIssuedResult.username);
+    setLoginPassword(forgotIssuedResult.tempPassword);
+    setTab('login');
+    setErrorMsg('');
+    setForgotOpen(false);
+  };
+
+  const handleDemoLogin = async () => {
+    setDemoLoading(true);
+    setErrorMsg('');
+    onClearIdleLogoutMessage?.();
+    try {
+      const demo = await getOrCreateDemoAccount();
+      await onLoginSuccess(demo);
     } finally {
       setDemoLoading(false);
     }
   };
 
-  const handleToggleDayNight = () => {
-    setIsNightScene((prev) => {
-      const nextNight = !prev;
-      if (!nextNight) {
-        setFlashlightOn(false);
-        setIsShiningOnPassword(false);
-        setTopOwlLit(0);
-        setBottomOwlLit(0);
-      }
-      return nextNight;
-    });
-  };
+  const inputClass = isDark
+    ? 'w-full h-10 px-3 rounded-lg bg-[#0d1422] border border-[#2a3850] text-slate-100 placeholder:text-slate-500 text-sm outline-none transition-colors focus:border-[var(--accent-text)]'
+    : 'w-full h-10 px-3 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 placeholder:text-slate-400 text-sm outline-none transition-colors focus:bg-white focus:border-[var(--accent-primary)]';
 
-  const handleToggleFlashlightOrEye = () => {
-    if (!isNightScene) {
-      setShowDayPassword((prev) => !prev);
-      return;
-    }
-
-    if (flashlightOn) {
-      setFlashlightOn(false);
-      setIsShiningOnPassword(false);
-      setTopOwlLit(0);
-      setBottomOwlLit(0);
-      return;
-    }
-
-    // Turn full-page flashlight ON and initially aim straight onto the Password box
-    const origin = measureFlashlightOrigin();
-    const pwdRect = passwordWrapRef.current?.getBoundingClientRect();
-    const initTarget = pwdRect
-      ? { x: pwdRect.left + pwdRect.width * 0.42, y: pwdRect.top + pwdRect.height / 2 }
-      : origin
-        ? { x: origin.x - 160, y: origin.y }
-        : { x: 240, y: 320 };
-
-    setBeamTarget(initTarget);
-    setFlashlightOn(true);
-    evaluateBeamHits(initTarget.x, initTarget.y);
-  };
-
-  const updatePointerAim = (cx: number, cy: number) => {
-    // Update Owl eye tracking across the entire screen
-    const nx = (cx / Math.max(1, window.innerWidth)) * 2 - 1;
-    const ny = (cy / Math.max(1, window.innerHeight)) * 2 - 1;
-    setOwlLook({ x: nx, y: ny });
-
-    if (isNightScene && flashlightOn) {
-      measureFlashlightOrigin();
-      setBeamTarget({ x: cx, y: cy });
-      evaluateBeamHits(cx, cy);
-    }
-  };
-
-  const handleShellPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    updatePointerAim(e.clientX, e.clientY);
-  };
-
-  const handleShellTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isNightScene || !flashlightOn) return;
-    const touch = e.touches[0];
-    if (!touch) return;
-    updatePointerAim(touch.clientX, touch.clientY);
-  };
-
-  const handleUsernameTyping = (val: string) => {
-    setLoginUsername(val);
-    const ratio = Math.min(1, val.length / 22);
-    setOwlLook({ x: ratio * 1.6 - 0.8, y: 0.55 });
-  };
-
-  const isPasswordPlaintext = isNightScene ? flashlightOn && isShiningOnPassword : showDayPassword;
-  const aimAngleDeg =
-    isNightScene && flashlightOn
-      ? (Math.atan2(beamTarget.y - flashlightOrigin.y, beamTarget.x - flashlightOrigin.x) * 180) /
-        Math.PI
-      : 180;
-  const inputThemeClass = isNightScene ? 'vnpt-auth-input--night' : 'vnpt-auth-input--day';
+  const labelClass = isDark
+    ? 'block text-xs font-semibold text-slate-300 mb-1.5'
+    : 'block text-xs font-semibold text-slate-700 mb-1.5';
 
   return (
     <div
-      onPointerMove={handleShellPointerMove}
-      onTouchMove={handleShellTouchMove}
-      className={`vnpt-auth-shell fixed inset-0 z-50 overflow-y-auto flex justify-center p-0 sm:p-4 lg:p-6 ${
-        isNightScene ? 'vnpt-auth-shell--night' : 'vnpt-auth-shell--day'
+      className={`fixed inset-0 z-50 overflow-y-auto transition-colors duration-200 ${
+        isDark ? 'bg-[#0b111d] text-slate-100' : 'bg-[#f4f6f9] text-slate-900'
       }`}
     >
-      {/* Full-Viewport Aimable Golden Flashlight Beam (Night Mode) */}
-      <FullPageFlashlightOverlay
-        active={isNightScene && flashlightOn}
-        origin={flashlightOrigin}
-        target={beamTarget}
+      {/* Subtle Top Accent Bar */}
+      <div
+        className="h-1 w-full fixed top-0 left-0 right-0 z-20"
+        style={{
+          background:
+            'linear-gradient(90deg, var(--accent-header-start) 0%, var(--accent-header-end) 100%)',
+        }}
       />
 
-      <div
-        className={`vnpt-auth-card relative z-10 w-full max-w-[920px] my-auto min-h-[100dvh] sm:min-h-0 sm:rounded-[28px] sm:border overflow-hidden grid grid-cols-1 lg:grid-cols-12 ${
-          isNightScene ? 'vnpt-auth-card--night' : 'vnpt-auth-card--day'
-        }`}
-      >
-        {/* Left Interactive Night / Day VNPT Digital Transformation Panel (Desktop) */}
-        <div className="hidden lg:block lg:col-span-5 p-3">
-          <AuthMountainScene
-            isNight={isNightScene}
-            onToggleTheme={handleToggleDayNight}
-          />
-        </div>
-
-        {/* Right Interactive Auth Form Column */}
-        <div className="col-span-1 lg:col-span-7 flex flex-col min-h-[100dvh] sm:min-h-0 relative">
-          {/* Mobile & Tablet Interactive Night / Day VNPT Hero */}
-          <div className="lg:hidden shrink-0">
-            <AuthMountainScene
-              isNight={isNightScene}
-              onToggleTheme={handleToggleDayNight}
-              compactMobile
-            />
-          </div>
-
-          {/* Desktop Top-Right Subtle Night / Day Quick Switch */}
-          <div className="hidden lg:flex items-center justify-end px-7 pt-5">
-            <button
-              type="button"
-              onClick={handleToggleDayNight}
-              title={isNightScene ? 'Chuyển sang giao diện Ban ngày' : 'Chuyển sang giao diện Ban đêm'}
-              className={`h-8 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 border transition cursor-pointer ${
-                isNightScene
-                  ? 'bg-slate-800/75 border-slate-700/80 text-slate-300 hover:text-white hover:border-sky-400/50'
-                  : 'bg-white/85 border-slate-300/80 text-slate-700 hover:text-[#005aab] hover:border-sky-400'
-              }`}
-            >
-              {isNightScene ? (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Ban ngày</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-[#005aab]" />
-                  <span>Ban đêm</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Main Form Body */}
+      {/* Top Utility Bar: Brand Hint + Accent Swatches + Light/Dark Toggle */}
+      <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-2 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
           <div
-            className={`relative z-10 -mt-3 lg:mt-0 rounded-t-2xl lg:rounded-none px-5 sm:px-9 pt-6 pb-5 lg:py-4 flex-1 flex flex-col lg:justify-center transition-colors duration-500 ${
-              isNightScene
-                ? 'bg-[#0d1424] lg:bg-transparent text-slate-100'
-                : 'bg-[#f4f9fe] lg:bg-transparent text-slate-900'
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center p-1 shrink-0 ${
+              isDark ? 'bg-white border-slate-700' : 'bg-white border-slate-200 shadow-2xs'
             }`}
           >
-            {/* Centered Heading */}
-            <div className="text-center mb-7 lg:mb-8">
-              <h2
-                className={`text-2xl sm:text-[28px] font-extrabold tracking-tight transition-colors duration-500 ${
-                  isNightScene ? 'text-white' : 'text-slate-900'
+            <VnptLogo />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold tracking-tight truncate">VNPT Ngã Năm</div>
+            <div
+              className={`text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}
+            >
+              Viễn Thông Cần Thơ
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {onChangeAccentTheme && (
+            <div
+              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+                isDark
+                  ? 'bg-[#111827] border-[#243044]'
+                  : 'bg-white border-slate-200 shadow-2xs'
+              }`}
+              role="group"
+              aria-label="Chọn tông màu chủ đạo"
+            >
+              {ACCENT_THEME_OPTIONS.map((opt) => {
+                const active = accentTheme === opt.id;
+                const dotColor = isDark ? opt.swatchDark : opt.swatch;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeAccentTheme(opt.id)}
+                    title={`${opt.label} — ${opt.description}`}
+                    aria-label={`Tông màu ${opt.label}`}
+                    aria-pressed={active}
+                    className={`w-5 h-5 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                      active ? 'scale-110 ring-2 ring-offset-1 ring-slate-400' : 'opacity-75 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: dotColor }}
+                  >
+                    {active && <Check className="w-3 h-3 text-white stroke-[3]" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {onToggleThemeMode && (
+            <button
+              type="button"
+              onClick={onToggleThemeMode}
+              title={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+              aria-label="Chuyển đổi giao diện Sáng hoặc Tối"
+              className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                isDark
+                  ? 'bg-[#111827] border-[#243044] text-amber-300 hover:bg-[#192336]'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-2xs'
+              }`}
+            >
+              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">{isDark ? 'Sáng' : 'Tối'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Centered Auth Container */}
+      <div className="min-h-[calc(100dvh-76px)] flex flex-col items-center justify-center px-4 py-6">
+        <div
+          className={`w-full max-w-[440px] rounded-2xl border overflow-hidden transition-colors ${
+            isDark
+              ? 'bg-[#111827] border-[#243044] shadow-2xl shadow-black/40'
+              : 'bg-white border-slate-200/90 shadow-xl shadow-slate-900/5'
+          }`}
+        >
+          {/* Accent Card Header */}
+          <div
+            className="px-6 py-5 text-white"
+            style={{
+              background:
+                'linear-gradient(110deg, var(--accent-header-start) 0%, var(--accent-header-end) 100%)',
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white p-1.5 flex items-center justify-center shrink-0 shadow-xs">
+                <VnptLogo />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-lg font-bold tracking-tight leading-snug">
+                  Quản Lý Công Việc VNPT
+                </h1>
+                <p className="text-xs text-white/80 leading-snug mt-0.5">
+                  Hợp đồng · Hóa đơn · Công nợ &amp; Tính lương đơn giá
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Card Body */}
+          <div className="p-6">
+            {/* Segmented Tab Switch */}
+            <div
+              className={`grid grid-cols-2 p-1 rounded-xl border mb-5 ${
+                isDark
+                  ? 'bg-[#0d1422] border-[#243044]'
+                  : 'bg-slate-100 border-slate-200/80'
+              }`}
+              role="tablist"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'login'}
+                onClick={() => switchTab('login')}
+                className={`h-9 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  tab === 'login'
+                    ? isDark
+                      ? 'bg-[#1c283d] text-white shadow-xs'
+                      : 'bg-white text-slate-900 shadow-xs'
+                    : isDark
+                      ? 'text-slate-400 hover:text-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {tab === 'login' ? 'Đăng nhập' : 'Đăng ký tài khoản'}
-              </h2>
-              <p
-                className={`text-xs mt-1.5 transition-colors duration-500 ${
-                  isNightScene ? 'text-slate-400' : 'text-slate-500'
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Đăng nhập</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'register'}
+                onClick={() => switchTab('register')}
+                className={`h-9 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  tab === 'register'
+                    ? isDark
+                      ? 'bg-[#1c283d] text-white shadow-xs'
+                      : 'bg-white text-slate-900 shadow-xs'
+                    : isDark
+                      ? 'text-slate-400 hover:text-slate-200'
+                      : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {tab === 'login'
-                  ? isNightScene
-                    ? flashlightOn
-                      ? 'Rê đèn pin vào mật khẩu để xem, hoặc soi lên / xuống để tìm cú mèo'
-                      : 'Bấm đèn pin ở ô mật khẩu để soi toàn trang & tìm cú mèo'
-                    : 'Đăng nhập bằng tài khoản nhân viên VNPT để làm việc'
-                  : 'Tạo tài khoản nhân viên bằng email @vnpt.vn'}
-              </p>
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Đăng ký tài khoản</span>
+              </button>
             </div>
 
+            {/* Idle Auto-Logout Banner */}
             {idleLogoutMessage && (
-              <div className="mb-4 p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-xs font-medium flex items-start justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <Clock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <span className={isNightScene ? 'text-amber-200' : 'text-amber-900'}>
-                    {idleLogoutMessage}
-                  </span>
-                </div>
+              <div
+                className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5 ${
+                  isDark
+                    ? 'bg-amber-950/40 border-amber-500/35 text-amber-200'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                <div className="flex-1 leading-relaxed">{idleLogoutMessage}</div>
                 {onClearIdleLogoutMessage && (
                   <button
                     type="button"
                     onClick={onClearIdleLogoutMessage}
-                    className="opacity-80 hover:opacity-100 p-0.5 shrink-0 cursor-pointer"
                     aria-label="Đóng thông báo"
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -727,649 +691,543 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </div>
             )}
 
+            {/* Error Alert */}
             {errorMsg && (
               <div
-                className={`mb-4 p-3 rounded-xl border text-xs font-medium flex items-start gap-2 ${
-                  isNightScene
-                    ? 'bg-rose-500/15 border-rose-400/40 text-rose-200'
-                    : 'bg-red-50 border-red-200 text-red-700'
+                className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5 ${
+                  isDark
+                    ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
                 }`}
               >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMsg}</span>
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
+                <span className="leading-relaxed">{errorMsg}</span>
               </div>
             )}
 
+            {/* LOGIN FORM */}
             {tab === 'login' ? (
-              <div className="w-full max-w-[400px] mx-auto relative">
-                <form onSubmit={handleLoginSubmit} className="space-y-4">
-                  {/* Username Field with Hidden Top Owl perched above (revealed by shining UP!) */}
-                  <div
-                    className="relative pt-1"
-                    onMouseEnter={() => setOwlHover(true)}
-                    onMouseLeave={() => setOwlHover(false)}
-                  >
-                    <div
-                      ref={topOwlRef}
-                      className="pointer-events-none absolute -top-[44px] left-5 z-10"
-                    >
-                      <AuthPeekingOwl
-                        litAmount={flashlightOn ? topOwlLit : usernameFocused || owlHover ? 0.22 : 0}
-                        dayVisible={usernameFocused || owlHover || loginUsername.length > 0}
-                        coveringEyes={passwordFocused && !isPasswordPlaintext}
-                        lookX={owlLook.x}
-                        lookY={owlLook.y}
-                        isNight={isNightScene}
-                        variant="top"
-                      />
-                    </div>
-                    <label className="sr-only" htmlFor="vnpt-login-username">
-                      Tên đăng nhập (Username)
-                    </label>
-                    <input
-                      id="vnpt-login-username"
-                      type="text"
-                      required
-                      autoComplete="username"
-                      value={loginUsername}
-                      onFocus={() => {
-                        setUsernameFocused(true);
-                        setPasswordFocused(false);
-                      }}
-                      onBlur={() => setUsernameFocused(false)}
-                      onChange={(e) => handleUsernameTyping(e.target.value)}
-                      placeholder="Tên đăng nhập (VD: nguyenvana)"
-                      className={`relative z-10 w-full h-12 px-4 rounded-2xl border text-sm focus:outline-none transition ${inputThemeClass}`}
-                    />
-                  </div>
-
-                  {/* Password Field with Full-Page Swiveling Flashlight Toggle */}
-                  <div>
-                    <div ref={passwordWrapRef} className="relative rounded-2xl">
-                      <label className="sr-only" htmlFor="vnpt-login-password">
-                        Mật khẩu
-                      </label>
-                      <input
-                        id="vnpt-login-password"
-                        type={isPasswordPlaintext ? 'text' : 'password'}
-                        required
-                        autoComplete="current-password"
-                        value={loginPassword}
-                        onFocus={() => {
-                          setPasswordFocused(true);
-                          setUsernameFocused(false);
-                        }}
-                        onBlur={() => setPasswordFocused(false)}
-                        onChange={(e) => setLoginPassword(e.target.value)}
-                        placeholder="Nhập mật khẩu của bạn"
-                        className={`relative z-10 w-full h-12 pl-4 pr-14 rounded-2xl border text-sm focus:outline-none transition ${inputThemeClass} ${
-                          isNightScene && isPasswordPlaintext
-                            ? 'text-amber-50 font-mono tracking-wide border-amber-300/75 shadow-[0_0_24px_rgba(253,224,71,0.22)]'
-                            : ''
-                        }`}
-                      />
-
-                      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 z-20">
-                        <AuthFlashlightToggle
-                          buttonRef={flashlightBtnRef}
-                          isNight={isNightScene}
-                          active={isNightScene ? flashlightOn : showDayPassword}
-                          aimAngleDeg={aimAngleDeg}
-                          onToggle={handleToggleFlashlightOrEye}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end mt-2 pr-1">
-                      <button
-                        type="button"
-                        onClick={handleOpenForgotModal}
-                        className={`text-xs font-semibold hover:underline cursor-pointer transition-colors ${
-                          isNightScene
-                            ? 'text-slate-300 hover:text-sky-300'
-                            : 'text-slate-600 hover:text-[#005aab]'
-                        }`}
-                      >
-                        Quên mật khẩu?
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Primary Gradient Submit CTA */}
-                  <button
-                    type="submit"
-                    disabled={loginLoading}
-                    className="vnpt-auth-submit-btn w-full h-12 px-5 font-bold rounded-2xl flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-70"
-                  >
-                    <span>{loginLoading ? 'Đang kiểm tra...' : 'Đăng nhập'}</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </form>
-
-                {/* Switch to Register link */}
-                <div
-                  className={`mt-5 text-center text-xs ${
-                    isNightScene ? 'text-slate-400' : 'text-slate-600'
-                  }`}
-                >
-                  Bạn chưa có tài khoản?{' '}
-                  <button
-                    type="button"
-                    onClick={() => switchTab('register')}
-                    className={`font-bold hover:underline cursor-pointer ${
-                      isNightScene ? 'text-white hover:text-sky-300' : 'text-[#005aab]'
-                    }`}
-                  >
-                    Đăng ký
-                  </button>
+              <form onSubmit={handleLoginSubmit} className="space-y-4">
+                <div>
+                  <label htmlFor="auth-login-username" className={labelClass}>
+                    Tên đăng nhập (Username)
+                  </label>
+                  <input
+                    id="auth-login-username"
+                    type="text"
+                    required
+                    autoFocus
+                    autoComplete="username"
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    placeholder="VD: nguyenvana"
+                    className={inputClass}
+                  />
                 </div>
 
-                {/* Understated Demo Account Quick Entry + Hidden Bottom Baby Owl (shine DOWN to find!) */}
-                <div className="relative mt-5 pt-4 border-t border-slate-500/20">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="auth-login-password"
+                      className={`text-xs font-semibold ${
+                        isDark ? 'text-slate-300' : 'text-slate-700'
+                      }`}
+                    >
+                      Mật khẩu
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleOpenForgotModal}
+                      className="text-xs font-semibold accent-text hover:underline cursor-pointer"
+                    >
+                      Quên mật khẩu?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="auth-login-password"
+                      type={showLoginPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="Nhập mật khẩu của bạn"
+                      className={`${inputClass} pr-10`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((v) => !v)}
+                      title={showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      aria-label={showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                      className={`absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors ${
+                        isDark
+                          ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                          : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'
+                      }`}
+                    >
+                      {showLoginPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loginLoading}
+                  className="w-full h-10 rounded-lg accent-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <span>{loginLoading ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
+                  {!loginLoading && <ArrowRight className="w-4 h-4" />}
+                </button>
+
+                <div
+                  className={`pt-3 mt-1 border-t flex items-center justify-between gap-2 text-xs ${
+                    isDark ? 'border-[#243044] text-slate-400' : 'border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <span>Muốn xem thử dữ liệu mẫu?</span>
                   <button
                     type="button"
                     disabled={demoLoading}
                     onClick={handleDemoLogin}
-                    className={`w-full h-10 px-3 rounded-xl border text-xs font-semibold transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70 ${
-                      isNightScene
-                        ? 'bg-slate-800/60 hover:bg-slate-800 text-slate-300 border-slate-700/80'
-                        : 'bg-white/80 hover:bg-white text-slate-700 border-slate-200/90'
+                    className="font-semibold accent-text hover:underline disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    {demoLoading ? 'Đang vào Demo...' : 'Dùng thử Demo'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              /* REGISTER FORM */
+              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                {registerLimitReached && (
+                  <div
+                    className={`rounded-xl border px-3 py-2 text-xs ${
+                      isDark
+                        ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                        : 'bg-amber-50 border-amber-200 text-amber-800'
                     }`}
                   >
-                    <span>
-                      {demoLoading
-                        ? 'Đang tải tài khoản mẫu...'
-                        : 'Trải nghiệm nhanh tài khoản mẫu (kinhdoanh_vnpt)'}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5 opacity-70" />
-                  </button>
+                    Hệ thống đã đạt giới hạn {MAX_REGULAR_USERS} tài khoản. Vui lòng liên hệ Admin
+                    Kiendtstg ({ADMIN_SUPPORT_PHONE}) để được cấp tài khoản.
+                  </div>
+                )}
 
-                  {/* Hidden Bottom Baby Owl — shine the flashlight DOWN below the form to discover it! */}
-                  {isNightScene && (
-                    <div
-                      ref={bottomOwlRef}
-                      className="pointer-events-none flex justify-end pr-6 mt-2 h-11 items-end"
-                    >
-                      <AuthPeekingOwl
-                        litAmount={flashlightOn ? bottomOwlLit : 0}
-                        coveringEyes={false}
-                        lookX={owlLook.x}
-                        lookY={owlLook.y}
-                        isNight={isNightScene}
-                        variant="bottom"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="w-full max-w-[400px] mx-auto">
-                <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                  {registerLimitReached && (
-                    <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs font-semibold flex items-start gap-2">
-                      <ShieldAlert className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                      <span className={isNightScene ? 'text-amber-200' : 'text-amber-900'}>
-                        Số lượng user đã đủ, vui lòng liên hệ Admin Kiendtstg( 0886307040) để được cấp tài khoản
-                      </span>
-                    </div>
-                  )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label
-                      className={`block text-[11px] font-semibold mb-1 ${
-                        isNightScene ? 'text-slate-300' : 'text-slate-700'
-                      }`}
-                    >
-                      Tên đăng nhập (viết liền không dấu) <span className="text-rose-500">*</span>
+                    <label htmlFor="auth-reg-username" className={labelClass}>
+                      Tên đăng nhập <span className="text-rose-500">*</span>
                     </label>
                     <input
+                      id="auth-reg-username"
                       type="text"
                       required
                       value={regUsername}
-                      onChange={(e) =>
-                        setRegUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))
-                      }
+                      onChange={(e) => setRegUsername(e.target.value)}
                       placeholder="VD: nguyenvana"
-                      className={`w-full h-10 px-3.5 rounded-xl border text-sm font-mono focus:outline-none ${inputThemeClass}`}
+                      className={inputClass}
                     />
                   </div>
                   <div>
-                    <label
-                      className={`block text-[11px] font-semibold mb-1 ${
-                        isNightScene ? 'text-slate-300' : 'text-slate-700'
-                      }`}
-                    >
-                      Tên hiển thị (Họ &amp; Tên) <span className="text-rose-500">*</span>
+                    <label htmlFor="auth-reg-displayname" className={labelClass}>
+                      Họ và tên <span className="text-rose-500">*</span>
                     </label>
                     <input
+                      id="auth-reg-displayname"
                       type="text"
                       required
                       value={regDisplayName}
                       onChange={(e) => setRegDisplayName(e.target.value)}
                       placeholder="VD: Nguyễn Văn A"
-                      className={`w-full h-10 px-3.5 rounded-xl border text-sm focus:outline-none ${inputThemeClass}`}
+                      className={inputClass}
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label
-                        className={`block text-[11px] font-semibold mb-1 ${
-                          isNightScene ? 'text-slate-300' : 'text-slate-700'
-                        }`}
-                      >
-                        Email VNPT <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        autoComplete="email"
-                        value={regEmail}
-                        onChange={(e) => setRegEmail(e.target.value)}
-                        placeholder="ten@vnpt.vn"
-                        className={`w-full h-10 px-3.5 rounded-xl border text-sm focus:outline-none ${inputThemeClass}`}
-                      />
-                    </div>
-                    <div>
-                      <label
-                        className={`block text-[11px] font-semibold mb-1 ${
-                          isNightScene ? 'text-slate-300' : 'text-slate-700'
-                        }`}
-                      >
-                        Số điện thoại <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        autoComplete="tel"
-                        value={regPhone}
-                        onChange={(e) => setRegPhone(e.target.value)}
-                        placeholder="0912345678"
-                        className={`w-full h-10 px-3.5 rounded-xl border text-sm font-mono focus:outline-none ${inputThemeClass}`}
-                      />
-                    </div>
-                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="auth-reg-email" className={labelClass}>
+                    Email nội bộ VNPT <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="auth-reg-email"
+                    type="email"
+                    required
+                    value={regEmail}
+                    onChange={(e) => setRegEmail(e.target.value)}
+                    placeholder="tenban@vnpt.vn"
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label
-                      className={`block text-[11px] font-semibold mb-1 ${
-                        isNightScene ? 'text-slate-300' : 'text-slate-700'
-                      }`}
-                    >
-                      Mật khẩu (tối thiểu 4 ký tự) <span className="text-rose-500">*</span>
+                    <label htmlFor="auth-reg-phone" className={labelClass}>
+                      Số điện thoại <span className="text-rose-500">*</span>
                     </label>
                     <input
-                      type="password"
+                      id="auth-reg-phone"
+                      type="tel"
                       required
-                      minLength={4}
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      placeholder="Nhập mật khẩu tự chọn"
-                      className={`w-full h-10 px-3.5 rounded-xl border text-sm focus:outline-none ${inputThemeClass}`}
+                      value={regPhone}
+                      onChange={(e) => setRegPhone(e.target.value)}
+                      placeholder="0912345678"
+                      className={inputClass}
                     />
                   </div>
-
-                  <button
-                    type="submit"
-                    disabled={regLoading}
-                    className="w-full h-11 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition flex items-center justify-center gap-2 text-sm mt-1 cursor-pointer disabled:opacity-70"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo Tài Khoản Ngay'}</span>
-                  </button>
-                </form>
-
-                <div
-                  className={`mt-4 text-center text-xs ${
-                    isNightScene ? 'text-slate-400' : 'text-slate-600'
-                  }`}
-                >
-                  Đã có tài khoản nhân viên?{' '}
-                  <button
-                    type="button"
-                    onClick={() => switchTab('login')}
-                    className={`font-bold hover:underline cursor-pointer ${
-                      isNightScene ? 'text-white hover:text-sky-300' : 'text-[#005aab]'
-                    }`}
-                  >
-                    Đăng nhập ngay
-                  </button>
+                  <div>
+                    <label htmlFor="auth-reg-password" className={labelClass}>
+                      Mật khẩu <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="auth-reg-password"
+                        type={showRegPassword ? 'text' : 'password'}
+                        required
+                        minLength={4}
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="Tối thiểu 4 ký tự"
+                        className={`${inputClass} pr-9`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPassword((v) => !v)}
+                        aria-label={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center cursor-pointer ${
+                          isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        {showRegPassword ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+
+                <button
+                  type="submit"
+                  disabled={regLoading || registerLimitReached}
+                  className="w-full h-10 rounded-lg accent-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo tài khoản nhân viên'}</span>
+                </button>
+              </form>
             )}
-
-            {/* Mobile-only Concise VNPT Capabilities Summary (balances tall phone screens) */}
-            <div className="lg:hidden mt-auto pt-6 w-full max-w-[400px] mx-auto">
-              <div className="pt-4 border-t border-slate-500/20 space-y-2">
-                <div
-                  className={`text-[11px] font-semibold ${
-                    isNightScene ? 'text-slate-400' : 'text-slate-500'
-                  }`}
-                >
-                  Nghiệp vụ tích hợp VNPT Ngã Năm
-                </div>
-                <ul
-                  className={`space-y-1.5 text-xs ${
-                    isNightScene ? 'text-slate-300' : 'text-slate-600'
-                  }`}
-                >
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                    <span>Hợp đồng, hóa đơn điện tử &amp; đối soát công nợ</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                    <span>Phiếu lương A4, tính hoa hồng &amp; ký điện tử nhanh</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                    <span>Trợ lý AI bóc tách Zalo, XML/PDF &amp; theo dõi KPI</span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-
-          {/* Quiet Footer */}
-          <div
-            className={`px-5 sm:px-6 py-3 text-center shrink-0 border-t transition-colors duration-500 ${
-              isNightScene
-                ? 'border-slate-800/80 bg-[#0a101d]/60 text-slate-400'
-                : 'border-slate-200/80 bg-white/60 text-slate-600'
-            }`}
-          >
-            <p className="text-[11px] font-medium">
-              © 2026 ·{' '}
-              <span className={`font-bold ${isNightScene ? 'text-slate-200' : 'text-slate-800'}`}>
-                Đoàn Trung Kiên (Kiendt.stg)
-              </span>{' '}
-              · VNPT Ngã Năm
-            </p>
           </div>
         </div>
+
+        {/* Minimal Footer */}
+        <p
+          className={`mt-5 text-[11px] text-center ${
+            isDark ? 'text-slate-500' : 'text-slate-500'
+          }`}
+        >
+          © {new Date().getFullYear()} VNPT Ngã Năm · Hỗ trợ kỹ thuật: Kiendtstg ({ADMIN_SUPPORT_PHONE})
+        </p>
       </div>
 
+      {/* POPUP 1: ACCOUNT LOCKED */}
       {lockedPopupOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[130] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => setLockedPopupOpen(false)}
         >
           <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="account-locked-title"
-            className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 border border-rose-200"
             onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl ${
+              isDark
+                ? 'bg-[#111827] border-[#243044] text-slate-100'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
           >
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
                 <Lock className="w-5 h-5" />
               </div>
-              <div>
-                <h3 id="account-locked-title" className="text-base font-bold text-slate-900">
-                  Tài khoản đã bị tạm khóa
-                </h3>
-                {lockedPopupUsername && (
-                  <p className="text-xs font-mono font-semibold text-rose-700">
-                    @{lockedPopupUsername}
-                  </p>
-                )}
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold">Tài khoản đang bị tạm khóa</h3>
+                <p
+                  className={`text-xs mt-1 leading-relaxed ${
+                    isDark ? 'text-slate-300' : 'text-slate-600'
+                  }`}
+                >
+                  Tài khoản <strong className="font-mono">@{lockedPopupUsername}</strong> đã nhập
+                  sai mật khẩu {MAX_FAILED_LOGIN_ATTEMPTS} lần liên tiếp.
+                </p>
+                <p
+                  className={`text-xs mt-2 leading-relaxed ${
+                    isDark ? 'text-slate-400' : 'text-slate-600'
+                  }`}
+                >
+                  {lockedPopupUsername === 'admin'
+                    ? 'Tài khoản quản trị sẽ tự động mở khóa sau 5 phút, hoặc bạn có thể dùng chức năng Quên mật khẩu bằng SĐT đã đăng ký.'
+                    : `Vui lòng dùng chức năng Quên mật khẩu bằng SĐT đã đăng ký hoặc liên hệ Admin Kiendtstg (${ADMIN_SUPPORT_PHONE}) để mở khóa.`}
+                </p>
               </div>
             </div>
-
-            <p className="text-xs text-slate-600 mb-3 leading-relaxed">
-              Bạn đã nhập sai mật khẩu quá {MAX_FAILED_LOGIN_ATTEMPTS} lần liên tiếp. Để đảm bảo an toàn dữ liệu, hệ thống đã tạm khóa tài khoản này.
-            </p>
-
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm font-bold text-center mb-4">
-              Liên hệ quản trị viên ({ADMIN_SUPPORT_PHONE}) để reset mật khẩu
-            </div>
-
-            {lockedPopupUsername === 'admin' && (
-              <p className="text-[11px] text-slate-500 mb-4 leading-relaxed">
-                Lưu ý: Tài khoản quản trị viên sẽ tự mở khóa tạm sau 5 phút nếu cần thử đăng nhập lại.
-              </p>
-            )}
-
-            <div className="flex items-center justify-end gap-2">
-              <a
-                href={`tel:${ADMIN_SUPPORT_PHONE}`}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition"
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLockedPopupOpen(false);
+                  handleOpenForgotModal();
+                }}
+                className={`h-9 px-3.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                  isDark
+                    ? 'border-[#2b3b54] text-slate-200 hover:bg-[#192336]'
+                    : 'border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
               >
-                <Phone className="w-3.5 h-3.5" />
-                <span>Gọi {ADMIN_SUPPORT_PHONE}</span>
-              </a>
+                Quên mật khẩu
+              </button>
               <button
                 type="button"
                 onClick={() => setLockedPopupOpen(false)}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#005aab] hover:bg-[#004a8f] text-white transition cursor-pointer"
+                className="h-9 px-4 rounded-lg accent-btn-primary text-xs font-bold cursor-pointer"
               >
-                Đóng
+                Đã hiểu
               </button>
             </div>
           </div>
         </div>
       )}
 
+      {/* POPUP 2: INVALID @vnpt.vn DOMAIN */}
       {domainPopupOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/60 z-[120] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => setDomainPopupOpen(false)}
         >
           <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="vnpt-email-error-title"
-            className="bg-white rounded-xl shadow-xl max-w-sm w-full p-6 border border-slate-200"
             onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md rounded-2xl border p-6 shadow-2xl ${
+              isDark
+                ? 'bg-[#111827] border-[#243044] text-slate-100'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
           >
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-9 h-9 rounded-lg bg-red-50 border border-red-200 text-red-600 flex items-center justify-center shrink-0">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
                 <ShieldAlert className="w-5 h-5" />
               </div>
-              <h3 id="vnpt-email-error-title" className="text-base font-bold text-slate-900">
-                Thông báo đăng ký
-              </h3>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold">Yêu cầu Email nội bộ VNPT</h3>
+                <p
+                  className={`text-xs mt-1.5 leading-relaxed ${
+                    isDark ? 'text-slate-300' : 'text-slate-600'
+                  }`}
+                >
+                  Hệ thống chỉ chấp nhận đăng ký mới bằng địa chỉ email có đuôi{' '}
+                  <strong className="font-mono">@vnpt.vn</strong> (VD: tenban@vnpt.vn).
+                </p>
+              </div>
             </div>
-            <p className="text-sm font-semibold text-red-700 mb-1.5">
-              Bạn không phải là nhân viên VNPT
-            </p>
-            <p className="text-xs text-slate-600 mb-5 leading-relaxed">
-              Bạn phải nhập mail VNPT mới được xác thực.
-            </p>
-            <div className="flex justify-end">
+            <div className="mt-5 flex justify-end">
               <button
                 type="button"
                 onClick={() => setDomainPopupOpen(false)}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#005aab] hover:bg-[#004a8f] text-white transition cursor-pointer"
+                className="h-9 px-4 rounded-lg accent-btn-primary text-xs font-bold cursor-pointer"
               >
-                Đóng
+                Kiểm tra lại Email
               </button>
             </div>
           </div>
         </div>
       )}
 
+      {/* POPUP 3: FORGOT PASSWORD */}
       {forgotOpen && (
         <div
-          className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[125] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => setForgotOpen(false)}
         >
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="forgot-password-title"
-            className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-200"
             onClick={(e) => e.stopPropagation()}
+            className={`w-full max-w-md rounded-2xl border overflow-hidden shadow-2xl ${
+              isDark
+                ? 'bg-[#111827] border-[#243044] text-slate-100'
+                : 'bg-white border-slate-200 text-slate-900'
+            }`}
           >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-[#005aab] flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 id="forgot-password-title" className="text-base font-bold text-slate-900">
-                    Quên mật khẩu
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Nhập số điện thoại nhân viên để nhận mật khẩu mới ngẫu nhiên 8 số
-                  </p>
-                </div>
+            <div
+              className={`px-5 py-4 border-b flex items-center justify-between gap-2 ${
+                isDark ? 'border-[#243044]' : 'border-slate-200'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 accent-text" />
+                <h3 className="text-sm font-bold">Cấp lại mật khẩu qua SĐT</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setForgotOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="p-1 rounded-md opacity-70 hover:opacity-100 cursor-pointer"
                 aria-label="Đóng"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {forgotError && (
-              <div className="mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{forgotError}</span>
-              </div>
-            )}
-
-            {forgotIssuedResult ? (
-              <div className="mt-4 space-y-3.5">
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>
-                    Đã xác thực SĐT <strong className="font-mono">{forgotIssuedResult.phoneNumber}</strong> cho tài khoản{' '}
-                    <strong>{forgotIssuedResult.displayName}</strong>{' '}
-                    <span className="font-mono text-[#005aab]">(@{forgotIssuedResult.username})</span>
-                  </span>
-                </div>
-
-                <div className="p-4 rounded-xl bg-blue-50/80 border border-blue-200 text-center space-y-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                    Mật khẩu mới của bạn (8 chữ số)
+            <div className="p-5">
+              {forgotIssuedResult ? (
+                <div className="space-y-4">
+                  <div
+                    className={`rounded-xl border p-3.5 text-xs ${
+                      isDark
+                        ? 'bg-emerald-950/35 border-emerald-500/35 text-emerald-200'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span>Đã cấp mật khẩu tạm 8 chữ số</span>
+                    </div>
+                    <p className="mt-1 opacity-90">
+                      Tài khoản: <strong className="font-mono">@{forgotIssuedResult.username}</strong>{' '}
+                      ({forgotIssuedResult.displayName}). Bạn sẽ được yêu cầu đổi mật khẩu mới ngay
+                      sau khi đăng nhập.
+                    </p>
                   </div>
-                  <div className="text-3xl font-mono font-extrabold tracking-[0.22em] text-[#005aab] select-all">
-                    {forgotIssuedResult.tempPassword}
-                  </div>
-                  <div className="pt-1">
+
+                  <div
+                    className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${
+                      isDark
+                        ? 'bg-[#0d1422] border-[#243044]'
+                        : 'bg-slate-50 border-slate-200'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-[11px] opacity-70">Mật khẩu tạm thời</div>
+                      <div className="text-xl font-bold font-mono tracking-widest mt-0.5 tabular-nums">
+                        {forgotIssuedResult.tempPassword}
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(forgotIssuedResult.tempPassword);
-                        setCopiedIssuedPwd(true);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-blue-200 text-[#005aab] text-xs font-semibold cursor-pointer"
+                      onClick={handleCopyIssuedPassword}
+                      className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                        isDark
+                          ? 'bg-[#192336] border-[#2e3e58] text-slate-100 hover:bg-[#22304a]'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                      }`}
                     >
                       {copiedIssuedPwd ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          <span className="text-emerald-700">Đã sao chép mật khẩu</span>
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Đã chép</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5" />
-                          <span>Sao chép mật khẩu 8 số</span>
+                          <span>Sao chép</span>
                         </>
                       )}
                     </button>
                   </div>
-                </div>
 
-                <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium flex items-start gap-2">
-                  <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <span>
-                    Đây là mật khẩu tạm thời. Khi đăng nhập bằng mã 8 số này, hệ thống sẽ{' '}
-                    <strong>bắt buộc bạn đổi sang mật khẩu mới ngay lần đầu</strong>.
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginUsername(forgotIssuedResult.username);
-                    setLoginPassword(forgotIssuedResult.tempPassword);
-                    setForgotOpen(false);
-                  }}
-                  className="w-full h-10 px-4 rounded-lg btn-primary-vnpt text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-1.5"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>Điền sẵn vào màn hình đăng nhập</span>
-                </button>
-              </div>
-            ) : forgotMatchedCandidates.length > 1 ? (
-              <div className="mt-4 space-y-3">
-                <p className="text-xs text-slate-600">
-                  Có {forgotMatchedCandidates.length} tài khoản cùng sử dụng SĐT{' '}
-                  <strong className="font-mono">{normalizePhoneVN(forgotPhone)}</strong>. Vui lòng chọn tài khoản cần cấp mật khẩu mới:
-                </p>
-                <div className="space-y-2 max-h-56 overflow-y-auto">
-                  {forgotMatchedCandidates.map((acc) => (
-                    <button
-                      key={acc.username}
-                      type="button"
-                      disabled={forgotLoading}
-                      onClick={() => {
-                        setForgotLoading(true);
-                        void issueTempPasswordForAccount(acc, normalizePhoneVN(forgotPhone)).finally(
-                          () => setForgotLoading(false)
-                        );
-                      }}
-                      className="w-full p-3 rounded-lg border border-slate-200 hover:border-[#005aab] hover:bg-blue-50/50 text-left transition flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <div>
-                        <div className="text-xs font-bold text-slate-900">
-                          {acc.displayName || acc.username}
-                        </div>
-                        <div className="text-[11px] font-mono text-[#005aab]">@{acc.username}</div>
-                      </div>
-                      <ArrowRight className="w-4 h-4 text-slate-400" />
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setForgotMatchedCandidates([])}
-                  className="w-full py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
-                >
-                  Nhập lại số điện thoại khác
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleForgotSubmit} className="mt-4 space-y-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Số điện thoại nhân viên đã đăng ký <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="tel"
-                    required
-                    autoFocus
-                    value={forgotPhone}
-                    onChange={(e) => setForgotPhone(e.target.value)}
-                    placeholder="VD: 0912345678"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono text-slate-900 focus:outline-none focus:border-[#005aab] focus:ring-2 focus:ring-[#005aab]/15"
-                  />
-                </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed bg-slate-50 border border-slate-200 rounded-lg p-2.5">
-                  Chỉ cần nhập đúng số điện thoại nhân viên đã đăng ký, hệ thống sẽ hiện popup cấp ngay mật khẩu mới gồm{' '}
-                  <strong className="text-slate-800">8 số ngẫu nhiên</strong> và yêu cầu đổi lại ngay khi đăng nhập.
-                </p>
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => setForgotOpen(false)}
-                    className="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                    onClick={handleUseIssuedPasswordToLogin}
+                    className="w-full h-10 rounded-lg accent-btn-primary text-xs font-bold cursor-pointer"
                   >
-                    Hủy
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={forgotLoading}
-                    className="px-4 py-2 rounded-lg btn-primary-vnpt text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>{forgotLoading ? 'Đang kiểm tra...' : 'Lấy mật khẩu 8 số'}</span>
+                    Điền sẵn vào form đăng nhập
                   </button>
                 </div>
-              </form>
-            )}
+              ) : forgotMatchedCandidates.length > 1 ? (
+                <div className="space-y-3">
+                  <p className="text-xs opacity-85">
+                    Số điện thoại này khớp với {forgotMatchedCandidates.length} tài khoản. Chọn tài
+                    khoản cần cấp mật khẩu tạm:
+                  </p>
+                  <div className="space-y-2">
+                    {forgotMatchedCandidates.map((cand) => (
+                      <button
+                        key={cand.username}
+                        type="button"
+                        disabled={forgotLoading}
+                        onClick={() => handlePickForgotCandidate(cand)}
+                        className={`w-full p-3 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer ${
+                          isDark
+                            ? 'bg-[#0d1422] border-[#243044] hover:border-[var(--accent-text)]'
+                            : 'bg-slate-50 border-slate-200 hover:border-[var(--accent-primary)]'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-bold">{cand.displayName || cand.username}</div>
+                          <div className="text-[11px] font-mono opacity-70">@{cand.username}</div>
+                        </div>
+                        <ArrowRight className="w-4 h-4 accent-text shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleForgotSubmit} className="space-y-4">
+                  <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                    Nhập số điện thoại bạn đã dùng khi đăng ký tài khoản. Hệ thống sẽ xác minh và
+                    cấp mật khẩu tạm thời 8 chữ số ngay lập tức.
+                  </p>
+
+                  {forgotError && (
+                    <div
+                      className={`rounded-lg border px-3 py-2 text-xs ${
+                        isDark
+                          ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {forgotError}
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="forgot-phone-input" className={labelClass}>
+                      Số điện thoại đăng ký
+                    </label>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 opacity-50 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="forgot-phone-input"
+                        type="tel"
+                        required
+                        autoFocus
+                        value={forgotPhone}
+                        onChange={(e) => setForgotPhone(e.target.value)}
+                        placeholder="VD: 0912345678"
+                        className={`${inputClass} pl-9`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setForgotOpen(false)}
+                      className={`h-9 px-3.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                        isDark
+                          ? 'border-[#2b3b54] text-slate-300 hover:bg-[#192336]'
+                          : 'border-slate-300 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={forgotLoading}
+                      className="h-9 px-4 rounded-lg accent-btn-primary text-xs font-bold disabled:opacity-60 cursor-pointer"
+                    >
+                      {forgotLoading ? 'Đang kiểm tra...' : 'Cấp mật khẩu tạm'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
         </div>
       )}

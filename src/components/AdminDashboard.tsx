@@ -206,6 +206,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     void loadMembers(false);
     const timer = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       void loadMembers(true);
     }, 60000);
     return () => clearInterval(timer);

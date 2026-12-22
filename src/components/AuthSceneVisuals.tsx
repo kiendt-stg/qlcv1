@@ -1,7 +1,7 @@
 import React from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { VnptLogo } from './VnptLogo';
-import { VNPT_LOGIN_BANNER_IMAGE } from './VisualEmblems';
+import { VNPT_LOGIN_BANNER_IMAGE } from './VisualBannerAssets';
 
 interface AuthMountainSceneProps {
   isNight: boolean;

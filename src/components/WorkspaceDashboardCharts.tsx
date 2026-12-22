@@ -28,9 +28,7 @@ import {
   parseRecordServices,
   parseTargetMoneyInput,
 } from '../utils/formatters';
-import { dashBarEventProps } from '../utils/dashboardEffects';
 import {
-  OdometerText,
   StudioAreaTrendChart,
   TactileRadialGauge,
 } from './StudioMotionWidgets';
@@ -518,12 +516,8 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
     <div className="border-t border-slate-200/80 bg-white/75 rounded-b-2xl">
       {/* SLIM MODE BAR */}
       <div
-        {...dashBarEventProps}
         className="boat-dashboard-bar px-3.5 py-2 bg-[#f6f7f9]/85 border-b border-slate-200/75 flex flex-wrap items-center justify-between gap-2"
       >
-        <span aria-hidden="true" className="dash-bar-fx">
-          <span className="dash-bar-sheen" />
-        </span>
         <div className="inline-flex items-center p-0.5 rounded-xl studio-recessed gap-0.5 overflow-x-auto max-w-full">
           {(
             [
@@ -892,8 +886,8 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                         </span>
                         <span className="flex items-center gap-1.5 shrink-0">
                           <span className="text-[10px] text-slate-500">{item.count} HĐ</span>
-                          <span className="font-bold text-slate-900">
-                            <OdometerText value={formatCompactMoney(item.revenuePreTax)} />
+                          <span className="font-bold text-slate-900 tabular-nums">
+                            {formatCompactMoney(item.revenuePreTax)}
                           </span>
                           <span className="text-[10px] text-slate-500 w-8 text-right">
                             {item.pct}%

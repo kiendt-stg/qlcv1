@@ -20,7 +20,7 @@ import {
   VNPT_SVC_CA_IMAGE,
   VNPT_SVC_CLOUD_IMAGE,
   VNPT_SVC_INVOICE_IMAGE,
-} from './VisualEmblems';
+} from './VisualBannerAssets';
 
 interface AiPosterStudioPanelProps {
   senderName: string;

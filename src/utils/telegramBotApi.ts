@@ -112,11 +112,25 @@ export interface TelegramInboxItem {
 let inMemoryServerSessionToken = '';
 let inMemoryServerSessionUser = '';
 let inMemoryServerSessionIsAdmin = false;
+let proxyRateLimitedUntilMs = 0;
+let lastContextPushKey = '';
+let lastContextPushAtMs = 0;
+
+export function isProxyRateLimited(): boolean {
+  return Date.now() < proxyRateLimitedUntilMs;
+}
+
+function recordProxyRateLimit(resp?: Response | null): void {
+  if (resp && resp.status === 429) {
+    proxyRateLimitedUntilMs = Date.now() + 30_000;
+  }
+}
 
 export function clearServerSession(): void {
   inMemoryServerSessionToken = '';
   inMemoryServerSessionUser = '';
   inMemoryServerSessionIsAdmin = false;
+  lastContextPushKey = '';
 }
 
 export function hasServerSession(): boolean {
@@ -179,9 +193,13 @@ function buildAuthHeaders(extra?: Record<string, string>): Record<string, string
 }
 
 export async function fetchTelegramBotStatus(forceRefresh = false): Promise<TelegramBotStatus> {
+  if (!forceRefresh && isProxyRateLimited()) {
+    throw new Error('Máy chủ đang tạm giới hạn tần suất (429). Vui lòng đợi vài giây.');
+  }
   const resp = await fetch(`/api/telegram/status${forceRefresh ? '?refresh=1' : ''}`, {
     headers: buildAuthHeaders(),
   });
+  recordProxyRateLimit(resp);
   const data = (await resp.json().catch(() => ({}))) as Partial<TelegramBotStatus> & {
     error?: string;
   };
@@ -280,23 +298,34 @@ export async function pushTelegramCatalogContext(params: {
       }))
     : undefined;
 
+  if (isProxyRateLimited()) return undefined;
+  const payloadObj = {
+    availableServices: params.availableServices,
+    quotePackagesSummary,
+    ...(params.ownerUsername ? { ownerUsername: params.ownerUsername } : {}),
+    ...(params.displayName ? { displayName: params.displayName } : {}),
+    ...(typeof params.monthlyTarget === 'number'
+      ? { monthlyTarget: params.monthlyTarget }
+      : {}),
+    ...(params.selectedPeriod ? { selectedPeriod: params.selectedPeriod } : {}),
+    ...(compactRecords ? { records: compactRecords } : {}),
+  };
+  const serializedPayload = JSON.stringify(payloadObj);
+  const now = Date.now();
+  if (serializedPayload === lastContextPushKey && now - lastContextPushAtMs < 120_000) {
+    return undefined;
+  }
+
   const resp = await fetch('/api/telegram/context', {
     method: 'POST',
     headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({
-      availableServices: params.availableServices,
-      quotePackagesSummary,
-      ...(params.ownerUsername ? { ownerUsername: params.ownerUsername } : {}),
-      ...(params.displayName ? { displayName: params.displayName } : {}),
-      ...(typeof params.monthlyTarget === 'number'
-        ? { monthlyTarget: params.monthlyTarget }
-        : {}),
-      ...(params.selectedPeriod ? { selectedPeriod: params.selectedPeriod } : {}),
-      ...(compactRecords ? { records: compactRecords } : {}),
-    }),
+    body: serializedPayload,
   }).catch(() => undefined);
 
+  if (resp) recordProxyRateLimit(resp);
   if (!resp || !resp.ok) return undefined;
+  lastContextPushKey = serializedPayload;
+  lastContextPushAtMs = now;
   return (await resp.json().catch(() => undefined)) as
     | { ok?: boolean; ownerUsername?: string; recordCount?: number }
     | undefined;
@@ -408,11 +437,12 @@ export async function sendTelegramPresetOrQuestion(params: {
 }
 
 export async function fetchTelegramInbox(ownerFilter?: string): Promise<TelegramInboxItem[]> {
-  if (!inMemoryServerSessionToken) return [];
+  if (!inMemoryServerSessionToken || isProxyRateLimited()) return [];
   const qs = ownerFilter ? `?owner=${encodeURIComponent(ownerFilter)}` : '';
   const resp = await fetch(`/api/telegram/inbox${qs}`, {
     headers: buildAuthHeaders(),
   });
+  recordProxyRateLimit(resp);
   const data = (await resp.json().catch(() => ({}))) as {
     items?: TelegramInboxItem[];
     error?: string;

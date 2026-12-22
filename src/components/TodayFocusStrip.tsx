@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { ContractRecord } from '../types';
 import { computeRecordMetrics, computeRenewalInfo, formatVND } from '../utils/formatters';
-import { OdometerText } from './StudioMotionWidgets';
 
 interface TodayFocusStripProps {
   records: ContractRecord[];
@@ -181,7 +180,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
       <div
         className={`grid grid-cols-1 sm:grid-cols-3 ${
           !isAdminUser && pendingChatbotCount > 0 ? 'xl:grid-cols-4' : ''
-        } gap-2 boat-stagger`}
+        } gap-2`}
       >
         {/* Chưa xuất hóa đơn */}
         <button
@@ -202,7 +201,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               </div>
               <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
                 <span className={`text-[15px] font-bold tracking-tight ${stats.unbilledCount > 0 ? 'text-slate-900' : 'text-slate-500'}`}>
-                  <OdometerText value={`${stats.unbilledCount} HĐ`} />
+                  {stats.unbilledCount} HĐ
                 </span>
                 <span className="text-[11px] text-slate-500 truncate">
                   {formatVND(stats.unbilledAmount)}
@@ -232,7 +231,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               </div>
               <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
                 <span className={`text-[15px] font-bold tracking-tight ${stats.urgentRenewalCount > 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                  <OdometerText value={`${stats.urgentRenewalCount} KH`} />
+                  {stats.urgentRenewalCount} KH
                 </span>
                 <span className="text-[11px] text-slate-500 truncate">
                   {stats.expiredCount > 0 ? `${stats.expiredCount} quá hạn` : 'Không quá hạn'}
@@ -267,7 +266,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               </div>
               <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
                 <span className={`text-[15px] font-bold tracking-tight ${stats.unpaidCount > 0 ? 'text-slate-900' : 'text-slate-500'}`}>
-                  <OdometerText value={`${stats.unpaidCount} HĐ`} />
+                  {stats.unpaidCount} HĐ
                 </span>
                 <span className={`text-[11px] font-medium truncate ${stats.unpaidCount > 0 ? 'text-orange-700' : 'text-slate-500'}`}>
                   {formatVND(stats.unpaidAmount)}
@@ -316,7 +315,7 @@ export const TodayFocusStrip: React.FC<TodayFocusStripProps> = ({
               </div>
               <div className="mt-0.5 flex items-baseline gap-2 tabular-nums">
                 <span className="text-[15px] font-bold text-[#005aab]">
-                  <OdometerText value={`${pendingChatbotCount} yêu cầu`} />
+                  {pendingChatbotCount} yêu cầu
                 </span>
                 <span className="text-[11px] text-slate-500 truncate">Chờ xử lý</span>
               </div>

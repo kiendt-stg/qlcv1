@@ -7,28 +7,12 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import workspaceHeroImg from '../assets/images/vnpt_toon_office_1797508345848.jpg';
-import vnptLoginBannerImg from '../assets/images/vnpt_digital_transform_1797652775649.jpg';
-import vnptAiBannerImg from '../assets/images/vnpt_toon_ai_1797508350523.jpg';
-import vnptContractsBannerImg from '../assets/images/vnpt_toon_docs_1797508349661.jpg';
-import vnptSvcCaImg from '../assets/images/vnpt_toon_ca_1797508349543.jpg';
-import vnptSvcInvoiceImg from '../assets/images/vnpt_toon_invoice_1797508350816.jpg';
-import vnptSvcCloudImg from '../assets/images/vnpt_toon_cloud_1797508349500.jpg';
-
-export const WORKSPACE_HERO_IMAGE = workspaceHeroImg;
-export const VNPT_LOGIN_BANNER_IMAGE = vnptLoginBannerImg;
-export const VNPT_AI_BANNER_IMAGE = vnptAiBannerImg;
-export const VNPT_CONTRACTS_BANNER_IMAGE = vnptContractsBannerImg;
-export const VNPT_SVC_CA_IMAGE = vnptSvcCaImg;
-export const VNPT_SVC_INVOICE_IMAGE = vnptSvcInvoiceImg;
-export const VNPT_SVC_CLOUD_IMAGE = vnptSvcCloudImg;
 
 export interface VnptServiceVisualItem {
   id: 'ca' | 'invoice' | 'cloud';
   title: string;
   subtitle: string;
   keywords: string[];
-  image: string;
   accentGradient: string;
 }
 
@@ -38,7 +22,6 @@ export const VNPT_SERVICE_VISUAL_PILLARS: VnptServiceVisualItem[] = [
     title: 'Chữ ký số VNPT-CA & SmartCA',
     subtitle: 'Ký số USB Token & ký số từ xa trên di động chuẩn pháp lý Bộ TT&TT',
     keywords: ['ca', 'smartca', 'chữ ký', 'chuky', 'token'],
-    image: vnptSvcCaImg,
     accentGradient: 'from-sky-50 to-blue-50',
   },
   {
@@ -46,7 +29,6 @@ export const VNPT_SERVICE_VISUAL_PILLARS: VnptServiceVisualItem[] = [
     title: 'Hóa đơn điện tử & VNPT-BHXH',
     subtitle: 'VNPT-Invoice, Biên lai điện tử, Kê khai Thuế & Bảo hiểm xã hội số',
     keywords: ['invoice', 'hóa đơn', 'hddt', 'biên lai', 'bhxh', 'thuế'],
-    image: vnptSvcInvoiceImg,
     accentGradient: 'from-slate-50 to-sky-50',
   },
   {
@@ -54,7 +36,6 @@ export const VNPT_SERVICE_VISUAL_PILLARS: VnptServiceVisualItem[] = [
     title: 'FiberVNN & Hạ tầng VNPT Cloud',
     subtitle: 'Cáp quang doanh nghiệp tốc độ cao, SmartCloud, Tổng đài & eContract',
     keywords: ['fiber', 'internet', 'cloud', 'mạng', 'econtract', 'tổng đài', 'vps'],
-    image: vnptSvcCloudImg,
     accentGradient: 'from-sky-50 to-blue-50',
   },
 ];

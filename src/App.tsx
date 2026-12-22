@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -21,6 +21,7 @@ import {
   Contact,
   Download,
   Edit3,
+  Expand,
   FileCheck2,
   FileCode2,
   FileSignature,
@@ -40,6 +41,7 @@ import {
   Menu,
   Minimize2,
   Moon,
+  Palette,
   PanelRightOpen,
   Paperclip,
   Pencil,
@@ -51,6 +53,7 @@ import {
   ReceiptText,
   Search,
   ShieldCheck,
+  Shrink,
   Sliders,
   SlidersHorizontal,
   Sparkles,
@@ -61,77 +64,12 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
-import { AdminDashboard } from './components/AdminDashboard';
-import { AdminMembersModal } from './components/AdminMembersModal';
-import { AuthorInfoModal } from './components/AuthorInfoModal';
-import { AuthScreen } from './components/AuthScreen';
-import {
-  BackupRestoreMode,
-  BackupSnapshotModal,
-  WorkspaceBackupPayload,
-} from './components/BackupSnapshotModal';
-import { ChangePasswordModal } from './components/ChangePasswordModal';
-import { CommandPaletteModal } from './components/CommandPaletteModal';
-import { ConfirmModal } from './components/ConfirmModal';
-import { ContractDetailDrawer } from './components/ContractDetailDrawer';
-import {
-  Customer360Modal,
-  Customer360Target,
-} from './components/Customer360Modal';
-import {
-  CustomerDirectoryModal,
-  SaveCustomerDirectoryPayload,
-} from './components/CustomerDirectoryModal';
-import { CustomOptionModal } from './components/CustomOptionModal';
-import { DebtStatusModal } from './components/DebtStatusModal';
-import { DesktopMiniRail } from './components/DesktopMiniRail';
-import { DigitalCardModal } from './components/DigitalCardModal';
-import { DriveModal } from './components/DriveModal';
-import { ExcelExportModal } from './components/ExcelExportModal';
-import { AdminPortalTab, LeftSidebarDrawer } from './components/LeftSidebarDrawer';
-import { MobileBottomNav } from './components/MobileBottomNav';
+import type { AdminPortalTab } from './components/LeftSidebarDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { PaymentNoticeModal } from './components/PaymentNoticeModal';
-import { PaymentQrModal } from './components/PaymentQrModal';
-import { PayslipModal } from './components/PayslipModal';
-import { PreCloseAuditModal } from './components/PreCloseAuditModal';
-import { ProfileInfoModal } from './components/ProfileInfoModal';
-import {
-  QuickVatCalcDraftPrefill,
-  QuickVatCalcModal,
-} from './components/QuickVatCalcModal';
 import { runPreCloseAudit } from './utils/preCloseAudit';
-import { PWAInstallButton } from './components/PWAInstallButton';
-import { RecordAttachmentsModal } from './components/RecordAttachmentsModal';
-import { DraftConversionPrefill, RecordModal } from './components/RecordModal';
-import { RenewalCenterModal } from './components/RenewalCenterModal';
-import { SubAccountChatbotContractsModal } from './components/SubAccountChatbotContractsModal';
 import { ToastContainer } from './components/ToastContainer';
-import { TodayFocusStrip } from './components/TodayFocusStrip';
-import { TrashModal } from './components/TrashModal';
-import { VnptHeaderAmbientIcons } from './components/VnptAmbientIcons';
 import { VnptLogo } from './components/VnptLogo';
 import { IllustratedEmblem, RichMenuBadge } from './components/VisualEmblems';
-import { WordExportModal } from './components/WordExportModal';
-import { ContractTemplatesView } from './components/ContractTemplatesView';
-import { DraftInvoiceView } from './components/DraftInvoiceView';
-import { GeneratedContractsView } from './components/GeneratedContractsView';
-import { QuotesView } from './components/QuotesView';
-import { AiHubTab, AiIntakeFormDraft, AiZaloIntakeView } from './components/AiZaloIntakeView';
-import {
-  ApplyTaxFixOutcome,
-  ApplyTaxFixPayload,
-} from './components/AiTaxCrossCheckPanel';
-import { normalizeEnterpriseTaxInput } from './utils/taxLookup';
-import { OldContractImportDraft } from './components/AiOldContractImportPanel';
-import { AiQuotePlanOption } from './utils/aiWorkspaceTools';
-import {
-  dashBarEventProps,
-  handleDashBarPointerMove,
-  isBarBackgroundTarget,
-} from './utils/dashboardEffects';
-import { ContractCodeRegistryModal } from './components/ContractCodeRegistryModal';
 import {
   GeneratedContractMeta,
   listGeneratedContracts,
@@ -148,29 +86,252 @@ import {
   QuoteTemplateMeta,
   listQuotes,
 } from './utils/quoteStore';
-import {
-  getCurrentDriveUser,
-  getLinkedDriveEmail,
-  initDriveAuth,
-  isDriveConnected,
-  markLoginDriveBackupDone,
-  shouldRunLoginDriveBackup,
-  syncDriveConfigFromCloud,
-  uploadBlobToVnptDrive,
-} from './services/googleDrive';
-import {
+
+const INTERACTIVE_BAR_SELECTOR =
+  'button, a, input, select, textarea, label, [role="button"], [role="menuitem"], [data-no-bar-toggle="true"]';
+
+function isBarBackgroundTarget(target: EventTarget | null, barEl: HTMLElement): boolean {
+  if (!(target instanceof Element)) return false;
+  const closestInteractive = target.closest(INTERACTIVE_BAR_SELECTOR);
+  return !closestInteractive || closestInteractive === barEl;
+}
+
+const MAX_CONCURRENT_LAZY_LOADS = 2;
+let activeLazyLoads = 0;
+const lazyLoadWaitQueue: Array<() => void> = [];
+
+async function runWithLazyConcurrencySlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeLazyLoads >= MAX_CONCURRENT_LAZY_LOADS) {
+    await new Promise<void>((resolve) => lazyLoadWaitQueue.push(resolve));
+  }
+  activeLazyLoads++;
+  try {
+    return await task();
+  } finally {
+    activeLazyLoads = Math.max(0, activeLazyLoads - 1);
+    const next = lazyLoadWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  let inFlight: Promise<{ default: T }> | null = null;
+  return lazy(() => {
+    if (!inFlight) {
+      inFlight = runWithLazyConcurrencySlot(async () => {
+        let lastError: unknown;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            return await factory();
+          } catch (err) {
+            lastError = err;
+            if (attempt < 2) {
+              const jitter = Math.floor(Math.random() * 250);
+              await new Promise((resolve) =>
+                window.setTimeout(resolve, 950 * (attempt + 1) + jitter)
+              );
+            }
+          }
+        }
+        throw lastError;
+      }).catch((err) => {
+        inFlight = null;
+        throw err;
+      });
+    }
+    return inFlight;
+  });
+}
+
+let googleDriveModulePromise: Promise<typeof import('./services/googleDrive') | null> | null = null;
+async function loadGoogleDriveSafe(): Promise<typeof import('./services/googleDrive') | null> {
+  if (!googleDriveModulePromise) {
+    googleDriveModulePromise = (async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          return await import('./services/googleDrive');
+        } catch {
+          if (attempt < 2) {
+            await new Promise((resolve) => window.setTimeout(resolve, 900 * (attempt + 1)));
+          }
+        }
+      }
+      return null;
+    })();
+  }
+  const mod = await googleDriveModulePromise;
+  if (!mod) {
+    googleDriveModulePromise = null;
+  }
+  return mod;
+}
+
+const AuthScreen = lazyWithRetry(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
+);
+const ConfirmModal = lazyWithRetry(() =>
+  import('./components/ConfirmModal').then((m) => ({ default: m.ConfirmModal }))
+);
+const DesktopMiniRail = lazyWithRetry(() =>
+  import('./components/DesktopMiniRail').then((m) => ({ default: m.DesktopMiniRail }))
+);
+const LeftSidebarDrawer = lazyWithRetry(() =>
+  import('./components/LeftSidebarDrawer').then((m) => ({ default: m.LeftSidebarDrawer }))
+);
+const MobileBottomNav = lazyWithRetry(() =>
+  import('./components/MobileBottomNav').then((m) => ({ default: m.MobileBottomNav }))
+);
+const PWAInstallButton = lazyWithRetry(() =>
+  import('./components/PWAInstallButton').then((m) => ({ default: m.PWAInstallButton }))
+);
+const TodayFocusStrip = lazyWithRetry(() =>
+  import('./components/TodayFocusStrip').then((m) => ({ default: m.TodayFocusStrip }))
+);
+import type {
+  BackupRestoreMode,
+  WorkspaceBackupPayload,
+} from './components/BackupSnapshotModal';
+import type { Customer360Target } from './components/Customer360Modal';
+import type { SaveCustomerDirectoryPayload } from './components/CustomerDirectoryModal';
+import type { QuickVatCalcDraftPrefill } from './components/QuickVatCalcModal';
+import type { DraftConversionPrefill } from './components/RecordModal';
+import type { RowContextMenuState } from './components/RowContextMenu';
+import type { AiHubTab, AiIntakeFormDraft } from './components/AiZaloIntakeView';
+import type {
+  ApplyTaxFixOutcome,
+  ApplyTaxFixPayload,
+} from './components/AiTaxCrossCheckPanel';
+import type { OldContractImportDraft } from './components/AiOldContractImportPanel';
+import type { AiQuotePlanOption } from './utils/aiWorkspaceTools';
+import type {
   RenewalBucketKey,
   StatusBucketKey,
-  WorkspaceDashboardCharts,
 } from './components/WorkspaceDashboardCharts';
+
+// Lazy-loaded secondary views & modals so initial boot fetches only core shell modules
+const AdminDashboard = lazyWithRetry(() =>
+  import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const AdminMembersModal = lazyWithRetry(() =>
+  import('./components/AdminMembersModal').then((m) => ({ default: m.AdminMembersModal }))
+);
+const AuthorInfoModal = lazyWithRetry(() =>
+  import('./components/AuthorInfoModal').then((m) => ({ default: m.AuthorInfoModal }))
+);
+const BackupSnapshotModal = lazyWithRetry(() =>
+  import('./components/BackupSnapshotModal').then((m) => ({ default: m.BackupSnapshotModal }))
+);
+const ChangePasswordModal = lazyWithRetry(() =>
+  import('./components/ChangePasswordModal').then((m) => ({ default: m.ChangePasswordModal }))
+);
+const CommandPaletteModal = lazyWithRetry(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal }))
+);
+const ContractCodeRegistryModal = lazyWithRetry(() =>
+  import('./components/ContractCodeRegistryModal').then((m) => ({
+    default: m.ContractCodeRegistryModal,
+  }))
+);
+const ContractDetailDrawer = lazyWithRetry(() =>
+  import('./components/ContractDetailDrawer').then((m) => ({ default: m.ContractDetailDrawer }))
+);
+const ContractTemplatesView = lazyWithRetry(() =>
+  import('./components/ContractTemplatesView').then((m) => ({ default: m.ContractTemplatesView }))
+);
+const Customer360Modal = lazyWithRetry(() =>
+  import('./components/Customer360Modal').then((m) => ({ default: m.Customer360Modal }))
+);
+const CustomerDirectoryModal = lazyWithRetry(() =>
+  import('./components/CustomerDirectoryModal').then((m) => ({
+    default: m.CustomerDirectoryModal,
+  }))
+);
+const CustomOptionModal = lazyWithRetry(() =>
+  import('./components/CustomOptionModal').then((m) => ({ default: m.CustomOptionModal }))
+);
+const DebtStatusModal = lazyWithRetry(() =>
+  import('./components/DebtStatusModal').then((m) => ({ default: m.DebtStatusModal }))
+);
+const DigitalCardModal = lazyWithRetry(() =>
+  import('./components/DigitalCardModal').then((m) => ({ default: m.DigitalCardModal }))
+);
+const DraftInvoiceView = lazyWithRetry(() =>
+  import('./components/DraftInvoiceView').then((m) => ({ default: m.DraftInvoiceView }))
+);
+const DriveModal = lazyWithRetry(() =>
+  import('./components/DriveModal').then((m) => ({ default: m.DriveModal }))
+);
+const ExcelExportModal = lazyWithRetry(() =>
+  import('./components/ExcelExportModal').then((m) => ({ default: m.ExcelExportModal }))
+);
+const GeneratedContractsView = lazyWithRetry(() =>
+  import('./components/GeneratedContractsView').then((m) => ({
+    default: m.GeneratedContractsView,
+  }))
+);
+const PaymentNoticeModal = lazyWithRetry(() =>
+  import('./components/PaymentNoticeModal').then((m) => ({ default: m.PaymentNoticeModal }))
+);
+const PaymentQrModal = lazyWithRetry(() =>
+  import('./components/PaymentQrModal').then((m) => ({ default: m.PaymentQrModal }))
+);
+const PayslipModal = lazyWithRetry(() =>
+  import('./components/PayslipModal').then((m) => ({ default: m.PayslipModal }))
+);
+const PreCloseAuditModal = lazyWithRetry(() =>
+  import('./components/PreCloseAuditModal').then((m) => ({ default: m.PreCloseAuditModal }))
+);
+const ProfileInfoModal = lazyWithRetry(() =>
+  import('./components/ProfileInfoModal').then((m) => ({ default: m.ProfileInfoModal }))
+);
+const QuickVatCalcModal = lazyWithRetry(() =>
+  import('./components/QuickVatCalcModal').then((m) => ({ default: m.QuickVatCalcModal }))
+);
+const QuotesView = lazyWithRetry(() =>
+  import('./components/QuotesView').then((m) => ({ default: m.QuotesView }))
+);
+const RecordAttachmentsModal = lazyWithRetry(() =>
+  import('./components/RecordAttachmentsModal').then((m) => ({
+    default: m.RecordAttachmentsModal,
+  }))
+);
+const RecordModal = lazyWithRetry(() =>
+  import('./components/RecordModal').then((m) => ({ default: m.RecordModal }))
+);
+const RenewalCenterModal = lazyWithRetry(() =>
+  import('./components/RenewalCenterModal').then((m) => ({ default: m.RenewalCenterModal }))
+);
+const RowContextMenu = lazyWithRetry(() =>
+  import('./components/RowContextMenu').then((m) => ({ default: m.RowContextMenu }))
+);
+const SubAccountChatbotContractsModal = lazyWithRetry(() =>
+  import('./components/SubAccountChatbotContractsModal').then((m) => ({
+    default: m.SubAccountChatbotContractsModal,
+  }))
+);
+const TrashModal = lazyWithRetry(() =>
+  import('./components/TrashModal').then((m) => ({ default: m.TrashModal }))
+);
+const WordExportModal = lazyWithRetry(() =>
+  import('./components/WordExportModal').then((m) => ({ default: m.WordExportModal }))
+);
+const AiZaloIntakeView = lazyWithRetry(() =>
+  import('./components/AiZaloIntakeView').then((m) => ({ default: m.AiZaloIntakeView }))
+);
+const WorkspaceDashboardCharts = lazyWithRetry(() =>
+  import('./components/WorkspaceDashboardCharts').then((m) => ({
+    default: m.WorkspaceDashboardCharts,
+  }))
+);
 import {
   FloatingScrollToTop,
-  OdometerText,
-  ScrollReveal,
-  WorkspaceScrollProgressBar,
   useTableHorizontalScroll,
 } from './components/StudioMotionWidgets';
 import {
+  ACCENT_THEME_OPTIONS,
+  ACCENT_THEME_STORAGE_KEY,
   ADMIN_SUPPORT_PHONE,
   AUTO_SYNC_INTERVAL_MS,
   COMPACT_FOCUS_MODE_STORAGE_KEY,
@@ -206,6 +367,7 @@ import {
   WorkspaceMutation,
 } from './services/storage';
 import {
+  AccentTheme,
   ContractAttachment,
   ContractRecord,
   CustomerDirectoryItem,
@@ -255,6 +417,7 @@ import {
   isPeriodLocked,
   isRecordLocked,
   isRecordVisibleInPeriod,
+  normalizeEnterpriseTaxInput,
   normalizeUnitHeader,
   parseRecordServices,
   parseTargetMoneyInput,
@@ -265,7 +428,18 @@ import {
   shiftYearMonth,
   suggestNextContractNumber,
 } from './utils/formatters';
-import { ParsedEInvoiceData, parseEInvoiceFile } from './utils/invoiceParser';
+import type { ParsedEInvoiceData } from './utils/invoiceParser';
+
+function LazyViewFallback() {
+  return (
+    <div className="flex-1 flex items-center justify-center py-16">
+      <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-white border border-slate-200 shadow-xs text-xs font-semibold text-slate-600">
+        <Loader2 className="w-4 h-4 animate-spin text-[#005aab]" />
+        <span>Đang tải phân hệ...</span>
+      </div>
+    </div>
+  );
+}
 
 function pruneExpiredTrashItems(
   items: TrashedContractRecord[] | undefined,
@@ -598,6 +772,17 @@ export default function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() =>
     safeStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light'
   );
+  const [accentTheme, setAccentTheme] = useState<AccentTheme>(() => {
+    const saved = safeStorage.getItem(ACCENT_THEME_STORAGE_KEY);
+    if (saved === 'vnpt' || saved === 'slate' || saved === 'emerald' || saved === 'indigo') {
+      return saved;
+    }
+    return 'vnpt';
+  });
+  const [accentPickerOpen, setAccentPickerOpen] = useState(false);
+  const accentPickerRef = useRef<HTMLDivElement>(null);
+  const [zenTableMode, setZenTableMode] = useState(false);
+  const [rowContextMenu, setRowContextMenu] = useState<RowContextMenuState | null>(null);
   const [displayMode, setDisplayMode] = useState<DisplayMode>(() => {
     const saved = safeStorage.getItem(DISPLAY_MODE_STORAGE_KEY);
     if (saved === 'card' || saved === 'table') return saved;
@@ -802,11 +987,9 @@ export default function App() {
   const [contractMenuOpen, setContractMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
-  const [driveConnected, setDriveConnected] = useState<boolean>(() => isDriveConnected());
-  const [driveUserEmail, setDriveUserEmail] = useState<string>(
-    () => getCurrentDriveUser()?.email || getLinkedDriveEmail() || ''
-  );
-  const [driveLinkedEmail, setDriveLinkedEmail] = useState<string>(() => getLinkedDriveEmail());
+  const [driveConnected, setDriveConnected] = useState<boolean>(false);
+  const [driveUserEmail, setDriveUserEmail] = useState<string>('');
+  const [driveLinkedEmail, setDriveLinkedEmail] = useState<string>('');
 
   // Modals
   const [recordModalOpen, setRecordModalOpen] = useState(false);
@@ -988,40 +1171,57 @@ export default function App() {
     safeStorage.setItem(THEME_STORAGE_KEY, themeMode);
   }, [themeMode]);
 
+  // Sync curated accent theme attribute on html
+  useEffect(() => {
+    document.documentElement.setAttribute('data-accent', accentTheme);
+    safeStorage.setItem(ACCENT_THEME_STORAGE_KEY, accentTheme);
+  }, [accentTheme]);
+
   const refreshDriveStatus = useCallback(() => {
-    const connected = isDriveConnected();
-    const user = getCurrentDriveUser();
-    const linked = getLinkedDriveEmail();
-    setDriveConnected(connected);
-    setDriveUserEmail(user?.email || linked || '');
-    setDriveLinkedEmail(linked);
+    void loadGoogleDriveSafe().then((gd) => {
+      if (!gd) return;
+      const connected = gd.isDriveConnected();
+      const user = gd.getCurrentDriveUser();
+      const linked = gd.getLinkedDriveEmail();
+      setDriveConnected(connected);
+      setDriveUserEmail(user?.email || linked || '');
+      setDriveLinkedEmail(linked);
+    });
   }, []);
 
   useEffect(() => {
-    refreshDriveStatus();
-    const unsub = initDriveAuth(
-      (user, _token, email) => {
-        const resolved = user?.email || email || getLinkedDriveEmail();
-        setDriveConnected(true);
-        setDriveUserEmail(resolved);
-        setDriveLinkedEmail(resolved);
-      },
-      (user, linked) => {
-        const resolved = user?.email || linked || getLinkedDriveEmail();
-        setDriveConnected(false);
-        setDriveUserEmail(resolved);
-        setDriveLinkedEmail(resolved);
-      }
-    );
-
-    void syncDriveConfigFromCloud().then(() => {
-      refreshDriveStatus();
-    });
+    if (!activeUsername) return;
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
+    const initTimer = window.setTimeout(() => {
+      void loadGoogleDriveSafe().then(async (gd) => {
+        if (cancelled || !gd) return;
+        refreshDriveStatus();
+        unsub = gd.initDriveAuth(
+          (user, _token, email) => {
+            const resolved = user?.email || email || gd.getLinkedDriveEmail();
+            setDriveConnected(true);
+            setDriveUserEmail(resolved);
+            setDriveLinkedEmail(resolved);
+          },
+          (user, linked) => {
+            const resolved = user?.email || linked || gd.getLinkedDriveEmail();
+            setDriveConnected(false);
+            setDriveUserEmail(resolved);
+            setDriveLinkedEmail(resolved);
+          }
+        );
+        await gd.syncDriveConfigFromCloud().catch(() => {});
+        if (!cancelled) refreshDriveStatus();
+      });
+    }, 4500);
 
     return () => {
-      unsub();
+      cancelled = true;
+      window.clearTimeout(initTimer);
+      unsub?.();
     };
-  }, [refreshDriveStatus]);
+  }, [activeUsername, refreshDriveStatus]);
 
   // Outside click & Escape handler for popovers and header dropdowns
   useEffect(() => {
@@ -1055,12 +1255,18 @@ export default function App() {
       ) {
         setToolsMenuOpen(false);
       }
+      if (accentPickerRef.current && !accentPickerRef.current.contains(target)) {
+        setAccentPickerOpen(false);
+      }
     };
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setContractMenuOpen(false);
         setToolsMenuOpen(false);
         setDashboardTargetEditOpen(false);
+        setAccentPickerOpen(false);
+        setRowContextMenu(null);
+        setZenTableMode(false);
       }
     };
     let scrollRafId = 0;
@@ -1706,12 +1912,8 @@ export default function App() {
       if (forcePwd) {
         setChangePwdModalState({ open: true, forced: true });
       }
-
-      void syncDriveConfigFromCloud().then(() => {
-        refreshDriveStatus();
-      });
     },
-    [refreshDriveStatus]
+    []
   );
 
   // Restore session on startup
@@ -1908,7 +2110,7 @@ export default function App() {
         selectedPeriod,
         records,
       });
-    }, 600);
+    }, 2500);
     return () => window.clearTimeout(timer);
   }, [
     targetUsername,
@@ -1961,29 +2163,36 @@ export default function App() {
     [activeUsername, isAdminUser, serverSessionReady]
   );
 
-  // Sub-accounts: silently poll ONLY contracts explicitly routed to their exact username
+  // Sub-accounts: silently poll ONLY contracts explicitly routed to their exact username (throttled to avoid proxy rate limits)
   useEffect(() => {
     if (!activeUsername || isAdminUser) {
       setAllSubAccountChatbotItems([]);
       return;
     }
-    const loadIfVisible = () => {
+    let lastPollAt = 0;
+    const loadIfVisible = (force = false) => {
       if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (!force && now - lastPollAt < 5_000) return;
+      lastPollAt = now;
       void refreshSubAccountChatbotItems();
     };
-    void refreshSubAccountChatbotItems();
-    const timer = window.setInterval(loadIfVisible, 8_000);
+    const initialTimer = window.setTimeout(() => {
+      loadIfVisible(true);
+    }, 2500);
+    const timer = window.setInterval(() => loadIfVisible(false), 60_000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        void refreshSubAccountChatbotItems();
+        loadIfVisible(false);
       }
     };
     const onFocus = () => {
-      void refreshSubAccountChatbotItems();
+      loadIfVisible(false);
     };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onFocus);
     return () => {
+      window.clearTimeout(initialTimer);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onFocus);
@@ -4781,36 +4990,41 @@ export default function App() {
   };
 
   // Excel Template, Import & Export
-  const downloadExcelTemplate = () => {
-    const sample = [
-      {
-        NgayTaoHD: formatDateVN(getTodayISODate()),
-        TrangThaiHoSo: 'Đủ hồ sơ',
-        MaThanhToan: 'STG-LD/00290001',
-        MaThueBao: 'ca009vnpt',
-        LoaiDichVu: 'VNPT-CA (Chữ ký số)',
-        MST_CCCD: '1801122334',
-        TenKhachHang: 'Công ty TNHH Mẫu VNPT',
-        ChuKyThang: 12,
-        GoiCuoc: 'CA-1 năm',
-        PhiDV_TruocThue: 1200000,
-        SoLuongDichVu: 1,
-        ThueGTGT_Pct: 8,
-        PhiThietBi: 0,
-        SoLuongThietBi: 0,
-        NgayXuatHD: '',
-        SoHoaDon: '',
-        NgayThanhToan: '',
-        PhanTramLuongDG: 10,
-        PhanTramHoaHong: 15,
-        GhiChu: 'Dữ liệu mẫu import',
-      },
-    ];
-    const ws = XLSX.utils.json_to_sheet(sample);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'MauNhapVNPT');
-    XLSX.writeFile(wb, 'Mau_Nhap_Cong_Viec_VNPT.xlsx');
-    showToast('Đã tải file mẫu Excel chuẩn!', 'success');
+  const downloadExcelTemplate = async () => {
+    try {
+      const XLSX = await import('xlsx');
+      const sample = [
+        {
+          NgayTaoHD: formatDateVN(getTodayISODate()),
+          TrangThaiHoSo: 'Đủ hồ sơ',
+          MaThanhToan: 'STG-LD/00290001',
+          MaThueBao: 'ca009vnpt',
+          LoaiDichVu: 'VNPT-CA (Chữ ký số)',
+          MST_CCCD: '1801122334',
+          TenKhachHang: 'Công ty TNHH Mẫu VNPT',
+          ChuKyThang: 12,
+          GoiCuoc: 'CA-1 năm',
+          PhiDV_TruocThue: 1200000,
+          SoLuongDichVu: 1,
+          ThueGTGT_Pct: 8,
+          PhiThietBi: 0,
+          SoLuongThietBi: 0,
+          NgayXuatHD: '',
+          SoHoaDon: '',
+          NgayThanhToan: '',
+          PhanTramLuongDG: 10,
+          PhanTramHoaHong: 15,
+          GhiChu: 'Dữ liệu mẫu import',
+        },
+      ];
+      const ws = XLSX.utils.json_to_sheet(sample);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'MauNhapVNPT');
+      XLSX.writeFile(wb, 'Mau_Nhap_Cong_Viec_VNPT.xlsx');
+      showToast('Đã tải file mẫu Excel chuẩn!', 'success');
+    } catch {
+      showToast('Không thể tải bộ xuất Excel lúc này. Vui lòng thử lại.', 'error');
+    }
   };
 
   const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -4821,6 +5035,7 @@ export default function App() {
       try {
         const buffer = ev.target?.result;
         if (!buffer) return;
+        const XLSX = await import('xlsx');
         const data = new Uint8Array(buffer as ArrayBuffer);
         const wb = XLSX.read(data, { type: 'array' });
         const sheet = wb.Sheets[wb.SheetNames[0]];
@@ -4944,6 +5159,7 @@ export default function App() {
 
     setQuickInvoiceParsing(true);
     try {
+      const { parseEInvoiceFile } = await import('./utils/invoiceParser');
       const parsed = await parseEInvoiceFile(file);
       setEditingRecord(null);
       setPrefillCustomerForModal(null);
@@ -5011,30 +5227,37 @@ export default function App() {
     ) {
       return;
     }
-    if (!shouldRunLoginDriveBackup(targetUsername)) return;
-
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      if (autoDriveBackupInFlightRef.current) return;
-      autoDriveBackupInFlightRef.current = true;
-      const { blob, fileName } = buildBackupBlob();
-      void uploadBlobToVnptDrive({
-        blob,
-        fileName,
-        mimeType: 'application/json',
-      })
-        .then(() => {
-          markLoginDriveBackupDone(targetUsername);
-          showToast(`Đã tự động đồng bộ sao lưu lên Drive VNPT (${fileName})`, 'success');
-        })
-        .catch(() => {
-          // Silent skip on background auto-backup error
-        })
-        .finally(() => {
-          autoDriveBackupInFlightRef.current = false;
-        });
+      if (cancelled || autoDriveBackupInFlightRef.current) return;
+      void loadGoogleDriveSafe().then((gd) => {
+        if (cancelled || !gd || autoDriveBackupInFlightRef.current) return;
+        if (!gd.shouldRunLoginDriveBackup(targetUsername)) return;
+        autoDriveBackupInFlightRef.current = true;
+        const { blob, fileName } = buildBackupBlob();
+        void gd
+          .uploadBlobToVnptDrive({
+            blob,
+            fileName,
+            mimeType: 'application/json',
+          })
+          .then(() => {
+            gd.markLoginDriveBackupDone(targetUsername);
+            showToast(`Đã tự động đồng bộ sao lưu lên Drive VNPT (${fileName})`, 'success');
+          })
+          .catch(() => {
+            // Silent skip on background auto-backup error
+          })
+          .finally(() => {
+            autoDriveBackupInFlightRef.current = false;
+          });
+      });
     }, 1500);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [
     activeUsername,
     isAdminPortalMode,
@@ -5371,9 +5594,16 @@ export default function App() {
     };
   }, [displayMode, isAdminPortalMode, activeUsername]);
 
+  const isZenTableActive =
+    zenTableMode &&
+    displayMode === 'table' &&
+    workspaceMenu === 'records' &&
+    !isAdminPortalMode &&
+    Boolean(activeUsername && !isRestoringSession);
+
   const tableHScroll = useTableHorizontalScroll(
     tableScrollRef,
-    `${displayMode}-${filteredRecords.length}-${workspaceMenu}-${isKpiCollapsed}-${compactFocusMode}`
+    `${displayMode}-${filteredRecords.length}-${workspaceMenu}-${isKpiCollapsed}-${compactFocusMode}-${isZenTableActive}`
   );
 
   return (
@@ -5381,31 +5611,39 @@ export default function App() {
       <ToastContainer toasts={toasts} />
       <OfflineIndicator />
 
-      <ConfirmModal
-        open={confirmState.open}
-        title={confirmState.title}
-        message={confirmState.message}
-        mode={confirmState.mode || 'confirm'}
-        onCancel={() =>
-          setConfirmState({ open: false, title: '', message: '', mode: 'confirm', onConfirm: null })
-        }
-        onConfirm={async () => {
-          const cb = confirmState.onConfirm;
-          setConfirmState({ open: false, title: '', message: '', mode: 'confirm', onConfirm: null });
-          if (cb) await cb();
-        }}
-      />
+      <Suspense fallback={null}>
+        {confirmState.open && (
+          <ConfirmModal
+            open={confirmState.open}
+            title={confirmState.title}
+            message={confirmState.message}
+            mode={confirmState.mode || 'confirm'}
+            onCancel={() =>
+              setConfirmState({ open: false, title: '', message: '', mode: 'confirm', onConfirm: null })
+            }
+            onConfirm={async () => {
+              const cb = confirmState.onConfirm;
+              setConfirmState({ open: false, title: '', message: '', mode: 'confirm', onConfirm: null });
+              if (cb) await cb();
+            }}
+          />
+        )}
 
-      {!activeUsername && !isRestoringSession && (
-        <AuthScreen
-          onLoginSuccess={enterWorkspace}
-          idleLogoutMessage={idleLogoutNotice}
-          onClearIdleLogoutMessage={() => setIdleLogoutNotice('')}
-        />
-      )}
+        {!activeUsername && !isRestoringSession && (
+          <AuthScreen
+            onLoginSuccess={enterWorkspace}
+            idleLogoutMessage={idleLogoutNotice}
+            onClearIdleLogoutMessage={() => setIdleLogoutNotice('')}
+            themeMode={themeMode}
+            onToggleThemeMode={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            accentTheme={accentTheme}
+            onChangeAccentTheme={(next) => setAccentTheme(next)}
+          />
+        )}
 
-      <LeftSidebarDrawer
-        open={sidebarOpen}
+        {sidebarOpen && (
+          <LeftSidebarDrawer
+            open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         activeUsername={activeUsername}
         activeDisplayName={activeProfileName}
@@ -5522,6 +5760,8 @@ export default function App() {
         onOpenDigitalCard={() => setDigitalCardModalOpen(true)}
         onOpenBackupSnapshots={() => setBackupSnapshotModalOpen(true)}
       />
+        )}
+      </Suspense>
 
       {/* Hidden Excel File Input (triggered from Left Sidebar Drawer) */}
       <input
@@ -5532,20 +5772,17 @@ export default function App() {
         onChange={handleExcelImport}
       />
 
-      {/* MAIN WORKSPACE HEADER (Unified Single-Row Navigation on Desktop) */}
+      {/* MAIN WORKSPACE HEADER (Unified Single-Row Navigation on Desktop; hidden in Zen Table Mode) */}
+      {!isZenTableActive && (
       <header
         ref={headerRef}
-        {...dashBarEventProps}
-        className="workspace-header boat-dashboard-bar boat-dashboard-bar--header sticky top-0 z-30"
+        className="workspace-header sticky top-0 z-30"
       >
-        {!compactFocusMode && <VnptHeaderAmbientIcons />}
-        {!compactFocusMode && <WorkspaceScrollProgressBar />}
         <div className="relative z-10 max-w-[2400px] mx-auto px-2.5 sm:px-4 lg:px-5 2xl:px-6 h-12 flex items-center justify-between gap-2 sm:gap-2.5">
           {/* Brand + Drawer Trigger */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
             <button
               type="button"
-              {...dashBarEventProps}
               onClick={() => setSidebarOpen(true)}
               title="Mở menu điều hướng, báo cáo & biểu đồ phân tích"
               aria-label="Mở menu điều hướng"
@@ -5591,7 +5828,6 @@ export default function App() {
               <button
                 type="button"
                 data-active={workspaceMenu === 'records'}
-                {...dashBarEventProps}
                 onClick={() => {
                   setContractMenuOpen(false);
                   setToolsMenuOpen(false);
@@ -5618,7 +5854,6 @@ export default function App() {
                     workspaceMenu === 'templates' ||
                     workspaceMenu === 'generatedContracts'
                   }
-                  {...dashBarEventProps}
                   onClick={() => {
                     setToolsMenuOpen(false);
                     setContractMenuOpen((prev) => !prev);
@@ -5752,7 +5987,6 @@ export default function App() {
               <button
                 type="button"
                 data-active={workspaceMenu === 'aiAssistant'}
-                {...dashBarEventProps}
                 onClick={() => {
                   setContractMenuOpen(false);
                   setToolsMenuOpen(false);
@@ -5772,7 +6006,6 @@ export default function App() {
                 <button
                   type="button"
                   data-active={toolsMenuOpen || workspaceMenu === 'draftInvoice'}
-                  {...dashBarEventProps}
                   onClick={() => {
                     setContractMenuOpen(false);
                     setToolsMenuOpen((prev) => !prev);
@@ -5990,7 +6223,6 @@ export default function App() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              {...dashBarEventProps}
               onClick={() => setCommandPaletteOpen(true)}
               title="Tìm nhanh khách hàng & lệnh tắt (Ctrl + K)"
               aria-label="Tìm nhanh và lệnh tắt"
@@ -6003,12 +6235,16 @@ export default function App() {
               </kbd>
             </button>
 
-            <div className="sm:hidden">
-              <PWAInstallButton compact />
-            </div>
-            <div className="hidden sm:block">
-              <PWAInstallButton compact />
-            </div>
+            {Boolean(activeUsername && !isRestoringSession) && (
+              <Suspense fallback={null}>
+                <div className="sm:hidden">
+                  <PWAInstallButton compact />
+                </div>
+                <div className="hidden sm:block">
+                  <PWAInstallButton compact />
+                </div>
+              </Suspense>
+            )}
 
             {Boolean(activeUsername && !isRestoringSession && !isAdminPortalMode) && (
               <button
@@ -6035,9 +6271,76 @@ export default function App() {
               </button>
             )}
 
+            {/* Curated Accent Theme Picker */}
+            <div className="relative shrink-0" ref={accentPickerRef}>
+              <button
+                type="button"
+                onClick={() => setAccentPickerOpen((v) => !v)}
+                title="Chọn tông màu chủ đạo của giao diện"
+                aria-label="Chọn tông màu chủ đạo"
+                aria-expanded={accentPickerOpen}
+                className="boat-nav-link-header h-8 w-8 inline-flex items-center justify-center rounded-lg header-action-btn cursor-pointer relative"
+              >
+                <Palette className="w-3.5 h-3.5 text-white/90" />
+                <span
+                  className="w-2 h-2 rounded-full border border-white/80 absolute bottom-1 right-1"
+                  style={{
+                    backgroundColor:
+                      (themeMode === 'dark'
+                        ? ACCENT_THEME_OPTIONS.find((o) => o.id === accentTheme)?.swatchDark
+                        : ACCENT_THEME_OPTIONS.find((o) => o.id === accentTheme)?.swatch) || '#005aab',
+                  }}
+                />
+              </button>
+
+              {accentPickerOpen && (
+                <div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white border border-slate-200 shadow-xl p-2.5 z-50 text-slate-800">
+                  <div className="px-1.5 pb-2 mb-1.5 border-b border-slate-100 flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-700">Tông màu giao diện</span>
+                    <span className="text-[10px] text-slate-400">4 bảng màu</span>
+                  </div>
+                  <div className="space-y-1">
+                    {ACCENT_THEME_OPTIONS.map((opt) => {
+                      const active = accentTheme === opt.id;
+                      const dotColor = themeMode === 'dark' ? opt.swatchDark : opt.swatch;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setAccentTheme(opt.id);
+                            setAccentPickerOpen(false);
+                          }}
+                          className={`w-full px-2 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-slate-100 font-bold text-slate-900'
+                              : 'hover:bg-slate-50 text-slate-700 font-medium'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-4 h-4 rounded-full shrink-0 border border-black/10 flex items-center justify-center"
+                              style={{ backgroundColor: dotColor }}
+                            >
+                              {active && <Check className="w-2.5 h-2.5 text-white stroke-[3]" />}
+                            </span>
+                            <span className="truncate">{opt.label}</span>
+                          </span>
+                          {active && (
+                            <span className="text-[10px] font-semibold accent-text shrink-0">
+                              Đang dùng
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              {...dashBarEventProps}
               onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               title="Chuyển đổi giao diện Sáng / Tối"
               aria-label="Chuyển đổi giao diện Sáng hoặc Tối"
@@ -6059,7 +6362,6 @@ export default function App() {
             {Boolean(activeUsername && !isRestoringSession && !isAdminPortalMode) && (
               <button
                 type="button"
-                {...dashBarEventProps}
                 onClick={() => {
                   setEditingRecord(null);
                   setPrefillCustomerForModal(null);
@@ -6089,9 +6391,10 @@ export default function App() {
           </div>
         </div>
       </header>
+      )}
 
       {/* ADMIN VIEWING MEMBER BANNER */}
-      {isViewingMember && (
+      {isViewingMember && !isZenTableActive && (
         <div className="bg-indigo-900 text-white border-b border-indigo-700">
           <div className="max-w-[2400px] mx-auto px-3 sm:px-5 lg:px-6 2xl:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
@@ -6127,8 +6430,10 @@ export default function App() {
 
       {/* MAIN WORKSPACE BODY WITH PERSISTENT DESKTOP MINI-RAIL */}
       <div className="flex-1 flex min-w-0">
-        <DesktopMiniRail
-          visible={Boolean(activeUsername && !isRestoringSession)}
+        {Boolean(activeUsername && !isRestoringSession) && !isZenTableActive && (
+          <Suspense fallback={null}>
+            <DesktopMiniRail
+              visible={true}
           isAdminPortalMode={isAdminPortalMode}
           adminActiveTab={adminPortalTab}
           onSelectAdminTab={(tab) => setAdminPortalTab(tab)}
@@ -6196,12 +6501,18 @@ export default function App() {
           onOpenDigitalCard={() => setDigitalCardModalOpen(true)}
           onOpenBackupSnapshots={() => setBackupSnapshotModalOpen(true)}
         />
+          </Suspense>
+        )}
 
       {/* MAIN DASHBOARD & TABLE CONTENT */}
       <main
-        className={`flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-2.5 sm:px-3.5 lg:px-4 pt-2 sm:py-2.5 ${
-          isAdminPortalMode ? 'pb-20 lg:pb-3.5' : 'pb-20 lg:pb-3'
-        } gap-2.5`}
+        className={
+          isZenTableActive
+            ? 'flex-1 min-w-0 flex flex-col w-full p-2 gap-0'
+            : `flex-1 min-w-0 flex flex-col max-w-[2400px] w-full mx-auto px-2.5 sm:px-3.5 lg:px-4 pt-2 sm:py-2.5 ${
+                isAdminPortalMode ? 'pb-20 lg:pb-3.5' : 'pb-20 lg:pb-3'
+              } gap-2.5`
+        }
       >
         {isRestoringSession && !activeUsername ? (
           <div className="space-y-3 animate-pulse" aria-label="Đang khôi phục phiên làm việc">
@@ -6241,26 +6552,28 @@ export default function App() {
           </div>
         ) : isAdminPortalMode ? (
           <div key="admin-portal" className="animate-dashboard-enter flex-1 flex flex-col gap-3">
-            <AdminDashboard
-              adminDisplayName={activeProfileName || activeUsername}
-              adminUsername={activeUsername}
-              activeTab={adminPortalTab}
-              onTabChange={setAdminPortalTab}
-              savedPairedTelegramChats={pairedTelegramChats}
-              onSavePairedTelegramChats={async (nextChats) => {
-                setPairedTelegramChats(nextChats);
-                await executeCloudMutation({
-                  type: 'updateFields',
-                  fields: { pairedTelegramChats: nextChats },
-                });
-              }}
-              onInspectMember={handleInspectMember}
-              onRequestConfirm={requestConfirm}
-              showToast={showToast}
-            />
+            <Suspense fallback={<LazyViewFallback />}>
+              <AdminDashboard
+                adminDisplayName={activeProfileName || activeUsername}
+                adminUsername={activeUsername}
+                activeTab={adminPortalTab}
+                onTabChange={setAdminPortalTab}
+                savedPairedTelegramChats={pairedTelegramChats}
+                onSavePairedTelegramChats={async (nextChats) => {
+                  setPairedTelegramChats(nextChats);
+                  await executeCloudMutation({
+                    type: 'updateFields',
+                    fields: { pairedTelegramChats: nextChats },
+                  });
+                }}
+                onInspectMember={handleInspectMember}
+                onRequestConfirm={requestConfirm}
+                showToast={showToast}
+              />
+            </Suspense>
           </div>
         ) : (
-          <div key="workspace-portal" className="animate-dashboard-enter flex-1 flex flex-col gap-1.5">
+          <div key="workspace-portal" className="flex-1 flex flex-col gap-1.5">
         {/* 0. COMPACT MOBILE/TABLET SWITCHER (Hidden on Desktop since Navigation Lives in Top Header) */}
         <input
           ref={quickInvoiceInputRef}
@@ -6272,14 +6585,12 @@ export default function App() {
         <div ref={mobileToolsMenuRef} className="lg:hidden relative z-20 shrink-0">
         <nav
           aria-label="Menu điều hướng nhanh trên màn hình nhỏ"
-          {...dashBarEventProps}
           className="bg-white p-1 sm:px-2 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-1.5"
         >
           <div className="grid grid-cols-4 sm:flex sm:items-center gap-1 w-full sm:w-auto">
             <button
               type="button"
               data-active={workspaceMenu === 'records'}
-              {...dashBarEventProps}
               onClick={() => {
                 setContractMenuOpen(false);
                 setToolsMenuOpen(false);
@@ -6304,7 +6615,6 @@ export default function App() {
                   workspaceMenu === 'templates' ||
                   workspaceMenu === 'generatedContracts'
                 }
-                {...dashBarEventProps}
                 onClick={() => {
                   setToolsMenuOpen(false);
                   setContractMenuOpen((prev) => !prev);
@@ -6435,7 +6745,6 @@ export default function App() {
             <button
               type="button"
               data-active={workspaceMenu === 'aiAssistant'}
-              {...dashBarEventProps}
               onClick={() => {
                 setContractMenuOpen(false);
                 setToolsMenuOpen(false);
@@ -6455,7 +6764,6 @@ export default function App() {
               <button
                 type="button"
                 data-active={toolsMenuOpen}
-                {...dashBarEventProps}
                 onClick={() => {
                   setContractMenuOpen(false);
                   setToolsMenuOpen((prev) => !prev);
@@ -6479,7 +6787,6 @@ export default function App() {
               <button
                 type="button"
                 data-active={toolsMenuOpen}
-                {...dashBarEventProps}
                 onClick={() => {
                   setContractMenuOpen(false);
                   setToolsMenuOpen((prev) => !prev);
@@ -7067,6 +7374,7 @@ export default function App() {
           </section>
         )}
         {workspaceMenu === 'aiAssistant' ? (
+          <Suspense fallback={<LazyViewFallback />}>
           <AiZaloIntakeView
             records={records}
             savedCustomers={savedCustomers}
@@ -7115,7 +7423,9 @@ export default function App() {
             onApplyTaxFix={handleApplyTaxFix}
             showToast={showToast}
           />
+          </Suspense>
         ) : workspaceMenu === 'quotes' ? (
+          <Suspense fallback={<LazyViewFallback />}>
           <QuotesView
             targetUsername={targetUsername}
             targetProfile={targetProfile}
@@ -7129,7 +7439,9 @@ export default function App() {
             onCreateRecordFromQuote={handleCreateRecordFromQuote}
             showToast={showToast}
           />
+          </Suspense>
         ) : workspaceMenu === 'templates' ? (
+          <Suspense fallback={<LazyViewFallback />}>
           <ContractTemplatesView
             targetUsername={targetUsername}
             services={services}
@@ -7140,7 +7452,9 @@ export default function App() {
             onOpenAiTemplateBuilder={() => handleOpenAiAssistantTab('templateBuilder')}
             showToast={showToast}
           />
+          </Suspense>
         ) : workspaceMenu === 'generatedContracts' ? (
+          <Suspense fallback={<LazyViewFallback />}>
           <GeneratedContractsView
             contracts={generatedContracts}
             loading={generatedContractsLoading}
@@ -7163,7 +7477,9 @@ export default function App() {
             onConvertDraftToRecord={handleConvertGeneratedDraftToRecord}
             showToast={showToast}
           />
+          </Suspense>
         ) : workspaceMenu === 'draftInvoice' ? (
+          <Suspense fallback={<LazyViewFallback />}>
           <DraftInvoiceView
             targetUsername={targetUsername}
             targetProfile={targetProfile}
@@ -7177,10 +7493,12 @@ export default function App() {
             onBackToRecords={() => setWorkspaceMenu('records')}
             showToast={showToast}
           />
+          </Suspense>
         ) : (
           <>
-        {/* 0. TODAY PRIORITY STRIP (hidden in Compact Focus Mode for clean, distraction-free view) */}
-        {!compactFocusMode && (
+        {/* 0. TODAY PRIORITY STRIP (hidden in Compact Focus Mode or Zen Table Mode) */}
+        {Boolean(activeUsername && !isRestoringSession) && !compactFocusMode && !isZenTableActive && (
+          <Suspense fallback={null}>
           <TodayFocusStrip
             records={records}
             collapsed={todayFocusCollapsed}
@@ -7220,11 +7538,12 @@ export default function App() {
               !isAdminUser ? () => setChatbotContractsModalOpen(true) : undefined
             }
           />
+          </Suspense>
         )}
 
-        {/* 1. KPI SUMMARY LEDGER STRIP (hidden by default in Compact Mode when collapsed; 1-click toggle restores anytime) */}
-        {(!compactFocusMode || !isKpiCollapsed || dashboardChartsOpen) && (
-        <ScrollReveal direction="up" className="shrink-0">
+        {/* 1. KPI SUMMARY LEDGER STRIP (hidden in Zen Table Mode or collapsed Compact Mode) */}
+        {!isZenTableActive && (!compactFocusMode || !isKpiCollapsed || dashboardChartsOpen) && (
+        <div className="shrink-0">
         <section className="studio-surface relative shrink-0">
           <div
             onClick={(e) => {
@@ -7269,7 +7588,6 @@ export default function App() {
                     <button
                       type="button"
                       data-active={dashboardTargetEditOpen}
-                      {...dashBarEventProps}
                       onClick={() => {
                         setDashboardTargetDraft(String(monthlyTarget));
                         setDashboardTargetEditOpen((v) => !v);
@@ -7415,7 +7733,6 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                {...dashBarEventProps}
                 onClick={() => {
                   if (isKpiCollapsed) {
                     setIsKpiCollapsed(false);
@@ -7444,7 +7761,6 @@ export default function App() {
                 <button
                   type="button"
                   data-active={kpiCustomizeOpen}
-                  {...dashBarEventProps}
                   onClick={() => setKpiCustomizeOpen((v) => !v)}
                   aria-expanded={kpiCustomizeOpen}
                   aria-haspopup="true"
@@ -7502,7 +7818,6 @@ export default function App() {
 
               <button
                 type="button"
-                {...dashBarEventProps}
                 onClick={() => {
                   const next = !isKpiCollapsed;
                   setIsKpiCollapsed(next);
@@ -7521,8 +7836,8 @@ export default function App() {
           </div>
 
           {!isKpiCollapsed && (
-            <div className="animate-collapse-reveal overflow-hidden rounded-b-2xl">
-              <div className={`grid ${kpiColsClass} boat-stagger gap-2 p-2.5`}>
+            <div className="overflow-hidden rounded-b-2xl">
+              <div className={`grid ${kpiColsClass} gap-2 p-2.5`}>
                 {visibleKpiConfigs.map((cfg) => {
                   const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
                   const isPrimary = PRIMARY_KPI_IDS.has(cfg.id);
@@ -7559,7 +7874,6 @@ export default function App() {
                       key={cfg.id}
                       type="button"
                       title={kpiHint}
-                      onMouseMove={handleDashBarPointerMove}
                       onClick={() => {
                         if (kpiFlashTimerRef.current) {
                           window.clearTimeout(kpiFlashTimerRef.current);
@@ -7602,13 +7916,13 @@ export default function App() {
                         {cfg.label}
                       </div>
                       <div
-                        className={`tabular-nums tracking-tight ${st.val} mt-1 truncate transition-transform duration-150 group-active:scale-[0.98] origin-left ${
+                        className={`tabular-nums tracking-tight ${st.val} mt-1 truncate ${
                           isPrimary
                             ? 'text-[15px] sm:text-[18px] font-bold'
                             : 'text-[13px] sm:text-[15px] font-semibold'
                         }`}
                       >
-                        <OdometerText value={kpiValueFormatters[cfg.id]()} />
+                        {kpiValueFormatters[cfg.id]()}
                       </div>
                     </button>
                   );
@@ -7616,44 +7930,47 @@ export default function App() {
               </div>
 
               {dashboardChartsOpen && (
-                <div className="animate-collapse-reveal">
-                  <WorkspaceDashboardCharts
-                    username={targetUsername}
-                    records={records}
-                    filteredRecords={filteredRecords}
-                    selectedPeriod={selectedPeriod}
-                    filterService={filterService}
-                    filterInvoiceStatus={filterInvoiceStatus}
-                    filterPaymentStatus={filterPaymentStatus}
-                    filterRenewalStatus={filterRenewalStatus}
-                    filterDocStatus={filterDocStatus}
-                    filterKeyword={filterKeyword}
-                    onSelectPeriod={(ym) => handleSelectPeriod(ym)}
-                    onSelectService={(svc) => setFilterService(svc)}
-                    onSelectStatusBucket={handleToggleStatusBucket}
-                    onSelectRenewalBucket={handleToggleRenewalBucket}
-                    onSelectDocStatus={(st) => setFilterDocStatus(st)}
-                    onFilterByCustomerKeyword={(kw) => setFilterKeyword(kw)}
-                    onOpenRenewalModal={() => setRenewalModalOpen(true)}
-                    onOpenDebtModal={() => setDebtModalOpen(true)}
-                    onResetAllFilters={resetAllFilters}
-                    onHideCharts={() => {
-                      setDashboardChartsOpen(false);
-                      safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'false');
-                    }}
-                    monthlyTarget={monthlyTarget}
-                    onUpdateMonthlyTarget={(val) => void handleUpdateMonthlyTarget(val)}
-                  />
+                <div>
+                  <Suspense fallback={null}>
+                    <WorkspaceDashboardCharts
+                      username={targetUsername}
+                      records={records}
+                      filteredRecords={filteredRecords}
+                      selectedPeriod={selectedPeriod}
+                      filterService={filterService}
+                      filterInvoiceStatus={filterInvoiceStatus}
+                      filterPaymentStatus={filterPaymentStatus}
+                      filterRenewalStatus={filterRenewalStatus}
+                      filterDocStatus={filterDocStatus}
+                      filterKeyword={filterKeyword}
+                      onSelectPeriod={(ym) => handleSelectPeriod(ym)}
+                      onSelectService={(svc) => setFilterService(svc)}
+                      onSelectStatusBucket={handleToggleStatusBucket}
+                      onSelectRenewalBucket={handleToggleRenewalBucket}
+                      onSelectDocStatus={(st) => setFilterDocStatus(st)}
+                      onFilterByCustomerKeyword={(kw) => setFilterKeyword(kw)}
+                      onOpenRenewalModal={() => setRenewalModalOpen(true)}
+                      onOpenDebtModal={() => setDebtModalOpen(true)}
+                      onResetAllFilters={resetAllFilters}
+                      onHideCharts={() => {
+                        setDashboardChartsOpen(false);
+                        safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, 'false');
+                      }}
+                      monthlyTarget={monthlyTarget}
+                      onUpdateMonthlyTarget={(val) => void handleUpdateMonthlyTarget(val)}
+                    />
+                  </Suspense>
                 </div>
               )}
             </div>
           )}
         </section>
-        </ScrollReveal>
+        </div>
         )}
 
         {/* 2. CLEAN SEARCH, PERIOD & DISPLAY BAR */}
-        <ScrollReveal direction="up" delayMs={40} className="shrink-0">
+        {!isZenTableActive && (
+        <div className="shrink-0">
         <section
           className="studio-surface px-3 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
         >
@@ -7789,7 +8106,6 @@ export default function App() {
                 <button
                   type="button"
                   data-active={filterPopoverOpen || activeFilterCount > 0}
-                  {...dashBarEventProps}
                   onClick={() => setFilterPopoverOpen((v) => !v)}
                   className="boat-nav-link hidden sm:inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium border border-slate-300 cursor-pointer whitespace-nowrap shrink-0"
                 >
@@ -7988,12 +8304,11 @@ export default function App() {
               <button
                 type="button"
                 data-active={displayMode === 'table'}
-                {...dashBarEventProps}
                 onClick={() => {
                   setDisplayMode('table');
                   safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'table');
                 }}
-                className={`h-full inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`h-full inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   displayMode === 'table'
                     ? 'studio-pill-active text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
@@ -8005,12 +8320,11 @@ export default function App() {
               <button
                 type="button"
                 data-active={displayMode === 'card'}
-                {...dashBarEventProps}
                 onClick={() => {
                   setDisplayMode('card');
                   safeStorage.setItem(DISPLAY_MODE_STORAGE_KEY, 'card');
                 }}
-                className={`h-full inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`h-full inline-flex items-center gap-1 px-2.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   displayMode === 'card'
                     ? 'studio-pill-active text-slate-900'
                     : 'text-slate-600 hover:text-slate-900'
@@ -8022,10 +8336,11 @@ export default function App() {
             </div>
           </div>
         </section>
-        </ScrollReveal>
+        </div>
+        )}
 
         {/* Active Payroll Period Rule Banner */}
-        {selectedPeriod !== 'ALL' && (
+        {selectedPeriod !== 'ALL' && !isZenTableActive && (
           <div className="bg-blue-50/85 border border-blue-200/80 rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="text-xs text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
               <span>
@@ -8099,13 +8414,47 @@ export default function App() {
 
         {/* 3A. DESKTOP MAIN DATA TABLE */}
         {displayMode === 'table' ? (
-          <section className="studio-surface flex-1 flex flex-col overflow-hidden min-h-[460px]">
+          <section
+            className={`studio-surface flex-1 flex flex-col overflow-hidden ${
+              isZenTableActive ? 'zen-table-shell' : 'min-h-[460px]'
+            }`}
+          >
             {/* Compact Ledger Status & Controls Strip */}
             <div className="px-3.5 py-2 bg-[#f7f8fa]/90 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div className="flex flex-wrap items-center gap-2 text-slate-600">
                 <span className="font-semibold text-slate-800 tabular-nums">
                   Bảng kê hợp đồng ({filteredRecords.length})
                 </span>
+                {isZenTableActive && (
+                  <>
+                    <span className="text-slate-300" aria-hidden="true">·</span>
+                    <span className="font-semibold accent-text whitespace-nowrap">
+                      {selectedPeriod === 'ALL'
+                        ? 'Tất cả các kỳ'
+                        : `Kỳ T${formatPeriodLabel(selectedPeriod)}`}
+                    </span>
+                    <div className="relative flex items-center w-48 sm:w-56">
+                      <Search className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={filterKeyword}
+                        onChange={(e) => setFilterKeyword(e.target.value)}
+                        placeholder="Lọc nhanh khách hàng, MST..."
+                        className="h-6.5 w-full pl-6.5 pr-6 rounded-md bg-white border border-slate-300 text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005aab]"
+                      />
+                      {filterKeyword && (
+                        <button
+                          type="button"
+                          onClick={() => setFilterKeyword('')}
+                          aria-label="Xóa từ khóa"
+                          className="absolute right-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
                 <span className="text-slate-300" aria-hidden="true">·</span>
                 <button
                   type="button"
@@ -8143,6 +8492,32 @@ export default function App() {
                     <Maximize2 className="w-3 h-3 shrink-0" />
                   )}
                   <span>{compactFocusMode ? 'Bảng gọn (13 cột)' : 'Đầy đủ (25 cột)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZenTableMode((v) => !v)}
+                  title={
+                    isZenTableActive
+                      ? 'Thoát chế độ Toàn màn hình (hoặc nhấn phím Esc)'
+                      : 'Mở rộng bảng hợp đồng ra toàn màn hình, tạm ẩn thanh tiêu đề & KPI'
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                    isZenTableActive
+                      ? 'accent-btn-primary border-transparent'
+                      : 'bg-white hover:bg-blue-50 border-slate-200 text-slate-700 hover:text-[#005aab]'
+                  }`}
+                >
+                  {isZenTableActive ? (
+                    <>
+                      <Shrink className="w-3 h-3 shrink-0" />
+                      <span>Thoát toàn màn hình (Esc)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Expand className="w-3 h-3 shrink-0 text-[#005aab]" />
+                      <span>Toàn màn hình</span>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -8465,7 +8840,23 @@ export default function App() {
                       const originMonth = getRecordOriginMonth(rec);
 
                       return (
-                        <tr key={rec.id} className={`data-row ${m.rowClass} transition-colors`}>
+                        <tr
+                          key={rec.id}
+                          onContextMenu={(e) => {
+                            const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+                            if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+                            e.preventDefault();
+                            setRowContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              record: rec,
+                              metrics: m,
+                              locked,
+                              canEditPayment: canEditPay,
+                            });
+                          }}
+                          className={`data-row ${m.rowClass} transition-colors`}
+                        >
                           <td
                             onDoubleClick={() => handleOpenEditModal(rec)}
                             onTouchEnd={(e) => handleSttTouchEnd(e, rec)}
@@ -9423,8 +9814,10 @@ export default function App() {
       </div>
 
       {/* MOBILE THUMB-ZONE FIXED BOTTOM NAVIGATION BAR (4 Core Actions) */}
+      {Boolean(activeUsername && !isRestoringSession) && (
+      <Suspense fallback={null}>
       <MobileBottomNav
-        visible={Boolean(activeUsername && !isRestoringSession)}
+        visible={true}
         isAdminPortalMode={isAdminPortalMode}
         adminActiveTab={adminPortalTab}
         onSelectAdminTab={(tab) => setAdminPortalTab(tab)}
@@ -9469,8 +9862,12 @@ export default function App() {
           setRenewalModalOpen(true);
         }}
       />
+      </Suspense>
+      )}
 
-      {/* MODALS */}
+      {/* LAZY MODALS & DRAWERS (mounted only when open so initial load stays ultra-light) */}
+      <Suspense fallback={null}>
+      {recordModalOpen && (
       <RecordModal
         open={recordModalOpen}
         editingRecord={editingRecord}
@@ -9512,7 +9909,9 @@ export default function App() {
         onAutoOpenCameraConsumed={() => setAutoOpenCameraInModal(false)}
         showToast={showToast}
       />
+      )}
 
+      {customOptionModalType !== null && (
       <CustomOptionModal
         open={customOptionModalType !== null}
         type={customOptionModalType || 'service'}
@@ -9522,21 +9921,27 @@ export default function App() {
         onRename={handleRenameCustomOption}
         onDelete={handleDeleteCustomOption}
       />
+      )}
 
+      {renewalModalOpen && (
       <RenewalCenterModal
         open={renewalModalOpen}
         records={records}
         onClose={() => setRenewalModalOpen(false)}
         showToast={showToast}
       />
+      )}
 
+      {debtModalOpen && (
       <DebtStatusModal
         open={debtModalOpen}
         records={records}
         onClose={() => setDebtModalOpen(false)}
         showToast={showToast}
       />
+      )}
 
+      {payslipModalOpen && (
       <PayslipModal
         open={payslipModalOpen}
         initialPeriod={selectedPeriod}
@@ -9553,7 +9958,9 @@ export default function App() {
         }
         showToast={showToast}
       />
+      )}
 
+      {profileModalState.open && (
       <ProfileInfoModal
         open={profileModalState.open}
         focusSection={profileModalState.focus}
@@ -9563,7 +9970,9 @@ export default function App() {
         onClose={() => setProfileModalState({ open: false, focus: 'personal' })}
         onSave={handleSaveProfile}
       />
+      )}
 
+      {(changePwdModalState.open || mustChangePassword) && (
       <ChangePasswordModal
         open={changePwdModalState.open || mustChangePassword}
         isForced={changePwdModalState.forced || mustChangePassword}
@@ -9577,7 +9986,9 @@ export default function App() {
           showToast('Đổi mật khẩu thành công!', 'success');
         }}
       />
+      )}
 
+      {adminMembersModalState.open && (
       <AdminMembersModal
         open={adminMembersModalState.open}
         initialTab={adminMembersModalState.tab}
@@ -9589,7 +10000,9 @@ export default function App() {
         onRequestConfirm={requestConfirm}
         showToast={showToast}
       />
+      )}
 
+      {driveModalOpen && (
       <DriveModal
         open={driveModalOpen}
         onClose={() => setDriveModalOpen(false)}
@@ -9600,7 +10013,9 @@ export default function App() {
         showToast={showToast}
         onDriveStateChange={refreshDriveStatus}
       />
+      )}
 
+      {excelExportModalOpen && (
       <ExcelExportModal
         open={excelExportModalOpen}
         onClose={() => setExcelExportModalOpen(false)}
@@ -9612,7 +10027,9 @@ export default function App() {
         selectedPeriod={selectedPeriod}
         showToast={showToast}
       />
+      )}
 
+      {contractRegistryModalOpen && (
       <ContractCodeRegistryModal
         open={contractRegistryModalOpen}
         onClose={() => setContractRegistryModalOpen(false)}
@@ -9625,7 +10042,9 @@ export default function App() {
         onOpenExcelExport={() => setExcelExportModalOpen(true)}
         showToast={showToast}
       />
+      )}
 
+      {trashModalOpen && (
       <TrashModal
         open={trashModalOpen}
         items={trashedRecords}
@@ -9637,14 +10056,18 @@ export default function App() {
         onEmptyTrash={handleEmptyTrash}
         onPruneExpired={handlePruneExpiredTrash}
       />
+      )}
 
+      {Boolean(qrRecord) && (
       <PaymentQrModal
         open={Boolean(qrRecord)}
         record={qrRecord}
         onClose={() => setQrRecord(null)}
         showToast={showToast}
       />
+      )}
 
+      {Boolean(noticeRecord) && (
       <PaymentNoticeModal
         open={Boolean(noticeRecord)}
         record={noticeRecord}
@@ -9653,7 +10076,9 @@ export default function App() {
         onClose={() => setNoticeRecord(null)}
         showToast={showToast}
       />
+      )}
 
+      {Boolean(wordExportRecord) && (
       <WordExportModal
         open={Boolean(wordExportRecord)}
         record={wordExportRecord}
@@ -9704,7 +10129,9 @@ export default function App() {
         }}
         showToast={showToast}
       />
+      )}
 
+      {Boolean(attachmentRecord) && (
       <RecordAttachmentsModal
         open={Boolean(attachmentRecord)}
         record={attachmentRecord}
@@ -9715,7 +10142,9 @@ export default function App() {
         onLinkCustomer={handleUpsertSavedCustomer}
         showToast={showToast}
       />
+      )}
 
+      {customerDirModalOpen && (
       <CustomerDirectoryModal
         open={customerDirModalOpen}
         records={records}
@@ -9732,7 +10161,9 @@ export default function App() {
         onOpenAiTaxCheck={() => handleOpenAiAssistantTab('taxCheck')}
         showToast={showToast}
       />
+      )}
 
+      {Boolean(customer360Target) && (
       <Customer360Modal
         target={customer360Target}
         records={records}
@@ -9748,7 +10179,9 @@ export default function App() {
         onToggleQuickPayment={handleToggleQuickPayment}
         showToast={showToast}
       />
+      )}
 
+      {preCloseAuditOpen && (
       <PreCloseAuditModal
         open={preCloseAuditOpen}
         selectedPeriod={selectedPeriod}
@@ -9764,7 +10197,9 @@ export default function App() {
         onToggleLockPeriod={handleToggleLockPeriod}
         onOpenPayslip={() => setPayslipModalOpen(true)}
       />
+      )}
 
+      {digitalCardModalOpen && (
       <DigitalCardModal
         open={digitalCardModalOpen}
         username={targetUsername || activeUsername}
@@ -9772,14 +10207,18 @@ export default function App() {
         onClose={() => setDigitalCardModalOpen(false)}
         showToast={showToast}
       />
+      )}
 
+      {quickVatCalcOpen && (
       <QuickVatCalcModal
         open={quickVatCalcOpen}
         onClose={() => setQuickVatCalcOpen(false)}
         onCreateContractFromCalc={handleCreateContractFromVatCalc}
         showToast={showToast}
       />
+      )}
 
+      {backupSnapshotModalOpen && (
       <BackupSnapshotModal
         open={backupSnapshotModalOpen}
         username={targetUsername || activeUsername}
@@ -9793,9 +10232,13 @@ export default function App() {
         onRestoreBackup={handleRestoreBackup}
         showToast={showToast}
       />
+      )}
 
+      {authorModalOpen && (
       <AuthorInfoModal open={authorModalOpen} onClose={() => setAuthorModalOpen(false)} />
+      )}
 
+      {Boolean(detailRecord) && (
       <ContractDetailDrawer
         record={detailRecord}
         recordIndex={detailRecordFilteredIndex}
@@ -9836,7 +10279,9 @@ export default function App() {
         onDeleteRecord={handleDeleteRecord}
         showToast={showToast}
       />
+      )}
 
+      {commandPaletteOpen && (
       <CommandPaletteModal
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
@@ -9895,8 +10340,9 @@ export default function App() {
         onExportExcel={handleExportToExcel}
         onOpenProfileModal={() => setProfileModalState({ open: true, focus: 'personal' })}
       />
+      )}
 
-      {!isAdminUser && (
+      {!isAdminUser && chatbotContractsModalOpen && (
         <SubAccountChatbotContractsModal
           isOpen={chatbotContractsModalOpen}
           onClose={() => setChatbotContractsModalOpen(false)}
@@ -9910,7 +10356,30 @@ export default function App() {
         />
       )}
 
-      {Boolean(activeUsername && !isRestoringSession) && <FloatingScrollToTop />}
+      {Boolean(rowContextMenu) && (
+      <RowContextMenu
+        menu={rowContextMenu}
+        onClose={() => setRowContextMenu(null)}
+        onTogglePaidToday={(rec, currentlyPaid) => {
+          void handleInlineFieldUpdate(rec.id, 'paymentDate', currentlyPaid ? '' : getTodayISODate());
+        }}
+        onOpenNotice={(rec) => setNoticeRecord(rec)}
+        onOpenVietQr={(rec) => handlePaymentCodeClick(rec)}
+        onOpenCustomer360={(rec) =>
+          setCustomer360Target({ taxId: rec.taxId, customerName: rec.customerName })
+        }
+        onOpenDetailDrawer={(rec) => setDetailRecordId(rec.id)}
+        onOpenWordExport={(rec) => setWordExportRecord(rec)}
+        onOpenAttachments={(rec) => setAttachmentRecord(rec)}
+        onOpenEditModal={(rec) => handleOpenEditModal(rec)}
+        onDeleteRecord={(rec) => handleDeleteRecord(rec)}
+      />
+      )}
+      </Suspense>
+
+      {Boolean(activeUsername && !isRestoringSession) && !isZenTableActive && (
+        <FloatingScrollToTop />
+      )}
     </div>
   );
 }

@@ -284,27 +284,15 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
   }, [initialSelectedItemId]);
 
   useEffect(() => {
-    if (!isAdminUser) return;
-    void pushTelegramCatalogContext({
-      availableServices: services,
-      quotes,
-      ownerUsername,
-      displayName: ownerDisplayName,
-      monthlyTarget,
-      selectedPeriod,
-      records,
-    });
-  }, [isAdminUser, services, quotes, ownerUsername, ownerDisplayName, monthlyTarget, selectedPeriod, records]);
-
-  useEffect(() => {
     if (!isAdminUser || !status?.configured) return;
     const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       void fetchTelegramInbox()
         .then((list) => {
           setItems(list);
         })
         .catch(() => undefined);
-    }, 6000);
+    }, 25000);
     return () => window.clearInterval(timer);
   }, [isAdminUser, status?.configured]);
 

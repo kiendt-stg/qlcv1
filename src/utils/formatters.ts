@@ -1360,3 +1360,15 @@ export function suggestNextContractNumber(
 
   return `${yymmdd}-01/VNPT VNP-CTO-NNM/HD ${primaryServiceCode}`;
 }
+
+export function normalizeEnterpriseTaxInput(rawTaxId: string): string {
+  const stripped = String(rawTaxId || '')
+    .trim()
+    .replace(/^mst[:\s]*/i, '')
+    .replace(/\s+/g, '');
+  if (/^\d{13}$/.test(stripped)) {
+    return `${stripped.slice(0, 10)}-${stripped.slice(10)}`;
+  }
+  return stripped;
+}
+

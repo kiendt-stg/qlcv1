@@ -48,8 +48,37 @@ export default defineConfig(({command}) => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf}'],
+          // Precache ONLY the lightweight core shell so SW installation never fires a 100+ request burst.
+          globPatterns: ['index.html', 'manifest.webmanifest', 'icon.svg'],
           runtimeCaching: [
+            {
+              urlPattern: /\/assets\/.*\.(?:js|css)$/i,
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'app-assets-cache',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/(?:fonts|src\/assets)\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'local-media-cache',
+                expiration: {
+                  maxEntries: 40,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -81,8 +110,7 @@ export default defineConfig(({command}) => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -104,6 +132,67 @@ export default defineConfig(({command}) => {
         },
       },
     ],
+    build: {
+      chunkSizeWarningLimit: 5000,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            const normalized = id.replace(/\\/g, '/');
+            if (normalized.includes('/node_modules/')) {
+              if (normalized.includes('/react-dom/') || normalized.includes('/react/') || normalized.includes('/scheduler/')) {
+                return 'vendor-react';
+              }
+              if (normalized.includes('/lucide-react/')) {
+                return 'vendor-icons';
+              }
+              if (normalized.includes('/firebase/') || normalized.includes('/@firebase/')) {
+                return 'vendor-firebase';
+              }
+              if (normalized.includes('/xlsx/')) {
+                return 'vendor-xlsx';
+              }
+              if (
+                normalized.includes('/docx/') ||
+                normalized.includes('/docxtemplater/') ||
+                normalized.includes('/pizzip/') ||
+                normalized.includes('/docx-preview/')
+              ) {
+                return 'vendor-docx';
+              }
+              if (
+                normalized.includes('/pdf-lib/') ||
+                normalized.includes('/@pdf-lib/') ||
+                normalized.includes('/pdfjs-dist/')
+              ) {
+                return 'vendor-pdf';
+              }
+              if (normalized.includes('/jspdf/') || normalized.includes('/html2canvas')) {
+                return 'vendor-canvas';
+              }
+            }
+            if (
+              normalized.includes('/src/components/DesktopMiniRail.') ||
+              normalized.includes('/src/components/TodayFocusStrip.') ||
+              normalized.includes('/src/components/MobileBottomNav.') ||
+              normalized.includes('/src/components/PWAInstallButton.') ||
+              normalized.includes('/src/components/LeftSidebarDrawer.')
+            ) {
+              return 'workspace-shell';
+            }
+          },
+        },
+      },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'lucide-react',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+      ],
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

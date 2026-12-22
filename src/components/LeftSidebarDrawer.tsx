@@ -58,7 +58,7 @@ import {
   parseTargetMoneyInput,
 } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
-import { StatusBucketKey } from './WorkspaceDashboardCharts';
+import type { StatusBucketKey } from './WorkspaceDashboardCharts';
 
 export type AdminPortalTab =
   | 'members'

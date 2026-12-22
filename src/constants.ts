@@ -1,4 +1,4 @@
-import { ContractRecord, KpiMetricConfig } from './types';
+import { AccentTheme, ContractRecord, KpiMetricConfig } from './types';
 
 export const DEFAULT_UNIT_HEADER = 'VIỄN THÔNG CẦN THƠ - VNPT NGÃ NĂM';
 
@@ -6,6 +6,7 @@ export const SESSION_STORAGE_KEY = 'vnpt_worklog_active_session_v1';
 export const LAST_ACTIVITY_STORAGE_KEY = 'vnpt_last_activity_at_v1';
 export const LOCAL_USERS_DB_KEY = 'vnpt_worklog_users_db_v1';
 export const THEME_STORAGE_KEY = 'vnpt_theme_mode_v1';
+export const ACCENT_THEME_STORAGE_KEY = 'vnpt_accent_theme_v1';
 export const DISPLAY_MODE_STORAGE_KEY = 'vnpt_display_mode_v1';
 export const CONTRACT_DATE_SORT_STORAGE_KEY = 'vnpt_contract_date_sort_v1';
 export const KPI_VISIBLE_STORAGE_KEY = 'vnpt_kpi_visible_v2';
@@ -13,6 +14,45 @@ export const KPI_COLLAPSED_STORAGE_KEY = 'vnpt_kpi_collapsed_v1';
 export const DASHBOARD_CHARTS_OPEN_KEY = 'vnpt_dashboard_charts_open_v2';
 export const COMPACT_FOCUS_MODE_STORAGE_KEY = 'vnpt_compact_focus_mode_v1';
 export const PENDING_SYNC_QUEUE_KEY = 'vnpt_pending_cloud_sync_v1';
+
+export interface AccentThemeOption {
+  id: AccentTheme;
+  label: string;
+  swatch: string;
+  swatchDark: string;
+  description: string;
+}
+
+export const ACCENT_THEME_OPTIONS: AccentThemeOption[] = [
+  {
+    id: 'vnpt',
+    label: 'Xanh VNPT',
+    swatch: '#005aab',
+    swatchDark: '#3b82f6',
+    description: 'Mặc định thương hiệu VNPT',
+  },
+  {
+    id: 'slate',
+    label: 'Xám Tối Giản',
+    swatch: '#1e293b',
+    swatchDark: '#94a3b8',
+    description: 'Trung tính, thanh lịch cho văn phòng',
+  },
+  {
+    id: 'emerald',
+    label: 'Xanh Ngọc',
+    swatch: '#047857',
+    swatchDark: '#10b981',
+    description: 'Dịu mắt khi làm việc nhiều giờ',
+  },
+  {
+    id: 'indigo',
+    label: 'Chàm Đậm',
+    swatch: '#3730a3',
+    swatchDark: '#6366f1',
+    description: 'Hiện đại, nổi bật số liệu',
+  },
+];
 
 export const MAX_REGULAR_USERS = 10;
 export const MAX_FAILED_LOGIN_ATTEMPTS = 5;

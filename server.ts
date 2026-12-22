@@ -10993,22 +10993,149 @@ async function startServer() {
     });
   });
 
+  const distDir = path.resolve(__dirname, "dist");
+  const distIndexHtml = path.join(distDir, "index.html");
+
+  const getMaxMtimeInTree = (targetPath: string): number => {
+    try {
+      const st = fs.statSync(targetPath);
+      if (!st.isDirectory()) return st.mtimeMs;
+      let maxMs = st.mtimeMs;
+      for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+        if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") {
+          continue;
+        }
+        const childMs = getMaxMtimeInTree(path.join(targetPath, entry.name));
+        if (childMs > maxMs) maxMs = childMs;
+      }
+      return maxMs;
+    } catch {
+      return 0;
+    }
+  };
+
+  let cachedFreshCheckAt = 0;
+  let cachedDistIsFresh = false;
+  const isDistFresh = (): boolean => {
+    const now = Date.now();
+    if (now - cachedFreshCheckAt < 2000) return cachedDistIsFresh;
+    cachedFreshCheckAt = now;
+    try {
+      if (!fs.existsSync(distIndexHtml)) {
+        cachedDistIsFresh = false;
+        return false;
+      }
+      const distMs = fs.statSync(distIndexHtml).mtimeMs;
+      const latestSrcMs = Math.max(
+        getMaxMtimeInTree(path.resolve(__dirname, "src")),
+        getMaxMtimeInTree(path.resolve(__dirname, "index.html")),
+        getMaxMtimeInTree(path.resolve(__dirname, "vite.config.ts")),
+        getMaxMtimeInTree(path.resolve(__dirname, "public"))
+      );
+      cachedDistIsFresh = distMs >= latestSrcMs;
+    } catch {
+      cachedDistIsFresh = false;
+    }
+    return cachedDistIsFresh;
+  };
+
   if (!isProd) {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: {
-        middlewareMode: true,
-        ws: { server: httpServer },
-      },
-      appType: "spa",
+    // Prevent Workbox SW registration / precache bursts inside dev preview
+    app.get(["/registerSW.js", "/sw.js"], (_req, res) => {
+      res.type("application/javascript");
+      res.setHeader("Cache-Control", "no-store");
+      res.send("/* service worker disabled in dev preview */");
     });
-    app.use(vite.middlewares);
+
+    // Cache static icons, fonts, and bundled assets aggressively to keep Cloud Run proxy requests minimal
+    app.use((req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      const urlPath = req.path;
+      if (urlPath.startsWith("/assets/") || urlPath.startsWith("/fonts/")) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      } else if (
+        urlPath === "/icon.svg" ||
+        urlPath === "/apple-touch-icon.png" ||
+        urlPath === "/favicon.ico" ||
+        urlPath === "/manifest.webmanifest" ||
+        urlPath.startsWith("/pwa-") ||
+        urlPath.startsWith("/src/assets/")
+      ) {
+        res.setHeader("Cache-Control", "public, max-age=86400");
+      }
+      next();
+    });
+
+    const disableHmr = process.env.DISABLE_HMR === "true";
+    let viteInstancePromise: Promise<import("vite").ViteDevServer> | null = null;
+    const getViteMiddlewares = async () => {
+      if (!viteInstancePromise) {
+        viteInstancePromise = (async () => {
+          const { createServer: createViteServer } = await import("vite");
+          return await createViteServer({
+            server: {
+              middlewareMode: true,
+              hmr: disableHmr ? false : { server: httpServer },
+              ws: disableHmr ? false : { server: httpServer },
+            },
+            appType: "spa",
+          });
+        })();
+      }
+      return (await viteInstancePromise).middlewares;
+    };
+
+    const distStatic = express.static(distDir, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith(".html")) {
+          res.setHeader("Cache-Control", "no-cache");
+        } else if (
+          filePath.includes(`${path.sep}assets${path.sep}`) ||
+          filePath.includes(`${path.sep}fonts${path.sep}`)
+        ) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else {
+          res.setHeader("Cache-Control", "public, max-age=86400");
+        }
+      },
+    });
+
+    // If dist/ matches current sources, serve compiled chunks (cutting ~50+ dev HTTP requests down to ~6);
+    // otherwise transparently fall back to vite.middlewares for live transforms.
+    app.use(async (req, res, next) => {
+      if (req.path.startsWith("/api/")) return next();
+      if (isDistFresh()) {
+        return distStatic(req, res, () => {
+          if (req.method === "GET" && !path.extname(req.path)) {
+            res.setHeader("Cache-Control", "no-cache");
+            return res.sendFile(distIndexHtml);
+          }
+          return next();
+        });
+      }
+      const middlewares = await getViteMiddlewares();
+      return middlewares(req, res, next);
+    });
   } else {
-    const distDir = path.resolve(__dirname, "dist");
     if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
+      app.use(
+        express.static(distDir, {
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith(".html")) {
+              res.setHeader("Cache-Control", "no-cache");
+            } else if (
+              filePath.includes(`${path.sep}assets${path.sep}`) ||
+              filePath.includes(`${path.sep}fonts${path.sep}`)
+            ) {
+              res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+            }
+          },
+        })
+      );
       app.get("*", (_req, res) => {
-        res.sendFile(path.join(distDir, "index.html"));
+        res.setHeader("Cache-Control", "no-cache");
+        res.sendFile(distIndexHtml);
       });
     }
   }

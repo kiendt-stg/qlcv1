@@ -1,3 +1,6 @@
+import { normalizeEnterpriseTaxInput } from './formatters';
+export { normalizeEnterpriseTaxInput };
+
 export interface TaxLookupResult {
   found: boolean;
   taxId: string;
@@ -13,17 +16,6 @@ export interface TaxLookupResult {
 }
 
 const taxLookupCache = new Map<string, TaxLookupResult>();
-
-export function normalizeEnterpriseTaxInput(rawTaxId: string): string {
-  const stripped = String(rawTaxId || '')
-    .trim()
-    .replace(/^mst[:\s]*/i, '')
-    .replace(/\s+/g, '');
-  if (/^\d{13}$/.test(stripped)) {
-    return `${stripped.slice(0, 10)}-${stripped.slice(10)}`;
-  }
-  return stripped;
-}
 
 export function isEnterpriseTaxIdFormat(rawTaxId: string): boolean {
   const normalized = normalizeEnterpriseTaxInput(rawTaxId);
