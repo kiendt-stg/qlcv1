@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -101,17 +101,9 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
       ? saved
       : 'FINANCE';
   });
-  const [flashedTileKey, setFlashedTileKey] = useState<string | null>(null);
   const [hoveredPeriodYm, setHoveredPeriodYm] = useState<string | null>(null);
   const [editingTarget, setEditingTarget] = useState(false);
   const [targetDraft, setTargetDraft] = useState('');
-  const flashTimerRef = useRef<number | null>(null);
-
-  const triggerTileFlash = (key: string) => {
-    if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
-    setFlashedTileKey(key);
-    flashTimerRef.current = window.setTimeout(() => setFlashedTileKey(null), 290);
-  };
 
   const handleTabChange = (next: ChartViewTab) => {
     setChartTab(next);
@@ -721,7 +713,6 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               maxVal={monthlyTrend.maxVal}
               selectedPeriod={selectedPeriod}
               onSelectPeriod={(ym) => {
-                triggerTileFlash(`period:${ym}`);
                 onSelectPeriod(ym);
               }}
               onHoverPeriod={setHoveredPeriodYm}
@@ -795,7 +786,6 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                       key={row.key}
                       type="button"
                       onClick={() => {
-                        triggerTileFlash(`status:${row.key}`);
                         onSelectStatusBucket(row.key);
                       }}
                       title="Nhấn để lọc nhanh bảng theo trạng thái này"
@@ -803,7 +793,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                         isSelected
                           ? 'studio-pill-active border-blue-200 font-semibold'
                           : 'border-transparent hover:bg-white/80 hover:border-slate-200/70'
-                      } ${flashedTileKey === `status:${row.key}` ? 'tile-click-flash' : ''}`}
+                      }`}
                     >
                       <span className="flex items-center gap-1.5 min-w-0">
                         <span className={`w-2 h-2 rounded-full shrink-0 ${row.swatch}`} />
@@ -868,7 +858,6 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                       key={item.service}
                       type="button"
                       onClick={() => {
-                        triggerTileFlash(`svc:${item.service}`);
                         onSelectService(isSelected ? 'ALL' : item.service);
                       }}
                       title={`${item.service} • ${item.count} lượt HĐ • ${formatVND(
@@ -878,7 +867,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                         isSelected
                           ? 'studio-pill-active border-blue-200'
                           : 'border-transparent hover:bg-white/80 hover:border-slate-200/70'
-                      } ${flashedTileKey === `svc:${item.service}` ? 'tile-click-flash' : ''}`}
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="font-semibold text-slate-800 truncate min-w-0">
@@ -1006,14 +995,13 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                     key={row.key}
                     type="button"
                     onClick={() => {
-                      triggerTileFlash(`ren:${row.key}`);
                       onSelectRenewalBucket(row.key);
                     }}
                     className={`w-full flex items-center justify-between gap-2 px-1.5 py-0.5 rounded border text-left cursor-pointer interactive-tile ${
                       isSelected
                         ? 'bg-blue-50 border-blue-200 font-semibold'
                         : 'border-transparent hover:bg-slate-50 hover:border-slate-200/70'
-                    } ${flashedTileKey === `ren:${row.key}` ? 'tile-click-flash' : ''}`}
+                    }`}
                   >
                     <span className="flex items-center gap-1.5 min-w-0">
                       <span className={`w-2 h-2 rounded-[2px] shrink-0 ${row.swatch}`} />
@@ -1069,7 +1057,6 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                       key={cust.key}
                       type="button"
                       onClick={() => {
-                        triggerTileFlash(`cust:${cust.key}`);
                         onFilterByCustomerKeyword(isMatched ? '' : cust.filterToken);
                       }}
                       title={`${cust.name}${cust.taxId ? ` (MST: ${cust.taxId})` : ''} • ${cust.count} HĐ • ${formatVND(cust.revenuePreTax)}`}
@@ -1077,7 +1064,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                         isMatched
                           ? 'bg-blue-50 border-blue-200'
                           : 'border-transparent hover:bg-slate-50 hover:border-slate-200/70'
-                      } ${flashedTileKey === `cust:${cust.key}` ? 'tile-click-flash' : ''}`}
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="font-medium text-slate-800 truncate min-w-0">
@@ -1153,14 +1140,13 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
                       key={item.status}
                       type="button"
                       onClick={() => {
-                        triggerTileFlash(`doc:${item.status}`);
                         onSelectDocStatus(isSelected ? 'ALL' : item.status);
                       }}
                       className={`w-full flex items-center justify-between gap-2 px-1.5 py-0.5 rounded border text-left cursor-pointer interactive-tile ${
                         isSelected
                           ? 'bg-blue-50 border-blue-200 font-semibold'
                           : 'border-transparent hover:bg-slate-50 hover:border-slate-200/70'
-                      } ${flashedTileKey === `doc:${item.status}` ? 'tile-click-flash' : ''}`}
+                      }`}
                     >
                       <span className="flex items-center gap-1.5 min-w-0">
                         <span
@@ -1418,14 +1404,13 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               <button
                 type="button"
                 onClick={() => {
-                  triggerTileFlash('act:unbilled');
                   onSelectStatusBucket('UNBILLED');
                 }}
                 className={`px-2 py-1 rounded border text-left cursor-pointer interactive-tile ${
                   activeBucket === 'UNBILLED'
                     ? 'bg-blue-50 border-blue-200'
                     : 'bg-slate-50 hover:bg-rose-50 border-slate-200'
-                } ${flashedTileKey === 'act:unbilled' ? 'tile-click-flash' : ''}`}
+                }`}
               >
                 <div className="text-[9.5px] text-slate-500 truncate">Chưa xuất HĐ</div>
                 <div className="font-bold text-rose-700 truncate">
@@ -1436,13 +1421,10 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               <button
                 type="button"
                 onClick={() => {
-                  triggerTileFlash('act:aged');
                   if (onOpenDebtModal) onOpenDebtModal();
                   else onSelectStatusBucket('BILLED_UNPAID');
                 }}
-                className={`px-2 py-1 rounded border bg-slate-50 hover:bg-amber-50 border-slate-200 text-left cursor-pointer interactive-tile ${
-                  flashedTileKey === 'act:aged' ? 'tile-click-flash' : ''
-                }`}
+                className="px-2 py-1 rounded border bg-slate-50 hover:bg-amber-50 border-slate-200 text-left cursor-pointer interactive-tile"
               >
                 <div className="text-[9.5px] text-slate-500 truncate">Chờ thu ≥ 15 ngày</div>
                 <div className="font-bold text-amber-700 truncate">
@@ -1454,12 +1436,9 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               <button
                 type="button"
                 onClick={() => {
-                  triggerTileFlash('act:renew');
                   onOpenRenewalModal();
                 }}
-                className={`px-2 py-1 rounded border bg-slate-50 hover:bg-amber-50 border-slate-200 text-left cursor-pointer interactive-tile ${
-                  flashedTileKey === 'act:renew' ? 'tile-click-flash' : ''
-                }`}
+                className="px-2 py-1 rounded border bg-slate-50 hover:bg-amber-50 border-slate-200 text-left cursor-pointer interactive-tile"
               >
                 <div className="text-[9.5px] text-slate-500 truncate">Cần gia hạn</div>
                 <div className="font-bold text-amber-700 truncate">
@@ -1470,14 +1449,13 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
               <button
                 type="button"
                 onClick={() => {
-                  triggerTileFlash('act:docs');
                   onSelectDocStatus(filterDocStatus === 'INCOMPLETE' ? 'ALL' : 'INCOMPLETE');
                 }}
                 className={`px-2 py-1 rounded border text-left cursor-pointer interactive-tile ${
                   filterDocStatus === 'INCOMPLETE'
                     ? 'bg-blue-50 border-blue-200'
                     : 'bg-slate-50 hover:bg-blue-50 border-slate-200'
-                } ${flashedTileKey === 'act:docs' ? 'tile-click-flash' : ''}`}
+                }`}
               >
                 <div className="text-[9.5px] text-slate-500 truncate">Thiếu hồ sơ</div>
                 <div className="font-bold text-[#005aab] truncate">

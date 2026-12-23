@@ -428,16 +428,11 @@ export interface TableHorizontalScrollRefs {
   leftBtnRef: React.RefObject<HTMLButtonElement | null>;
   rightBtnRef: React.RefObject<HTMLButtonElement | null>;
   percentLabelRef: React.RefObject<HTMLSpanElement | null>;
-  hairlineWrapRef: React.RefObject<HTMLDivElement | null>;
-  hairlineBarRef: React.RefObject<HTMLDivElement | null>;
-  leftShadowRef: React.RefObject<HTMLDivElement | null>;
-  rightShadowRef: React.RefObject<HTMLDivElement | null>;
   scrollByDelta: (delta: number) => void;
 }
 
 /**
- * Zero-re-render horizontal scroll tracker for the wide contract ledger table.
- * Updates DOM refs directly inside rAF and ignores vertical-only scroll ticks.
+ * Lightweight horizontal scroll tracker without ResizeObserver or overlay shadow DOM syncing.
  */
 export function useTableHorizontalScroll(
   containerRef: React.RefObject<HTMLDivElement | null>,
@@ -447,10 +442,6 @@ export function useTableHorizontalScroll(
   const leftBtnRef = React.useRef<HTMLButtonElement>(null);
   const rightBtnRef = React.useRef<HTMLButtonElement>(null);
   const percentLabelRef = React.useRef<HTMLSpanElement>(null);
-  const hairlineWrapRef = React.useRef<HTMLDivElement>(null);
-  const hairlineBarRef = React.useRef<HTMLDivElement>(null);
-  const leftShadowRef = React.useRef<HTMLDivElement>(null);
-  const rightShadowRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -464,12 +455,11 @@ export function useTableHorizontalScroll(
     let lastCanRight: boolean | null = null;
     let lastPct = -1;
 
-    const recalcBounds = () => {
-      cachedMax = Math.max(0, el.scrollWidth - el.clientWidth);
-    };
-
     const sync = (force = false) => {
       rafId = 0;
+      if (force) {
+        cachedMax = Math.max(0, el.scrollWidth - el.clientWidth);
+      }
       const left = el.scrollLeft;
       if (!force && left === lastLeft) return;
       lastLeft = left;
@@ -485,25 +475,16 @@ export function useTableHorizontalScroll(
         if (controlsWrapRef.current) {
           controlsWrapRef.current.style.display = hasOverflow ? '' : 'none';
         }
-        if (hairlineWrapRef.current) {
-          hairlineWrapRef.current.style.display = hasOverflow ? '' : 'none';
-        }
       }
 
       if (canLeft !== lastCanLeft) {
         lastCanLeft = canLeft;
         if (leftBtnRef.current) leftBtnRef.current.disabled = !canLeft;
-        if (leftShadowRef.current) leftShadowRef.current.style.opacity = canLeft ? '1' : '0';
       }
 
       if (canRight !== lastCanRight) {
         lastCanRight = canRight;
         if (rightBtnRef.current) rightBtnRef.current.disabled = !canRight;
-        if (rightShadowRef.current) rightShadowRef.current.style.opacity = canRight ? '1' : '0';
-      }
-
-      if (hasOverflow && hairlineBarRef.current) {
-        hairlineBarRef.current.style.transform = `scaleX(${Math.max(0.06, progress).toFixed(3)})`;
       }
 
       if (pct !== lastPct) {
@@ -519,26 +500,18 @@ export function useTableHorizontalScroll(
       if (!rafId) rafId = window.requestAnimationFrame(() => sync(false));
     };
 
-    const onResizeOrLayout = () => {
-      recalcBounds();
+    const onResize = () => {
       if (!rafId) rafId = window.requestAnimationFrame(() => sync(true));
     };
 
-    recalcBounds();
-    sync(true);
+    rafId = window.requestAnimationFrame(() => sync(true));
     el.addEventListener('scroll', onScroll, { passive: true });
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(onResizeOrLayout);
-      ro.observe(el);
-    }
-    window.addEventListener('resize', onResizeOrLayout, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       el.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onResizeOrLayout);
-      ro?.disconnect();
+      window.removeEventListener('resize', onResize);
     };
   }, [containerRef, depsKey]);
 
@@ -546,7 +519,7 @@ export function useTableHorizontalScroll(
     (delta: number) => {
       const el = containerRef.current;
       if (!el) return;
-      el.scrollBy({ left: delta, behavior: 'smooth' });
+      el.scrollBy({ left: delta, behavior: 'auto' });
     },
     [containerRef]
   );
@@ -556,10 +529,6 @@ export function useTableHorizontalScroll(
     leftBtnRef,
     rightBtnRef,
     percentLabelRef,
-    hairlineWrapRef,
-    hairlineBarRef,
-    leftShadowRef,
-    rightShadowRef,
     scrollByDelta,
   };
 }

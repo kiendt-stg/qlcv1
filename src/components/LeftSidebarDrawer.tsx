@@ -6,7 +6,6 @@ import {
   BarChart3,
   BellRing,
   Bot,
-  Calculator,
   Check,
   ChevronDown,
   ChevronUp,
@@ -136,8 +135,6 @@ interface LeftSidebarDrawerProps {
   draftInvoiceTemplatesCount?: number;
   compactFocusMode?: boolean;
   onToggleCompactFocusMode?: () => void;
-  onOpenQuickVatCalc?: () => void;
-  onOpenDigitalCard?: () => void;
   onOpenBackupSnapshots?: () => void;
 }
 
@@ -207,8 +204,6 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   draftInvoiceTemplatesCount = 0,
   compactFocusMode = true,
   onToggleCompactFocusMode,
-  onOpenQuickVatCalc,
-  onOpenDigitalCard,
   onOpenBackupSnapshots,
 }) => {
   const targetStorageKey = `vnpt_rev_target_v1_${activeUsername || 'default'}`;
@@ -987,26 +982,6 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     <DatabaseBackup className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
                     <span className="truncate">Sao lưu &amp; Mốc</span>
                   </button>
-                  {onOpenQuickVatCalc && (
-                    <button
-                      type="button"
-                      onClick={() => runAction(onOpenQuickVatCalc)}
-                      className="h-8 px-2 rounded-md bg-white border border-slate-200 hover:bg-blue-50 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Calculator className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                      <span className="truncate">Tính VAT nhanh</span>
-                    </button>
-                  )}
-                  {onOpenDigitalCard && (
-                    <button
-                      type="button"
-                      onClick={() => runAction(onOpenDigitalCard)}
-                      className="h-8 px-2 rounded-md bg-white border border-slate-200 hover:bg-blue-50 text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <IdCard className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                      <span className="truncate">Danh thiếp QR</span>
-                    </button>
-                  )}
                 </div>
 
                 <button

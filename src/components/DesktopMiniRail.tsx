@@ -4,7 +4,6 @@ import {
   BarChart3,
   BellRing,
   Bot,
-  Calculator,
   ChevronDown,
   ClipboardList,
   Contact,
@@ -77,8 +76,6 @@ interface DesktopMiniRailProps {
   onLogout: () => void;
   compactFocusMode?: boolean;
   onToggleCompactFocusMode?: () => void;
-  onOpenQuickVatCalc?: () => void;
-  onOpenDigitalCard?: () => void;
   onOpenBackupSnapshots?: () => void;
 }
 
@@ -224,8 +221,6 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
   onLogout,
   compactFocusMode = true,
   onToggleCompactFocusMode,
-  onOpenQuickVatCalc,
-  onOpenDigitalCard,
   onOpenBackupSnapshots,
 }) => {
   const [expanded, setExpanded] = useState<boolean>(
@@ -854,33 +849,6 @@ export const DesktopMiniRail: React.FC<DesktopMiniRailProps> = ({
                 <Contact className="w-4 h-4 text-slate-500 shrink-0" />
                 <span className="truncate flex-1">Danh bạ khách hàng</span>
               </button>
-
-              {onOpenQuickVatCalc && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => runTool(onOpenQuickVatCalc)}
-                  className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center justify-between gap-2 cursor-pointer transition-colors"
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Calculator className="w-4 h-4 text-[#005aab] shrink-0" />
-                    <span className="truncate">Máy tính VAT &amp; Hoa hồng</span>
-                  </span>
-                  <kbd className="text-[10px] font-mono text-slate-400 shrink-0">Alt+C</kbd>
-                </button>
-              )}
-
-              {onOpenDigitalCard && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => runTool(onOpenDigitalCard)}
-                  className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 flex items-center gap-2.5 cursor-pointer transition-colors"
-                >
-                  <IdCard className="w-4 h-4 text-[#005aab] shrink-0" />
-                  <span className="truncate flex-1">Danh thiếp VNPT (QR vCard)</span>
-                </button>
-              )}
 
               {onOpenChatbotContracts && (
                 <button

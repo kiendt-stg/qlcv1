@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -7,7 +7,6 @@ import {
   BellRing,
   Bot,
   Building2,
-  Calculator,
   Calendar,
   CalendarCheck,
   CalendarRange,
@@ -30,7 +29,6 @@ import {
   FolderArchive,
   HardDrive,
   Hash,
-  IdCard,
   Inbox,
   Layers,
   LayoutDashboard,
@@ -195,7 +193,6 @@ import type {
 } from './components/BackupSnapshotModal';
 import type { Customer360Target } from './components/Customer360Modal';
 import type { SaveCustomerDirectoryPayload } from './components/CustomerDirectoryModal';
-import type { QuickVatCalcDraftPrefill } from './components/QuickVatCalcModal';
 import type { DraftConversionPrefill } from './components/RecordModal';
 import type { RowContextMenuState } from './components/RowContextMenu';
 import type { AiHubTab, AiIntakeFormDraft } from './components/AiZaloIntakeView';
@@ -254,9 +251,6 @@ const CustomOptionModal = lazyWithRetry(() =>
 const DebtStatusModal = lazyWithRetry(() =>
   import('./components/DebtStatusModal').then((m) => ({ default: m.DebtStatusModal }))
 );
-const DigitalCardModal = lazyWithRetry(() =>
-  import('./components/DigitalCardModal').then((m) => ({ default: m.DigitalCardModal }))
-);
 const DraftInvoiceView = lazyWithRetry(() =>
   import('./components/DraftInvoiceView').then((m) => ({ default: m.DraftInvoiceView }))
 );
@@ -285,9 +279,6 @@ const PreCloseAuditModal = lazyWithRetry(() =>
 );
 const ProfileInfoModal = lazyWithRetry(() =>
   import('./components/ProfileInfoModal').then((m) => ({ default: m.ProfileInfoModal }))
-);
-const QuickVatCalcModal = lazyWithRetry(() =>
-  import('./components/QuickVatCalcModal').then((m) => ({ default: m.QuickVatCalcModal }))
 );
 const QuotesView = lazyWithRetry(() =>
   import('./components/QuotesView').then((m) => ({ default: m.QuotesView }))
@@ -816,8 +807,6 @@ export default function App() {
     () => safeStorage.getItem(DASHBOARD_CHARTS_OPEN_KEY) === 'true'
   );
   const [autoOpenCameraInModal, setAutoOpenCameraInModal] = useState(false);
-  const [flashedKpiId, setFlashedKpiId] = useState<KpiMetricId | null>(null);
-  const kpiFlashTimerRef = useRef<number | null>(null);
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
   const [todayFocusCollapsed, setTodayFocusCollapsed] = useState<boolean>(
     () => safeStorage.getItem('vnpt_today_focus_collapsed_v2') !== 'false'
@@ -890,6 +879,8 @@ export default function App() {
   const [filterInvoiceStatus, setFilterInvoiceStatus] = useState('ALL');
   const [filterPaymentStatus, setFilterPaymentStatus] = useState('ALL');
   const [filterRenewalStatus, setFilterRenewalStatus] = useState('ALL');
+  const deferredFilterKeyword = useDeferredValue(filterKeyword);
+  const [visibleRowLimit, setVisibleRowLimit] = useState(100);
 
   const handleSelectPeriod = useCallback((ym: string) => {
     const normalized = ym === 'ALL' || /^\d{4}-\d{2}$/.test(ym) ? ym : 'ALL';
@@ -1023,8 +1014,6 @@ export default function App() {
   const [customerDirModalOpen, setCustomerDirModalOpen] = useState(false);
   const [customer360Target, setCustomer360Target] = useState<Customer360Target | null>(null);
   const [preCloseAuditOpen, setPreCloseAuditOpen] = useState(false);
-  const [digitalCardModalOpen, setDigitalCardModalOpen] = useState(false);
-  const [quickVatCalcOpen, setQuickVatCalcOpen] = useState(false);
   const [backupSnapshotModalOpen, setBackupSnapshotModalOpen] = useState(false);
   const [authorModalOpen, setAuthorModalOpen] = useState(false);
   const [prefillCustomerForModal, setPrefillCustomerForModal] =
@@ -1372,8 +1361,6 @@ export default function App() {
     setCustomerDirModalOpen(false);
     setCustomer360Target(null);
     setPreCloseAuditOpen(false);
-    setDigitalCardModalOpen(false);
-    setQuickVatCalcOpen(false);
     setBackupSnapshotModalOpen(false);
     setPrefillCustomerForModal(null);
     setPrefillInvoiceForModal(null);
@@ -1767,12 +1754,10 @@ export default function App() {
       'keydown',
       'touchstart',
       'wheel',
-      'mousemove',
     ];
     activityEvents.forEach((evt) =>
       window.addEventListener(evt, markUserActivity, { passive: true })
     );
-    window.addEventListener('scroll', markUserActivity, { passive: true, capture: true });
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('storage', handleStorageSync);
@@ -1783,7 +1768,6 @@ export default function App() {
 
     return () => {
       activityEvents.forEach((evt) => window.removeEventListener(evt, markUserActivity));
-      window.removeEventListener('scroll', markUserActivity, true);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('storage', handleStorageSync);
@@ -2334,7 +2318,7 @@ export default function App() {
 
   // Filtered records & totals
   const filteredRecords = useMemo(() => {
-    const kw = filterKeyword.trim().toLowerCase();
+    const kw = deferredFilterKeyword.trim().toLowerCase();
     return records
       .filter((rec) => {
         if (!isRecordVisibleInPeriod(rec, selectedPeriod)) return false;
@@ -2402,7 +2386,7 @@ export default function App() {
     records,
     selectedPeriod,
     filterCarryOverOnly,
-    filterKeyword,
+    deferredFilterKeyword,
     filterService,
     filterDocStatus,
     filterInvoiceStatus,
@@ -2410,6 +2394,27 @@ export default function App() {
     filterRenewalStatus,
     contractDateSortOrder,
   ]);
+
+  useEffect(() => {
+    setVisibleRowLimit(100);
+  }, [
+    selectedPeriod,
+    filterCarryOverOnly,
+    deferredFilterKeyword,
+    filterService,
+    filterDocStatus,
+    filterInvoiceStatus,
+    filterPaymentStatus,
+    filterRenewalStatus,
+  ]);
+
+  const visibleRecords = useMemo(
+    () =>
+      filteredRecords.length > visibleRowLimit
+        ? filteredRecords.slice(0, visibleRowLimit)
+        : filteredRecords,
+    [filteredRecords, visibleRowLimit]
+  );
 
   const totals: KpiTotals = useMemo(() => {
     const t: KpiTotals = {
@@ -5339,23 +5344,6 @@ export default function App() {
     );
   };
 
-  const handleCreateContractFromVatCalc = (prefill: QuickVatCalcDraftPrefill) => {
-    setEditingRecord(null);
-    setPrefillCustomerForModal(null);
-    setPrefillInvoiceForModal(null);
-    setPrefillQuoteForModal(null);
-    setPrefillDraftForModal({
-      customerName: '',
-      taxId: '',
-      serviceQty: Math.max(1, prefill.serviceQty),
-      feePreTax: Math.max(0, prefill.feePreTax),
-      equipmentFee: Math.max(0, prefill.equipmentFee),
-      equipmentQty: prefill.equipmentFee > 0 ? 1 : 0,
-      note: `Tính từ máy tính VAT (${prefill.taxRatePct}%)`,
-    });
-    setRecordModalOpen(true);
-  };
-
   const toggleMobileCard = useCallback((id: string) => {
     setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
@@ -5537,9 +5525,6 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
-      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'c') {
-        e.preventDefault();
-        setQuickVatCalcOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', handleGlobalShortcut);
@@ -5756,8 +5741,6 @@ export default function App() {
         draftInvoiceTemplatesCount={draftInvoiceTemplatesCount}
         compactFocusMode={compactFocusMode}
         onToggleCompactFocusMode={toggleCompactFocusMode}
-        onOpenQuickVatCalc={() => setQuickVatCalcOpen(true)}
-        onOpenDigitalCard={() => setDigitalCardModalOpen(true)}
         onOpenBackupSnapshots={() => setBackupSnapshotModalOpen(true)}
       />
         )}
@@ -6497,8 +6480,6 @@ export default function App() {
           onLogout={handleLogout}
           compactFocusMode={compactFocusMode}
           onToggleCompactFocusMode={toggleCompactFocusMode}
-          onOpenQuickVatCalc={() => setQuickVatCalcOpen(true)}
-          onOpenDigitalCard={() => setDigitalCardModalOpen(true)}
           onOpenBackupSnapshots={() => setBackupSnapshotModalOpen(true)}
         />
           </Suspense>
@@ -7851,7 +7832,6 @@ export default function App() {
                     (cfg.id === 'paidAmount' &&
                       filterPaymentStatus === 'PAID' &&
                       filterInvoiceStatus === 'ALL');
-                  const isFlashing = flashedKpiId === cfg.id;
 
                   const kpiHint =
                     cfg.id === 'unbilledAmount'
@@ -7875,14 +7855,6 @@ export default function App() {
                       type="button"
                       title={kpiHint}
                       onClick={() => {
-                        if (kpiFlashTimerRef.current) {
-                          window.clearTimeout(kpiFlashTimerRef.current);
-                        }
-                        setFlashedKpiId(cfg.id);
-                        kpiFlashTimerRef.current = window.setTimeout(() => {
-                          setFlashedKpiId(null);
-                        }, 440);
-
                         if (cfg.id === 'unbilledAmount') {
                           handleToggleStatusBucket('UNBILLED');
                         } else if (cfg.id === 'unpaidAmount') {
@@ -7908,7 +7880,7 @@ export default function App() {
                       }}
                       className={`studio-kpi-card group text-left px-3.5 py-2.5 cursor-pointer ${
                         isFilterActive ? 'studio-kpi-card--active' : ''
-                      } ${isFlashing ? 'tile-click-flash' : ''}`}
+                      }`}
                     >
                       <div
                         className={`leading-tight line-clamp-1 text-[11px] font-medium transition-colors group-hover:text-[#005aab] ${st.title}`}
@@ -8519,24 +8491,6 @@ export default function App() {
                     </>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setQuickVatCalcOpen(true)}
-                  title="Máy tính nhanh tách VAT ngược 8%/10% và ước tính hoa hồng (Phím tắt Alt+C)"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 text-[10.5px] font-semibold text-slate-700 hover:text-[#005aab] cursor-pointer"
-                >
-                  <Calculator className="w-3 h-3 shrink-0 text-[#005aab]" />
-                  <span>Tính VAT</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDigitalCardModalOpen(true)}
-                  title="Mở Danh thiếp điện tử VNPT kèm mã QR Lưu Danh bạ vCard"
-                  className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-blue-50 border border-slate-200 text-[10.5px] font-semibold text-slate-700 hover:text-[#005aab] cursor-pointer"
-                >
-                  <IdCard className="w-3 h-3 shrink-0 text-[#005aab]" />
-                  <span>Danh thiếp QR</span>
-                </button>
                 {selectedPeriod === 'ALL' && (
                   <button
                     type="button"
@@ -8628,35 +8582,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* Live Horizontal Scroll Progress Hairline */}
-            <div
-              ref={tableHScroll.hairlineWrapRef}
-              style={{ display: 'none' }}
-              className="h-[2px] w-full bg-slate-200/70 overflow-hidden shrink-0"
-              aria-hidden="true"
-            >
-              <div
-                ref={tableHScroll.hairlineBarRef}
-                className="h-full bg-gradient-to-r from-[#005aab] to-sky-400 origin-left"
-                style={{ transform: 'scaleX(0.06)' }}
-              />
-            </div>
-
             <div className="relative flex-1 flex flex-col min-h-0">
-              {/* Dynamic Left/Right Scroll Edge Shadow Curtains */}
-              <div
-                ref={tableHScroll.leftShadowRef}
-                aria-hidden="true"
-                style={{ opacity: 0 }}
-                className="table-edge-fade-left pointer-events-none absolute inset-y-0 left-0 w-5 z-20 transition-opacity duration-200"
-              />
-              <div
-                ref={tableHScroll.rightShadowRef}
-                aria-hidden="true"
-                style={{ opacity: 0 }}
-                className="table-edge-fade-right pointer-events-none absolute inset-y-0 right-0 w-6 z-20 transition-opacity duration-200"
-              />
-
               <div
                 ref={tableScrollRef}
                 title="Giữ Shift + cuộn chuột để kéo ngang · Nhấn đúp STT để sửa nhanh"
@@ -8828,7 +8754,8 @@ export default function App() {
                       </td>
                     </tr>
                   ) : (
-                    filteredRecords.map((rec, index) => {
+                    <>
+                      {visibleRecords.map((rec, index) => {
                       const m = computeRecordMetrics(rec, selectedPeriod);
                       const locked = isRecordLocked(rec, lockedPeriods);
                       const canEditInv = canEditInvoiceDate(rec, lockedPeriods);
@@ -9286,7 +9213,37 @@ export default function App() {
                           </td>
                         </tr>
                       );
-                    })
+                    })}
+                      {filteredRecords.length > visibleRecords.length && (
+                        <tr>
+                          <td
+                            colSpan={compactFocusMode ? 13 : 25}
+                            className="py-2.5 px-4 text-center bg-slate-50 border-t border-slate-200"
+                          >
+                            <div className="inline-flex flex-wrap items-center justify-center gap-2 text-xs">
+                              <span className="text-slate-600 tabular-nums">
+                                Đang hiển thị <strong>{visibleRecords.length}</strong> /{' '}
+                                <strong>{filteredRecords.length}</strong> hợp đồng
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setVisibleRowLimit((n) => n + 100)}
+                                className="h-7 px-3 rounded-md bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] font-semibold cursor-pointer"
+                              >
+                                Xem thêm +100
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setVisibleRowLimit(filteredRecords.length)}
+                                className="h-7 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-medium cursor-pointer"
+                              >
+                                Hiện tất cả (còn {filteredRecords.length - visibleRecords.length})
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </>
                   )}
                 </tbody>
                 <tfoot className="bg-slate-900 text-white font-semibold text-[11px] tabular-nums sticky bottom-0 z-20">
@@ -9387,7 +9344,8 @@ export default function App() {
             {filteredRecords.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <span className="text-[11px] font-medium text-slate-500">
-                  Hiển thị <strong className="text-slate-800">{filteredRecords.length}</strong> hợp đồng
+                  Hiển thị <strong className="text-slate-800">{visibleRecords.length}</strong> /{' '}
+                  <strong className="text-slate-800">{filteredRecords.length}</strong> hợp đồng
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -9465,7 +9423,7 @@ export default function App() {
                   )}
                 </div>
               ) : (
-                filteredRecords.map((rec, index) => {
+                visibleRecords.map((rec, index) => {
                   const m = computeRecordMetrics(rec, selectedPeriod);
                   const locked = isRecordLocked(rec, lockedPeriods);
                   const canEditInv = canEditInvoiceDate(rec, lockedPeriods);
@@ -9772,6 +9730,29 @@ export default function App() {
                 })
               )}
             </div>
+
+            {filteredRecords.length > visibleRecords.length && (
+              <div className="flex flex-wrap items-center justify-center gap-2 py-2 px-3 rounded-xl bg-white border border-slate-200 text-xs">
+                <span className="text-slate-600 tabular-nums">
+                  Đang hiển thị <strong>{visibleRecords.length}</strong> /{' '}
+                  <strong>{filteredRecords.length}</strong> hợp đồng
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisibleRowLimit((n) => n + 100)}
+                  className="h-8 px-3 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#005aab] font-semibold cursor-pointer"
+                >
+                  Xem thêm +100
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleRowLimit(filteredRecords.length)}
+                  className="h-8 px-3 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 font-medium cursor-pointer"
+                >
+                  Hiện tất cả
+                </button>
+              </div>
+            )}
 
             <div className="bg-slate-900 text-white rounded-2xl p-3.5 text-xs tabular-nums shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -10196,25 +10177,6 @@ export default function App() {
         }
         onToggleLockPeriod={handleToggleLockPeriod}
         onOpenPayslip={() => setPayslipModalOpen(true)}
-      />
-      )}
-
-      {digitalCardModalOpen && (
-      <DigitalCardModal
-        open={digitalCardModalOpen}
-        username={targetUsername || activeUsername}
-        profile={targetProfile}
-        onClose={() => setDigitalCardModalOpen(false)}
-        showToast={showToast}
-      />
-      )}
-
-      {quickVatCalcOpen && (
-      <QuickVatCalcModal
-        open={quickVatCalcOpen}
-        onClose={() => setQuickVatCalcOpen(false)}
-        onCreateContractFromCalc={handleCreateContractFromVatCalc}
-        showToast={showToast}
       />
       )}
 
