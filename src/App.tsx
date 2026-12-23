@@ -105,6 +105,49 @@ async function runWithLazyConcurrencySlot<T>(task: () => Promise<T>): Promise<T>
   }
 }
 
+function isChunkImportError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('loading chunk') ||
+    msg.includes('chunkloaderror') ||
+    msg.includes('unable to preload css')
+  );
+}
+
+function triggerGuardedChunkReload(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const key = 'vnpt_chunk_reload_at';
+    const last = Number(sessionStorage.getItem(key) || '0');
+    if (Number.isFinite(last) && Date.now() - last < 15_000) {
+      return false;
+    }
+    sessionStorage.setItem(key, String(Date.now()));
+    const runReload = async () => {
+      try {
+        if (typeof caches !== 'undefined') {
+          const keys = await caches.keys();
+          await Promise.all(
+            keys
+              .filter((k) => k.includes('workbox') || k.includes('app-assets'))
+              .map((k) => caches.delete(k))
+          );
+        }
+      } catch {
+        // ignore
+      }
+      window.location.reload();
+    };
+    void runReload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function lazyWithRetry<T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
 ): React.LazyExoticComponent<T> {
@@ -113,18 +156,24 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
     if (!inFlight) {
       inFlight = runWithLazyConcurrencySlot(async () => {
         let lastError: unknown;
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < 2; attempt++) {
           try {
             return await factory();
           } catch (err) {
             lastError = err;
-            if (attempt < 2) {
-              const jitter = Math.floor(Math.random() * 250);
+            if (attempt < 1) {
+              const jitter = Math.floor(Math.random() * 150);
               await new Promise((resolve) =>
-                window.setTimeout(resolve, 950 * (attempt + 1) + jitter)
+                window.setTimeout(resolve, (isChunkImportError(err) ? 350 : 850) + jitter)
               );
             }
           }
+        }
+        if (isChunkImportError(lastError) && triggerGuardedChunkReload()) {
+          // Hold Suspense fallback briefly while browser reloads the updated index.html
+          return await new Promise<{ default: T }>((_resolve, reject) => {
+            window.setTimeout(() => reject(lastError), 4000);
+          });
         }
         throw lastError;
       }).catch((err) => {
@@ -187,10 +236,6 @@ import type {
 import type { SaveCustomerDirectoryPayload } from './components/CustomerDirectoryModal';
 import type { DraftConversionPrefill } from './components/RecordModal';
 import type { AiHubTab, AiIntakeFormDraft } from './components/AiZaloIntakeView';
-import type {
-  ApplyTaxFixOutcome,
-  ApplyTaxFixPayload,
-} from './components/AiTaxCrossCheckPanel';
 import type { OldContractImportDraft } from './components/AiOldContractImportPanel';
 import type { AiQuotePlanOption } from './utils/aiWorkspaceTools';
 import type {
@@ -393,7 +438,6 @@ import {
   isPeriodLocked,
   isRecordLocked,
   isRecordVisibleInPeriod,
-  normalizeEnterpriseTaxInput,
   normalizeUnitHeader,
   parseRecordServices,
   parseTargetMoneyInput,
@@ -653,16 +697,9 @@ export default function App() {
       if (aiTab === 'telegram') return 'telegram';
       if (
         aiTab === 'zalo' ||
-        aiTab === 'templateBuilder' ||
-        aiTab === 'taxCheck' ||
-        aiTab === 'industryProposal' ||
-        aiTab === 'rfqChecklist' ||
         aiTab === 'quoteAdvisor' ||
-        aiTab === 'outreach' ||
         aiTab === 'reconcile' ||
-        aiTab === 'audit' ||
         aiTab === 'qa' ||
-        aiTab === 'kpiPlan' ||
         aiTab === 'importDoc'
       ) {
         return aiTab;
@@ -3332,89 +3369,6 @@ export default function App() {
     setWordExportRecord(draftRecord);
   };
 
-  const handleSyncRecordFromDirectory = async (
-    rec: ContractRecord,
-    dir: CustomerDirectoryItem
-  ) => {
-    if (isRecordLocked(rec, lockedPeriods)) {
-      showToast('Kỳ lương của hợp đồng này đã Chốt sổ, không thể đồng bộ.', 'warning');
-      return;
-    }
-    const updated: ContractRecord = {
-      ...rec,
-      customerName: rec.customerName?.trim() || dir.customerName,
-      taxId: rec.taxId?.trim() || dir.taxId,
-      customerAddress: rec.customerAddress?.trim() || dir.customerAddress || '',
-      representativeName: rec.representativeName?.trim() || dir.representativeName || '',
-      representativeTitle: rec.representativeTitle?.trim() || dir.representativeTitle || '',
-      representativeIdCard: rec.representativeIdCard?.trim() || dir.representativeIdCard || '',
-      representativeIdDate: rec.representativeIdDate?.trim() || dir.representativeIdDate || '',
-      representativeIdPlace: rec.representativeIdPlace?.trim() || dir.representativeIdPlace || '',
-      customerPhone: rec.customerPhone?.trim() || dir.customerPhone || '',
-      customerEmail: rec.customerEmail?.trim() || dir.customerEmail || '',
-      handoverContactName: rec.handoverContactName?.trim() || dir.handoverContactName || '',
-      handoverContactTitle: rec.handoverContactTitle?.trim() || dir.handoverContactTitle || '',
-      handoverContactPhone: rec.handoverContactPhone?.trim() || dir.handoverContactPhone || '',
-      handoverContactEmail: rec.handoverContactEmail?.trim() || dir.handoverContactEmail || '',
-      updatedAt: new Date().toISOString(),
-    };
-    setRecords((prev) =>
-      prev.map((r) => (r.id === updated.id ? updated : r)).sort(compareRecordsByContractDateAsc)
-    );
-    await executeCloudMutation({ type: 'upsertRecord', record: updated });
-    showToast(`Đã đồng bộ thông tin Bên A từ Danh bạ cho "${updated.customerName}".`, 'success');
-  };
-
-  const handleBulkSyncFromDirectory = async (
-    items: Array<{ record: ContractRecord; dir: CustomerDirectoryItem }>
-  ) => {
-    const updatedList: ContractRecord[] = [];
-    const nowIso = new Date().toISOString();
-
-    items.forEach(({ record: rec, dir }) => {
-      if (isRecordLocked(rec, lockedPeriods)) return;
-      updatedList.push({
-        ...rec,
-        customerName: rec.customerName?.trim() || dir.customerName,
-        taxId: rec.taxId?.trim() || dir.taxId,
-        customerAddress: rec.customerAddress?.trim() || dir.customerAddress || '',
-        representativeName: rec.representativeName?.trim() || dir.representativeName || '',
-        representativeTitle: rec.representativeTitle?.trim() || dir.representativeTitle || '',
-        representativeIdCard: rec.representativeIdCard?.trim() || dir.representativeIdCard || '',
-        representativeIdDate: rec.representativeIdDate?.trim() || dir.representativeIdDate || '',
-        representativeIdPlace: rec.representativeIdPlace?.trim() || dir.representativeIdPlace || '',
-        customerPhone: rec.customerPhone?.trim() || dir.customerPhone || '',
-        customerEmail: rec.customerEmail?.trim() || dir.customerEmail || '',
-        handoverContactName: rec.handoverContactName?.trim() || dir.handoverContactName || '',
-        handoverContactTitle: rec.handoverContactTitle?.trim() || dir.handoverContactTitle || '',
-        handoverContactPhone: rec.handoverContactPhone?.trim() || dir.handoverContactPhone || '',
-        handoverContactEmail: rec.handoverContactEmail?.trim() || dir.handoverContactEmail || '',
-        updatedAt: nowIso,
-      });
-    });
-
-    if (updatedList.length === 0) {
-      showToast('Không có hồ sơ mở khóa nào cần đồng bộ.', 'info');
-      return;
-    }
-
-    const updatedMap = new Map(updatedList.map((u) => [u.id, u]));
-    setRecords((prev) =>
-      prev.map((r) => updatedMap.get(r.id) || r).sort(compareRecordsByContractDateAsc)
-    );
-    for (const upd of updatedList) {
-      await executeCloudMutation({ type: 'upsertRecord', record: upd });
-    }
-    showToast(`Đã đồng bộ thông tin Bên A cho ${updatedList.length} hồ sơ từ Danh bạ.`, 'success');
-  };
-
-  const handleOpenAiAssistantTab = (tab: AiHubTab = 'zalo') => {
-    const safeTab: AiHubTab = !isAdminUser && tab === 'telegram' ? 'zalo' : tab;
-    setAiHubInitialTab(safeTab);
-    setAiHubTabRequestKey((k) => k + 1);
-    setWorkspaceMenu('aiAssistant');
-  };
-
   const buildDraftFromRoutedItem = (item: TelegramInboxItem): AiIntakeFormDraft => {
     const p = item.parsed;
     const tax = item.taxLookup;
@@ -3591,69 +3545,6 @@ export default function App() {
     } finally {
       setRoutedContractBusyId('');
     }
-  };
-
-  const handleApplyTaxFix = async (
-    payload: ApplyTaxFixPayload
-  ): Promise<ApplyTaxFixOutcome> => {
-    const normTargetTax = normalizeEnterpriseTaxInput(payload.taxId);
-    const nowIso = new Date().toISOString();
-    let updatedDirectory = false;
-    let updatedRecords = 0;
-    let skippedLocked = 0;
-
-    // 1. Update matching saved customer directory entry (preserve all existing legal/contact fields)
-    const matchingSaved = savedCustomers.find(
-      (c) => normalizeEnterpriseTaxInput(c.taxId || '') === normTargetTax
-    );
-    if (matchingSaved) {
-      await handleUpsertSavedCustomer({
-        ...matchingSaved,
-        customerName: payload.officialName,
-        customerAddress:
-          payload.updateAddress && payload.officialAddress
-            ? payload.officialAddress
-            : matchingSaved.customerAddress || '',
-        attachments: matchingSaved.attachments || [],
-        replaceEmptyFields: true,
-      });
-      updatedDirectory = true;
-    }
-
-    // 2. Update unlocked matching contract records
-    const toUpdate: ContractRecord[] = [];
-    for (const rec of records) {
-      if (normalizeEnterpriseTaxInput(rec.taxId || '') !== normTargetTax) continue;
-      if (isRecordLocked(rec, lockedPeriods)) {
-        skippedLocked += 1;
-        continue;
-      }
-      toUpdate.push({
-        ...rec,
-        customerName: payload.officialName,
-        ...(payload.updateAddress && payload.officialAddress
-          ? { customerAddress: payload.officialAddress }
-          : {}),
-        updatedAt: nowIso,
-      });
-    }
-
-    if (toUpdate.length > 0) {
-      const updateMap = new Map(toUpdate.map((u) => [u.id, u]));
-      setRecords((prev) =>
-        prev.map((r) => updateMap.get(r.id) || r).sort(compareRecordsByContractDateAsc)
-      );
-      for (const upd of toUpdate) {
-        await executeCloudMutation({ type: 'upsertRecord', record: upd });
-      }
-      updatedRecords = toUpdate.length;
-    }
-
-    return {
-      updatedRecords,
-      updatedDirectory,
-      skippedLocked,
-    };
   };
 
   const handleSaveCustomerFromOldDoc = async (draft: OldContractImportDraft) => {
@@ -3894,57 +3785,6 @@ export default function App() {
       }.`,
       'success'
     );
-  };
-
-  const handleAiCreateUpsellRecord = (params: {
-    baseRecord: ContractRecord;
-    serviceName: string;
-    packageName?: string;
-    feePreTax?: number;
-    registrationType: 'NEW' | 'RENEW';
-  }) => {
-    const { baseRecord, serviceName, packageName, feePreTax, registrationType } = params;
-    const today = getTodayISODate();
-    const svcs = serviceName.trim() ? [serviceName.trim()] : parseRecordServices(baseRecord);
-    const suggestedNo = suggestNextContractNumber(
-      svcs,
-      today,
-      records,
-      generatedContracts
-    );
-    setEditingRecord(null);
-    setPrefillCustomerForModal(null);
-    setPrefillInvoiceForModal(null);
-    setPrefillQuoteForModal(null);
-    setPrefillDraftForModal({
-      displayName: baseRecord.customerName,
-      contractNumber: suggestedNo || undefined,
-      contractDate: today,
-      customerName: baseRecord.customerName,
-      taxId: baseRecord.taxId,
-      customerAddress: baseRecord.customerAddress || undefined,
-      representativeName: baseRecord.representativeName || undefined,
-      representativeTitle: baseRecord.representativeTitle || undefined,
-      representativeIdCard: baseRecord.representativeIdCard || undefined,
-      representativeIdDate: baseRecord.representativeIdDate || undefined,
-      representativeIdPlace: baseRecord.representativeIdPlace || undefined,
-      customerPhone: baseRecord.customerPhone || undefined,
-      customerEmail: baseRecord.customerEmail || undefined,
-      customerCategory: baseRecord.customerCategory || 'INDIVIDUAL_IN_ORG',
-      registrationType,
-      handoverContactName: baseRecord.handoverContactName || undefined,
-      handoverContactTitle: baseRecord.handoverContactTitle || undefined,
-      handoverContactIdCard: baseRecord.handoverContactIdCard || undefined,
-      handoverContactIdDate: baseRecord.handoverContactIdDate || undefined,
-      handoverContactPhone: baseRecord.handoverContactPhone || undefined,
-      handoverContactEmail: baseRecord.handoverContactEmail || undefined,
-      services: svcs,
-      serviceQty: 1,
-      packageName: packageName?.trim() || undefined,
-      cycleMonths: 12,
-      feePreTax: feePreTax && feePreTax > 0 ? feePreTax : undefined,
-    });
-    setRecordModalOpen(true);
   };
 
   const handleApplyAiQuotePlan = async (params: {
@@ -7159,7 +6999,6 @@ export default function App() {
             generatedContracts={generatedContracts}
             services={services}
             quotes={quotes}
-            wordTemplates={wordTemplates}
             ownerUsername={targetUsername}
             isAdminUser={isAdminUser}
             initialTab={isAdminUser ? aiHubInitialTab : aiHubInitialTab === 'telegram' ? 'zalo' : aiHubInitialTab}
@@ -7181,24 +7020,16 @@ export default function App() {
             selectedPeriod={selectedPeriod}
             monthlyTarget={monthlyTarget}
             senderName={targetProfile.displayName || targetUsername}
-            senderPhone={targetProfile.phoneNumber || ''}
-            unitName={targetProfile.unitHeader || ''}
             onBackToRecords={() => setWorkspaceMenu('records')}
             onQuickAddService={handleQuickAddService}
             onCreateWorkRecord={handleAiCreateWorkRecord}
             onExportContractOnly={handleAiExportContractOnly}
             onEditRecord={handleOpenEditModal}
             onExportWordRecord={(rec) => setWordExportRecord(rec)}
-            onSyncRecordFromDirectory={handleSyncRecordFromDirectory}
-            onBulkSyncFromDirectory={handleBulkSyncFromDirectory}
             onSaveCustomerFromOldDoc={handleSaveCustomerFromOldDoc}
             onImportOldContractRecord={handleImportOldContractRecord}
             onBulkMarkPaid={handleAiBulkMarkPaid}
-            onCreateUpsellRecord={handleAiCreateUpsellRecord}
             onApplyAiQuotePlan={handleApplyAiQuotePlan}
-            onRefreshWordTemplates={reloadWordTemplates}
-            onOpenTemplatesLibrary={() => setWorkspaceMenu('templates')}
-            onApplyTaxFix={handleApplyTaxFix}
             showToast={showToast}
           />
           </Suspense>
@@ -7227,7 +7058,6 @@ export default function App() {
             loading={wordTemplatesLoading}
             onRefresh={reloadWordTemplates}
             onBackToRecords={() => setWorkspaceMenu('records')}
-            onOpenAiTemplateBuilder={() => handleOpenAiAssistantTab('templateBuilder')}
             showToast={showToast}
           />
           </Suspense>
@@ -9214,7 +9044,6 @@ export default function App() {
         onDeleteSavedCustomer={handleDeleteSavedCustomer}
         onCreateContractFromCustomer={handleCreateContractFromCustomer}
         onExportDraftContractForCustomer={handleExportDraftContractForCustomer}
-        onOpenAiTaxCheck={() => handleOpenAiAssistantTab('taxCheck')}
         showToast={showToast}
       />
       )}

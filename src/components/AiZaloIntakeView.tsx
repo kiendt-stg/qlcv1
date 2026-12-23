@@ -2,35 +2,27 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
-  Briefcase,
   Building2,
   Calculator,
   Check,
   CheckCircle2,
   ChevronDown,
-  ClipboardList,
   ClipboardPaste,
   Contact,
   FilePlus2,
   FileSearch,
   FileSignature,
-  FileUp,
   ImagePlus,
   Landmark,
   Loader2,
-  MessageCircle,
   MessageSquareText,
   Mic,
   MicOff,
-  Palette,
   Plus,
   RefreshCw,
   Search,
   Send,
-  ShieldAlert,
-  ShieldCheck,
   Sparkles,
-  Target,
   Trash2,
   UserCheck,
   UserPlus,
@@ -64,50 +56,27 @@ import {
   verifySingleTaxMatch,
 } from '../utils/taxLookup';
 import { QuoteTemplateMeta, collectSuggestedPackages } from '../utils/quoteStore';
-import { CustomWordTemplateMeta } from '../utils/wordTemplateStore';
 import { GeneratedContractMeta } from '../utils/generatedContractStore';
 import { prepareFileForOcr } from '../utils/ocr';
 import { AiQuotePlanOption } from '../utils/aiWorkspaceTools';
 import { TelegramInboxItem, fetchTelegramBotStatus } from '../utils/telegramBotApi';
-import { AiAuditPanel } from './AiAuditPanel';
 import { AiAnalyticsQaPanel } from './AiAnalyticsQaPanel';
 import {
   AiOldContractImportPanel,
   OldContractImportDraft,
 } from './AiOldContractImportPanel';
-import { AiOutreachWriterPanel } from './AiOutreachWriterPanel';
 import { AiSmartQuotePanel } from './AiSmartQuotePanel';
 import { AiBankReconcilePanel } from './AiBankReconcilePanel';
-import { AiExecutiveBriefPanel } from './AiExecutiveBriefPanel';
-import { AiTemplateBuilderPanel } from './AiTemplateBuilderPanel';
-import { AiIndustryProposalPanel } from './AiIndustryProposalPanel';
-import { AiRfqChecklistPanel } from './AiRfqChecklistPanel';
 import { AiTelegramBotPanel } from './AiTelegramBotPanel';
-import {
-  AiTaxCrossCheckPanel,
-  ApplyTaxFixOutcome,
-  ApplyTaxFixPayload,
-} from './AiTaxCrossCheckPanel';
-import { AiPosterStudioPanel } from './AiPosterStudioPanel';
-import { AiVoiceAssistantPanel } from './AiVoiceAssistantPanel';
 import { requestAiVoiceTranscribe } from '../utils/aiMultimodalApi';
 
 export type AiHubTab =
   | 'zalo'
-  | 'telegram'
-  | 'posterStudio'
-  | 'voiceHub'
-  | 'templateBuilder'
-  | 'taxCheck'
-  | 'industryProposal'
-  | 'rfqChecklist'
   | 'quoteAdvisor'
-  | 'outreach'
+  | 'importDoc'
   | 'reconcile'
-  | 'audit'
   | 'qa'
-  | 'kpiPlan'
-  | 'importDoc';
+  | 'telegram';
 
 export interface AiIntakeFormDraft {
   zaloRawText: string;
@@ -153,7 +122,6 @@ interface AiZaloIntakeViewProps {
   generatedContracts: GeneratedContractMeta[];
   services: string[];
   quotes: QuoteTemplateMeta[];
-  wordTemplates?: CustomWordTemplateMeta[];
   ownerUsername: string;
   isAdminUser?: boolean;
   initialTab?: AiHubTab;
@@ -165,8 +133,6 @@ interface AiZaloIntakeViewProps {
   selectedPeriod: string;
   monthlyTarget: number;
   senderName: string;
-  senderPhone?: string;
-  unitName?: string;
   onBackToRecords: () => void;
   onQuickAddService: (serviceName: string) => Promise<string | void> | string | void;
   onCreateWorkRecord: (
@@ -176,13 +142,6 @@ interface AiZaloIntakeViewProps {
   onExportContractOnly: (draft: AiIntakeFormDraft) => Promise<void> | void;
   onEditRecord: (record: ContractRecord) => void;
   onExportWordRecord: (record: ContractRecord) => void;
-  onSyncRecordFromDirectory: (
-    record: ContractRecord,
-    dir: CustomerDirectoryItem
-  ) => Promise<void>;
-  onBulkSyncFromDirectory: (
-    items: Array<{ record: ContractRecord; dir: CustomerDirectoryItem }>
-  ) => Promise<void>;
   onSaveCustomerFromOldDoc: (draft: OldContractImportDraft) => Promise<void>;
   onImportOldContractRecord: (
     draft: OldContractImportDraft,
@@ -191,13 +150,6 @@ interface AiZaloIntakeViewProps {
   onBulkMarkPaid: (
     updates: Array<{ recordId: string; paymentDate: string }>
   ) => Promise<void>;
-  onCreateUpsellRecord: (params: {
-    baseRecord: ContractRecord;
-    serviceName: string;
-    packageName?: string;
-    feePreTax?: number;
-    registrationType: 'NEW' | 'RENEW';
-  }) => void;
   onApplyAiQuotePlan: (params: {
     plan: AiQuotePlanOption;
     customer?: CustomerDirectoryItem | null;
@@ -205,9 +157,6 @@ interface AiZaloIntakeViewProps {
     taxIdInput: string;
     openWordExportAfterSave: boolean;
   }) => Promise<void> | void;
-  onRefreshWordTemplates: () => Promise<void> | void;
-  onOpenTemplatesLibrary: () => void;
-  onApplyTaxFix: (payload: ApplyTaxFixPayload) => Promise<ApplyTaxFixOutcome>;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -280,7 +229,6 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   generatedContracts,
   services,
   quotes,
-  wordTemplates = [],
   ownerUsername,
   isAdminUser = false,
   initialTab = 'zalo',
@@ -292,24 +240,16 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   selectedPeriod,
   monthlyTarget,
   senderName,
-  senderPhone = '',
-  unitName = '',
   onBackToRecords,
   onQuickAddService,
   onCreateWorkRecord,
   onExportContractOnly,
   onEditRecord,
   onExportWordRecord,
-  onSyncRecordFromDirectory,
-  onBulkSyncFromDirectory,
   onSaveCustomerFromOldDoc,
   onImportOldContractRecord,
   onBulkMarkPaid,
-  onCreateUpsellRecord,
   onApplyAiQuotePlan,
-  onRefreshWordTemplates,
-  onOpenTemplatesLibrary,
-  onApplyTaxFix,
   showToast,
 }) => {
   const [activeTab, setActiveTab] = useState<AiHubTab>(
@@ -331,10 +271,6 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   const [manualContractEdited, setManualContractEdited] = useState(false);
   const [telegramPendingCount, setTelegramPendingCount] = useState(0);
   const [mobilePickerOpen, setMobilePickerOpen] = useState(false);
-  const [advancedToolsOpen, setAdvancedToolsOpen] = useState<boolean>(() => {
-    const coreSet = new Set<AiHubTab>(['zalo', 'quoteAdvisor', 'taxCheck', 'qa', 'telegram']);
-    return !coreSet.has(initialTab);
-  });
   const [inlineRecording, setInlineRecording] = useState(false);
   const [inlineTranscribing, setInlineTranscribing] = useState(false);
   const inlineRecorderRef = useRef<MediaRecorder | null>(null);
@@ -358,7 +294,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
       return;
     }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast('Trình duyệt không hỗ trợ ghi âm trực tiếp. Hãy mở mục Giọng nói AI để tải tệp âm thanh.', 'warning');
+      showToast('Trình duyệt không hỗ trợ ghi âm trực tiếp.', 'warning');
       return;
     }
     try {
@@ -415,10 +351,6 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
   useEffect(() => {
     const targetTab: AiHubTab = !isAdminUser && initialTab === 'telegram' ? 'zalo' : initialTab;
     setActiveTab(targetTab);
-    const coreSet = new Set<AiHubTab>(['zalo', 'quoteAdvisor', 'taxCheck', 'qa', 'telegram']);
-    if (!coreSet.has(targetTab)) {
-      setAdvancedToolsOpen(true);
-    }
   }, [initialTab, initialTabRequestKey, isAdminUser]);
 
   useEffect(() => {
@@ -937,25 +869,31 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
     {
       id: 'zalo',
       label: 'Bóc tách Zalo',
-      desc: 'Dán tin nhắn hoặc ảnh Zalo để AI tự điền thông tin khách hàng & hợp đồng',
+      desc: 'Dán tin nhắn, nói nhanh hoặc ảnh Zalo để AI tự điền thông tin & tra MST',
       icon: Wand2,
     },
     {
       id: 'quoteAdvisor',
       label: 'Tư vấn Báo giá',
-      desc: 'Gợi ý gói cước VNPT phù hợp và tính nhanh báo giá cho khách hàng',
+      desc: 'Gợi ý gói cước VNPT phù hợp, tính báo giá và xuất Word đề xuất',
       icon: Calculator,
     },
     {
-      id: 'taxCheck',
-      label: 'Đối soát MST (Thuế)',
-      desc: 'Kiểm tra chéo mã số thuế và tên doanh nghiệp chuẩn xác',
-      icon: ShieldAlert,
+      id: 'importDoc',
+      label: 'Đọc HĐ cũ / Biên bản',
+      desc: 'Trích xuất thông tin từ hợp đồng cũ hoặc biên bản bàn giao',
+      icon: FileSearch,
+    },
+    {
+      id: 'reconcile',
+      label: 'Đối soát Chuyển khoản',
+      desc: 'Khớp sao kê chuyển khoản với các hợp đồng công nợ',
+      icon: Landmark,
     },
     {
       id: 'qa',
       label: 'Hỏi – đáp số liệu',
-      desc: 'Tra cứu nhanh doanh thu, công nợ, gia hạn và tiến độ KPI',
+      desc: 'Tra cứu nhanh doanh thu, công nợ, gia hạn và tóm tắt KPI',
       icon: MessageSquareText,
     },
     ...(isAdminUser
@@ -971,103 +909,11 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
       : []),
   ];
 
-  const advancedGroups: Array<{
-    title: string;
-    items: Array<{
-      id: AiHubTab;
-      label: string;
-      desc: string;
-      icon: React.ComponentType<{ className?: string }>;
-    }>;
-  }> = [
-    {
-      title: 'Hồ sơ & Đối soát',
-      items: [
-        {
-          id: 'templateBuilder',
-          label: 'Tạo Hợp đồng mẫu',
-          desc: 'Tự động gắn biến chuẩn cho phôi hợp đồng Word (.docx)',
-          icon: FileUp,
-        },
-        {
-          id: 'importDoc',
-          label: 'Đọc HĐ cũ / Biên bản',
-          desc: 'Trích xuất thông tin từ hợp đồng cũ hoặc biên bản bàn giao',
-          icon: FileSearch,
-        },
-        {
-          id: 'reconcile',
-          label: 'Đối soát Chuyển khoản',
-          desc: 'Khớp sao kê chuyển khoản với các hợp đồng công nợ',
-          icon: Landmark,
-        },
-        {
-          id: 'audit',
-          label: 'Kiểm tra chéo hồ sơ',
-          desc: 'Rà soát thiếu sót dữ liệu, MST hoặc hồ sơ chưa hoàn chỉnh',
-          icon: ShieldCheck,
-        },
-      ],
-    },
-    {
-      title: 'Bán hàng & KPI',
-      items: [
-        {
-          id: 'outreach',
-          label: 'Soạn CSKH & Bán chéo',
-          desc: 'Gợi ý lời nhắn chăm sóc khách hàng và giới thiệu thêm dịch vụ',
-          icon: MessageCircle,
-        },
-        {
-          id: 'industryProposal',
-          label: 'Giải pháp theo ngành',
-          desc: 'Tư vấn bộ dịch vụ số VNPT theo từng lĩnh vực khách hàng',
-          icon: Briefcase,
-        },
-        {
-          id: 'rfqChecklist',
-          label: 'Checklist Chào giá',
-          desc: 'Tổng hợp danh mục hồ sơ từ công văn mời chào giá / dự án',
-          icon: ClipboardList,
-        },
-        {
-          id: 'kpiPlan',
-          label: 'Báo cáo & Kế hoạch KPI',
-          desc: 'Tóm tắt hiệu suất kỳ lương và đề xuất kế hoạch hoàn thành chỉ tiêu',
-          icon: Target,
-        },
-      ],
-    },
-    {
-      title: 'Đa phương tiện',
-      items: [
-        {
-          id: 'voiceHub',
-          label: 'Giọng nói AI',
-          desc: 'Ghi âm hoặc tải tệp âm thanh để chuyển giọng nói thành văn bản',
-          icon: Mic,
-        },
-        {
-          id: 'posterStudio',
-          label: 'Tạo Poster VNPT',
-          desc: 'Thiết kế nhanh ấn phẩm giới thiệu dịch vụ VNPT theo mẫu',
-          icon: Palette,
-        },
-      ],
-    },
-  ];
-
-  const allAdvancedItems = advancedGroups.flatMap((g) => g.items);
-  const allAiTools = [...coreTools, ...allAdvancedItems];
-  const currentToolMeta = allAiTools.find((t) => t.id === activeTab) || coreTools[0];
-  const isAdvancedActive = allAdvancedItems.some((t) => t.id === activeTab);
+  const currentToolMeta = coreTools.find((t) => t.id === activeTab) || coreTools[0];
 
   const handleSelectAiTab = (tabId: AiHubTab) => {
     setActiveTab(tabId);
     setMobilePickerOpen(false);
-    if (allAdvancedItems.some((t) => t.id === tabId)) {
-      setAdvancedToolsOpen(true);
-    }
   };
 
   return (
@@ -1083,107 +929,45 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
             <span className="text-xs font-bold text-slate-900 truncate">Trợ lý AI</span>
           </div>
           <span className="text-[11px] font-medium text-slate-400 tabular-nums">
-            {allAiTools.length} công cụ
+            {coreTools.length} công cụ
           </span>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
-          {/* Core Daily Tools */}
-          <div className="space-y-0.5">
-            <div className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
-              Dùng thường xuyên
-            </div>
-            {coreTools.map((tool) => {
-              const Icon = tool.icon;
-              const active = activeTab === tool.id;
-              return (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => handleSelectAiTab(tool.id)}
-                  className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
-                    active
-                      ? 'bg-[#005aab] text-white'
-                      : 'text-slate-700 hover:bg-white hover:text-slate-900'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Icon
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        active ? 'text-white' : 'text-slate-500'
-                      }`}
-                    />
-                    <span className="truncate">{tool.label}</span>
-                  </span>
-                  {typeof tool.badge === 'number' && tool.badge > 0 && (
-                    <span
-                      className={`text-[11px] font-bold tabular-nums shrink-0 ${
-                        active ? 'text-sky-100' : 'text-amber-600'
-                      }`}
-                    >
-                      {tool.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Collapsible Advanced Tools */}
-          <div className="pt-2 border-t border-slate-200/80">
-            <button
-              type="button"
-              onClick={() => setAdvancedToolsOpen((prev) => !prev)}
-              aria-expanded={advancedToolsOpen}
-              className={`w-full px-2 py-1.5 rounded-lg text-left text-[11px] font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
-                isAdvancedActive && !advancedToolsOpen
-                  ? 'text-[#005aab] bg-blue-50/70'
-                  : 'text-slate-500 hover:text-slate-800 hover:bg-white/80'
-              }`}
-            >
-              <span>Công cụ chuyên sâu ({allAdvancedItems.length})</span>
-              <ChevronDown
-                className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
-                  advancedToolsOpen ? 'rotate-180' : ''
+        <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
+          {coreTools.map((tool) => {
+            const Icon = tool.icon;
+            const active = activeTab === tool.id;
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => handleSelectAiTab(tool.id)}
+                className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
+                  active
+                    ? 'bg-[#005aab] text-white'
+                    : 'text-slate-700 hover:bg-white hover:text-slate-900'
                 }`}
-              />
-            </button>
-
-            {advancedToolsOpen && (
-              <div className="mt-2 space-y-3">
-                {advancedGroups.map((group) => (
-                  <div key={group.title} className="space-y-0.5">
-                    <div className="px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                      {group.title}
-                    </div>
-                    {group.items.map((tool) => {
-                      const Icon = tool.icon;
-                      const active = activeTab === tool.id;
-                      return (
-                        <button
-                          key={tool.id}
-                          type="button"
-                          onClick={() => handleSelectAiTab(tool.id)}
-                          className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
-                            active
-                              ? 'bg-blue-50 text-[#005aab] font-semibold'
-                              : 'text-slate-600 hover:bg-white hover:text-slate-900'
-                          }`}
-                        >
-                          <Icon
-                            className={`w-3.5 h-3.5 shrink-0 ${
-                              active ? 'text-[#005aab]' : 'text-slate-400'
-                            }`}
-                          />
-                          <span className="truncate">{tool.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      active ? 'text-white' : 'text-slate-500'
+                    }`}
+                  />
+                  <span className="truncate">{tool.label}</span>
+                </span>
+                {typeof tool.badge === 'number' && tool.badge > 0 && (
+                  <span
+                    className={`text-[11px] font-bold tabular-nums shrink-0 ${
+                      active ? 'text-sky-100' : 'text-amber-600'
+                    }`}
+                  >
+                    {tool.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </aside>
 
@@ -1232,7 +1016,7 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                   />
                   <div
                     role="menu"
-                    className="animate-collapse-reveal fixed inset-x-3 top-24 max-h-[72vh] overflow-y-auto sm:inset-auto sm:absolute sm:left-0 sm:top-auto sm:mt-1.5 sm:w-72 rounded-xl bg-white border border-slate-200 shadow-2xl p-2 z-50 space-y-2.5"
+                    className="animate-collapse-reveal fixed inset-x-3 top-24 max-h-[72vh] overflow-y-auto sm:inset-auto sm:absolute sm:left-0 sm:top-auto sm:mt-1.5 sm:w-72 rounded-xl bg-white border border-slate-200 shadow-2xl p-2 z-50 space-y-1"
                   >
                     <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 sm:hidden">
                       <span className="text-xs font-bold text-slate-900">Chọn công cụ AI</span>
@@ -1246,64 +1030,31 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                       </button>
                     </div>
 
-                    <div className="space-y-0.5">
-                      <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        Dùng thường xuyên
-                      </div>
-                      {coreTools.map((tool) => {
-                        const Icon = tool.icon;
-                        const active = activeTab === tool.id;
-                        return (
-                          <button
-                            key={tool.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => handleSelectAiTab(tool.id)}
-                            className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer ${
-                              active ? 'bg-blue-50 text-[#005aab]' : 'text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#005aab]' : 'text-slate-500'}`} />
-                              <span className="truncate">{tool.label}</span>
+                    {coreTools.map((tool) => {
+                      const Icon = tool.icon;
+                      const active = activeTab === tool.id;
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleSelectAiTab(tool.id)}
+                          className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer ${
+                            active ? 'bg-blue-50 text-[#005aab]' : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#005aab]' : 'text-slate-500'}`} />
+                            <span className="truncate">{tool.label}</span>
+                          </span>
+                          {typeof tool.badge === 'number' && tool.badge > 0 && (
+                            <span className="text-[11px] font-bold text-amber-600 tabular-nums">
+                              {tool.badge}
                             </span>
-                            {typeof tool.badge === 'number' && tool.badge > 0 && (
-                              <span className="text-[11px] font-bold text-amber-600 tabular-nums">
-                                {tool.badge}
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {advancedGroups.map((group) => (
-                      <div key={group.title} className="pt-1.5 border-t border-slate-100 space-y-0.5">
-                        <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                          {group.title}
-                        </div>
-                        {group.items.map((tool) => {
-                          const Icon = tool.icon;
-                          const active = activeTab === tool.id;
-                          return (
-                            <button
-                              key={tool.id}
-                              type="button"
-                              role="menuitem"
-                              onClick={() => handleSelectAiTab(tool.id)}
-                              className={`w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium flex items-center gap-2 cursor-pointer ${
-                                active
-                                  ? 'bg-blue-50 text-[#005aab] font-semibold'
-                                  : 'text-slate-700 hover:bg-slate-50'
-                              }`}
-                            >
-                              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#005aab]' : 'text-slate-400'}`} />
-                              <span className="truncate">{tool.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </>
               )}
@@ -1392,66 +1143,12 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           }}
           showToast={showToast}
         />
-      ) : activeTab === 'templateBuilder' ? (
-        <div className="p-4 sm:p-5 flex-1">
-          <AiTemplateBuilderPanel
-            ownerUsername={ownerUsername}
-            services={services}
-            existingTemplates={wordTemplates}
-            onSavedTemplate={async (savedMeta, appliedCount) => {
-              await onRefreshWordTemplates();
-              showToast(
-                `Đã lưu mẫu "${savedMeta.name}" (${appliedCount} vị trí tách/chỉnh, ${savedMeta.detectedTags.length} biến chuẩn).`,
-                'success'
-              );
-            }}
-            onOpenTemplatesLibrary={onOpenTemplatesLibrary}
-            showToast={showToast}
-          />
-        </div>
-      ) : activeTab === 'taxCheck' ? (
-        <div className="p-4 sm:p-5 flex-1">
-          <AiTaxCrossCheckPanel
-            records={records}
-            savedCustomers={savedCustomers}
-            onApplyTaxFix={onApplyTaxFix}
-            showToast={showToast}
-          />
-        </div>
-      ) : activeTab === 'outreach' ? (
-        <AiOutreachWriterPanel
-          records={records}
-          services={services}
-          quotes={quotes}
-          senderName={senderName}
-          onCreateUpsellRecord={onCreateUpsellRecord}
-          showToast={showToast}
-        />
-      ) : activeTab === 'industryProposal' ? (
-        <AiIndustryProposalPanel
-          services={services}
-          quotes={quotes}
-          customerDirectory={customerDirectory}
-          senderName={senderName}
-          onApplyPlanToWork={onApplyAiQuotePlan}
-          showToast={showToast}
-        />
-      ) : activeTab === 'rfqChecklist' ? (
-        <AiRfqChecklistPanel
-          services={services}
-          onCreateProjectWork={(params) =>
-            void onApplyAiQuotePlan({
-              ...params,
-              customer: null,
-            })
-          }
-          showToast={showToast}
-        />
       ) : activeTab === 'quoteAdvisor' ? (
         <AiSmartQuotePanel
           services={services}
           quotes={quotes}
           customerDirectory={customerDirectory}
+          senderName={senderName}
           onApplyPlanToWork={onApplyAiQuotePlan}
           showToast={showToast}
         />
@@ -1462,34 +1159,11 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           onBulkMarkPaid={onBulkMarkPaid}
           showToast={showToast}
         />
-      ) : activeTab === 'audit' ? (
-        <AiAuditPanel
-          records={records}
-          savedCustomers={savedCustomers}
-          generatedContracts={generatedContracts}
-          lockedPeriods={lockedPeriods}
-          selectedPeriod={selectedPeriod}
-          onEditRecord={onEditRecord}
-          onExportWordRecord={onExportWordRecord}
-          onSyncRecordFromDirectory={onSyncRecordFromDirectory}
-          onBulkSyncFromDirectory={onBulkSyncFromDirectory}
-          showToast={showToast}
-        />
       ) : activeTab === 'qa' ? (
         <AiAnalyticsQaPanel
           records={records}
           selectedPeriod={selectedPeriod}
           monthlyTarget={monthlyTarget}
-          onEditRecord={onEditRecord}
-          onExportWordRecord={onExportWordRecord}
-          showToast={showToast}
-        />
-      ) : activeTab === 'kpiPlan' ? (
-        <AiExecutiveBriefPanel
-          records={records}
-          selectedPeriod={selectedPeriod}
-          monthlyTarget={monthlyTarget}
-          senderName={senderName}
           onEditRecord={onEditRecord}
           onExportWordRecord={onExportWordRecord}
           showToast={showToast}
@@ -1502,32 +1176,6 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
           onQuickAddService={onQuickAddService}
           onSaveCustomerOnly={onSaveCustomerFromOldDoc}
           onImportOldContractRecord={onImportOldContractRecord}
-          showToast={showToast}
-        />
-      ) : activeTab === 'posterStudio' ? (
-        <AiPosterStudioPanel
-          senderName={senderName}
-          senderPhone={senderPhone}
-          unitName={unitName}
-          showToast={showToast}
-        />
-      ) : activeTab === 'voiceHub' ? (
-        <AiVoiceAssistantPanel
-          records={records}
-          selectedPeriod={selectedPeriod}
-          monthlyTarget={monthlyTarget}
-          senderName={senderName}
-          onSendTranscriptToZalo={(transcriptText, autoParse) => {
-            setDraft((prev) => ({ ...prev, zaloRawText: transcriptText }));
-            setActiveTab('zalo');
-            if (autoParse) {
-              window.setTimeout(() => {
-                void handleAnalyzeZalo(transcriptText);
-              }, 80);
-            } else {
-              showToast('Đã chuyển nội dung giọng nói sang khung tin nhắn Zalo.', 'info');
-            }
-          }}
           showToast={showToast}
         />
       ) : (

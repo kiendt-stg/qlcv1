@@ -8,6 +8,50 @@ interface BoundaryState {
   errorMessage: string;
 }
 
+const CHUNK_RELOAD_KEY = 'vnpt_chunk_reload_at';
+
+function isDynamicImportErrorMessage(msg: string): boolean {
+  const lower = String(msg || '').toLowerCase();
+  return (
+    lower.includes('failed to fetch dynamically imported module') ||
+    lower.includes('importing a module script failed') ||
+    lower.includes('error loading dynamically imported module') ||
+    lower.includes('loading chunk') ||
+    lower.includes('chunkloaderror') ||
+    lower.includes('unable to preload css')
+  );
+}
+
+async function clearStaleCachesAndReload(): Promise<void> {
+  try {
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => k.includes('workbox') || k.includes('app-assets'))
+          .map((k) => caches.delete(k))
+      );
+    }
+  } catch {
+    // ignore cache cleanup error
+  }
+  window.location.reload();
+}
+
+function tryAutoRecoverStaleChunk(): boolean {
+  try {
+    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+    if (Number.isFinite(last) && Date.now() - last < 15_000) {
+      return false;
+    }
+    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+    void clearStaleCachesAndReload();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 class RootErrorBoundary extends React.Component<
   { children: React.ReactNode },
   BoundaryState
@@ -18,26 +62,33 @@ class RootErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): BoundaryState {
+    const rawMsg = error?.message || 'Đã xảy ra sự cố hiển thị ngoài dự kiến.';
+    if (isDynamicImportErrorMessage(rawMsg)) {
+      tryAutoRecoverStaleChunk();
+    }
     return {
       hasError: true,
-      errorMessage: error?.message || 'Đã xảy ra sự cố hiển thị ngoài dự kiến.',
+      errorMessage: rawMsg,
     };
   }
 
   render() {
     if (this.state.hasError) {
+      const isChunkErr = isDynamicImportErrorMessage(this.state.errorMessage);
       return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
           <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4 text-center">
             <h1 className="text-base font-bold text-slate-900">
-              Ứng dụng gặp lỗi tạm thời
+              {isChunkErr ? 'Ứng dụng vừa có bản cập nhật mới' : 'Ứng dụng gặp lỗi tạm thời'}
             </h1>
             <p className="text-xs text-slate-600 leading-relaxed">
-              {this.state.errorMessage}
+              {isChunkErr
+                ? 'Phiên bản giao diện đang mở đã cũ hoặc kết nối tải mô-đun bị gián đoạn. Bấm nút bên dưới để đồng bộ lại phiên bản mới nhất.'
+                : this.state.errorMessage}
             </p>
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => void clearStaleCachesAndReload()}
               className="h-9 px-4 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-semibold cursor-pointer"
             >
               Tải lại ứng dụng
@@ -48,6 +99,13 @@ class RootErrorBoundary extends React.Component<
     }
     return this.props.children;
   }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    tryAutoRecoverStaleChunk();
+  });
 }
 
 // In dev / AI Studio preview, unregister any stale dev-sw.js/sw.js so Workbox never triggers precache bursts or stale caches
@@ -68,7 +126,7 @@ if ((import.meta.env.DEV || isDevPreviewHost) && typeof navigator !== 'undefined
       if (hadDevSw && typeof caches !== 'undefined') {
         caches.keys().then((keys) => {
           keys.forEach((k) => {
-            if (k.includes('workbox')) void caches.delete(k);
+            if (k.includes('workbox') || k.includes('app-assets')) void caches.delete(k);
           });
         });
       }

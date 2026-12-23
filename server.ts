@@ -10995,6 +10995,7 @@ async function startServer() {
 
   const distDir = path.resolve(__dirname, "dist");
   const distIndexHtml = path.join(distDir, "index.html");
+  const publicDir = path.resolve(__dirname, "public");
 
   const getMaxMtimeInTree = (targetPath: string): number => {
     try {
@@ -11002,7 +11003,12 @@ async function startServer() {
       if (!st.isDirectory()) return st.mtimeMs;
       let maxMs = st.mtimeMs;
       for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
-        if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") {
+        if (
+          entry.name === "node_modules" ||
+          entry.name === ".git" ||
+          entry.name === "dist" ||
+          entry.name === "aistudio"
+        ) {
           continue;
         }
         const childMs = getMaxMtimeInTree(path.join(targetPath, entry.name));
@@ -11030,7 +11036,7 @@ async function startServer() {
         getMaxMtimeInTree(path.resolve(__dirname, "src")),
         getMaxMtimeInTree(path.resolve(__dirname, "index.html")),
         getMaxMtimeInTree(path.resolve(__dirname, "vite.config.ts")),
-        getMaxMtimeInTree(path.resolve(__dirname, "public"))
+        getMaxMtimeInTree(publicDir)
       );
       cachedDistIsFresh = distMs >= latestSrcMs;
     } catch {
@@ -11039,31 +11045,61 @@ async function startServer() {
     return cachedDistIsFresh;
   };
 
+  const setHtmlNoStoreHeaders = (res: express.Response) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
+  };
+
+  const isCompiledAssetRequest = (reqPath: string): boolean =>
+    reqPath.startsWith("/assets/") ||
+    /\.(?:js|mjs|css|map|woff2?)$/i.test(reqPath);
+
+  const distFileExists = (reqPath: string): boolean => {
+    const cleanRel = reqPath.replace(/^\/+/, "");
+    if (!cleanRel) return false;
+    const candidate = path.resolve(distDir, cleanRel);
+    if (!candidate.startsWith(distDir + path.sep)) return false;
+    try {
+      return fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  };
+
+  const publicFileExists = (reqPath: string): boolean => {
+    const cleanRel = reqPath.replace(/^\/+/, "");
+    if (!cleanRel) return false;
+    const candidate = path.resolve(publicDir, cleanRel);
+    if (!candidate.startsWith(publicDir + path.sep)) return false;
+    try {
+      return fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  };
+
+  const distStatic = express.static(distDir, {
+    index: false,
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith(".html")) {
+        setHtmlNoStoreHeaders(res);
+      } else if (
+        filePath.includes(`${path.sep}assets${path.sep}`) ||
+        filePath.includes(`${path.sep}fonts${path.sep}`)
+      ) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      } else {
+        res.setHeader("Cache-Control", "public, max-age=86400");
+      }
+    },
+  });
+
   if (!isProd) {
     // Prevent Workbox SW registration / precache bursts inside dev preview
     app.get(["/registerSW.js", "/sw.js"], (_req, res) => {
       res.type("application/javascript");
       res.setHeader("Cache-Control", "no-store");
       res.send("/* service worker disabled in dev preview */");
-    });
-
-    // Cache static icons, fonts, and bundled assets aggressively to keep Cloud Run proxy requests minimal
-    app.use((req, res, next) => {
-      if (req.method !== "GET" && req.method !== "HEAD") return next();
-      const urlPath = req.path;
-      if (urlPath.startsWith("/assets/") || urlPath.startsWith("/fonts/")) {
-        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-      } else if (
-        urlPath === "/icon.svg" ||
-        urlPath === "/apple-touch-icon.png" ||
-        urlPath === "/favicon.ico" ||
-        urlPath === "/manifest.webmanifest" ||
-        urlPath.startsWith("/pwa-") ||
-        urlPath.startsWith("/src/assets/")
-      ) {
-        res.setHeader("Cache-Control", "public, max-age=86400");
-      }
-      next();
     });
 
     const disableHmr = process.env.DISABLE_HMR === "true";
@@ -11085,56 +11121,52 @@ async function startServer() {
       return (await viteInstancePromise).middlewares;
     };
 
-    const distStatic = express.static(distDir, {
-      index: false,
-      setHeaders: (res, filePath) => {
-        if (filePath.endsWith(".html")) {
-          res.setHeader("Cache-Control", "no-cache");
-        } else if (
-          filePath.includes(`${path.sep}assets${path.sep}`) ||
-          filePath.includes(`${path.sep}fonts${path.sep}`)
-        ) {
-          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-        } else {
-          res.setHeader("Cache-Control", "public, max-age=86400");
-        }
-      },
-    });
-
-    // If dist/ matches current sources, serve compiled chunks (cutting ~50+ dev HTTP requests down to ~6);
-    // otherwise transparently fall back to vite.middlewares for live transforms.
+    // Always serve existing compiled /assets/* from dist/ so an already-loaded browser tab
+    // never receives text/html from Vite's SPA fallback when a rebuild/edit happens mid-session.
     app.use(async (req, res, next) => {
       if (req.path.startsWith("/api/")) return next();
+
+      if (
+        (req.method === "GET" || req.method === "HEAD") &&
+        req.path.startsWith("/assets/")
+      ) {
+        if (distFileExists(req.path)) {
+          return distStatic(req, res, next);
+        }
+        if (publicFileExists(req.path)) {
+          return express.static(publicDir, { index: false })(req, res, next);
+        }
+        res.setHeader("Cache-Control", "no-store");
+        return res.status(404).type("text/plain").send("Asset not found");
+      }
+
       if (isDistFresh()) {
         return distStatic(req, res, () => {
-          if (req.method === "GET" && !path.extname(req.path)) {
-            res.setHeader("Cache-Control", "no-cache");
+          if ((req.method === "GET" || req.method === "HEAD") && !path.extname(req.path)) {
+            setHtmlNoStoreHeaders(res);
             return res.sendFile(distIndexHtml);
+          }
+          if (isCompiledAssetRequest(req.path)) {
+            res.setHeader("Cache-Control", "no-store");
+            return res.status(404).type("text/plain").send("Asset not found");
           }
           return next();
         });
       }
+
       const middlewares = await getViteMiddlewares();
       return middlewares(req, res, next);
     });
   } else {
     if (fs.existsSync(distDir)) {
-      app.use(
-        express.static(distDir, {
-          setHeaders: (res, filePath) => {
-            if (filePath.endsWith(".html")) {
-              res.setHeader("Cache-Control", "no-cache");
-            } else if (
-              filePath.includes(`${path.sep}assets${path.sep}`) ||
-              filePath.includes(`${path.sep}fonts${path.sep}`)
-            ) {
-              res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-            }
-          },
-        })
-      );
-      app.get("*", (_req, res) => {
-        res.setHeader("Cache-Control", "no-cache");
+      app.use(distStatic);
+      app.get("*", (req, res) => {
+        if (isCompiledAssetRequest(req.path)) {
+          res.setHeader("Cache-Control", "no-store");
+          res.status(404).type("text/plain").send("Asset not found");
+          return;
+        }
+        setHtmlNoStoreHeaders(res);
         res.sendFile(distIndexHtml);
       });
     }

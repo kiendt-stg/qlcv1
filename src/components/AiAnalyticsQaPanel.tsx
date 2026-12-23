@@ -35,6 +35,7 @@ interface QaTurn {
 
 const STARTER_QUESTIONS = [
   'Tháng này còn thiếu bao nhiêu doanh thu nữa là đạt chỉ tiêu KPI?',
+  'Tóm tắt báo cáo kết quả KPI kỳ này ngắn gọn để gửi Zalo cho sếp',
   'Những khách hàng nào sắp hết hạn hợp đồng trong 60 ngày tới?',
   'Hồ sơ nào đã xuất hóa đơn nhưng chưa thanh toán?',
   'Thống kê doanh thu và số lượng theo từng dịch vụ VNPT',

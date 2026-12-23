@@ -16,7 +16,6 @@ import {
   Plus,
   Save,
   Search,
-  ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
@@ -79,7 +78,6 @@ interface CustomerDirectoryModalProps {
   onDeleteSavedCustomer: (customerId: string) => Promise<void>;
   onCreateContractFromCustomer: (item: CustomerDirectoryItem) => void;
   onExportDraftContractForCustomer?: (item: CustomerDirectoryItem) => void;
-  onOpenAiTaxCheck?: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -92,7 +90,6 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
   onDeleteSavedCustomer,
   onCreateContractFromCustomer,
   onExportDraftContractForCustomer,
-  onOpenAiTaxCheck,
   showToast,
 }) => {
   const [searchKw, setSearchKw] = useState('');
@@ -499,19 +496,6 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {onOpenAiTaxCheck && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenAiTaxCheck();
-                }}
-                className="h-10 sm:h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                <ShieldAlert className="w-3.5 h-3.5 text-amber-700" />
-                <span>AI Đối soát MST (Thuế)</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => {

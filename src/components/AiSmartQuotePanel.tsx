@@ -3,6 +3,7 @@ import {
   Calculator,
   Check,
   Copy,
+  Download,
   FilePlus2,
   FileSignature,
   Loader2,
@@ -16,11 +17,13 @@ import {
   AiQuotePlanOption,
   requestAiQuoteAdvisor,
 } from '../utils/aiWorkspaceTools';
+import { generateQuoteProposalDocx } from '../utils/customDocxMerge';
 
 interface AiSmartQuotePanelProps {
   services: string[];
   quotes: QuoteTemplateMeta[];
   customerDirectory: CustomerDirectoryItem[];
+  senderName?: string;
   onApplyPlanToWork: (params: {
     plan: AiQuotePlanOption;
     customer?: CustomerDirectoryItem | null;
@@ -53,6 +56,7 @@ export const AiSmartQuotePanel: React.FC<AiSmartQuotePanelProps> = ({
   services,
   quotes,
   customerDirectory,
+  senderName = '',
   onApplyPlanToWork,
   showToast,
 }) => {
@@ -62,6 +66,7 @@ export const AiSmartQuotePanel: React.FC<AiSmartQuotePanelProps> = ({
   const [taxId, setTaxId] = useState('');
   const [customerNeed, setCustomerNeed] = useState('');
   const [loading, setLoading] = useState(false);
+  const [exportingDocx, setExportingDocx] = useState(false);
   const [result, setResult] = useState<AiQuoteAdvisorResult | null>(null);
   const [copiedQuote, setCopiedQuote] = useState(false);
 
@@ -118,6 +123,34 @@ export const AiSmartQuotePanel: React.FC<AiSmartQuotePanelProps> = ({
       showToast('Đã sao chép tin nhắn báo giá gửi Zalo.', 'success');
     } catch {
       showToast('Không thể sao chép tự động.', 'warning');
+    }
+  };
+
+  const handleExportWordProposal = async () => {
+    if (!result || exportingDocx) return;
+    setExportingDocx(true);
+    try {
+      const { blob, fileName } = await generateQuoteProposalDocx({
+        customerSegment,
+        customerName: customerName.trim(),
+        taxId: taxId.trim(),
+        customerNeed,
+        senderName,
+        result,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`Đã xuất file Word đề xuất "${fileName}".`, 'success');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Không thể xuất file Word đề xuất.', 'error');
+    } finally {
+      setExportingDocx(false);
     }
   };
 
@@ -274,6 +307,25 @@ export const AiSmartQuotePanel: React.FC<AiSmartQuotePanelProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+              <div className="text-xs font-bold text-slate-900">
+                Phương án đề xuất &amp; Dự toán ({result.plans.length} phương án)
+              </div>
+              <button
+                type="button"
+                disabled={exportingDocx}
+                onClick={() => void handleExportWordProposal()}
+                className="h-8 px-3 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 text-[#005aab] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+              >
+                {exportingDocx ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>Xuất Word Đề xuất</span>
+              </button>
+            </div>
+
             {result.needSummary && (
               <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-slate-800">
                 <strong className="text-[#005aab]">Phân tích nhu cầu:</strong>{' '}

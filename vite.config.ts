@@ -48,23 +48,13 @@ export default defineConfig(({command}) => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 20 * 1024 * 1024,
-          // Precache ONLY the lightweight core shell so SW installation never fires a 100+ request burst.
-          globPatterns: ['index.html', 'manifest.webmanifest', 'icon.svg'],
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
+          navigateFallback: null,
+          // Never precache index.html so the browser always fetches the latest chunk manifest.
+          globPatterns: ['manifest.webmanifest', 'icon.svg'],
           runtimeCaching: [
-            {
-              urlPattern: /\/assets\/.*\.(?:js|css)$/i,
-              handler: 'StaleWhileRevalidate',
-              options: {
-                cacheName: 'app-assets-cache',
-                expiration: {
-                  maxEntries: 60,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
             {
               urlPattern: /\/(?:fonts|src\/assets)\/.*/i,
               handler: 'CacheFirst',
@@ -75,7 +65,7 @@ export default defineConfig(({command}) => {
                   maxAgeSeconds: 60 * 60 * 24 * 90,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },

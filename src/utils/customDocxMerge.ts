@@ -2431,61 +2431,61 @@ export async function buildDocxFromConvertedBlocks(
   };
 }
 
-export async function generateIndustryProposalDocx(params: {
-  industryName: string;
-  companyScale: string;
+export async function generateQuoteProposalDocx(params: {
+  customerSegment: string;
   customerName?: string;
+  taxId?: string;
+  customerNeed: string;
   senderName?: string;
   result: {
-    solutionTitle: string;
-    industryOverview: string;
-    painPoints: string[];
-    recommendedServices: Array<{
-      serviceName: string;
+    needSummary: string;
+    plans: Array<{
+      planName: string;
+      badge: string;
+      services: string[];
       packageName: string;
       cycleMonths: number;
-      estimatedFeePreTax: number;
+      feePreTax: number;
       equipmentFee: number;
-      whyThisIndustryNeedsIt: string;
+      equipmentQty: number;
+      summary: string;
       priceSourceNote: string;
     }>;
-    totalEstimatedPreTax: number;
-    comboBenefits: string[];
-    implementationTimeline: string;
+    zaloQuoteMessage: string;
   };
 }): Promise<{ blob: Blob; fileName: string }> {
-  const { industryName, companyScale, customerName, senderName, result } = params;
+  const { customerSegment, customerName, taxId, customerNeed, senderName, result } = params;
   const blocks: ConvertedTemplateBlock[] = [
     {
       blockType: 'CENTER_BOLD',
-      text: 'VNPT — ĐỀ XUẤT GIẢI PHÁP CHUYỂN ĐỔI SỐ CHUYÊN NGÀNH',
+      text: 'VNPT — ĐỀ XUẤT BÁO GIÁ & PHƯƠNG ÁN DỊCH VỤ SỐ',
     },
     {
       blockType: 'TITLE',
-      text: result.solutionTitle.toUpperCase(),
+      text: 'BẢNG ĐỀ XUẤT GÓI CƯỚC DỊCH VỤ VNPT',
     },
     {
       blockType: 'PARAGRAPH',
       text: [
-        customerName ? `Kính gửi: ${customerName}` : `Đối tượng áp dụng: ${industryName} (Quy mô: ${companyScale})`,
-        `Lĩnh vực hoạt động: ${industryName}`,
+        customerName ? `Kính gửi: ${customerName}` : `Phân khúc khách hàng: ${customerSegment}`,
+        taxId ? `Mã số thuế / CCCD: ${taxId}` : '',
         senderName ? `Chuyên viên tư vấn VNPT: ${senderName}` : '',
+        `Nhu cầu khách hàng: ${customerNeed}`,
       ]
         .filter(Boolean)
         .join('\n'),
     },
     {
       blockType: 'HEADING',
-      text: 'I. ĐẶC THÙ NGÀNH & NHU CẦU TUÂN THỦ PHÁP LÝ',
+      text: 'I. TÓM TẮT NHU CẦU & TƯ VẤN',
     },
-    ...(result.industryOverview ? [{ blockType: 'PARAGRAPH' as const, text: result.industryOverview }] : []),
-    ...result.painPoints.map((pt, i) => ({
-      blockType: 'PARAGRAPH' as const,
-      text: `${i + 1}. ${pt}`,
-    })),
+    {
+      blockType: 'PARAGRAPH',
+      text: result.needSummary || customerNeed,
+    },
     {
       blockType: 'HEADING',
-      text: 'II. BỘ GIẢI PHÁP & DỰ TOÁN COMBO VNPT ĐỀ XUẤT',
+      text: 'II. CÁC PHƯƠNG ÁN BÁO GIÁ ĐỀ XUẤT',
     },
     {
       blockType: 'TABLE',
@@ -2493,42 +2493,45 @@ export async function generateIndustryProposalDocx(params: {
         {
           cells: [
             { text: 'STT', isHeader: true },
-            { text: 'Dịch vụ / Gói cước', isHeader: true },
-            { text: 'Chu kỳ', isHeader: true },
-            { text: 'Giá dự kiến (Trước VAT)', isHeader: true },
-            { text: 'Lý do phù hợp ngành', isHeader: true },
+            { text: 'Phương án & Gói cước', isHeader: true },
+            { text: 'Dịch vụ & Chu kỳ', isHeader: true },
+            { text: 'Trước VAT', isHeader: true },
+            { text: 'Sau VAT (8%)', isHeader: true },
+            { text: 'Ghi chú', isHeader: true },
           ],
         },
-        ...result.recommendedServices.map((item, idx) => ({
-          cells: [
-            { text: String(idx + 1), isHeader: false },
-            { text: `${item.serviceName}${item.packageName ? ` (${item.packageName})` : ''}`, isHeader: false },
-            { text: `${item.cycleMonths} tháng`, isHeader: false },
-            {
-              text: `${formatVND(item.estimatedFeePreTax + item.equipmentFee)}${
-                item.priceSourceNote ? ` (${item.priceSourceNote})` : ''
-              }`,
-              isHeader: false,
-            },
-            { text: item.whyThisIndustryNeedsIt, isHeader: false },
-          ],
-        })),
+        ...result.plans.map((plan, idx) => {
+          const preTax = plan.feePreTax + plan.equipmentFee;
+          const afterVat = Math.round(preTax * 1.08);
+          return {
+            cells: [
+              { text: String(idx + 1), isHeader: false },
+              {
+                text: `${plan.planName}${plan.badge ? ` (${plan.badge})` : ''} — ${plan.packageName}`,
+                isHeader: false,
+              },
+              {
+                text: `${plan.services.join(', ')} · ${plan.cycleMonths > 0 ? `${plan.cycleMonths} tháng` : 'Theo gói'}${
+                  plan.equipmentFee > 0 ? ` (+TB SL ${plan.equipmentQty || 1})` : ''
+                }`,
+                isHeader: false,
+              },
+              { text: formatVND(preTax), isHeader: false },
+              { text: formatVND(afterVat), isHeader: false },
+              {
+                text: [plan.summary, plan.priceSourceNote].filter(Boolean).join(' · '),
+                isHeader: false,
+              },
+            ],
+          };
+        }),
       ],
     },
-    {
-      blockType: 'PARAGRAPH',
-      text: `Tổng chi phí combo dự kiến (trước VAT): ${formatVND(result.totalEstimatedPreTax)}`,
-    },
-    {
-      blockType: 'HEADING',
-      text: 'III. LỢI ÍCH ĐỒNG BỘ & LỘ TRÌNH TRIỂN KHAI',
-    },
-    ...result.comboBenefits.map((b) => ({
-      blockType: 'PARAGRAPH' as const,
-      text: `• ${b}`,
-    })),
-    ...(result.implementationTimeline
-      ? [{ blockType: 'PARAGRAPH' as const, text: `Lộ trình triển khai: ${result.implementationTimeline}` }]
+    ...(result.zaloQuoteMessage
+      ? [
+          { blockType: 'HEADING' as const, text: 'III. NỘI DUNG BÁO GIÁ TÓM TẮT' },
+          { blockType: 'PARAGRAPH' as const, text: result.zaloQuoteMessage },
+        ]
       : []),
   ];
 
@@ -2536,126 +2539,17 @@ export async function generateIndustryProposalDocx(params: {
   const blob = new Blob([built.binary], {
     type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   });
-  const slug = (customerName || industryName || 'VNPT')
+  const slug = (customerName || customerSegment || 'VNPT')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .slice(0, 40);
   return {
     blob,
-    fileName: `DeXuat_GiaiPhap_${slug}.docx`,
+    fileName: `BaoGia_DeXuat_${slug}.docx`,
   };
 }
 
-export async function generateRfqChecklistDocx(params: {
-  result: {
-    documentTitle: string;
-    documentNumber: string;
-    issuingOrganization: string;
-    submissionDeadline: string;
-    estimatedBudgetText: string;
-    matchedServices: string[];
-    executiveSummary: string;
-    checklistItems: Array<{
-      category: string;
-      priority: string;
-      title: string;
-      detail: string;
-      dueHint: string;
-      preparationTip: string;
-      done?: boolean;
-    }>;
-    riskWarnings: string[];
-  };
-}): Promise<{ blob: Blob; fileName: string }> {
-  const { result } = params;
-  const blocks: ConvertedTemplateBlock[] = [
-    {
-      blockType: 'CENTER_BOLD',
-      text: 'CHECKLIST CHUẨN BỊ HỒ SƠ CHÀO GIÁ / CÔNG VĂN',
-    },
-    {
-      blockType: 'TITLE',
-      text: result.documentTitle.toUpperCase(),
-    },
-    {
-      blockType: 'PARAGRAPH',
-      text: [
-        result.issuingOrganization ? `Đơn vị phát hành: ${result.issuingOrganization}` : '',
-        result.documentNumber ? `Số ký hiệu: ${result.documentNumber}` : '',
-        result.submissionDeadline ? `Hạn nộp / Mốc thời gian: ${result.submissionDeadline}` : '',
-        result.estimatedBudgetText ? `Dự toán kinh phí: ${result.estimatedBudgetText}` : '',
-        result.matchedServices.length > 0 ? `Dịch vụ VNPT liên quan: ${result.matchedServices.join(', ')}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    },
-    ...(result.executiveSummary
-      ? [
-          { blockType: 'HEADING' as const, text: 'I. TÓM TẮT YÊU CẦU TRỌNG TÂM' },
-          { blockType: 'PARAGRAPH' as const, text: result.executiveSummary },
-        ]
-      : []),
-    {
-      blockType: 'HEADING',
-      text: 'II. DANH MỤC HỒ SƠ & ĐẦU VIỆC CẦN CHUẨN BỊ',
-    },
-    {
-      blockType: 'TABLE',
-      rows: [
-        {
-          cells: [
-            { text: 'TT', isHeader: true },
-            { text: 'Nhóm hồ sơ', isHeader: true },
-            { text: 'Hạng mục cần chuẩn bị', isHeader: true },
-            { text: 'Chi tiết & Mốc hạn', isHeader: true },
-            { text: 'Mức ưu tiên', isHeader: true },
-          ],
-        },
-        ...result.checklistItems.map((item, idx) => ({
-          cells: [
-            { text: `${item.done ? '☑' : '☐'} ${idx + 1}`, isHeader: false },
-            { text: item.category, isHeader: false },
-            { text: item.title, isHeader: false },
-            {
-              text: [item.detail, item.dueHint ? `Mốc: ${item.dueHint}` : '', item.preparationTip ? `Gợi ý: ${item.preparationTip}` : '']
-                .filter(Boolean)
-                .join(' — '),
-              isHeader: false,
-            },
-            {
-              text:
-                item.priority === 'CRITICAL'
-                  ? 'Bắt buộc'
-                  : item.priority === 'HIGH'
-                  ? 'Quan trọng'
-                  : 'Bổ sung',
-              isHeader: false,
-            },
-          ],
-        })),
-      ],
-    },
-    ...(result.riskWarnings.length > 0
-      ? [
-          { blockType: 'HEADING' as const, text: 'III. LƯU Ý QUAN TRỌNG TRÁNH SAI SÓT' },
-          ...result.riskWarnings.map((w) => ({
-            blockType: 'PARAGRAPH' as const,
-            text: `• ${w}`,
-          })),
-        ]
-      : []),
-  ];
-
-  const built = await buildDocxFromConvertedBlocks(blocks);
-  const blob = new Blob([built.binary], {
-    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  });
-  return {
-    blob,
-    fileName: `Checklist_HoSo_ChaoGia_${new Date().toISOString().slice(0, 10)}.docx`,
-  };
-}
 
 export function applyDocxFontOverride(
   arrayBuffer: ArrayBuffer,

@@ -49,7 +49,6 @@ interface ContractTemplatesViewProps {
   loading: boolean;
   onRefresh: () => Promise<void> | void;
   onBackToRecords: () => void;
-  onOpenAiTemplateBuilder?: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
 
@@ -85,7 +84,6 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
   loading,
   onRefresh,
   onBackToRecords,
-  onOpenAiTemplateBuilder,
   showToast,
 }) => {
   const [selectedServiceFilter, setSelectedServiceFilter] = useState<string>('ALL_FILTER');
@@ -577,16 +575,6 @@ export const ContractTemplatesView: React.FC<ContractTemplatesViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onOpenAiTemplateBuilder && (
-            <button
-              type="button"
-              onClick={onOpenAiTemplateBuilder}
-              className="h-8 px-3 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-              <span>AI Tách mẫu từ HĐ bất kỳ</span>
-            </button>
-          )}
           <button
             type="button"
             disabled={downloadingStarter}
