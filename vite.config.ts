@@ -7,7 +7,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(({command}) => {
   return {
-    base: command === 'build' ? './' : '/',
+    base: '/',
     plugins: [
       react(),
       tailwindcss(),
@@ -15,7 +15,7 @@ export default defineConfig(({command}) => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
-          id: './',
+          id: '/',
           name: 'Quản Lý Công Việc VNPT',
           short_name: 'QLCV VNPT',
           description:
@@ -23,8 +23,8 @@ export default defineConfig(({command}) => {
           theme_color: '#005AAB',
           background_color: '#f8fafc',
           display: 'standalone',
-          start_url: './',
-          scope: './',
+          start_url: '/',
+          scope: '/',
           icons: [
             {
               src: 'pwa-192x192.png',
@@ -127,37 +127,44 @@ export default defineConfig(({command}) => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (id.includes('preload-helper')) {
+              return 'vendor-react';
+            }
+            if (id.startsWith('\0')) {
+              return;
+            }
             const normalized = id.replace(/\\/g, '/');
             if (normalized.includes('/node_modules/')) {
-              if (normalized.includes('/react-dom/') || normalized.includes('/react/') || normalized.includes('/scheduler/')) {
+              if (
+                normalized.includes('/node_modules/react-dom/') ||
+                normalized.includes('/node_modules/react/') ||
+                normalized.includes('/node_modules/scheduler/')
+              ) {
                 return 'vendor-react';
               }
-              if (normalized.includes('/lucide-react/')) {
+              if (normalized.includes('/node_modules/lucide-react/')) {
                 return 'vendor-icons';
               }
-              if (normalized.includes('/firebase/') || normalized.includes('/@firebase/')) {
+              if (normalized.includes('/node_modules/firebase/') || normalized.includes('/node_modules/@firebase/')) {
                 return 'vendor-firebase';
               }
-              if (normalized.includes('/xlsx/')) {
+              if (normalized.includes('/node_modules/xlsx/')) {
                 return 'vendor-xlsx';
               }
               if (
-                normalized.includes('/docx/') ||
-                normalized.includes('/docxtemplater/') ||
-                normalized.includes('/pizzip/') ||
-                normalized.includes('/docx-preview/')
+                normalized.includes('/node_modules/docx/') ||
+                normalized.includes('/node_modules/docxtemplater/') ||
+                normalized.includes('/node_modules/pizzip/') ||
+                normalized.includes('/node_modules/docx-preview/')
               ) {
                 return 'vendor-docx';
               }
               if (
-                normalized.includes('/pdf-lib/') ||
-                normalized.includes('/@pdf-lib/') ||
-                normalized.includes('/pdfjs-dist/')
+                normalized.includes('/node_modules/pdf-lib/') ||
+                normalized.includes('/node_modules/@pdf-lib/') ||
+                normalized.includes('/node_modules/pdfjs-dist/')
               ) {
                 return 'vendor-pdf';
-              }
-              if (normalized.includes('/jspdf/') || normalized.includes('/html2canvas')) {
-                return 'vendor-canvas';
               }
             }
             if (

@@ -713,7 +713,7 @@ export async function parseOldContractDocumentWithAi(params: {
 
   if (lowerName.endsWith('.docx')) {
     const buf = await file.arrayBuffer();
-    extractedText = extractTextFromDocxBuffer(buf);
+    extractedText = await extractTextFromDocxBuffer(buf);
     if (!extractedText) {
       throw new Error('File Word (.docx) không có văn bản hoặc bảng để trích xuất.');
     }
@@ -1692,7 +1692,7 @@ export async function convertFilesToTemplateSource(params: {
     }
   } else if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
     const { extractTextFromExcelBuffer } = await import('./quoteParser');
-    extractedText = extractTextFromExcelBuffer(primaryOriginalBuffer);
+    extractedText = await extractTextFromExcelBuffer(primaryOriginalBuffer);
     if (!extractedText) {
       throw new Error('File Excel không có dữ liệu bảng để chuyển thành mẫu hợp đồng.');
     }
@@ -1991,7 +1991,7 @@ export async function requestAiRfqChecklist(params: {
       payloadFiles.push({ dataUrl, mimeType: 'application/pdf' });
     } else if (isDocxTemplateFile(primary)) {
       const buf = await primary.arrayBuffer();
-      extractedText = [extractTextFromDocxBuffer(buf), extractedText]
+      extractedText = [await extractTextFromDocxBuffer(buf), extractedText]
         .filter(Boolean)
         .join('\n\n');
     } else if (lower.endsWith('.doc')) {
@@ -2006,7 +2006,7 @@ export async function requestAiRfqChecklist(params: {
     } else if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
       const { extractTextFromExcelBuffer } = await import('./quoteParser');
       const buf = await primary.arrayBuffer();
-      extractedText = [extractTextFromExcelBuffer(buf), extractedText]
+      extractedText = [await extractTextFromExcelBuffer(buf), extractedText]
         .filter(Boolean)
         .join('\n\n');
     } else if (lower.endsWith('.html') || lower.endsWith('.htm')) {

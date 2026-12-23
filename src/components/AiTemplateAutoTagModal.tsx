@@ -1,11 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { Loader2, X } from 'lucide-react';
 import { ToastType } from '../types';
 import { CustomWordTemplateMeta } from '../utils/wordTemplateStore';
-import {
-  AiTemplateBuilderPanel,
-  AutoTagTemplateSource,
-} from './AiTemplateBuilderPanel';
+import type { AutoTagTemplateSource } from './AiTemplateBuilderPanel';
+
+const LazyAiTemplateBuilderPanel = lazy(() =>
+  import('./AiTemplateBuilderPanel').then((m) => ({
+    default: m.AiTemplateBuilderPanel,
+  }))
+);
 
 export type { AutoTagTemplateSource };
 
@@ -66,20 +69,29 @@ export const AiTemplateAutoTagModal: React.FC<AiTemplateAutoTagModalProps> = ({
           <X className="w-4 h-4" />
         </button>
 
-        <AiTemplateBuilderPanel
-          ownerUsername={ownerUsername}
-          services={services}
-          initialSource={templateSource}
-          isModal
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={() => setIsFullscreen((v) => !v)}
-          onCancel={onClose}
-          onSavedTemplate={async (savedMeta, appliedCount) => {
-            await onSavedTemplate(savedMeta, appliedCount);
-            onClose();
-          }}
-          showToast={showToast}
-        />
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center p-8 text-xs font-semibold text-slate-600 gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-[#005aab]" />
+              <span>Đang mở trình chỉnh sửa &amp; gắn biến...</span>
+            </div>
+          }
+        >
+          <LazyAiTemplateBuilderPanel
+            ownerUsername={ownerUsername}
+            services={services}
+            initialSource={templateSource}
+            isModal
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+            onCancel={onClose}
+            onSavedTemplate={async (savedMeta, appliedCount) => {
+              await onSavedTemplate(savedMeta, appliedCount);
+              onClose();
+            }}
+            showToast={showToast}
+          />
+        </Suspense>
       </div>
     </div>
   );

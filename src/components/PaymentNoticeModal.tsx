@@ -13,8 +13,6 @@ import {
   Share2,
   X,
 } from 'lucide-react';
-import html2canvas from 'html2canvas-pro';
-import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { ContractRecord, ToastType, UserProfile } from '../types';
 import {
@@ -268,6 +266,7 @@ export const PaymentNoticeModal: React.FC<PaymentNoticeModalProps> = ({
           if (relBottom > 0 && relBottom <= totalDomHeight) domBreakPoints.add(relBottom);
         });
 
+      const { default: html2canvas } = await import('html2canvas-pro');
       const canvas = await html2canvas(clonedArea, {
         scale: 2,
         width: totalDomWidth,
@@ -447,6 +446,7 @@ export const PaymentNoticeModal: React.FC<PaymentNoticeModalProps> = ({
       if (!captured) return;
       const { canvas, totalDomHeight, domBreakPoints } = captured;
 
+      const { jsPDF } = await import('jspdf');
       const pdf = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',

@@ -1,10 +1,16 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { PDFDocument, rgb } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
-import { Document, ImageRun, Packer, Paragraph } from 'docx';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+let pdfjsLibPromise: Promise<typeof import('pdfjs-dist')> | null = null;
+async function getPdfJsLib() {
+  if (!pdfjsLibPromise) {
+    pdfjsLibPromise = Promise.all([
+      import('pdfjs-dist'),
+      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+    ]).then(([pdfjsLib, workerMod]) => {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+      return pdfjsLib;
+    });
+  }
+  return pdfjsLibPromise;
+}
 
 export interface PdfOverlayField {
   id: string;
@@ -198,6 +204,7 @@ export async function extractPdfOverlayDocument(
     throw new Error('File không phải định dạng PDF hợp lệ.');
   }
 
+  const pdfjsLib = await getPdfJsLib();
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(pdfBinary.slice(0)),
     verbosity: 0,
@@ -536,6 +543,10 @@ export async function exportPdfWithOverlayFields(
   fields: PdfOverlayField[],
   dataMap: Record<string, unknown>
 ): Promise<{ blob: Blob; bytes: Uint8Array }> {
+  const [{ PDFDocument, rgb }, { default: fontkit }] = await Promise.all([
+    import('pdf-lib'),
+    import('@pdf-lib/fontkit'),
+  ]);
   const pdfDoc = await PDFDocument.load(originalPdfBinary.slice(0), {
     ignoreEncryption: true,
   });
@@ -678,6 +689,7 @@ export async function exportDocxFromPdfOverlay(
   fields: PdfOverlayField[],
   dataMap: Record<string, unknown>
 ): Promise<{ blob: Blob; buffer: ArrayBuffer }> {
+  const { Document, ImageRun, Packer, Paragraph } = await import('docx');
   const sections = [];
 
   for (const page of pages) {

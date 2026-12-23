@@ -1,7 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { renderAsync } from 'docx-preview';
-import html2canvas from 'html2canvas-pro';
-import { jsPDF } from 'jspdf';
 import {
   AlertCircle,
   ArrowLeft,
@@ -77,7 +74,7 @@ import {
   buildGeneratedDocxFileName,
   saveGeneratedContract,
 } from '../utils/generatedContractStore';
-import { buildWordMergeData } from '../utils/customDocxMerge';
+import { buildWordMergeData } from '../utils/wordMergeData';
 import {
   PdfOverlayExtractedDoc,
   exportDocxFromPdfOverlay,
@@ -780,6 +777,8 @@ export const DraftInvoiceView: React.FC<DraftInvoiceViewProps> = ({
         if (cancelled) return;
         const buf = await blob.arrayBuffer();
         if (cancelled || !wordPreviewHostRef.current) return;
+        const { renderAsync } = await import('docx-preview');
+        if (cancelled || !wordPreviewHostRef.current) return;
         wordPreviewHostRef.current.innerHTML = '';
         await renderAsync(buf, wordPreviewHostRef.current, undefined, {
           inWrapper: true,
@@ -962,6 +961,10 @@ export const DraftInvoiceView: React.FC<DraftInvoiceViewProps> = ({
       }
 
       // Always capture clean A4 rendered target (Word preview pages when active, else structured A4 sheet)
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas-pro'),
+        import('jspdf'),
+      ]);
       const wordPages =
         previewMode === 'word' && wordPreviewHostRef.current
           ? Array.from(wordPreviewHostRef.current.querySelectorAll('section.docx'))
@@ -2836,23 +2839,24 @@ export const DraftInvoiceView: React.FC<DraftInvoiceViewProps> = ({
         </div>
       )}
 
-      {/* Interactive Variable Tagging Modal (never overwrites original binary; allows saving as new copy) */}
-      <AiTemplateAutoTagModal
-        isOpen={Boolean(autoTagSource)}
-        onClose={() => setAutoTagSource(null)}
-        templateSource={autoTagSource}
-        ownerUsername={targetUsername}
-        services={serviceOptions}
-        onSavedTemplate={async (savedMeta) => {
-          await onRefreshTemplates();
-          setSelectedTemplateId(savedMeta.id);
-          showToast(
-            `Đã lưu mẫu hóa đơn "${savedMeta.name}" (${savedMeta.detectedTags.length} biến). File gốc được giữ nguyên!`,
-            'success'
-          );
-        }}
-        showToast={showToast}
-      />
+      {autoTagSource && (
+        <AiTemplateAutoTagModal
+          isOpen={Boolean(autoTagSource)}
+          onClose={() => setAutoTagSource(null)}
+          templateSource={autoTagSource}
+          ownerUsername={targetUsername}
+          services={serviceOptions}
+          onSavedTemplate={async (savedMeta) => {
+            await onRefreshTemplates();
+            setSelectedTemplateId(savedMeta.id);
+            showToast(
+              `Đã lưu mẫu hóa đơn "${savedMeta.name}" (${savedMeta.detectedTags.length} biến). File gốc được giữ nguyên!`,
+              'success'
+            );
+          }}
+          showToast={showToast}
+        />
+      )}
     </section>
   );
 };

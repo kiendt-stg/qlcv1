@@ -56,6 +56,18 @@ import {
   X,
 } from 'lucide-react';
 import type { AdminPortalTab } from './components/LeftSidebarDrawer';
+import { AuthScreen } from './components/AuthScreen';
+import { ConfirmModal } from './components/ConfirmModal';
+import { DesktopMiniRail } from './components/DesktopMiniRail';
+import { LeftSidebarDrawer } from './components/LeftSidebarDrawer';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { TodayFocusStrip } from './components/TodayFocusStrip';
+import { AiZaloIntakeView } from './components/AiZaloIntakeView';
+import { QuotesView } from './components/QuotesView';
+import { ContractTemplatesView } from './components/ContractTemplatesView';
+import { GeneratedContractsView } from './components/GeneratedContractsView';
+import { DraftInvoiceView } from './components/DraftInvoiceView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { runPreCloseAudit } from './utils/preCloseAudit';
 import { ToastContainer } from './components/ToastContainer';
@@ -117,6 +129,34 @@ function isChunkImportError(err: unknown): boolean {
   );
 }
 
+async function forceFreshAppReload(): Promise<void> {
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
+    }
+  } catch {
+    // ignore SW unregister error
+  }
+  try {
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+    }
+  } catch {
+    // ignore cache cleanup error
+  }
+  try {
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set('_cb', String(Date.now()));
+    window.location.replace(nextUrl.toString());
+    return;
+  } catch {
+    // fallback to standard reload
+  }
+  window.location.reload();
+}
+
 function triggerGuardedChunkReload(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -126,25 +166,92 @@ function triggerGuardedChunkReload(): boolean {
       return false;
     }
     sessionStorage.setItem(key, String(Date.now()));
-    const runReload = async () => {
-      try {
-        if (typeof caches !== 'undefined') {
-          const keys = await caches.keys();
-          await Promise.all(
-            keys
-              .filter((k) => k.includes('workbox') || k.includes('app-assets'))
-              .map((k) => caches.delete(k))
-          );
-        }
-      } catch {
-        // ignore
-      }
-      window.location.reload();
-    };
-    void runReload();
+    void forceFreshAppReload();
     return true;
   } catch {
     return false;
+  }
+}
+
+class WorkspaceTabErrorBoundary extends React.Component<
+  {
+    tabKey: string;
+    onBackToRecords: () => void;
+    children: React.ReactNode;
+  },
+  { hasError: boolean; isChunkErr: boolean; message: string; retryNonce: number }
+> {
+  constructor(props: { tabKey: string; onBackToRecords: () => void; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, isChunkErr: false, message: '', retryNonce: 0 };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    const message = error?.message || 'Không thể tải phân hệ này.';
+    return {
+      hasError: true,
+      isChunkErr: isChunkImportError(error),
+      message,
+    };
+  }
+
+  componentDidUpdate(prevProps: { tabKey: string }) {
+    if (prevProps.tabKey !== this.props.tabKey && this.state.hasError) {
+      this.setState({ hasError: false, isChunkErr: false, message: '' });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 max-w-lg mx-auto my-8 text-center space-y-3">
+          <h2 className="text-sm font-bold text-slate-900">
+            {this.state.isChunkErr
+              ? 'Phân hệ vừa được cập nhật phiên bản mới'
+              : 'Không thể mở phân hệ này tạm thời'}
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {this.state.isChunkErr
+              ? 'Trình duyệt đang giữ liên kết mô-đun cũ hoặc mạng vừa bị gián đoạn. Anh có thể đồng bộ lại hoặc quay về bảng công việc.'
+              : this.state.message}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() =>
+                this.setState((prev) => ({
+                  hasError: false,
+                  isChunkErr: false,
+                  message: '',
+                  retryNonce: prev.retryNonce + 1,
+                }))
+              }
+              className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Thử lại
+            </button>
+            <button
+              type="button"
+              onClick={() => void forceFreshAppReload()}
+              className="h-8 px-3.5 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-semibold cursor-pointer"
+            >
+              Đồng bộ phiên bản mới
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, isChunkErr: false, message: '' });
+                this.props.onBackToRecords();
+              }}
+              className="h-8 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-medium cursor-pointer"
+            >
+              Về Công việc
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return <React.Fragment key={this.state.retryNonce}>{this.props.children}</React.Fragment>;
   }
 }
 
@@ -158,7 +265,13 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
         let lastError: unknown;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            return await factory();
+            const mod = await factory();
+            if (!mod || !mod.default) {
+              throw new Error(
+                'Failed to fetch dynamically imported module: empty module'
+              );
+            }
+            return mod;
           } catch (err) {
             lastError = err;
             if (attempt < 1) {
@@ -208,27 +321,6 @@ async function loadGoogleDriveSafe(): Promise<typeof import('./services/googleDr
   return mod;
 }
 
-const AuthScreen = lazyWithRetry(() =>
-  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
-);
-const ConfirmModal = lazyWithRetry(() =>
-  import('./components/ConfirmModal').then((m) => ({ default: m.ConfirmModal }))
-);
-const DesktopMiniRail = lazyWithRetry(() =>
-  import('./components/DesktopMiniRail').then((m) => ({ default: m.DesktopMiniRail }))
-);
-const LeftSidebarDrawer = lazyWithRetry(() =>
-  import('./components/LeftSidebarDrawer').then((m) => ({ default: m.LeftSidebarDrawer }))
-);
-const MobileBottomNav = lazyWithRetry(() =>
-  import('./components/MobileBottomNav').then((m) => ({ default: m.MobileBottomNav }))
-);
-const PWAInstallButton = lazyWithRetry(() =>
-  import('./components/PWAInstallButton').then((m) => ({ default: m.PWAInstallButton }))
-);
-const TodayFocusStrip = lazyWithRetry(() =>
-  import('./components/TodayFocusStrip').then((m) => ({ default: m.TodayFocusStrip }))
-);
 import type {
   BackupRestoreMode,
   WorkspaceBackupPayload,
@@ -270,9 +362,6 @@ const ContractCodeRegistryModal = lazyWithRetry(() =>
 const ContractDetailDrawer = lazyWithRetry(() =>
   import('./components/ContractDetailDrawer').then((m) => ({ default: m.ContractDetailDrawer }))
 );
-const ContractTemplatesView = lazyWithRetry(() =>
-  import('./components/ContractTemplatesView').then((m) => ({ default: m.ContractTemplatesView }))
-);
 const CustomerDirectoryModal = lazyWithRetry(() =>
   import('./components/CustomerDirectoryModal').then((m) => ({
     default: m.CustomerDirectoryModal,
@@ -284,19 +373,11 @@ const CustomOptionModal = lazyWithRetry(() =>
 const DebtStatusModal = lazyWithRetry(() =>
   import('./components/DebtStatusModal').then((m) => ({ default: m.DebtStatusModal }))
 );
-const DraftInvoiceView = lazyWithRetry(() =>
-  import('./components/DraftInvoiceView').then((m) => ({ default: m.DraftInvoiceView }))
-);
 const DriveModal = lazyWithRetry(() =>
   import('./components/DriveModal').then((m) => ({ default: m.DriveModal }))
 );
 const ExcelExportModal = lazyWithRetry(() =>
   import('./components/ExcelExportModal').then((m) => ({ default: m.ExcelExportModal }))
-);
-const GeneratedContractsView = lazyWithRetry(() =>
-  import('./components/GeneratedContractsView').then((m) => ({
-    default: m.GeneratedContractsView,
-  }))
 );
 const PaymentNoticeModal = lazyWithRetry(() =>
   import('./components/PaymentNoticeModal').then((m) => ({ default: m.PaymentNoticeModal }))
@@ -312,9 +393,6 @@ const PreCloseAuditModal = lazyWithRetry(() =>
 );
 const ProfileInfoModal = lazyWithRetry(() =>
   import('./components/ProfileInfoModal').then((m) => ({ default: m.ProfileInfoModal }))
-);
-const QuotesView = lazyWithRetry(() =>
-  import('./components/QuotesView').then((m) => ({ default: m.QuotesView }))
 );
 const RecordAttachmentsModal = lazyWithRetry(() =>
   import('./components/RecordAttachmentsModal').then((m) => ({
@@ -337,9 +415,6 @@ const TrashModal = lazyWithRetry(() =>
 );
 const WordExportModal = lazyWithRetry(() =>
   import('./components/WordExportModal').then((m) => ({ default: m.WordExportModal }))
-);
-const AiZaloIntakeView = lazyWithRetry(() =>
-  import('./components/AiZaloIntakeView').then((m) => ({ default: m.AiZaloIntakeView }))
 );
 const WorkspaceDashboardCharts = lazyWithRetry(() =>
   import('./components/WorkspaceDashboardCharts').then((m) => ({
@@ -5233,7 +5308,6 @@ export default function App() {
       <ToastContainer toasts={toasts} />
       <OfflineIndicator />
 
-      <Suspense fallback={null}>
         {confirmState.open && (
           <ConfirmModal
             open={confirmState.open}
@@ -5381,7 +5455,6 @@ export default function App() {
         onOpenBackupSnapshots={() => setBackupSnapshotModalOpen(true)}
       />
         )}
-      </Suspense>
 
       {/* Hidden Excel File Input (triggered from Left Sidebar Drawer) */}
       <input
@@ -5856,14 +5929,14 @@ export default function App() {
             </button>
 
             {Boolean(activeUsername && !isRestoringSession) && (
-              <Suspense fallback={null}>
+              <>
                 <div className="sm:hidden">
                   <PWAInstallButton compact />
                 </div>
                 <div className="hidden sm:block">
                   <PWAInstallButton compact />
                 </div>
-              </Suspense>
+              </>
             )}
 
             {Boolean(activeUsername && !isRestoringSession && !isAdminPortalMode) && (
@@ -6051,7 +6124,6 @@ export default function App() {
       {/* MAIN WORKSPACE BODY WITH PERSISTENT DESKTOP MINI-RAIL */}
       <div className="flex-1 flex min-w-0">
         {Boolean(activeUsername && !isRestoringSession) && !isZenTableActive && (
-          <Suspense fallback={null}>
             <DesktopMiniRail
               visible={true}
           isAdminPortalMode={isAdminPortalMode}
@@ -6119,7 +6191,6 @@ export default function App() {
           onToggleCompactFocusMode={toggleCompactFocusMode}
           onOpenBackupSnapshots={() => setBackupSnapshotModalOpen(true)}
         />
-          </Suspense>
         )}
 
       {/* MAIN DASHBOARD & TABLE CONTENT */}
@@ -6992,7 +7063,10 @@ export default function App() {
           </section>
         )}
         {workspaceMenu === 'aiAssistant' ? (
-          <Suspense fallback={<LazyViewFallback />}>
+          <WorkspaceTabErrorBoundary
+            tabKey={workspaceMenu}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+          >
           <AiZaloIntakeView
             records={records}
             savedCustomers={savedCustomers}
@@ -7032,9 +7106,12 @@ export default function App() {
             onApplyAiQuotePlan={handleApplyAiQuotePlan}
             showToast={showToast}
           />
-          </Suspense>
+          </WorkspaceTabErrorBoundary>
         ) : workspaceMenu === 'quotes' ? (
-          <Suspense fallback={<LazyViewFallback />}>
+          <WorkspaceTabErrorBoundary
+            tabKey={workspaceMenu}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+          >
           <QuotesView
             targetUsername={targetUsername}
             targetProfile={targetProfile}
@@ -7048,9 +7125,12 @@ export default function App() {
             onCreateRecordFromQuote={handleCreateRecordFromQuote}
             showToast={showToast}
           />
-          </Suspense>
+          </WorkspaceTabErrorBoundary>
         ) : workspaceMenu === 'templates' ? (
-          <Suspense fallback={<LazyViewFallback />}>
+          <WorkspaceTabErrorBoundary
+            tabKey={workspaceMenu}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+          >
           <ContractTemplatesView
             targetUsername={targetUsername}
             services={services}
@@ -7060,9 +7140,12 @@ export default function App() {
             onBackToRecords={() => setWorkspaceMenu('records')}
             showToast={showToast}
           />
-          </Suspense>
+          </WorkspaceTabErrorBoundary>
         ) : workspaceMenu === 'generatedContracts' ? (
-          <Suspense fallback={<LazyViewFallback />}>
+          <WorkspaceTabErrorBoundary
+            tabKey={workspaceMenu}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+          >
           <GeneratedContractsView
             contracts={generatedContracts}
             loading={generatedContractsLoading}
@@ -7085,9 +7168,12 @@ export default function App() {
             onConvertDraftToRecord={handleConvertGeneratedDraftToRecord}
             showToast={showToast}
           />
-          </Suspense>
+          </WorkspaceTabErrorBoundary>
         ) : workspaceMenu === 'draftInvoice' ? (
-          <Suspense fallback={<LazyViewFallback />}>
+          <WorkspaceTabErrorBoundary
+            tabKey={workspaceMenu}
+            onBackToRecords={() => setWorkspaceMenu('records')}
+          >
           <DraftInvoiceView
             targetUsername={targetUsername}
             targetProfile={targetProfile}
@@ -7101,12 +7187,11 @@ export default function App() {
             onBackToRecords={() => setWorkspaceMenu('records')}
             showToast={showToast}
           />
-          </Suspense>
+          </WorkspaceTabErrorBoundary>
         ) : (
           <>
         {/* 0. TODAY PRIORITY STRIP (hidden in Compact Focus Mode or Zen Table Mode) */}
         {Boolean(activeUsername && !isRestoringSession) && !compactFocusMode && !isZenTableActive && (
-          <Suspense fallback={null}>
           <TodayFocusStrip
             records={records}
             collapsed={todayFocusCollapsed}
@@ -7146,7 +7231,6 @@ export default function App() {
               !isAdminUser ? () => setChatbotContractsModalOpen(true) : undefined
             }
           />
-          </Suspense>
         )}
 
         {/* 1. KPI SUMMARY LEDGER STRIP (hidden in Zen Table Mode or collapsed Compact Mode) */}
@@ -8705,7 +8789,6 @@ export default function App() {
 
       {/* MOBILE THUMB-ZONE FIXED BOTTOM NAVIGATION BAR (4 Core Actions) */}
       {Boolean(activeUsername && !isRestoringSession) && (
-      <Suspense fallback={null}>
       <MobileBottomNav
         visible={true}
         isAdminPortalMode={isAdminPortalMode}
@@ -8752,7 +8835,6 @@ export default function App() {
           setRenewalModalOpen(true);
         }}
       />
-      </Suspense>
       )}
 
       {/* LAZY MODALS & DRAWERS (mounted only when open so initial load stays ultra-light) */}

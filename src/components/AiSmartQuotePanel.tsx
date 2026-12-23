@@ -17,7 +17,6 @@ import {
   AiQuotePlanOption,
   requestAiQuoteAdvisor,
 } from '../utils/aiWorkspaceTools';
-import { generateQuoteProposalDocx } from '../utils/customDocxMerge';
 
 interface AiSmartQuotePanelProps {
   services: string[];
@@ -130,6 +129,7 @@ export const AiSmartQuotePanel: React.FC<AiSmartQuotePanelProps> = ({
     if (!result || exportingDocx) return;
     setExportingDocx(true);
     try {
+      const { generateQuoteProposalDocx } = await import('../utils/customDocxMerge');
       const { blob, fileName } = await generateQuoteProposalDocx({
         customerSegment,
         customerName: customerName.trim(),

@@ -27,7 +27,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { renderAsync } from 'docx-preview';
 import { isEnterpriseTaxIdFormat, lookupEnterpriseByTaxId } from '../utils/taxLookup';
 import {
   ContractRecord,
@@ -103,7 +102,7 @@ import {
   isDocxTemplateFile,
   isZipDocxBinary,
 } from '../utils/aiWorkspaceTools';
-import { buildWordMergeData } from '../utils/customDocxMerge';
+import { buildWordMergeData } from '../utils/wordMergeData';
 import {
   PdfOverlayExtractedDoc,
   exportDocxFromPdfOverlay,
@@ -1123,6 +1122,8 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
         if (cancelled) return;
         const buf = await previewBlob.arrayBuffer();
+        if (cancelled || !wordPreviewHostRef.current) return;
+        const { renderAsync } = await import('docx-preview');
         if (cancelled || !wordPreviewHostRef.current) return;
         wordPreviewHostRef.current.innerHTML = '';
         await renderAsync(buf, wordPreviewHostRef.current, undefined, {

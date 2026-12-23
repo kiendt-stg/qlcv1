@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
+import type * as XLSXTypes from 'xlsx';
 import {
   Download,
   FileSpreadsheet,
@@ -66,7 +66,7 @@ function sanitizeSheetName(rawName: string, usedNames: Set<string>): string {
   return fallback;
 }
 
-function applyReadableColWidths(ws: XLSX.WorkSheet, rows: Record<string, unknown>[]): void {
+function applyReadableColWidths(ws: XLSXTypes.WorkSheet, rows: Record<string, unknown>[]): void {
   if (!rows.length) return;
   const keys = Object.keys(rows[0]);
   ws['!cols'] = keys.map((key) => {
@@ -142,7 +142,8 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
 
   const sourceRecords = dataScope === 'FILTERED' ? filteredRecords : allRecords;
 
-  const handleExportSummary = () => {
+  const handleExportSummary = async () => {
+    const XLSX = await import('xlsx');
     const rows = sourceRecords.map((rec, i) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
       const linkedGen = generatedByRecordId.get(rec.id);
@@ -268,7 +269,8 @@ export const ExcelExportModal: React.FC<ExcelExportModalProps> = ({
     };
   };
 
-  const handleExportByService = () => {
+  const handleExportByService = async () => {
+    const XLSX = await import('xlsx');
     type ServiceEntry = {
       serviceName: string;
       sortDate: string;

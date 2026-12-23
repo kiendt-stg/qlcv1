@@ -22,18 +22,42 @@ function isDynamicImportErrorMessage(msg: string): boolean {
   );
 }
 
+if (typeof window !== 'undefined') {
+  try {
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.searchParams.has('_cb')) {
+      currentUrl.searchParams.delete('_cb');
+      window.history.replaceState(null, '', currentUrl.toString());
+    }
+  } catch {
+    // ignore URL cleanup error
+  }
+}
+
 async function clearStaleCachesAndReload(): Promise<void> {
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
+    }
+  } catch {
+    // ignore SW unregister error
+  }
   try {
     if (typeof caches !== 'undefined') {
       const keys = await caches.keys();
-      await Promise.all(
-        keys
-          .filter((k) => k.includes('workbox') || k.includes('app-assets'))
-          .map((k) => caches.delete(k))
-      );
+      await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
     }
   } catch {
     // ignore cache cleanup error
+  }
+  try {
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set('_cb', String(Date.now()));
+    window.location.replace(nextUrl.toString());
+    return;
+  } catch {
+    // fallback to standard reload
   }
   window.location.reload();
 }
@@ -99,13 +123,6 @@ class RootErrorBoundary extends React.Component<
     }
     return this.props.children;
   }
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('vite:preloadError', (event) => {
-    event.preventDefault();
-    tryAutoRecoverStaleChunk();
-  });
 }
 
 // In dev / AI Studio preview, unregister any stale dev-sw.js/sw.js so Workbox never triggers precache bursts or stale caches

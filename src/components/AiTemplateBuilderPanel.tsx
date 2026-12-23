@@ -29,7 +29,6 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { renderAsync } from 'docx-preview';
 import { ToastType } from '../types';
 import {
   AiTemplateAutoTagSuggestion,
@@ -1569,6 +1568,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           });
         }
 
+        const { renderAsync } = await import('docx-preview');
+        if (cancelled) return;
         await renderAsync(previewBuffer, hostEl, undefined, {
           inWrapper: true,
           ignoreWidth: false,

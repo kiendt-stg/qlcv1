@@ -8,7 +8,6 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { ContractRecord, ToastType } from '../types';
 import {
   computeRecordMetrics,
@@ -108,6 +107,7 @@ export const AiBankReconcilePanel: React.FC<AiBankReconcilePanelProps> = ({
     if (!file) return;
 
     try {
+      const XLSX = await import('xlsx');
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, { type: 'array' });
       const firstSheet = wb.Sheets[wb.SheetNames[0]];

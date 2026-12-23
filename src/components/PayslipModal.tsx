@@ -14,9 +14,6 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import html2canvas from 'html2canvas-pro';
-import { jsPDF } from 'jspdf';
-import * as XLSX from 'xlsx';
 import { DEFAULT_UNIT_HEADER } from '../constants';
 import { ContractRecord, ToastType, UserProfile } from '../types';
 import {
@@ -261,7 +258,8 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
     setUnitEditorOpen(false);
   };
 
-  const exportPayslipToExcel = () => {
+  const exportPayslipToExcel = async () => {
+    const XLSX = await import('xlsx');
     const rows: Array<Record<string, string | number>> = [];
     records
       .slice()
@@ -464,6 +462,11 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
       const sigBottomDom = sigEl
         ? Math.round(sigEl.getBoundingClientRect().bottom - stageRect.top)
         : -1;
+
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas-pro'),
+        import('jspdf'),
+      ]);
 
       const canvas = await html2canvas(clonedArea, {
         scale: 2,

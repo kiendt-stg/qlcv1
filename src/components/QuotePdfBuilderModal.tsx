@@ -10,8 +10,6 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import html2canvas from 'html2canvas-pro';
-import { jsPDF } from 'jspdf';
 import { ContractRecord, SavedCustomerEntry, ToastType, UserProfile } from '../types';
 import {
   DEFAULT_TAX_RATE_PCT,
@@ -400,6 +398,11 @@ export const QuotePdfBuilderModal: React.FC<QuotePdfBuilderModalProps> = ({
 
       stagingHost.appendChild(cloned);
       document.body.appendChild(stagingHost);
+
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas-pro'),
+        import('jspdf'),
+      ]);
 
       const totalHeight = Math.max(Math.ceil(cloned.scrollHeight), 400);
       const canvas = await html2canvas(cloned, {

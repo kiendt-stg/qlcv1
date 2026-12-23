@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import { FileSpreadsheet, PieChart, TrendingUp, X } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { ContractRecord, ToastType } from '../types';
 import {
   computeRecordMetrics,
@@ -111,7 +110,8 @@ export const DebtStatusModal: React.FC<DebtStatusModalProps> = ({
 
   if (!open) return null;
 
-  const exportDebtToExcel = () => {
+  const exportDebtToExcel = async () => {
+    const XLSX = await import('xlsx');
     const rows = summary.list.map((r, i) => {
       const m = computeRecordMetrics(r, 'ALL');
       return {

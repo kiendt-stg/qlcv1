@@ -1,5 +1,3 @@
-import PizZip from 'pizzip';
-import * as XLSX from 'xlsx';
 import { prepareFileForOcr } from './ocr';
 import { QuotePackageItem, detectQuoteFileExt, guessQuoteMimeType } from './quoteStore';
 
@@ -74,7 +72,8 @@ function extractTextFromDocxXml(xmlString: string): string {
   return lines.join('\n').trim();
 }
 
-export function extractTextFromDocxBuffer(buffer: ArrayBuffer): string {
+export async function extractTextFromDocxBuffer(buffer: ArrayBuffer): Promise<string> {
+  const { default: PizZip } = await import('pizzip');
   const zip = new PizZip(buffer);
   const parts: string[] = [];
 
@@ -107,7 +106,8 @@ export function extractTextFromDocxBuffer(buffer: ArrayBuffer): string {
   return parts.join('\n').trim();
 }
 
-export function extractTextFromExcelBuffer(buffer: ArrayBuffer): string {
+export async function extractTextFromExcelBuffer(buffer: ArrayBuffer): Promise<string> {
+  const XLSX = await import('xlsx');
   const wb = XLSX.read(buffer, { type: 'array' });
   const sections: string[] = [];
 
@@ -209,12 +209,12 @@ export async function parseQuoteFileWithAI(input: {
   let dataUrl = '';
 
   if (ext === 'docx') {
-    extractedText = extractTextFromDocxBuffer(input.buffer);
+    extractedText = await extractTextFromDocxBuffer(input.buffer);
     if (!extractedText) {
       throw new Error('File Word (.docx) không có nội dung văn bản hoặc bảng để đọc.');
     }
   } else if (ext === 'xlsx' || ext === 'xls') {
-    extractedText = extractTextFromExcelBuffer(input.buffer);
+    extractedText = await extractTextFromExcelBuffer(input.buffer);
     if (!extractedText) {
       throw new Error('File Excel không có dữ liệu bảng giá để đọc.');
     }

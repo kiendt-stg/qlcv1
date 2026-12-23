@@ -11081,7 +11081,12 @@ async function startServer() {
   const distStatic = express.static(distDir, {
     index: false,
     setHeaders: (res, filePath) => {
-      if (filePath.endsWith(".html")) {
+      if (
+        filePath.endsWith(".html") ||
+        filePath.endsWith(`${path.sep}sw.js`) ||
+        filePath.endsWith(`${path.sep}registerSW.js`) ||
+        filePath.endsWith(".webmanifest")
+      ) {
         setHtmlNoStoreHeaders(res);
       } else if (
         filePath.includes(`${path.sep}assets${path.sep}`) ||
