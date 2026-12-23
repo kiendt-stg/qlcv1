@@ -267,7 +267,7 @@ table {
   position: sticky;
   left: 48px;
   z-index: 14;
-  box-shadow: 2px 0 8px -3px rgba(15, 23, 42, 0.08);
+  box-shadow: 1px 0 0 #e2e8f0;
 }
 .sticky-thead th.sticky-col-stt {
   z-index: 30;
@@ -278,7 +278,7 @@ table {
   z-index: 29;
   background-color: #f3f4f6;
   color: #1e293b;
-  box-shadow: 2px 0 8px -3px rgba(15, 23, 42, 0.1);
+  box-shadow: 1px 0 0 #cbd5e1;
 }
 
 /* Calm Enterprise Semantic Row Surfaces */
@@ -386,7 +386,6 @@ tr.row-billed-paid:hover td.sticky-col-customer {
   line-height: 1.3;
   color: inherit;
   font-weight: 500;
-  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 .cell-input:hover:not(:disabled) {
   background-color: rgba(255, 255, 255, 0.9);
@@ -1832,32 +1831,11 @@ body.dark-theme {
 /* Clean Card Styling (Card View) */
 .studio-card-item {
   border-radius: 16px;
-  contain: layout style;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
-  transition: border-color 140ms ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
 .dark-theme .studio-card-item {
-  box-shadow: 0 2px 8px -4px rgba(2, 6, 23, 0.45) !important;
-}
-
-/* Clean Table Row Focus Accent */
-.table-scroll-container tbody tr:hover {
-  box-shadow: inset 3px 0 0 #005aab;
-}
-
-.dark-theme .table-scroll-container tbody tr:hover {
-  box-shadow: inset 3px 0 0 #38bdf8;
-}
-
-.table-scroll-container tbody tr.data-row {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 44px;
-}
-
-.mobile-contract-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 156px;
+  box-shadow: 0 1px 4px rgba(2, 6, 23, 0.4) !important;
 }
 
 /* ============================================================================

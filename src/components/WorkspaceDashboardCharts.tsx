@@ -664,7 +664,7 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
             {hoveredPoint && (
               <div
                 role="status"
-                className="pointer-events-none absolute left-3 right-3 -top-2 -translate-y-full z-30 rounded-xl bg-slate-900/95 backdrop-blur-sm text-white px-3 py-2 shadow-xl border border-slate-700/80 text-[11px] tabular-nums"
+                className="pointer-events-none absolute left-3 right-3 -top-2 -translate-y-full z-30 rounded-xl bg-slate-900 text-white px-3 py-2 shadow-xl border border-slate-700/80 text-[11px] tabular-nums"
               >
                 <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-700/80">
                   <span className="font-bold text-sky-300">

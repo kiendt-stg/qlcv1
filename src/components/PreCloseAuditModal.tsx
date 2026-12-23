@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
-  Building2,
   CheckCircle2,
   Edit3,
   FileText,
@@ -28,7 +27,6 @@ interface PreCloseAuditModalProps {
   onEditRecord: (rec: ContractRecord) => void;
   onInspectRecord: (rec: ContractRecord) => void;
   onOpenPaymentNotice: (rec: ContractRecord) => void;
-  onOpenCustomer360: (rec: ContractRecord) => void;
   onToggleLockPeriod: (ym: string) => void | Promise<void>;
   onOpenPayslip: () => void;
 }
@@ -55,7 +53,6 @@ export const PreCloseAuditModal: React.FC<PreCloseAuditModalProps> = ({
   onEditRecord,
   onInspectRecord,
   onOpenPaymentNotice,
-  onOpenCustomer360,
   onToggleLockPeriod,
   onOpenPayslip,
 }) => {
@@ -93,7 +90,7 @@ export const PreCloseAuditModal: React.FC<PreCloseAuditModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[92] flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 bg-slate-900/65 z-[92] flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
@@ -274,11 +271,11 @@ export const PreCloseAuditModal: React.FC<PreCloseAuditModalProps> = ({
                             type="button"
                             onClick={() => {
                               onClose();
-                              onOpenCustomer360(issue.record);
+                              onInspectRecord(issue.record);
                             }}
                             className="inline-flex items-center gap-1 font-semibold text-[#005aab] hover:underline cursor-pointer"
                           >
-                            <Building2 className="w-3 h-3" />
+                            <PanelRightOpen className="w-3 h-3" />
                             <span>{issue.record.customerName || 'Khách hàng'}</span>
                           </button>
                           <span>·</span>

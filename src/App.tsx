@@ -6,8 +6,6 @@ import {
   BarChart3,
   BellRing,
   Bot,
-  Building2,
-  Calendar,
   CalendarCheck,
   CalendarRange,
   Camera,
@@ -19,7 +17,6 @@ import {
   ChevronUp,
   Contact,
   Download,
-  Edit3,
   Expand,
   FileCheck2,
   FileCode2,
@@ -40,14 +37,10 @@ import {
   Minimize2,
   Moon,
   Palette,
-  PanelRightOpen,
-  Paperclip,
   Pencil,
-  Phone,
   PieChart,
   PlusCircle,
   Printer,
-  QrCode,
   ReceiptText,
   Search,
   ShieldCheck,
@@ -191,10 +184,8 @@ import type {
   BackupRestoreMode,
   WorkspaceBackupPayload,
 } from './components/BackupSnapshotModal';
-import type { Customer360Target } from './components/Customer360Modal';
 import type { SaveCustomerDirectoryPayload } from './components/CustomerDirectoryModal';
 import type { DraftConversionPrefill } from './components/RecordModal';
-import type { RowContextMenuState } from './components/RowContextMenu';
 import type { AiHubTab, AiIntakeFormDraft } from './components/AiZaloIntakeView';
 import type {
   ApplyTaxFixOutcome,
@@ -236,9 +227,6 @@ const ContractDetailDrawer = lazyWithRetry(() =>
 );
 const ContractTemplatesView = lazyWithRetry(() =>
   import('./components/ContractTemplatesView').then((m) => ({ default: m.ContractTemplatesView }))
-);
-const Customer360Modal = lazyWithRetry(() =>
-  import('./components/Customer360Modal').then((m) => ({ default: m.Customer360Modal }))
 );
 const CustomerDirectoryModal = lazyWithRetry(() =>
   import('./components/CustomerDirectoryModal').then((m) => ({
@@ -293,9 +281,6 @@ const RecordModal = lazyWithRetry(() =>
 );
 const RenewalCenterModal = lazyWithRetry(() =>
   import('./components/RenewalCenterModal').then((m) => ({ default: m.RenewalCenterModal }))
-);
-const RowContextMenu = lazyWithRetry(() =>
-  import('./components/RowContextMenu').then((m) => ({ default: m.RowContextMenu }))
 );
 const SubAccountChatbotContractsModal = lazyWithRetry(() =>
   import('./components/SubAccountChatbotContractsModal').then((m) => ({
@@ -420,6 +405,7 @@ import {
   suggestNextContractNumber,
 } from './utils/formatters';
 import type { ParsedEInvoiceData } from './utils/invoiceParser';
+import { ContractCardItem, ContractTableRow } from './components/ContractListItems';
 
 function LazyViewFallback() {
   return (
@@ -460,270 +446,6 @@ function resolveMonthlyTargetValue(cloudVal?: number, ownerKey?: string): number
   if (Number.isFinite(def) && def > 0) return Math.round(def);
   return 30_000_000;
 }
-
-interface InlineTextCellProps {
-  value: string;
-  placeholder: string;
-  maxLength?: number;
-  disabled?: boolean;
-  title?: string;
-  className?: string;
-  onCommit: (nextVal: string) => void;
-  onDoubleClick?: () => string | void;
-}
-
-const InlineTextCell: React.FC<InlineTextCellProps> = ({
-  value,
-  placeholder,
-  maxLength,
-  disabled,
-  title,
-  className = '',
-  onCommit,
-  onDoubleClick,
-}) => {
-  const [draft, setDraft] = useState(value);
-  const isFocusedRef = useRef(false);
-
-  useEffect(() => {
-    if (!isFocusedRef.current) {
-      setDraft(value);
-    }
-  }, [value]);
-
-  const handleBlur = () => {
-    isFocusedRef.current = false;
-    if (draft !== value) {
-      onCommit(draft);
-    }
-  };
-
-  return (
-    <input
-      type="text"
-      value={draft}
-      placeholder={placeholder}
-      maxLength={maxLength}
-      disabled={disabled}
-      title={title}
-      onFocus={() => {
-        isFocusedRef.current = true;
-      }}
-      onChange={(e) => setDraft(e.target.value)}
-      onDoubleClick={(e) => {
-        if (disabled || !onDoubleClick) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const nextDraft = onDoubleClick();
-        if (typeof nextDraft === 'string') {
-          setDraft(nextDraft);
-        }
-      }}
-      onBlur={handleBlur}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          (e.currentTarget as HTMLInputElement).blur();
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          setDraft(value);
-          isFocusedRef.current = false;
-          (e.currentTarget as HTMLInputElement).blur();
-        }
-      }}
-      className={className}
-    />
-  );
-};
-
-interface InlineDateQuickCellProps {
-  isoValue: string;
-  placeholder?: string;
-  disabled?: boolean;
-  title?: string;
-  inputClassName?: string;
-  onCommit: (nextVal: string) => void;
-  onQuickToday?: () => string | void;
-}
-
-const InlineDateQuickCell: React.FC<InlineDateQuickCellProps> = ({
-  isoValue,
-  placeholder = 'dd/mm/yyyy',
-  disabled,
-  title,
-  inputClassName = '',
-  onCommit,
-  onQuickToday,
-}) => {
-  const formatted = isoValue ? formatDateVN(isoValue) : '';
-  const [draft, setDraft] = useState(formatted);
-  const isFocusedRef = useRef(false);
-
-  useEffect(() => {
-    if (!isFocusedRef.current) {
-      setDraft(formatted);
-    }
-  }, [formatted]);
-
-  const handleBlur = () => {
-    isFocusedRef.current = false;
-    if (draft !== formatted) {
-      onCommit(draft);
-    }
-  };
-
-  return (
-    <div className="relative flex items-center w-full">
-      <input
-        type="text"
-        inputMode="numeric"
-        value={draft}
-        placeholder={placeholder}
-        maxLength={10}
-        disabled={disabled}
-        title={title}
-        onFocus={() => {
-          isFocusedRef.current = true;
-        }}
-        onChange={(e) => setDraft(e.target.value)}
-        onDoubleClick={(e) => {
-          if (disabled || !onQuickToday) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const next = onQuickToday();
-          if (typeof next === 'string') setDraft(next);
-        }}
-        onBlur={handleBlur}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            (e.currentTarget as HTMLInputElement).blur();
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            setDraft(formatted);
-            isFocusedRef.current = false;
-            (e.currentTarget as HTMLInputElement).blur();
-          }
-        }}
-        className={`${inputClassName} pr-5`}
-      />
-      {!disabled && (
-        <label
-          title="Chọn ngày trực tiếp trên lịch"
-          onClick={(e) => e.stopPropagation()}
-          className="absolute right-1 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#005aab] cursor-pointer p-0.5 flex items-center justify-center"
-        >
-          <Calendar className="w-3 h-3" />
-          <input
-            type="date"
-            tabIndex={-1}
-            value={isoValue || ''}
-            onChange={(e) => {
-              const iso = e.target.value;
-              setDraft(iso ? formatDateVN(iso) : '');
-              onCommit(iso);
-            }}
-            className="sr-only"
-          />
-        </label>
-      )}
-    </div>
-  );
-};
-
-interface InlineNumberCellProps {
-  value: number;
-  disabled?: boolean;
-  min?: number;
-  max?: number;
-  step?: number | string;
-  formatThousands?: boolean;
-  allowEmptyClear?: boolean;
-  title?: string;
-  className?: string;
-  onCommit: (nextVal: string) => void;
-}
-
-const InlineNumberCell: React.FC<InlineNumberCellProps> = ({
-  value,
-  disabled,
-  min = 0,
-  max = 100,
-  step = '0.5',
-  formatThousands = false,
-  allowEmptyClear = false,
-  title,
-  className = '',
-  onCommit,
-}) => {
-  const [draft, setDraft] = useState(
-    formatThousands ? formatQtyVN(value) : String(value)
-  );
-  const isFocusedRef = useRef(false);
-
-  useEffect(() => {
-    if (!isFocusedRef.current) {
-      setDraft(formatThousands ? formatQtyVN(value) : String(value));
-    }
-  }, [value, formatThousands]);
-
-  return (
-    <input
-      type={formatThousands ? 'text' : 'number'}
-      inputMode={formatThousands ? 'numeric' : undefined}
-      step={formatThousands ? undefined : step}
-      min={formatThousands ? undefined : min}
-      max={formatThousands ? undefined : max}
-      title={title}
-      value={draft}
-      disabled={disabled}
-      onFocus={(e) => {
-        isFocusedRef.current = true;
-        if (formatThousands) {
-          e.currentTarget.select();
-        }
-      }}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        isFocusedRef.current = false;
-        if (formatThousands) {
-          if (allowEmptyClear && draft.trim() === '') {
-            setDraft(formatQtyVN(value));
-            onCommit('');
-            return;
-          }
-          const parsed = parseVnIntegerInput(draft, -1, 0);
-          if (parsed < min) {
-            setDraft(formatQtyVN(value));
-            if (draft.trim() !== '' && draft.trim() !== formatQtyVN(value)) {
-              onCommit(draft);
-            }
-          } else {
-            setDraft(formatQtyVN(parsed));
-            if (parsed !== value) {
-              onCommit(String(parsed));
-            }
-          }
-        } else {
-          if (draft.trim() === '') {
-            setDraft(String(value));
-            return;
-          }
-          if (draft !== String(value)) {
-            onCommit(draft);
-          }
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          (e.currentTarget as HTMLInputElement).blur();
-        }
-      }}
-      className={className}
-    />
-  );
-};
 
 export default function App() {
   // Auth & Workspace Owner State
@@ -773,7 +495,6 @@ export default function App() {
   const [accentPickerOpen, setAccentPickerOpen] = useState(false);
   const accentPickerRef = useRef<HTMLDivElement>(null);
   const [zenTableMode, setZenTableMode] = useState(false);
-  const [rowContextMenu, setRowContextMenu] = useState<RowContextMenuState | null>(null);
   const [displayMode, setDisplayMode] = useState<DisplayMode>(() => {
     const saved = safeStorage.getItem(DISPLAY_MODE_STORAGE_KEY);
     if (saved === 'card' || saved === 'table') return saved;
@@ -880,7 +601,7 @@ export default function App() {
   const [filterPaymentStatus, setFilterPaymentStatus] = useState('ALL');
   const [filterRenewalStatus, setFilterRenewalStatus] = useState('ALL');
   const deferredFilterKeyword = useDeferredValue(filterKeyword);
-  const [visibleRowLimit, setVisibleRowLimit] = useState(100);
+  const [visibleRowLimit, setVisibleRowLimit] = useState(50);
 
   const handleSelectPeriod = useCallback((ym: string) => {
     const normalized = ym === 'ALL' || /^\d{4}-\d{2}$/.test(ym) ? ym : 'ALL';
@@ -1012,7 +733,6 @@ export default function App() {
   const [wordExportRecord, setWordExportRecord] = useState<ContractRecord | null>(null);
   const [attachmentRecord, setAttachmentRecord] = useState<ContractRecord | null>(null);
   const [customerDirModalOpen, setCustomerDirModalOpen] = useState(false);
-  const [customer360Target, setCustomer360Target] = useState<Customer360Target | null>(null);
   const [preCloseAuditOpen, setPreCloseAuditOpen] = useState(false);
   const [backupSnapshotModalOpen, setBackupSnapshotModalOpen] = useState(false);
   const [authorModalOpen, setAuthorModalOpen] = useState(false);
@@ -1254,7 +974,6 @@ export default function App() {
         setToolsMenuOpen(false);
         setDashboardTargetEditOpen(false);
         setAccentPickerOpen(false);
-        setRowContextMenu(null);
         setZenTableMode(false);
       }
     };
@@ -1359,7 +1078,6 @@ export default function App() {
     setWordExportRecord(null);
     setAttachmentRecord(null);
     setCustomerDirModalOpen(false);
-    setCustomer360Target(null);
     setPreCloseAuditOpen(false);
     setBackupSnapshotModalOpen(false);
     setPrefillCustomerForModal(null);
@@ -2396,7 +2114,7 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    setVisibleRowLimit(100);
+    setVisibleRowLimit(50);
   }, [
     selectedPeriod,
     filterCarryOverOnly,
@@ -5375,18 +5093,97 @@ export default function App() {
     []
   );
 
-  const getRecordStatusTextClass = (hasInvoiceDate: boolean, isPaid: boolean) => {
-    if (!hasInvoiceDate && !isPaid) {
-      return 'text-rose-700';
-    }
-    if (!hasInvoiceDate && isPaid) {
-      return 'text-teal-700';
-    }
-    if (hasInvoiceDate && !isPaid) {
-      return 'text-amber-700';
-    }
-    return 'text-emerald-700';
+  // Stable row & card action handlers via ref so memoized table rows & cards skip re-renders when UI chrome/typing updates
+  const rowActionsRef = useRef({
+    handleOpenEditModal,
+    handleSttTouchEnd,
+    handleInlineFieldUpdate,
+    handlePaymentCodeClick,
+    handleOpenDetailDrawer: (id: string) => setDetailRecordId(id),
+    handleQuickFillTodayInvoiceDate,
+    handleQuickFillTodayPaymentDate,
+    handleToggleQuickPayment,
+    handleOpenNotice: (rec: ContractRecord) => setNoticeRecord(rec),
+    handleOpenWordExport: (rec: ContractRecord) => setWordExportRecord(rec),
+    handleOpenAttachments: (rec: ContractRecord) => setAttachmentRecord(rec),
+    handleDeleteRecord,
+    toggleMobileCard,
+    showToast,
+  });
+  rowActionsRef.current = {
+    handleOpenEditModal,
+    handleSttTouchEnd,
+    handleInlineFieldUpdate,
+    handlePaymentCodeClick,
+    handleOpenDetailDrawer: (id: string) => setDetailRecordId(id),
+    handleQuickFillTodayInvoiceDate,
+    handleQuickFillTodayPaymentDate,
+    handleToggleQuickPayment,
+    handleOpenNotice: (rec: ContractRecord) => setNoticeRecord(rec),
+    handleOpenWordExport: (rec: ContractRecord) => setWordExportRecord(rec),
+    handleOpenAttachments: (rec: ContractRecord) => setAttachmentRecord(rec),
+    handleDeleteRecord,
+    toggleMobileCard,
+    showToast,
   };
+
+  const stableRowOpenEditModal = useCallback(
+    (rec: ContractRecord) => rowActionsRef.current.handleOpenEditModal(rec),
+    []
+  );
+  const stableRowSttTouchEnd = useCallback(
+    (e: React.TouchEvent, rec: ContractRecord) => rowActionsRef.current.handleSttTouchEnd(e, rec),
+    []
+  );
+  const stableRowInlineUpdate = useCallback(
+    (id: string, field: keyof ContractRecord, val: string) => {
+      void rowActionsRef.current.handleInlineFieldUpdate(id, field, val);
+    },
+    []
+  );
+  const stableRowPaymentCodeClick = useCallback(
+    (rec: ContractRecord) => rowActionsRef.current.handlePaymentCodeClick(rec),
+    []
+  );
+  const stableRowOpenDetail = useCallback(
+    (id: string) => rowActionsRef.current.handleOpenDetailDrawer(id),
+    []
+  );
+  const stableRowQuickInvoiceDate = useCallback(
+    (rec: ContractRecord) => rowActionsRef.current.handleQuickFillTodayInvoiceDate(rec),
+    []
+  );
+  const stableRowQuickPaymentDate = useCallback(
+    (rec: ContractRecord) => rowActionsRef.current.handleQuickFillTodayPaymentDate(rec),
+    []
+  );
+  const stableRowToggleQuickPayment = useCallback((id: string) => {
+    void rowActionsRef.current.handleToggleQuickPayment(id);
+  }, []);
+  const stableRowOpenNotice = useCallback(
+    (rec: ContractRecord) => rowActionsRef.current.handleOpenNotice(rec),
+    []
+  );
+  const stableRowOpenWordExport = useCallback(
+    (rec: ContractRecord) => rowActionsRef.current.handleOpenWordExport(rec),
+    []
+  );
+  const stableRowOpenAttachments = useCallback(
+    (rec: ContractRecord) => rowActionsRef.current.handleOpenAttachments(rec),
+    []
+  );
+  const stableRowDeleteRecord = useCallback(
+    (rec: ContractRecord) => rowActionsRef.current.handleDeleteRecord(rec),
+    []
+  );
+  const stableCardToggleExpand = useCallback(
+    (id: string) => rowActionsRef.current.toggleMobileCard(id),
+    []
+  );
+  const stableRowShowToast = useCallback(
+    (msg: string, type?: ToastType) => rowActionsRef.current.showToast(msg, type),
+    []
+  );
 
   // KPI formatting helpers
   const kpiValueFormatters: Record<KpiMetricId, () => string> = {
@@ -8755,465 +8552,29 @@ export default function App() {
                     </tr>
                   ) : (
                     <>
-                      {visibleRecords.map((rec, index) => {
-                      const m = computeRecordMetrics(rec, selectedPeriod);
-                      const locked = isRecordLocked(rec, lockedPeriods);
-                      const canEditInv = canEditInvoiceDate(rec, lockedPeriods);
-                      const canEditPay = canEditPaymentDate(rec, lockedPeriods);
-                      const recServices = parseRecordServices(rec);
-                      const rInfo = computeRenewalInfo(rec);
-                      const hasInvoiceNo = Boolean(rec.invoiceNo && rec.invoiceNo.trim());
-                      const canShowPaymentQr = hasInvoiceNo && Boolean(rec.paymentCode && rec.paymentCode.trim());
-                      const originMonth = getRecordOriginMonth(rec);
-
-                      return (
-                        <tr
+                      {visibleRecords.map((rec, index) => (
+                        <ContractTableRow
                           key={rec.id}
-                          onContextMenu={(e) => {
-                            const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-                            if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-                            e.preventDefault();
-                            setRowContextMenu({
-                              x: e.clientX,
-                              y: e.clientY,
-                              record: rec,
-                              metrics: m,
-                              locked,
-                              canEditPayment: canEditPay,
-                            });
-                          }}
-                          className={`data-row ${m.rowClass} transition-colors`}
-                        >
-                          <td
-                            onDoubleClick={() => handleOpenEditModal(rec)}
-                            onTouchEnd={(e) => handleSttTouchEnd(e, rec)}
-                            title={
-                              locked
-                                ? 'Kỳ đã chốt sổ'
-                                : 'Chạm 2 lần vào STT để mở bảng chỉnh sửa hợp đồng'
-                            }
-                            className="sticky-col-stt px-2 py-2 text-center font-semibold border-r border-slate-200 select-none cursor-pointer group"
-                          >
-                            <div className="inline-flex items-center justify-center gap-1">
-                              <span className="inline-flex items-center justify-center min-w-[22px] px-1 py-0.5 rounded group-hover:bg-blue-600/10 group-hover:text-[#005aab] transition">
-                                {index + 1}
-                              </span>
-                              {locked && (
-                                <span title="Kỳ đã chốt sổ">
-                                  <Lock className="w-3 h-3 text-slate-500" />
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-2 py-2 2xl:px-2.5 whitespace-nowrap border-r border-slate-200">
-                            <div className="font-medium text-slate-900">{formatDateVN(rec.contractDate)}</div>
-                            <div
-                              className={`text-[10px] font-semibold mt-0.5 ${getRecordStatusTextClass(
-                                m.hasInvoiceDate,
-                                m.isPaid
-                              )}`}
-                            >
-                              {m.statusLabel}
-                            </div>
-                            {selectedPeriod !== 'ALL' &&
-                              m.periodRole === 'PRIOR_MONTH_UNPAID' && (
-                                <div
-                                  title="Chuyển tự động từ tháng trước do khách chưa thanh toán — xác nhận TT trong tháng này để tự tính Hoa hồng"
-                                  className="inline-block text-[9.5px] font-semibold text-amber-800 bg-amber-100 border border-amber-200 rounded px-1 py-0.5 mt-0.5"
-                                >
-                                  Tồn từ T{formatPeriodLabel(originMonth)}
-                                </div>
-                              )}
-                            {selectedPeriod !== 'ALL' &&
-                              m.hasInvoiceDate &&
-                              m.invoiceMonth === selectedPeriod &&
-                              m.contractMonth !== selectedPeriod && (
-                                <div className="text-[10px] font-medium text-indigo-700 mt-0.5">
-                                  Xuất HĐ kỳ {formatPeriodLabel(m.invoiceMonth)}
-                                </div>
-                              )}
-                            {selectedPeriod !== 'ALL' &&
-                              m.periodRole === 'PRIOR_MONTH_PAID_NOW' && (
-                                <div
-                                  title="Hợp đồng tháng trước đã thanh toán trong tháng này — Hoa hồng được tính vào kỳ này"
-                                  className="inline-block text-[9.5px] font-semibold text-purple-800 bg-purple-100 border border-purple-200 rounded px-1 py-0.5 mt-0.5"
-                                >
-                                  Thu từ T{formatPeriodLabel(m.invoiceMonth || m.contractMonth)} · Tính HH
-                                </div>
-                              )}
-                          </td>
-                          {!compactFocusMode && (
-                            <td className="px-2 py-2 border-r border-slate-200">
-                              <select
-                                value={rec.docStatus || 'Đủ hồ sơ'}
-                                disabled={locked}
-                                onChange={(e) =>
-                                  handleInlineFieldUpdate(rec.id, 'docStatus', e.target.value)
-                                }
-                                className="cell-input font-medium min-w-[110px]"
-                              >
-                                {docStatuses.map((st) => (
-                                  <option key={st} value={st}>
-                                    {st}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                          )}
-                          <td className="px-2 py-2 2xl:px-2.5 font-medium whitespace-nowrap border-r border-slate-200">
-                            {canShowPaymentQr ? (
-                              <button
-                                type="button"
-                                onClick={() => handlePaymentCodeClick(rec)}
-                                title={
-                                  m.isPaid
-                                    ? 'Khách đã thanh toán, không cần tạo mã'
-                                    : `Nhấn để tạo mã QR thanh toán SHB (Số HĐ: ${rec.invoiceNo})`
-                                }
-                                className={
-                                  m.isPaid
-                                    ? 'inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded hover:bg-emerald-50 text-emerald-700 border border-transparent hover:border-emerald-200 font-semibold transition cursor-pointer'
-                                    : 'inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-blue-50/60 hover:bg-[#005aab] text-[#005aab] hover:text-white border border-blue-200/70 hover:border-[#005aab] font-semibold transition cursor-pointer'
-                                }
-                              >
-                                <span className="font-mono text-[10.5px]">{rec.paymentCode}</span>
-                                {m.isPaid ? (
-                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                                ) : (
-                                  <QrCode className="w-3.5 h-3.5 shrink-0" />
-                                )}
-                              </button>
-                            ) : (
-                              <span className="font-mono text-[10.5px] text-slate-700 px-1.5">
-                                {rec.paymentCode || '-'}
-                              </span>
-                            )}
-                          </td>
-                          {!compactFocusMode && (
-                            <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200">
-                              {rec.subscriberCode}
-                            </td>
-                          )}
-                          <td
-                            title={recServices.length > 0 ? recServices.join(', ') : undefined}
-                            className="px-2 py-2 2xl:px-2.5 border-r border-slate-200 text-slate-700 font-medium min-w-[130px] max-w-[185px] leading-snug"
-                          >
-                            <div className="line-clamp-2">
-                              {recServices.length > 0 ? recServices.join(', ') : '-'}
-                            </div>
-                          </td>
-                          {!compactFocusMode && (
-                            <td className="px-2 py-2 2xl:px-2.5 font-mono text-[10.5px] font-medium whitespace-nowrap border-r border-slate-200 text-slate-700">
-                              {rec.taxId ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setCustomer360Target({
-                                      taxId: rec.taxId,
-                                      customerName: rec.customerName,
-                                    })
-                                  }
-                                  title="Mở hồ sơ tổng hợp 360° của khách hàng này"
-                                  className="hover:text-[#005aab] hover:underline cursor-pointer"
-                                >
-                                  {rec.taxId}
-                                </button>
-                              ) : (
-                                '-'
-                              )}
-                            </td>
-                          )}
-                          <td
-                            title={[rec.customerName, rec.note].filter(Boolean).join(' — ')}
-                            className="sticky-col-customer px-2 py-2 2xl:px-2.5 font-semibold border-r border-slate-200 text-slate-900 min-w-[180px] max-w-[260px] leading-snug"
-                          >
-                            <div className="flex items-start justify-between gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setDetailRecordId(rec.id)}
-                                title="Mở bảng chi tiết & cập nhật nhanh ở cạnh phải"
-                                className="group/cust flex-1 min-w-0 text-left flex items-start justify-between gap-1 cursor-pointer hover:text-[#005aab] transition-colors"
-                              >
-                                <span className="line-clamp-2 flex-1">{rec.customerName}</span>
-                                <PanelRightOpen className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400 opacity-0 group-hover/cust:opacity-100 group-hover/cust:text-[#005aab] transition-opacity" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCustomer360Target({
-                                    taxId: rec.taxId,
-                                    customerName: rec.customerName,
-                                  })
-                                }
-                                title="Mở Hồ sơ Khách hàng 360° (lịch sử hợp đồng, doanh thu, công nợ)"
-                                className="w-6 h-6 rounded-md text-slate-400 hover:text-[#005aab] hover:bg-blue-50 inline-flex items-center justify-center shrink-0 cursor-pointer"
-                              >
-                                <Building2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                            {compactFocusMode && rec.taxId && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setCustomer360Target({
-                                    taxId: rec.taxId,
-                                    customerName: rec.customerName,
-                                  })
-                                }
-                                title="Mở Hồ sơ Khách hàng 360°"
-                                className="text-[10px] font-mono font-normal text-slate-500 hover:text-[#005aab] hover:underline mt-0.5 block cursor-pointer"
-                              >
-                                MST: {rec.taxId}
-                              </button>
-                            )}
-                            {rec.note && (
-                              <div className="text-[10px] font-normal text-slate-500 mt-0.5 line-clamp-1">
-                                {rec.note}
-                              </div>
-                            )}
-                          </td>
-                          {!compactFocusMode && (
-                            <>
-                              <td
-                                title={rec.packageName || undefined}
-                                className="px-2 py-2 2xl:px-2.5 font-medium border-r border-slate-200 text-slate-700 min-w-[110px] max-w-[160px] leading-snug"
-                              >
-                                <div className="line-clamp-2">{rec.packageName || '-'}</div>
-                              </td>
-                              <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200 tabular-nums">
-                                {formatVND(m.unitFeePreTax)}
-                              </td>
-                              <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                                <InlineNumberCell
-                                  value={m.serviceQty}
-                                  min={1}
-                                  max={100000000}
-                                  step={1}
-                                  formatThousands
-                                  disabled={locked}
-                                  title={locked ? 'Kỳ đã chốt sổ' : 'Nhập số lượng dịch vụ khách hàng sử dụng (VD: 20.000 hoặc 100.000)'}
-                                  onCommit={(val) =>
-                                    handleInlineFieldUpdate(rec.id, 'serviceQty', val)
-                                  }
-                                  className="cell-input w-[90px] min-w-[82px] text-center font-semibold tabular-nums"
-                                />
-                              </td>
-                              <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200 tabular-nums">
-                                {formatVND(m.feePreTax)}
-                              </td>
-                            </>
-                          )}
-                          <td
-                            title={`Thuế ${m.taxRatePct}%: ${formatVND(m.serviceTaxAmount)} (Sửa thuế trong bảng chi tiết hoặc Sửa hợp đồng)`}
-                            className="px-2 py-2 2xl:px-2.5 text-right whitespace-nowrap border-r border-slate-200 tabular-nums"
-                          >
-                            <div className="font-bold text-[#005aab]">
-                              {formatVND(m.serviceAfterTax)}
-                            </div>
-                            {m.equipFeePreTax > 0 && (
-                              <div className="text-[10px] font-medium text-slate-500 mt-0.5">
-                                Gồm TB: {formatVND(m.feeAfterTax)}
-                              </div>
-                            )}
-                          </td>
-                          {!compactFocusMode && (
-                            <>
-                              <td className="px-2 py-2 2xl:px-2.5 text-right font-medium whitespace-nowrap border-r border-slate-200 tabular-nums">
-                                {formatVND(m.equipFeePreTax)}
-                              </td>
-                              <td className="px-2 py-2 text-center font-medium border-r border-slate-200">
-                                {m.equipQty}
-                              </td>
-                            </>
-                          )}
-                          <td
-                            title={!canEditInv ? 'Kỳ hóa đơn đã chốt sổ' : 'Nhập ngày, chọn lịch hoặc nháy đúp để điền hôm nay'}
-                            className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200"
-                          >
-                            <InlineDateQuickCell
-                              isoValue={rec.invoiceDate || ''}
-                              placeholder="dd/mm/yyyy"
-                              disabled={!canEditInv}
-                              title={!canEditInv ? 'Kỳ hóa đơn đã chốt sổ' : 'Nhập ngày, chọn lịch hoặc nháy đúp để điền hôm nay'}
-                              onQuickToday={() => handleQuickFillTodayInvoiceDate(rec)}
-                              onCommit={(val) =>
-                                handleInlineFieldUpdate(rec.id, 'invoiceDate', val)
-                              }
-                              inputClassName="cell-input w-[104px] text-center"
-                            />
-                          </td>
-                          <td className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200">
-                            <InlineTextCell
-                              value={rec.invoiceNo || ''}
-                              placeholder="Nhập số HĐ"
-                              disabled={!canEditInv}
-                              title={
-                                !canEditInv
-                                  ? 'Kỳ hóa đơn đã chốt sổ'
-                                  : 'Nhập trực tiếp số hóa đơn (tự điền ngày xuất HĐ nếu chưa có)'
-                              }
-                              onCommit={(val) => handleInlineFieldUpdate(rec.id, 'invoiceNo', val)}
-                              className="cell-input w-[92px] font-mono text-[11px]"
-                            />
-                          </td>
-                          <td
-                            title={!canEditPay ? 'Kỳ thanh toán đã chốt sổ' : 'Nhập ngày, chọn lịch hoặc nháy đúp để điền hôm nay'}
-                            className="px-1.5 py-2 whitespace-nowrap border-r border-slate-200"
-                          >
-                            <InlineDateQuickCell
-                              isoValue={rec.paymentDate || ''}
-                              placeholder="dd/mm/yyyy"
-                              disabled={!canEditPay}
-                              title={!canEditPay ? 'Kỳ thanh toán đã chốt sổ' : 'Nhập ngày, chọn lịch hoặc nháy đúp để điền hôm nay'}
-                              onQuickToday={() => handleQuickFillTodayPaymentDate(rec)}
-                              onCommit={(val) =>
-                                handleInlineFieldUpdate(rec.id, 'paymentDate', val)
-                              }
-                              inputClassName="cell-input w-[104px] text-center"
-                            />
-                          </td>
-                          <td className="px-2 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                            <button
-                              type="button"
-                              disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)}
-                              onClick={() => handleToggleQuickPayment(rec.id)}
-                              title={
-                                !canEditPay
-                                  ? 'Kỳ thanh toán đã chốt sổ'
-                                  : m.isPaid
-                                    ? 'Nhấn để chuyển về Chưa TT'
-                                    : selectedPeriod !== 'ALL'
-                                      ? `Nhấn để xác nhận Đã TT trong T${formatPeriodLabel(selectedPeriod)} (tự tính Hoa hồng)`
-                                      : 'Nhấn để xác nhận Đã TT hôm nay'
-                              }
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition ${
-                                !canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)
-                                  ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
-                                  : m.isPaid
-                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
-                                    : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border border-amber-300 cursor-pointer'
-                              }`}
-                            >
-                              {m.isPaid ? 'Đã TT' : 'Chưa TT'}
-                            </button>
-                          </td>
-                          {!compactFocusMode && (
-                            <>
-                              <td className="px-2.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                                {!rInfo.hasCycle ? (
-                                  <span className="text-[11px] text-slate-400">Không TH</span>
-                                ) : rInfo.status === 'EXPIRED' ? (
-                                  <div className="inline-flex flex-col items-center">
-                                    <span className="text-[10.5px] font-semibold text-rose-700">
-                                      Hết hạn ({Math.abs(rInfo.daysLeft ?? 0)}n)
-                                    </span>
-                                    <span className="text-[10px] text-slate-500 mt-0.5">
-                                      {rInfo.expiryVN}
-                                    </span>
-                                  </div>
-                                ) : rInfo.status === 'EXPIRING_60' ? (
-                                  <div className="inline-flex flex-col items-center">
-                                    <span className="text-[10.5px] font-semibold text-amber-700">
-                                      Còn {rInfo.daysLeft} ngày
-                                    </span>
-                                    <span className="text-[10px] text-slate-500 mt-0.5">
-                                      {rInfo.expiryVN}
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <div className="inline-flex flex-col items-center">
-                                    <span className="text-[10.5px] font-medium text-emerald-700">
-                                      {rec.cycleMonths}T · Còn {rInfo.daysLeft}n
-                                    </span>
-                                    <span className="text-[10px] text-slate-500 mt-0.5">
-                                      {rInfo.expiryVN}
-                                    </span>
-                                  </div>
-                                )}
-                              </td>
-                              <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                                <InlineNumberCell
-                                  value={Number(rec.unitSalaryPct) || 0}
-                                  disabled={locked}
-                                  onCommit={(val) =>
-                                    handleInlineFieldUpdate(rec.id, 'unitSalaryPct', val)
-                                  }
-                                  className="cell-input w-[44px] text-center font-semibold"
-                                />
-                              </td>
-                            </>
-                          )}
-                          <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
-                            {formatVND(m.unitSalaryAmount)}
-                          </td>
-                          {!compactFocusMode && (
-                            <td className="px-1.5 py-2 text-center whitespace-nowrap border-r border-slate-200">
-                              <InlineNumberCell
-                                value={Number(rec.commissionPct) || 0}
-                                disabled={locked}
-                                onCommit={(val) =>
-                                  handleInlineFieldUpdate(rec.id, 'commissionPct', val)
-                                }
-                                className="cell-input w-[44px] text-center font-semibold"
-                              />
-                            </td>
-                          )}
-                          <td className="px-2 py-2 2xl:px-2.5 text-right font-semibold whitespace-nowrap border-r border-slate-200">
-                            {formatVND(m.commissionAmount)}
-                          </td>
-                          <td className="px-2 py-2 text-center whitespace-nowrap">
-                            <div className="inline-flex items-center justify-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setNoticeRecord(rec)}
-                                title="Xuất Giấy báo phí / Đề nghị thanh toán A4"
-                                className="p-1.5 rounded-md bg-white hover:bg-[#005aab] text-[#005aab] hover:text-white border border-slate-200 transition cursor-pointer"
-                              >
-                                <FileText className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setWordExportRecord(rec)}
-                                title="Xuất Hợp đồng / Biên bản bàn giao Word (.docx)"
-                                className="p-1.5 rounded-md bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white border border-slate-200 transition cursor-pointer"
-                              >
-                                <FileSignature className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setAttachmentRecord(rec)}
-                                title={
-                                  (rec.attachments?.length || 0) > 0
-                                    ? `Xem / quản lý ${rec.attachments?.length} chứng từ (UNC)`
-                                    : 'Đính kèm ảnh chuyển khoản (UNC) / chứng từ'
-                                }
-                                className={`inline-flex items-center gap-0.5 p-1.5 rounded-md border transition cursor-pointer ${
-                                  (rec.attachments?.length || 0) > 0
-                                    ? 'bg-white hover:bg-[#005aab] text-[#005aab] hover:text-white border-slate-200'
-                                    : 'bg-white hover:bg-slate-100 text-slate-500 border-slate-200'
-                                }`}
-                              >
-                                <Paperclip className="w-3.5 h-3.5" />
-                                {(rec.attachments?.length || 0) > 0 && (
-                                  <span className="text-[10px] font-bold tabular-nums">
-                                    {rec.attachments?.length}
-                                  </span>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={locked}
-                                onClick={() => handleDeleteRecord(rec)}
-                                className="p-1.5 rounded-md bg-white hover:bg-red-600 text-red-600 hover:text-white border border-slate-200 transition cursor-pointer disabled:opacity-40"
-                                title="Xóa hợp đồng"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                          rec={rec}
+                          index={index}
+                          selectedPeriod={selectedPeriod}
+                          compactFocusMode={compactFocusMode}
+                          docStatuses={docStatuses}
+                          lockedPeriods={lockedPeriods}
+                          onOpenEditModal={stableRowOpenEditModal}
+                          onSttTouchEnd={stableRowSttTouchEnd}
+                          onInlineFieldUpdate={stableRowInlineUpdate}
+                          onPaymentCodeClick={stableRowPaymentCodeClick}
+                          onOpenDetailDrawer={stableRowOpenDetail}
+                          onQuickFillTodayInvoiceDate={stableRowQuickInvoiceDate}
+                          onQuickFillTodayPaymentDate={stableRowQuickPaymentDate}
+                          onToggleQuickPayment={stableRowToggleQuickPayment}
+                          onOpenNotice={stableRowOpenNotice}
+                          onOpenWordExport={stableRowOpenWordExport}
+                          onOpenAttachments={stableRowOpenAttachments}
+                          onDeleteRecord={stableRowDeleteRecord}
+                        />
+                      ))}
                       {filteredRecords.length > visibleRecords.length && (
                         <tr>
                           <td
@@ -9227,10 +8588,10 @@ export default function App() {
                               </span>
                               <button
                                 type="button"
-                                onClick={() => setVisibleRowLimit((n) => n + 100)}
+                                onClick={() => setVisibleRowLimit((n) => n + 50)}
                                 className="h-7 px-3 rounded-md bg-white hover:bg-blue-50 border border-slate-300 text-[#005aab] font-semibold cursor-pointer"
                               >
-                                Xem thêm +100
+                                Xem thêm +50
                               </button>
                               <button
                                 type="button"
@@ -9423,311 +8784,29 @@ export default function App() {
                   )}
                 </div>
               ) : (
-                visibleRecords.map((rec, index) => {
-                  const m = computeRecordMetrics(rec, selectedPeriod);
-                  const locked = isRecordLocked(rec, lockedPeriods);
-                  const canEditInv = canEditInvoiceDate(rec, lockedPeriods);
-                  const canEditPay = canEditPaymentDate(rec, lockedPeriods);
-                  const originMonth = getRecordOriginMonth(rec);
-                  const recServices = parseRecordServices(rec);
-                  const rInfo = computeRenewalInfo(rec);
-                  const hasInvoiceNo = Boolean(rec.invoiceNo && rec.invoiceNo.trim());
-                  const hasPaymentCode = Boolean(rec.paymentCode && rec.paymentCode.trim());
-                  const customerPhoneNum = resolveCustomerPhone(rec);
-                  const telHref = customerPhoneNum
-                    ? `tel:${customerPhoneNum.replace(/[^\d+]/g, '')}`
-                    : '';
-                  const isExpanded = Boolean(expandedCardIds[rec.id]);
-                  const serviceSummary =
-                    recServices.length > 1
-                      ? `${recServices[0]} +${recServices.length - 1}`
-                      : recServices[0] || 'Chưa chọn dịch vụ';
-
-                  return (
-                    <div
-                      key={rec.id}
-                      className={`mobile-contract-card studio-card-item p-3 sm:p-3.5 border space-y-2.5 h-full ${m.cardClass}`}
-                    >
-                      {/* Compact Header Row: Meta + Customer Name + Amount */}
-                      <div className="flex items-start justify-between gap-2 font-sans tabular-nums">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditModal(rec)}
-                              title={locked ? 'Kỳ đã chốt sổ' : 'Chạm để mở chỉnh sửa'}
-                              className="font-mono font-semibold text-slate-700 hover:text-[#005aab] cursor-pointer"
-                            >
-                              #{index + 1}
-                            </button>
-                            <span>·</span>
-                            <span className="font-medium text-slate-700">
-                              {formatDateVN(rec.contractDate)}
-                            </span>
-                            <span>·</span>
-                            <span
-                              className={`font-semibold ${getRecordStatusTextClass(
-                                m.hasInvoiceDate,
-                                m.isPaid
-                              )}`}
-                            >
-                              {m.statusLabel}
-                            </span>
-                            {selectedPeriod !== 'ALL' && m.periodRole === 'PRIOR_MONTH_UNPAID' && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-semibold">
-                                Tồn từ T{formatPeriodLabel(originMonth)}
-                              </span>
-                            )}
-                            {selectedPeriod !== 'ALL' && m.periodRole === 'PRIOR_MONTH_PAID_NOW' && (
-                              <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-semibold">
-                                Thu từ T{formatPeriodLabel(m.invoiceMonth || m.contractMonth)} · HH
-                              </span>
-                            )}
-                            {locked && <Lock className="w-3 h-3 text-slate-400" />}
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => setDetailRecordId(rec.id)}
-                            title="Mở bảng chi tiết hợp đồng"
-                            className="text-left block w-full text-[13.5px] font-bold text-slate-900 hover:text-[#005aab] mt-0.5 leading-snug cursor-pointer"
-                          >
-                            {rec.customerName}
-                          </button>
-
-                          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
-                            <span className="truncate">
-                              {serviceSummary}
-                              {rec.taxId ? ` · MST ${rec.taxId}` : ''}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCustomer360Target({
-                                  taxId: rec.taxId,
-                                  customerName: rec.customerName,
-                                })
-                              }
-                              title="Xem Hồ sơ Khách hàng 360°"
-                              className="text-[10.5px] font-semibold text-[#005aab] hover:underline shrink-0 cursor-pointer"
-                            >
-                              · 360°
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          <div className="font-bold text-[13.5px] text-[#005aab] leading-tight">
-                            {formatVND(m.serviceAfterTax)}
-                          </div>
-                          <div className="text-[10.5px] font-semibold text-emerald-700 mt-0.5">
-                            TN: {formatVND(m.netIncomeAmount)}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Inline Quick Edit: Số HĐ & Ngày thanh toán directly on card */}
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-[11px] tabular-nums">
-                        <div>
-                          <div className="text-[10px] font-medium text-slate-500 mb-0.5">
-                            Số hóa đơn
-                          </div>
-                          <InlineTextCell
-                            value={rec.invoiceNo || ''}
-                            placeholder="Nhập số HĐ"
-                            disabled={!canEditInv}
-                            onCommit={(val) => handleInlineFieldUpdate(rec.id, 'invoiceNo', val)}
-                            className="cell-input w-full h-8 px-2 font-mono text-[11.5px] bg-white"
-                          />
-                        </div>
-                        <div>
-                          <div className="text-[10px] font-medium text-slate-500 mb-0.5">
-                            Ngày thanh toán
-                          </div>
-                          <InlineDateQuickCell
-                            isoValue={rec.paymentDate || ''}
-                            placeholder="dd/mm/yyyy"
-                            disabled={!canEditPay}
-                            onQuickToday={() => handleQuickFillTodayPaymentDate(rec)}
-                            onCommit={(val) =>
-                              handleInlineFieldUpdate(rec.id, 'paymentDate', val)
-                            }
-                            inputClassName="cell-input w-full h-8 px-2 text-[11.5px] bg-white"
-                          />
-                        </div>
-                      </div>
-
-                      {/* 1-Tap Field Action Bar: Đã thu | VietQR | Gọi | Chi tiết */}
-                      <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-100">
-                        <button
-                          type="button"
-                          disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)}
-                          onClick={() => handleToggleQuickPayment(rec.id)}
-                          className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1 transition ${
-                            !canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)
-                              ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
-                              : m.isPaid
-                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
-                                : 'bg-amber-50 hover:bg-amber-500 text-amber-800 hover:text-white border border-amber-300 cursor-pointer'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>{m.isPaid ? 'Đã thu' : 'Thu tiền'}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!hasPaymentCode || !hasInvoiceNo) {
-                              showToast(
-                                !hasPaymentCode
-                                  ? 'Hợp đồng chưa có Mã thanh toán để tạo mã VietQR.'
-                                  : 'Vui lòng nhập Số hóa đơn ở ô trên để mở mã VietQR.',
-                                'warning'
-                              );
-                              return;
-                            }
-                            handlePaymentCodeClick(rec);
-                          }}
-                          className={`min-h-[38px] px-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
-                            hasPaymentCode && hasInvoiceNo && !m.isPaid
-                              ? 'bg-blue-50 hover:bg-[#005aab] text-[#005aab] hover:text-white border-blue-200'
-                              : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
-                          }`}
-                        >
-                          <QrCode className="w-3.5 h-3.5 shrink-0" />
-                          <span>VietQR</span>
-                        </button>
-
-                        {telHref ? (
-                          <a
-                            href={telHref}
-                            title={`Gọi khách hàng: ${customerPhoneNum}`}
-                            className="min-h-[38px] px-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
-                          >
-                            <Phone className="w-3.5 h-3.5 shrink-0" />
-                            <span>Gọi</span>
-                          </a>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              showToast(
-                                'Khách hàng chưa lưu SĐT. Đang mở chỉnh sửa để bổ sung SĐT.',
-                                'info'
-                              );
-                              handleOpenEditModal(rec);
-                            }}
-                            className="min-h-[38px] px-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-500 border border-slate-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                          >
-                            <Phone className="w-3.5 h-3.5 shrink-0" />
-                            <span>Gọi</span>
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => toggleMobileCard(rec.id)}
-                          aria-expanded={isExpanded}
-                          className="min-h-[38px] px-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <span>{isExpanded ? 'Gọn' : 'Thêm'}</span>
-                          {isExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                          )}
-                        </button>
-                      </div>
-
-                      {/* Expandable Full Details & Secondary Document Actions */}
-                      {isExpanded && (
-                        <div className="pt-2.5 border-t border-slate-100 text-[11px] tabular-nums space-y-2.5">
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <div className="text-[10px] text-slate-500">Trước thuế (SL: {formatQtyVN(m.serviceQty)})</div>
-                              <div className="font-semibold text-slate-800">{formatVND(m.feePreTax)}</div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Mã thanh toán</div>
-                              <div className="font-mono font-medium text-slate-800 truncate">{rec.paymentCode || '-'}</div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Ngày xuất HĐ</div>
-                              <div className="font-medium text-slate-800">
-                                {rec.invoiceDate ? formatDateVN(rec.invoiceDate) : 'Chưa xuất HĐ'}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Chu kỳ / Hết hạn</div>
-                              <div className="font-medium text-slate-800">
-                                {rInfo.hasCycle ? `${rec.cycleMonths}T · ${rInfo.expiryVN}` : 'Không thời hạn'}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">SĐT liên hệ</div>
-                              <div className="font-medium text-slate-800">{customerPhoneNum || 'Chưa lưu'}</div>
-                            </div>
-                            <div>
-                              <div className="text-[10px] text-slate-500">Hồ sơ</div>
-                              <div className="font-medium text-slate-800">{rec.docStatus || 'Đủ hồ sơ'}</div>
-                            </div>
-                          </div>
-
-                          {rec.note && (
-                            <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
-                              Ghi chú: {rec.note}
-                            </div>
-                          )}
-
-                          <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
-                            <button
-                              type="button"
-                              onClick={() => setNoticeRecord(rec)}
-                              className="h-8 px-2.5 rounded-md bg-white text-[#005aab] hover:bg-blue-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <FileText className="w-3.5 h-3.5" />
-                              <span>Giấy báo phí</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setWordExportRecord(rec)}
-                              className="h-8 px-2.5 rounded-md bg-white text-indigo-700 hover:bg-indigo-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <FileSignature className="w-3.5 h-3.5" />
-                              <span>Word HĐ</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setAttachmentRecord(rec)}
-                              className="h-8 px-2.5 rounded-md bg-white text-slate-700 hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Paperclip className="w-3.5 h-3.5" />
-                              <span>UNC ({rec.attachments?.length || 0})</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditModal(rec)}
-                              className="h-8 px-2.5 rounded-md bg-white text-slate-700 hover:text-[#005aab] border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                              <span>Sửa</span>
-                            </button>
-                            {!locked && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteRecord(rec)}
-                                className="h-8 px-2 rounded-md bg-white text-red-600 hover:bg-red-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
+                visibleRecords.map((rec, index) => (
+                  <ContractCardItem
+                    key={rec.id}
+                    rec={rec}
+                    index={index}
+                    selectedPeriod={selectedPeriod}
+                    lockedPeriods={lockedPeriods}
+                    customerPhone={resolveCustomerPhone(rec)}
+                    isExpanded={Boolean(expandedCardIds[rec.id])}
+                    onOpenEditModal={stableRowOpenEditModal}
+                    onOpenDetailDrawer={stableRowOpenDetail}
+                    onInlineFieldUpdate={stableRowInlineUpdate}
+                    onQuickFillTodayPaymentDate={stableRowQuickPaymentDate}
+                    onToggleQuickPayment={stableRowToggleQuickPayment}
+                    onPaymentCodeClick={stableRowPaymentCodeClick}
+                    onToggleExpand={stableCardToggleExpand}
+                    onOpenNotice={stableRowOpenNotice}
+                    onOpenWordExport={stableRowOpenWordExport}
+                    onOpenAttachments={stableRowOpenAttachments}
+                    onDeleteRecord={stableRowDeleteRecord}
+                    showToast={stableRowShowToast}
+                  />
+                ))
               )}
             </div>
 
@@ -9739,10 +8818,10 @@ export default function App() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setVisibleRowLimit((n) => n + 100)}
+                  onClick={() => setVisibleRowLimit((n) => n + 50)}
                   className="h-8 px-3 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#005aab] font-semibold cursor-pointer"
                 >
-                  Xem thêm +100
+                  Xem thêm +50
                 </button>
                 <button
                   type="button"
@@ -10135,29 +9214,7 @@ export default function App() {
         onDeleteSavedCustomer={handleDeleteSavedCustomer}
         onCreateContractFromCustomer={handleCreateContractFromCustomer}
         onExportDraftContractForCustomer={handleExportDraftContractForCustomer}
-        onOpenCustomer360={(item) => {
-          setCustomerDirModalOpen(false);
-          setCustomer360Target({ taxId: item.taxId, customerName: item.customerName });
-        }}
         onOpenAiTaxCheck={() => handleOpenAiAssistantTab('taxCheck')}
-        showToast={showToast}
-      />
-      )}
-
-      {Boolean(customer360Target) && (
-      <Customer360Modal
-        target={customer360Target}
-        records={records}
-        savedCustomers={savedCustomers}
-        availableServices={services}
-        lockedPeriods={lockedPeriods}
-        onClose={() => setCustomer360Target(null)}
-        onCreateContractForCustomer={handleCreateContractFromCustomer}
-        onInspectRecord={(rec) => setDetailRecordId(rec.id)}
-        onEditRecord={handleOpenEditModal}
-        onOpenPaymentNotice={(rec) => setNoticeRecord(rec)}
-        onOpenQr={(rec) => setQrRecord(rec)}
-        onToggleQuickPayment={handleToggleQuickPayment}
         showToast={showToast}
       />
       )}
@@ -10172,9 +9229,6 @@ export default function App() {
         onEditRecord={handleOpenEditModal}
         onInspectRecord={(rec) => setDetailRecordId(rec.id)}
         onOpenPaymentNotice={(rec) => setNoticeRecord(rec)}
-        onOpenCustomer360={(rec) =>
-          setCustomer360Target({ taxId: rec.taxId, customerName: rec.customerName })
-        }
         onToggleLockPeriod={handleToggleLockPeriod}
         onOpenPayslip={() => setPayslipModalOpen(true)}
       />
@@ -10234,10 +9288,6 @@ export default function App() {
         onOpenPaymentNotice={(rec) => setNoticeRecord(rec)}
         onOpenWordExport={(rec) => setWordExportRecord(rec)}
         onOpenAttachments={(rec) => setAttachmentRecord(rec)}
-        onOpenCustomer360={(rec) => {
-          setDetailRecordId(null);
-          setCustomer360Target({ taxId: rec.taxId, customerName: rec.customerName });
-        }}
         onDeleteRecord={handleDeleteRecord}
         showToast={showToast}
       />
@@ -10318,25 +9368,6 @@ export default function App() {
         />
       )}
 
-      {Boolean(rowContextMenu) && (
-      <RowContextMenu
-        menu={rowContextMenu}
-        onClose={() => setRowContextMenu(null)}
-        onTogglePaidToday={(rec, currentlyPaid) => {
-          void handleInlineFieldUpdate(rec.id, 'paymentDate', currentlyPaid ? '' : getTodayISODate());
-        }}
-        onOpenNotice={(rec) => setNoticeRecord(rec)}
-        onOpenVietQr={(rec) => handlePaymentCodeClick(rec)}
-        onOpenCustomer360={(rec) =>
-          setCustomer360Target({ taxId: rec.taxId, customerName: rec.customerName })
-        }
-        onOpenDetailDrawer={(rec) => setDetailRecordId(rec.id)}
-        onOpenWordExport={(rec) => setWordExportRecord(rec)}
-        onOpenAttachments={(rec) => setAttachmentRecord(rec)}
-        onOpenEditModal={(rec) => handleOpenEditModal(rec)}
-        onDeleteRecord={(rec) => handleDeleteRecord(rec)}
-      />
-      )}
       </Suspense>
 
       {Boolean(activeUsername && !isRestoringSession) && !isZenTableActive && (

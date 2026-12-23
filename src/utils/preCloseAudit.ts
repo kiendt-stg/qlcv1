@@ -277,7 +277,7 @@ export function runPreCloseAudit(
         severity: 'warning',
         categoryLabel: 'Thiếu MST / SĐT',
         title: `Thiếu ${missingParts}`,
-        detail: `Bổ sung đầy đủ MST và SĐT giúp xuất giấy báo phí, tra cứu hồ sơ 360° và gọi nhắc nợ nhanh 1 chạm.`,
+        detail: `Bổ sung đầy đủ MST và SĐT giúp xuất giấy báo phí, tra cứu hồ sơ và gọi nhắc nợ nhanh 1 chạm.`,
         record: rec,
         amountAfterTax: m.feeAfterTax,
       });
