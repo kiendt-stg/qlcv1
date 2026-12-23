@@ -18,6 +18,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import vnptAbstractEcosystemImg from '../assets/images/vnpt_abstract_ecosystem_1797989148843.jpg';
 import {
   ACCENT_THEME_OPTIONS,
   ADMIN_SUPPORT_PHONE,
@@ -35,6 +36,7 @@ import {
   fetchUserByUsername,
   findActiveUsersByPhone,
   getOrCreateDemoAccount,
+  safeStorage,
   saveFullUserData,
 } from '../services/storage';
 import { AccentTheme, ThemeMode, UserAccountData } from '../types';
@@ -45,6 +47,39 @@ import {
   normalizePhoneVN,
 } from '../utils/formatters';
 import { VnptLogo } from './VnptLogo';
+
+const REMEMBERED_USERNAME_STORAGE_KEY = 'vnpt_remembered_username_v1';
+
+const AUTH_FEATURE_HIGHLIGHTS: Array<{
+  index: string;
+  title: string;
+  description: string;
+}> = [
+  {
+    index: '01',
+    title: 'Hợp đồng số & Công nợ',
+    description:
+      'Theo dõi trọn vòng đời VNPT-CA, Hóa đơn điện tử, Giáo dục số, Chính quyền số và nhắc gia hạn.',
+  },
+  {
+    index: '02',
+    title: 'Trợ lý AI & Telegram Bot',
+    description:
+      'Bóc tách đơn Zalo, đọc CCCD/GPKD, hóa đơn XML/PDF và đồng bộ cảnh báo qua Telegram.',
+  },
+  {
+    index: '03',
+    title: 'Mẫu Word & Google Drive',
+    description:
+      'Trộn biến hợp đồng Word, lập báo giá nhanh và lưu trữ trực tiếp lên Google Drive.',
+  },
+  {
+    index: '04',
+    title: 'VietQR & Phiếu lương A4',
+    description:
+      'Tạo mã VietQR thu cước tức thì, in phiếu lương A4 và tách biệt dữ liệu từng nhân viên.',
+  },
+];
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserAccountData) => Promise<void> | void;
@@ -69,9 +104,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [registerLimitReached, setRegisterLimitReached] = useState(false);
 
-  const [loginUsername, setLoginUsername] = useState('');
+  const [loginUsername, setLoginUsername] = useState(() => {
+    try {
+      return String(safeStorage.getItem(REMEMBERED_USERNAME_STORAGE_KEY) || '').trim();
+    } catch {
+      return '';
+    }
+  });
+  const [rememberUsername, setRememberUsername] = useState(() => {
+    try {
+      return Boolean(safeStorage.getItem(REMEMBERED_USERNAME_STORAGE_KEY));
+    } catch {
+      return true;
+    }
+  });
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [loginLoading, setLoginLoading] = useState(false);
 
   const [regUsername, setRegUsername] = useState('');
@@ -101,6 +150,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   } | null>(null);
   const [copiedIssuedPwd, setCopiedIssuedPwd] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [copiedSupportPhone, setCopiedSupportPhone] = useState(false);
 
   const isDark = themeMode === 'dark';
 
@@ -241,6 +292,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           lockedAt: '',
           lockedUntil: '',
         };
+      }
+
+      if (rememberUsername) {
+        safeStorage.setItem(REMEMBERED_USERNAME_STORAGE_KEY, uname);
+      } else {
+        safeStorage.removeItem(REMEMBERED_USERNAME_STORAGE_KEY);
       }
 
       void appendAuditLog(uname, {
@@ -490,6 +547,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
+  const handleCopySupportPhone = async () => {
+    try {
+      await navigator.clipboard.writeText(ADMIN_SUPPORT_PHONE);
+      setCopiedSupportPhone(true);
+      window.setTimeout(() => setCopiedSupportPhone(false), 2000);
+    } catch {
+      setCopiedSupportPhone(false);
+    }
+  };
+
   const inputClass = isDark
     ? 'w-full h-10 px-3 rounded-lg bg-[#0d1422] border border-[#2a3850] text-slate-100 placeholder:text-slate-500 text-sm outline-none transition-colors focus:border-[var(--accent-text)]'
     : 'w-full h-10 px-3 rounded-lg bg-slate-50 border border-slate-300 text-slate-900 placeholder:text-slate-400 text-sm outline-none transition-colors focus:bg-white focus:border-[var(--accent-primary)]';
@@ -513,424 +580,662 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }}
       />
 
-      {/* Top Utility Bar: Brand Hint + Accent Swatches + Light/Dark Toggle */}
-      <div className="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-2 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className={`w-8 h-8 rounded-lg border flex items-center justify-center p-1 shrink-0 ${
-              isDark ? 'bg-white border-slate-700' : 'bg-white border-slate-200 shadow-2xs'
-            }`}
-          >
-            <VnptLogo />
-          </div>
-          <div className="min-w-0">
-            <div className="text-xs font-bold tracking-tight truncate">VNPT Ngã Năm</div>
+      {/* Top Bar: Clean 2-Edge Utility Header */}
+      <header
+        className={`relative z-10 border-b ${
+          isDark ? 'bg-[#0e1525] border-[#1f2b3f]' : 'bg-white border-slate-200/85'
+        }`}
+      >
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-500'}`}
+              className={`w-8 h-8 rounded-lg border flex items-center justify-center p-1 shrink-0 ${
+                isDark ? 'bg-white border-slate-700' : 'bg-white border-slate-200'
+              }`}
             >
-              Viễn Thông Cần Thơ
+              <VnptLogo />
             </div>
+            <span className="text-sm font-bold tracking-tight whitespace-nowrap truncate">
+              Quản Lý Công Việc VNPT
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {onChangeAccentTheme && (
+              <div
+                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+                  isDark
+                    ? 'bg-[#111827] border-[#243044]'
+                    : 'bg-slate-50 border-slate-200'
+                }`}
+                role="group"
+                aria-label="Chọn tông màu chủ đạo"
+              >
+                {ACCENT_THEME_OPTIONS.map((opt) => {
+                  const active = accentTheme === opt.id;
+                  const dotColor = isDark ? opt.swatchDark : opt.swatch;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeAccentTheme(opt.id)}
+                      title={`${opt.label} — ${opt.description}`}
+                      aria-label={`Tông màu ${opt.label}`}
+                      aria-pressed={active}
+                      className={`w-5 h-5 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
+                        active
+                          ? 'scale-110 ring-2 ring-offset-1 ring-slate-400'
+                          : 'opacity-75 hover:opacity-100'
+                      }`}
+                      style={{ backgroundColor: dotColor }}
+                    >
+                      {active && <Check className="w-3 h-3 text-white stroke-[3]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {onToggleThemeMode && (
+              <button
+                type="button"
+                onClick={onToggleThemeMode}
+                title={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
+                aria-label="Chuyển đổi giao diện Sáng hoặc Tối"
+                className={`h-8 px-3 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                  isDark
+                    ? 'bg-[#111827] border-[#243044] text-amber-300 hover:bg-[#192336]'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{isDark ? 'Giao diện Sáng' : 'Giao diện Tối'}</span>
+              </button>
+            )}
           </div>
         </div>
+      </header>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {onChangeAccentTheme && (
+      {/* Main Executive 2-Column Workspace Portal */}
+      <main className="max-w-[1160px] mx-auto px-4 sm:px-6 py-4 sm:py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+          {/* LEFT COLUMN (Desktop) / SECONDARY (Mobile): VNPT Abstract Ecosystem + Core Capabilities */}
+          <section className="order-2 lg:order-1 lg:col-span-7 flex flex-col gap-4 min-w-0">
+            {/* VNPT Abstract Digital Transformation Hero Banner */}
             <div
-              className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border ${
+              className={`relative rounded-2xl overflow-hidden border min-h-[245px] sm:min-h-[285px] lg:min-h-[305px] flex flex-col justify-between ${
+                isDark ? 'border-[#243044] bg-[#041836]' : 'border-slate-200/90 bg-[#041c42]'
+              }`}
+            >
+              {!heroImgFailed ? (
+                <img
+                  src={vnptAbstractEcosystemImg}
+                  alt="Minh họa trừu tượng hệ sinh thái số VNPT gồm Hóa đơn điện tử, Chữ ký số, Giáo dục số và Chính quyền số"
+                  referrerPolicy="no-referrer"
+                  onError={() => setHeroImgFailed(true)}
+                  className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center"
+                />
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(135deg, #031938 0%, #005aab 55%, #0284c7 100%)',
+                  }}
+                />
+              )}
+
+              {/* Measured Scrim: keeps upper/center abstract glass icons vivid while ensuring bottom text legibility */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background: isDark
+                    ? 'linear-gradient(180deg, rgba(3, 14, 34, 0.36) 0%, rgba(3, 14, 34, 0.08) 44%, rgba(3, 13, 30, 0.92) 84%, rgba(3, 12, 28, 0.97) 100%)'
+                    : 'linear-gradient(180deg, rgba(3, 16, 40, 0.32) 0%, rgba(3, 16, 40, 0.05) 46%, rgba(3, 16, 40, 0.9) 85%, rgba(2, 14, 34, 0.96) 100%)',
+                }}
+              />
+
+              {/* Top Row: Official Unit Identity */}
+              <div className="relative z-10 px-4 sm:px-5 pt-3.5 sm:pt-4 flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-white p-1 flex items-center justify-center shrink-0">
+                  <VnptLogo />
+                </div>
+                <div className="min-w-0 text-white">
+                  <div className="text-xs font-bold leading-tight truncate">
+                    Viễn Thông Cần Thơ · VNPT Ngã Năm
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom Row: Concise Headline + Abstract Pillars */}
+              <div className="relative z-10 px-4 sm:px-5 pb-4 pt-24 sm:pt-28 text-white">
+                <h1 className="text-lg sm:text-xl font-extrabold tracking-tight leading-snug max-w-xl [text-wrap:balance]">
+                  Nền tảng Quản lý Công việc &amp; Dịch vụ số VNPT
+                </h1>
+                <div className="mt-2.5 pt-2.5 border-t border-white/15 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-sky-100/90 font-medium">
+                  <span>Hóa đơn điện tử</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Chữ ký số VNPT-CA</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Giáo dục số vnEdu</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Chính quyền số</span>
+                  <span aria-hidden="true">·</span>
+                  <span>VNPT Cloud</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Structured Feature Highlights Panel */}
+            <div
+              className={`flex-1 rounded-2xl border overflow-hidden flex flex-col ${
                 isDark
                   ? 'bg-[#111827] border-[#243044]'
-                  : 'bg-white border-slate-200 shadow-2xs'
-              }`}
-              role="group"
-              aria-label="Chọn tông màu chủ đạo"
-            >
-              {ACCENT_THEME_OPTIONS.map((opt) => {
-                const active = accentTheme === opt.id;
-                const dotColor = isDark ? opt.swatchDark : opt.swatch;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onChangeAccentTheme(opt.id)}
-                    title={`${opt.label} — ${opt.description}`}
-                    aria-label={`Tông màu ${opt.label}`}
-                    aria-pressed={active}
-                    className={`w-5 h-5 rounded-full flex items-center justify-center transition-transform cursor-pointer ${
-                      active ? 'scale-110 ring-2 ring-offset-1 ring-slate-400' : 'opacity-75 hover:opacity-100'
-                    }`}
-                    style={{ backgroundColor: dotColor }}
-                  >
-                    {active && <Check className="w-3 h-3 text-white stroke-[3]" />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {onToggleThemeMode && (
-            <button
-              type="button"
-              onClick={onToggleThemeMode}
-              title={isDark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối'}
-              aria-label="Chuyển đổi giao diện Sáng hoặc Tối"
-              className={`h-8 px-2.5 rounded-lg border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                isDark
-                  ? 'bg-[#111827] border-[#243044] text-amber-300 hover:bg-[#192336]'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 shadow-2xs'
+                  : 'bg-white border-slate-200/90'
               }`}
             >
-              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{isDark ? 'Sáng' : 'Tối'}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Main Centered Auth Container */}
-      <div className="min-h-[calc(100dvh-76px)] flex flex-col items-center justify-center px-4 py-6">
-        <div
-          className={`w-full max-w-[440px] rounded-2xl border overflow-hidden transition-colors ${
-            isDark
-              ? 'bg-[#111827] border-[#243044] shadow-2xl shadow-black/40'
-              : 'bg-white border-slate-200/90 shadow-xl shadow-slate-900/5'
-          }`}
-        >
-          {/* Accent Card Header */}
-          <div
-            className="px-6 py-5 text-white"
-            style={{
-              background:
-                'linear-gradient(110deg, var(--accent-header-start) 0%, var(--accent-header-end) 100%)',
-            }}
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-white p-1.5 flex items-center justify-center shrink-0 shadow-xs">
-                <VnptLogo />
-              </div>
-              <div className="min-w-0">
-                <h1 className="text-lg font-bold tracking-tight leading-snug">
-                  Quản Lý Công Việc VNPT
-                </h1>
-                <p className="text-xs text-white/80 leading-snug mt-0.5">
-                  Hợp đồng · Hóa đơn · Công nợ &amp; Tính lương đơn giá
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Card Body */}
-          <div className="p-6">
-            {/* Segmented Tab Switch */}
-            <div
-              className={`grid grid-cols-2 p-1 rounded-xl border mb-5 ${
-                isDark
-                  ? 'bg-[#0d1422] border-[#243044]'
-                  : 'bg-slate-100 border-slate-200/80'
-              }`}
-              role="tablist"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'login'}
-                onClick={() => switchTab('login')}
-                className={`h-9 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                  tab === 'login'
-                    ? isDark
-                      ? 'bg-[#1c283d] text-white shadow-xs'
-                      : 'bg-white text-slate-900 shadow-xs'
-                    : isDark
-                      ? 'text-slate-400 hover:text-slate-200'
-                      : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Đăng nhập</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'register'}
-                onClick={() => switchTab('register')}
-                className={`h-9 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                  tab === 'register'
-                    ? isDark
-                      ? 'bg-[#1c283d] text-white shadow-xs'
-                      : 'bg-white text-slate-900 shadow-xs'
-                    : isDark
-                      ? 'text-slate-400 hover:text-slate-200'
-                      : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Đăng ký tài khoản</span>
-              </button>
-            </div>
-
-            {/* Idle Auto-Logout Banner */}
-            {idleLogoutMessage && (
-              <div
-                className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5 ${
-                  isDark
-                    ? 'bg-amber-950/40 border-amber-500/35 text-amber-200'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
-                }`}
-              >
-                <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
-                <div className="flex-1 leading-relaxed">{idleLogoutMessage}</div>
-                {onClearIdleLogoutMessage && (
-                  <button
-                    type="button"
-                    onClick={onClearIdleLogoutMessage}
-                    aria-label="Đóng thông báo"
-                    className="opacity-70 hover:opacity-100 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Error Alert */}
-            {errorMsg && (
-              <div
-                className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5 ${
-                  isDark
-                    ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
-                }`}
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
-                <span className="leading-relaxed">{errorMsg}</span>
-              </div>
-            )}
-
-            {/* LOGIN FORM */}
-            {tab === 'login' ? (
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
-                <div>
-                  <label htmlFor="auth-login-username" className={labelClass}>
-                    Tên đăng nhập (Username)
-                  </label>
-                  <input
-                    id="auth-login-username"
-                    type="text"
-                    required
-                    autoFocus
-                    autoComplete="username"
-                    value={loginUsername}
-                    onChange={(e) => setLoginUsername(e.target.value)}
-                    placeholder="VD: nguyenvana"
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label
-                      htmlFor="auth-login-password"
-                      className={`text-xs font-semibold ${
-                        isDark ? 'text-slate-300' : 'text-slate-700'
-                      }`}
-                    >
-                      Mật khẩu
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleOpenForgotModal}
-                      className="text-xs font-semibold accent-text hover:underline cursor-pointer"
-                    >
-                      Quên mật khẩu?
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <input
-                      id="auth-login-password"
-                      type={showLoginPassword ? 'text' : 'password'}
-                      required
-                      autoComplete="current-password"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Nhập mật khẩu của bạn"
-                      className={`${inputClass} pr-10`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowLoginPassword((v) => !v)}
-                      title={showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                      aria-label={showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                      className={`absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors ${
-                        isDark
-                          ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-                          : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'
-                      }`}
-                    >
-                      {showLoginPassword ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loginLoading}
-                  className="w-full h-10 rounded-lg accent-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
-                >
-                  <span>{loginLoading ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
-                  {!loginLoading && <ArrowRight className="w-4 h-4" />}
-                </button>
-
+              <div>
                 <div
-                  className={`pt-3 mt-1 border-t flex items-center justify-between gap-2 text-xs ${
-                    isDark ? 'border-[#243044] text-slate-400' : 'border-slate-200 text-slate-500'
+                  className={`px-4 sm:px-5 py-3 border-b ${
+                    isDark ? 'border-[#1f2b3f]' : 'border-slate-200/80'
                   }`}
                 >
-                  <span>Muốn xem thử dữ liệu mẫu?</span>
-                  <button
-                    type="button"
-                    disabled={demoLoading}
-                    onClick={handleDemoLogin}
-                    className="font-semibold accent-text hover:underline disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                  >
-                    {demoLoading ? 'Đang vào Demo...' : 'Dùng thử Demo'}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              /* REGISTER FORM */
-              <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
-                {registerLimitReached && (
-                  <div
-                    className={`rounded-xl border px-3 py-2 text-xs ${
-                      isDark
-                        ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
-                        : 'bg-amber-50 border-amber-200 text-amber-800'
-                    }`}
-                  >
-                    Hệ thống đã đạt giới hạn {MAX_REGULAR_USERS} tài khoản. Vui lòng liên hệ Admin
-                    Kiendtstg ({ADMIN_SUPPORT_PHONE}) để được cấp tài khoản.
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="auth-reg-username" className={labelClass}>
-                      Tên đăng nhập <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      id="auth-reg-username"
-                      type="text"
-                      required
-                      value={regUsername}
-                      onChange={(e) => setRegUsername(e.target.value)}
-                      placeholder="VD: nguyenvana"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="auth-reg-displayname" className={labelClass}>
-                      Họ và tên <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      id="auth-reg-displayname"
-                      type="text"
-                      required
-                      value={regDisplayName}
-                      onChange={(e) => setRegDisplayName(e.target.value)}
-                      placeholder="VD: Nguyễn Văn A"
-                      className={inputClass}
-                    />
-                  </div>
+                  <h2 className="text-sm font-bold tracking-tight">
+                    Tính năng nổi bật
+                  </h2>
                 </div>
 
-                <div>
-                  <label htmlFor="auth-reg-email" className={labelClass}>
-                    Email nội bộ VNPT <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    id="auth-reg-email"
-                    type="email"
-                    required
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
-                    placeholder="tenban@vnpt.vn"
-                    className={inputClass}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="auth-reg-phone" className={labelClass}>
-                      Số điện thoại <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      id="auth-reg-phone"
-                      type="tel"
-                      required
-                      value={regPhone}
-                      onChange={(e) => setRegPhone(e.target.value)}
-                      placeholder="0912345678"
-                      className={inputClass}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="auth-reg-password" className={labelClass}>
-                      Mật khẩu <span className="text-rose-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="auth-reg-password"
-                        type={showRegPassword ? 'text' : 'password'}
-                        required
-                        minLength={4}
-                        value={regPassword}
-                        onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="Tối thiểu 4 ký tự"
-                        className={`${inputClass} pr-9`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowRegPassword((v) => !v)}
-                        aria-label={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                        className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center cursor-pointer ${
-                          isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-800'
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 ${
+                    isDark ? 'divide-[#1f2b3f]' : 'divide-slate-200/80'
+                  }`}
+                >
+                  {AUTH_FEATURE_HIGHLIGHTS.map((feat, idx) => {
+                    const isRightCol = idx % 2 === 1;
+                    const isBottomRow = idx >= 2;
+                    return (
+                      <div
+                        key={feat.index}
+                        className={`px-4 py-3.5 sm:px-5 ${
+                          isRightCol
+                            ? isDark
+                              ? 'sm:border-l sm:border-[#1f2b3f]'
+                              : 'sm:border-l sm:border-slate-200/80'
+                            : ''
+                        } ${
+                          isBottomRow
+                            ? isDark
+                              ? 'sm:border-t sm:border-[#1f2b3f]'
+                              : 'sm:border-t sm:border-slate-200/80'
+                            : ''
                         }`}
                       >
-                        {showRegPassword ? (
-                          <EyeOff className="w-3.5 h-3.5" />
-                        ) : (
-                          <Eye className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-[11px] font-mono font-bold tabular-nums accent-text shrink-0">
+                            {feat.index}.
+                          </span>
+                          <h3 className="text-[13px] font-bold leading-snug">
+                            {feat.title}
+                          </h3>
+                        </div>
+                        <p
+                          className={`mt-1 text-[11.5px] leading-relaxed ${
+                            isDark ? 'text-slate-400' : 'text-slate-600'
+                          }`}
+                        >
+                          {feat.description}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* RIGHT COLUMN (Desktop) / PRIMARY ABOVE-THE-FOLD (Mobile): Login + Compact Author Card */}
+          <aside className="order-1 lg:order-2 lg:col-span-5 flex flex-col gap-4 min-w-0">
+            {/* Primary Auth Card */}
+            <div
+              className={`rounded-2xl border overflow-hidden flex-1 flex flex-col ${
+                isDark
+                  ? 'bg-[#111827] border-[#243044]'
+                  : 'bg-white border-slate-200/90'
+              }`}
+            >
+              {/* Accent Header */}
+              <div
+                className="px-5 py-3.5 text-white"
+                style={{
+                  background:
+                    'linear-gradient(110deg, var(--accent-header-start) 0%, var(--accent-header-end) 100%)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-[15px] font-bold tracking-tight leading-snug">
+                    {tab === 'login' ? 'Đăng nhập hệ thống' : 'Đăng ký tài khoản nhân viên'}
+                  </h2>
+                  <div className="w-8 h-8 rounded-lg bg-white p-1 flex items-center justify-center shrink-0">
+                    <VnptLogo />
                   </div>
+                </div>
+              </div>
+
+              {/* Card Body */}
+              <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between">
+                <div>
+                  {/* Segmented Tab Switch */}
+                  <div
+                    className={`grid grid-cols-2 p-1 rounded-xl border mb-4 ${
+                      isDark
+                        ? 'bg-[#0d1422] border-[#243044]'
+                        : 'bg-slate-100 border-slate-200/80'
+                    }`}
+                    role="tablist"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === 'login'}
+                      onClick={() => switchTab('login')}
+                      className={`h-9 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                        tab === 'login'
+                          ? isDark
+                            ? 'bg-[#1c283d] text-white'
+                            : 'bg-white text-slate-900 shadow-2xs'
+                          : isDark
+                            ? 'text-slate-400 hover:text-slate-200'
+                            : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <LogIn className="w-3.5 h-3.5 shrink-0" />
+                      <span>Đăng nhập</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={tab === 'register'}
+                      onClick={() => switchTab('register')}
+                      className={`h-9 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                        tab === 'register'
+                          ? isDark
+                            ? 'bg-[#1c283d] text-white'
+                            : 'bg-white text-slate-900 shadow-2xs'
+                          : isDark
+                            ? 'text-slate-400 hover:text-slate-200'
+                            : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                      <span>Đăng ký tài khoản</span>
+                    </button>
+                  </div>
+
+                  {/* Idle Auto-Logout Banner */}
+                  {idleLogoutMessage && (
+                    <div
+                      className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5 ${
+                        isDark
+                          ? 'bg-amber-950/40 border-amber-500/35 text-amber-200'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                      <div className="flex-1 leading-relaxed">{idleLogoutMessage}</div>
+                      {onClearIdleLogoutMessage && (
+                        <button
+                          type="button"
+                          onClick={onClearIdleLogoutMessage}
+                          aria-label="Đóng thông báo"
+                          className="opacity-70 hover:opacity-100 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Error Alert */}
+                  {errorMsg && (
+                    <div
+                      className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5 ${
+                        isDark
+                          ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
+                      <span className="leading-relaxed">{errorMsg}</span>
+                    </div>
+                  )}
+
+                  {/* LOGIN FORM */}
+                  {tab === 'login' ? (
+                    <form onSubmit={handleLoginSubmit} className="space-y-4">
+                      <div>
+                        <label htmlFor="auth-login-username" className={labelClass}>
+                          Tên đăng nhập (Username)
+                        </label>
+                        <input
+                          id="auth-login-username"
+                          type="text"
+                          required
+                          autoFocus={!loginUsername}
+                          autoComplete="username"
+                          value={loginUsername}
+                          onChange={(e) => {
+                            if (errorMsg) setErrorMsg('');
+                            setLoginUsername(e.target.value);
+                          }}
+                          onBlur={() => setLoginUsername((v) => v.trim())}
+                          placeholder="VD: nguyenvana"
+                          className={inputClass}
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label
+                            htmlFor="auth-login-password"
+                            className={`text-xs font-semibold ${
+                              isDark ? 'text-slate-300' : 'text-slate-700'
+                            }`}
+                          >
+                            Mật khẩu
+                          </label>
+                          <button
+                            type="button"
+                            onClick={handleOpenForgotModal}
+                            className="text-xs font-semibold accent-text hover:underline cursor-pointer"
+                          >
+                            Quên mật khẩu?
+                          </button>
+                        </div>
+                        <div className="relative">
+                          <input
+                            id="auth-login-password"
+                            type={showLoginPassword ? 'text' : 'password'}
+                            required
+                            autoFocus={Boolean(loginUsername)}
+                            autoComplete="current-password"
+                            value={loginPassword}
+                            onChange={(e) => {
+                              if (errorMsg) setErrorMsg('');
+                              setLoginPassword(e.target.value);
+                            }}
+                            onKeyDown={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
+                            onKeyUp={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
+                            onBlur={() => setCapsLockOn(false)}
+                            placeholder="Nhập mật khẩu của bạn"
+                            className={`${inputClass} pr-10`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowLoginPassword((v) => !v)}
+                            title={showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                            aria-label={showLoginPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                            className={`absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center cursor-pointer ${
+                              isDark
+                                ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200/70'
+                            }`}
+                          >
+                            {showLoginPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                        {capsLockOn && (
+                          <p className="mt-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                            Đang bật Caps Lock — kiểm tra chữ hoa/thường trước khi đăng nhập.
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="auth-remember-username"
+                          className={`inline-flex items-center gap-2 text-xs select-none cursor-pointer ${
+                            isDark ? 'text-slate-300' : 'text-slate-600'
+                          }`}
+                        >
+                          <input
+                            id="auth-remember-username"
+                            type="checkbox"
+                            checked={rememberUsername}
+                            onChange={(e) => setRememberUsername(e.target.checked)}
+                            className="w-4 h-4 rounded border-slate-300 accent-[#005aab] cursor-pointer"
+                          />
+                          <span>Ghi nhớ tên đăng nhập</span>
+                        </label>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={loginLoading}
+                        className="w-full h-10 rounded-lg accent-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                      >
+                        <span>{loginLoading ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
+                        {!loginLoading && <ArrowRight className="w-4 h-4" />}
+                      </button>
+
+                      <div
+                        className={`pt-3 border-t flex items-center justify-center text-xs ${
+                          isDark ? 'border-[#1f2b3f]' : 'border-slate-200'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          disabled={demoLoading}
+                          onClick={handleDemoLogin}
+                          className="font-semibold accent-text hover:underline disabled:opacity-60 cursor-pointer"
+                        >
+                          {demoLoading ? 'Đang vào Demo...' : 'Dùng thử tài khoản Demo'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    /* REGISTER FORM */
+                    <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                      {registerLimitReached && (
+                        <div
+                          className={`rounded-xl border px-3 py-2 text-xs ${
+                            isDark
+                              ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                              : 'bg-amber-50 border-amber-200 text-amber-800'
+                          }`}
+                        >
+                          Hệ thống đã đạt giới hạn {MAX_REGULAR_USERS} tài khoản. Vui lòng liên hệ
+                          Admin Kiendt.stg ({ADMIN_SUPPORT_PHONE}) để được cấp tài khoản.
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label htmlFor="auth-reg-username" className={labelClass}>
+                            Tên đăng nhập <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            id="auth-reg-username"
+                            type="text"
+                            required
+                            value={regUsername}
+                            onChange={(e) => setRegUsername(e.target.value)}
+                            placeholder="VD: nguyenvana"
+                            className={inputClass}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="auth-reg-displayname" className={labelClass}>
+                            Họ và tên <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            id="auth-reg-displayname"
+                            type="text"
+                            required
+                            value={regDisplayName}
+                            onChange={(e) => setRegDisplayName(e.target.value)}
+                            placeholder="VD: Nguyễn Văn A"
+                            className={inputClass}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label htmlFor="auth-reg-email" className={labelClass}>
+                          Email nội bộ VNPT <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          id="auth-reg-email"
+                          type="email"
+                          required
+                          value={regEmail}
+                          onChange={(e) => setRegEmail(e.target.value)}
+                          placeholder="tenban@vnpt.vn"
+                          className={inputClass}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label htmlFor="auth-reg-phone" className={labelClass}>
+                            Số điện thoại <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            id="auth-reg-phone"
+                            type="tel"
+                            required
+                            value={regPhone}
+                            onChange={(e) => setRegPhone(e.target.value)}
+                            placeholder="0912345678"
+                            className={inputClass}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="auth-reg-password" className={labelClass}>
+                            Mật khẩu <span className="text-rose-500">*</span>
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="auth-reg-password"
+                              type={showRegPassword ? 'text' : 'password'}
+                              required
+                              minLength={4}
+                              value={regPassword}
+                              onChange={(e) => setRegPassword(e.target.value)}
+                              placeholder="Tối thiểu 4 ký tự"
+                              className={`${inputClass} pr-9`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowRegPassword((v) => !v)}
+                              aria-label={showRegPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                              className={`absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md inline-flex items-center justify-center cursor-pointer ${
+                                isDark
+                                  ? 'text-slate-400 hover:text-slate-200'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              }`}
+                            >
+                              {showRegPassword ? (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={regLoading || registerLimitReached}
+                        className="w-full h-10 rounded-lg accent-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo tài khoản nhân viên'}</span>
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Compact Author & Technical Support Card */}
+            <div
+              className={`rounded-2xl border px-4 py-3.5 sm:px-5 ${
+                isDark
+                  ? 'bg-[#111827] border-[#243044]'
+                  : 'bg-white border-slate-200/90'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="text-[13px] font-bold tracking-tight truncate">
+                  Đoàn Trung Kiên{' '}
+                  <span
+                    className={`text-xs font-mono font-semibold ${
+                      isDark ? 'text-sky-300' : 'text-[#005aab]'
+                    }`}
+                  >
+                    (Kiendt.stg)
+                  </span>
+                </div>
+                <div
+                  className={`text-[11px] mt-0.5 truncate ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                >
+                  Tác giả · VNPT Ngã Năm — Viễn Thông Cần Thơ
+                </div>
+              </div>
+
+              <div
+                className={`mt-2.5 pt-2.5 border-t flex items-center justify-between gap-2 ${
+                  isDark ? 'border-[#1f2b3f]' : 'border-slate-200/80'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0 text-xs">
+                  <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                    Hỗ trợ kỹ thuật:
+                  </span>
+                  <a
+                    href={`tel:${ADMIN_SUPPORT_PHONE}`}
+                    className="inline-flex items-center gap-1 font-mono font-bold tabular-nums accent-text hover:underline whitespace-nowrap"
+                  >
+                    <Phone className="w-3.5 h-3.5 shrink-0" />
+                    <span>{ADMIN_SUPPORT_PHONE}</span>
+                  </a>
                 </div>
 
                 <button
-                  type="submit"
-                  disabled={regLoading || registerLimitReached}
-                  className="w-full h-10 rounded-lg accent-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+                  type="button"
+                  onClick={handleCopySupportPhone}
+                  className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer ${
+                    isDark
+                      ? 'bg-[#0d1422] border-[#2b3b54] text-slate-200 hover:bg-[#192336]'
+                      : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                  }`}
                 >
-                  <UserPlus className="w-4 h-4" />
-                  <span>{regLoading ? 'Đang khởi tạo...' : 'Tạo tài khoản nhân viên'}</span>
+                  {copiedSupportPhone ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-500 shrink-0" />
+                      <span>Đã chép</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3 shrink-0" />
+                      <span>Sao chép</span>
+                    </>
+                  )}
                 </button>
-              </form>
-            )}
-          </div>
+              </div>
+            </div>
+          </aside>
         </div>
-
-        {/* Minimal Footer */}
-        <p
-          className={`mt-5 text-[11px] text-center ${
-            isDark ? 'text-slate-500' : 'text-slate-500'
-          }`}
-        >
-          © {new Date().getFullYear()} VNPT Ngã Năm · Hỗ trợ kỹ thuật: Kiendtstg ({ADMIN_SUPPORT_PHONE})
-        </p>
-      </div>
+      </main>
 
       {/* POPUP 1: ACCOUNT LOCKED */}
       {lockedPopupOpen && (

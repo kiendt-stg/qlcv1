@@ -1,5 +1,5 @@
 import workspaceHeroImg from '../assets/images/vnpt_toon_office_1797508345848.jpg';
-import vnptLoginBannerImg from '../assets/images/vnpt_digital_transform_1797652775649.jpg';
+import vnptLoginBannerImg from '../assets/images/vnpt_abstract_ecosystem_1797989148843.jpg';
 import vnptAiBannerImg from '../assets/images/vnpt_toon_ai_1797508350523.jpg';
 import vnptContractsBannerImg from '../assets/images/vnpt_toon_docs_1797508349661.jpg';
 import vnptSvcCaImg from '../assets/images/vnpt_toon_ca_1797508349543.jpg';
