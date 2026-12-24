@@ -704,6 +704,78 @@ export default function App() {
     [customerPhoneLookup]
   );
 
+  const customerGeoLookup = useMemo(() => {
+    const map = new Map<string, { lat?: number; lng?: number; note?: string }>();
+    const isCoord = (lat?: number, lng?: number) =>
+      typeof lat === 'number' &&
+      Number.isFinite(lat) &&
+      typeof lng === 'number' &&
+      Number.isFinite(lng);
+
+    for (const sc of savedCustomers) {
+      const hasCoord = isCoord(sc.customerLat, sc.customerLng);
+      const note = String(sc.customerLocationNote || '').trim();
+      if (!hasCoord && !note) continue;
+      const entry = {
+        lat: hasCoord ? sc.customerLat : undefined,
+        lng: hasCoord ? sc.customerLng : undefined,
+        note: note || undefined,
+      };
+      if (sc.taxId) map.set(`tax:${sc.taxId.trim().toLowerCase()}`, entry);
+      if (sc.customerName) map.set(`name:${sc.customerName.trim().toLowerCase()}`, entry);
+    }
+
+    for (const r of records) {
+      const hasCoord = isCoord(r.customerLat, r.customerLng);
+      const note = String(r.customerLocationNote || '').trim();
+      if (!hasCoord && !note) continue;
+      const entry = {
+        lat: hasCoord ? r.customerLat : undefined,
+        lng: hasCoord ? r.customerLng : undefined,
+        note: note || undefined,
+      };
+      if (r.taxId && !map.has(`tax:${r.taxId.trim().toLowerCase()}`)) {
+        map.set(`tax:${r.taxId.trim().toLowerCase()}`, entry);
+      }
+      if (r.customerName && !map.has(`name:${r.customerName.trim().toLowerCase()}`)) {
+        map.set(`name:${r.customerName.trim().toLowerCase()}`, entry);
+      }
+    }
+    return map;
+  }, [savedCustomers, records]);
+
+  const resolveCustomerGeo = useCallback(
+    (rec: ContractRecord): { lat?: number; lng?: number; note?: string } | undefined => {
+      const hasDirectCoord =
+        typeof rec.customerLat === 'number' &&
+        Number.isFinite(rec.customerLat) &&
+        typeof rec.customerLng === 'number' &&
+        Number.isFinite(rec.customerLng);
+      const directNote = String(rec.customerLocationNote || '').trim();
+      if (hasDirectCoord) {
+        return {
+          lat: rec.customerLat,
+          lng: rec.customerLng,
+          note: directNote || undefined,
+        };
+      }
+      const fromLookup =
+        (rec.taxId ? customerGeoLookup.get(`tax:${rec.taxId.trim().toLowerCase()}`) : undefined) ||
+        (rec.customerName
+          ? customerGeoLookup.get(`name:${rec.customerName.trim().toLowerCase()}`)
+          : undefined);
+      if (fromLookup) {
+        return {
+          lat: fromLookup.lat,
+          lng: fromLookup.lng,
+          note: directNote || fromLookup.note,
+        };
+      }
+      return directNote ? { note: directNote } : undefined;
+    },
+    [customerGeoLookup]
+  );
+
   // Filters
   const [selectedPeriod, setSelectedPeriod] = useState<string>(() => {
     const saved = safeStorage.getItem('vnpt_selected_period_v1');
@@ -2138,82 +2210,101 @@ export default function App() {
     return { inMonthCount, carryOverUnpaidCount, priorPaidNowCount };
   }, [records, selectedPeriod]);
 
-  const preCloseAuditReport = useMemo(() => {
-    const periodRecords =
+  // Pre-index records for the active period & sort order so typing in search or toggling quick filters
+  // never recomputes metrics, parses services, allocates search strings, or re-sorts the full list.
+  const periodPreparedRecords = useMemo(() => {
+    const visible =
       selectedPeriod === 'ALL'
-        ? records
+        ? records.slice()
         : records.filter((rec) => isRecordVisibleInPeriod(rec, selectedPeriod));
+
+    visible.sort(
+      contractDateSortOrder === 'desc'
+        ? compareRecordsByContractDateDesc
+        : compareRecordsByContractDateAsc
+    );
+
+    return visible.map((rec) => {
+      const m = computeRecordMetrics(rec, selectedPeriod);
+      const recServices = parseRecordServices(rec);
+      const rInfo = computeRenewalInfo(rec);
+      const paidAsOfPeriod =
+        selectedPeriod === 'ALL'
+          ? m.isPaid
+          : m.isPaid && (!m.paymentMonth || m.paymentMonth <= selectedPeriod);
+      const searchHaystack = [
+        rec.paymentCode,
+        rec.subscriberCode,
+        rec.taxId,
+        rec.customerName,
+        recServices.join(' '),
+        rec.packageName,
+        rec.invoiceNo,
+        rec.serviceSerial,
+        rec.serviceAccount,
+        rec.customerLocationNote,
+        rec.note,
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      return {
+        rec,
+        m,
+        recServices,
+        rInfo,
+        paidAsOfPeriod,
+        docStatusClean: (rec.docStatus || 'Đủ hồ sơ').trim(),
+        searchHaystack,
+      };
+    });
+  }, [records, selectedPeriod, contractDateSortOrder]);
+
+  const preCloseAuditReport = useMemo(() => {
+    const periodRecords = periodPreparedRecords.map((item) => item.rec);
     return runPreCloseAudit(periodRecords, records, savedCustomers, selectedPeriod);
-  }, [records, savedCustomers, selectedPeriod]);
+  }, [periodPreparedRecords, records, savedCustomers, selectedPeriod]);
 
-  // Filtered records & totals
-  const filteredRecords = useMemo(() => {
+  // Filtered prepared entries (O(n) cheap boolean + substring checks only)
+  const filteredPrepared = useMemo(() => {
     const kw = deferredFilterKeyword.trim().toLowerCase();
-    return records
-      .filter((rec) => {
-        if (!isRecordVisibleInPeriod(rec, selectedPeriod)) return false;
+    return periodPreparedRecords.filter((item) => {
+      const { m, recServices, rInfo, paidAsOfPeriod, docStatusClean, searchHaystack } = item;
 
-        const m = computeRecordMetrics(rec, selectedPeriod);
-        const recServices = parseRecordServices(rec);
+      if (selectedPeriod !== 'ALL' && filterCarryOverOnly && m.periodRole !== 'PRIOR_MONTH_UNPAID') {
+        return false;
+      }
 
-        if (selectedPeriod !== 'ALL' && filterCarryOverOnly && m.periodRole !== 'PRIOR_MONTH_UNPAID') {
-          return false;
+      if (filterService !== 'ALL' && !recServices.includes(filterService)) return false;
+
+      if (filterDocStatus === 'INCOMPLETE') {
+        if (docStatusClean === 'Đủ hồ sơ' || docStatusClean === 'Đã bàn giao') return false;
+      } else if (filterDocStatus !== 'ALL' && docStatusClean !== filterDocStatus) {
+        return false;
+      }
+
+      if (filterInvoiceStatus === 'UNBILLED' && m.hasInvoiceDate) return false;
+      if (filterInvoiceStatus === 'BILLED' && !m.hasInvoiceDate) return false;
+
+      if (filterPaymentStatus === 'UNPAID' && paidAsOfPeriod) return false;
+      if (filterPaymentStatus === 'PAID' && !paidAsOfPeriod) return false;
+
+      if (filterRenewalStatus !== 'ALL') {
+        if (filterRenewalStatus === 'NEED_RENEWAL') {
+          if (rInfo.status !== 'EXPIRED' && rInfo.status !== 'EXPIRING_60') return false;
+        } else {
+          if (filterRenewalStatus === 'EXPIRED' && rInfo.status !== 'EXPIRED') return false;
+          if (filterRenewalStatus === 'EXPIRING_60' && rInfo.status !== 'EXPIRING_60') return false;
+          if (filterRenewalStatus === 'ACTIVE' && rInfo.status !== 'ACTIVE') return false;
         }
+      }
 
-        if (filterService !== 'ALL' && !recServices.includes(filterService)) return false;
-        if (filterDocStatus === 'INCOMPLETE') {
-          const st = (rec.docStatus || 'Đủ hồ sơ').trim();
-          if (st === 'Đủ hồ sơ' || st === 'Đã bàn giao') return false;
-        } else if (filterDocStatus !== 'ALL' && (rec.docStatus || 'Đủ hồ sơ') !== filterDocStatus) {
-          return false;
-        }
+      if (kw && !searchHaystack.includes(kw)) return false;
 
-        if (filterInvoiceStatus === 'UNBILLED' && m.hasInvoiceDate) return false;
-        if (filterInvoiceStatus === 'BILLED' && !m.hasInvoiceDate) return false;
-
-        const paidAsOfPeriod =
-          selectedPeriod === 'ALL'
-            ? m.isPaid
-            : m.isPaid && (!m.paymentMonth || m.paymentMonth <= selectedPeriod);
-        if (filterPaymentStatus === 'UNPAID' && paidAsOfPeriod) return false;
-        if (filterPaymentStatus === 'PAID' && !paidAsOfPeriod) return false;
-
-        if (filterRenewalStatus !== 'ALL') {
-          const rInfo = computeRenewalInfo(rec);
-          if (filterRenewalStatus === 'NEED_RENEWAL') {
-            if (rInfo.status !== 'EXPIRED' && rInfo.status !== 'EXPIRING_60') return false;
-          } else {
-            if (filterRenewalStatus === 'EXPIRED' && rInfo.status !== 'EXPIRED') return false;
-            if (filterRenewalStatus === 'EXPIRING_60' && rInfo.status !== 'EXPIRING_60') return false;
-            if (filterRenewalStatus === 'ACTIVE' && rInfo.status !== 'ACTIVE') return false;
-          }
-        }
-
-        if (kw) {
-          const haystack = [
-            rec.paymentCode,
-            rec.subscriberCode,
-            rec.taxId,
-            rec.customerName,
-            recServices.join(' '),
-            rec.packageName,
-            rec.invoiceNo,
-            rec.note,
-          ]
-            .join(' ')
-            .toLowerCase();
-          if (!haystack.includes(kw)) return false;
-        }
-
-        return true;
-      })
-      .sort(
-        contractDateSortOrder === 'desc'
-          ? compareRecordsByContractDateDesc
-          : compareRecordsByContractDateAsc
-      );
+      return true;
+    });
   }, [
-    records,
+    periodPreparedRecords,
     selectedPeriod,
     filterCarryOverOnly,
     deferredFilterKeyword,
@@ -2222,8 +2313,12 @@ export default function App() {
     filterInvoiceStatus,
     filterPaymentStatus,
     filterRenewalStatus,
-    contractDateSortOrder,
   ]);
+
+  const filteredRecords = useMemo(
+    () => filteredPrepared.map((item) => item.rec),
+    [filteredPrepared]
+  );
 
   useEffect(() => {
     setVisibleRowLimit(50);
@@ -2248,7 +2343,7 @@ export default function App() {
 
   const totals: KpiTotals = useMemo(() => {
     const t: KpiTotals = {
-      count: filteredRecords.length,
+      count: filteredPrepared.length,
       billedCount: 0,
       totalServiceQty: 0,
       totalFeePreTax: 0,
@@ -2264,8 +2359,7 @@ export default function App() {
       netSalaryTotal: 0,
     };
 
-    filteredRecords.forEach((rec) => {
-      const m = computeRecordMetrics(rec, selectedPeriod);
+    filteredPrepared.forEach(({ m }) => {
       const isRevenueInPeriod =
         selectedPeriod === 'ALL' || m.periodRole === 'CURRENT_MONTH_CONTRACT';
 
@@ -2307,7 +2401,12 @@ export default function App() {
     });
 
     return t;
-  }, [filteredRecords, selectedPeriod]);
+  }, [filteredPrepared, selectedPeriod]);
+
+  const unpaidDebtCount = useMemo(
+    () => records.filter((r) => Boolean(r.invoiceDate) && !r.paymentDate).length,
+    [records]
+  );
 
   const renewalNeedActionCount = useMemo(
     () =>
@@ -2874,6 +2973,35 @@ export default function App() {
     const nextHandoverIdDate = pickVal(payload.handoverContactIdDate, existing?.handoverContactIdDate);
     const nextHandoverPhone = pickVal(payload.handoverContactPhone, existing?.handoverContactPhone);
     const nextHandoverEmail = pickVal(payload.handoverContactEmail, existing?.handoverContactEmail);
+    const hasPayloadGeo =
+      typeof payload.customerLat === 'number' &&
+      Number.isFinite(payload.customerLat) &&
+      typeof payload.customerLng === 'number' &&
+      Number.isFinite(payload.customerLng);
+    const hasExistingGeo =
+      typeof existing?.customerLat === 'number' &&
+      Number.isFinite(existing.customerLat) &&
+      typeof existing?.customerLng === 'number' &&
+      Number.isFinite(existing.customerLng);
+    const nextLat = payload.replaceEmptyFields
+      ? hasPayloadGeo
+        ? payload.customerLat
+        : undefined
+      : hasPayloadGeo
+        ? payload.customerLat
+        : hasExistingGeo
+          ? existing?.customerLat
+          : undefined;
+    const nextLng = payload.replaceEmptyFields
+      ? hasPayloadGeo
+        ? payload.customerLng
+        : undefined
+      : hasPayloadGeo
+        ? payload.customerLng
+        : hasExistingGeo
+          ? existing?.customerLng
+          : undefined;
+    const nextLocationNote = pickVal(payload.customerLocationNote, existing?.customerLocationNote);
     const nextNote = pickVal(payload.note, existing?.note);
     const nextCategory = payload.customerCategory || existing?.customerCategory;
 
@@ -2901,6 +3029,10 @@ export default function App() {
       ...(nextHandoverIdDate ? { handoverContactIdDate: nextHandoverIdDate } : {}),
       ...(nextHandoverPhone ? { handoverContactPhone: nextHandoverPhone } : {}),
       ...(nextHandoverEmail ? { handoverContactEmail: nextHandoverEmail } : {}),
+      ...(typeof nextLat === 'number' && typeof nextLng === 'number'
+        ? { customerLat: nextLat, customerLng: nextLng }
+        : {}),
+      ...(nextLocationNote ? { customerLocationNote: nextLocationNote } : {}),
       attachments: mergedAtts.slice(0, 6),
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
@@ -4981,8 +5113,11 @@ export default function App() {
     setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
-  const allMobileCardsExpanded =
-    filteredRecords.length > 0 && filteredRecords.every((r) => Boolean(expandedCardIds[r.id]));
+  const allMobileCardsExpanded = useMemo(
+    () =>
+      filteredRecords.length > 0 && filteredRecords.every((r) => Boolean(expandedCardIds[r.id])),
+    [filteredRecords, expandedCardIds]
+  );
 
   const toggleAllMobileCards = useCallback(() => {
     if (filteredRecords.length === 0) return;
@@ -8802,6 +8937,7 @@ export default function App() {
                     selectedPeriod={selectedPeriod}
                     lockedPeriods={lockedPeriods}
                     customerPhone={resolveCustomerPhone(rec)}
+                    customerGeo={resolveCustomerGeo(rec)}
                     isExpanded={Boolean(expandedCardIds[rec.id])}
                     onOpenEditModal={stableRowOpenEditModal}
                     onOpenDetailDrawer={stableRowOpenDetail}
@@ -8910,7 +9046,7 @@ export default function App() {
         workspaceMenu={workspaceMenu}
         isDebtOpen={debtModalOpen}
         isRenewalOpen={renewalModalOpen}
-        unpaidDebtCount={records.filter((r) => Boolean(r.invoiceDate) && !r.paymentDate).length}
+        unpaidDebtCount={unpaidDebtCount}
         renewalNeedActionCount={renewalNeedActionCount}
         onSelectRecords={() => {
           setDebtModalOpen(false);
@@ -9313,6 +9449,7 @@ export default function App() {
         onOpenWordExport={(rec) => setWordExportRecord(rec)}
         onOpenAttachments={(rec) => setAttachmentRecord(rec)}
         onDeleteRecord={handleDeleteRecord}
+        resolvedCustomerGeo={detailRecord ? resolveCustomerGeo(detailRecord) : undefined}
         showToast={showToast}
       />
       )}

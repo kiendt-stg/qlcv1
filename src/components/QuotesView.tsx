@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
   Download,
   Eye,
   FilePlus2,
@@ -140,6 +142,8 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   showToast,
 }) => {
   const [searchKw, setSearchKw] = useState('');
+  const deferredSearchKw = useDeferredValue(searchKw);
+  const [mobileUploadOpen, setMobileUploadOpen] = useState(false);
   const [pdfBuilderState, setPdfBuilderState] = useState<{
     open: boolean;
     quote: QuoteTemplateMeta | null;
@@ -206,7 +210,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
   }, [services, quotes]);
 
   const visibleQuotes = useMemo(() => {
-    const kw = searchKw.trim().toLowerCase();
+    const kw = deferredSearchKw.trim().toLowerCase();
     return quotes.filter((q) => {
       if (serviceFilter !== 'ALL_FILTER') {
         if (q.serviceName.trim().toLowerCase() !== serviceFilter.trim().toLowerCase()) {
@@ -233,7 +237,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       }
       return true;
     });
-  }, [quotes, serviceFilter, formatFilter, searchKw]);
+  }, [quotes, serviceFilter, formatFilter, deferredSearchKw]);
 
   const resolveServiceOption = (candidate: string): string => {
     const clean = String(candidate || '').trim();
@@ -609,24 +613,42 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden flex-1 flex flex-col"
     >
       {/* Header */}
-      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      <div className="px-3 sm:px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <IllustratedEmblem kind="finance" size={32} rounded="lg" />
           <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-bold text-slate-900">
-              Kho Báo Giá Mẫu (.doc, .docx, .pdf, .xlsx)
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+              Kho Báo Giá Mẫu
+              <span className="hidden sm:inline"> (.doc, .docx, .pdf, .xlsx)</span>
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="hidden sm:block text-xs text-slate-500">
               Lưu trữ lâu dài các file báo giá mẫu để xem lại, tải gửi khách và chọn nhanh khi tạo công việc mới
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-stretch sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setMobileUploadOpen((v) => !v)}
+            className={`lg:hidden flex-1 sm:flex-initial h-9 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 border transition cursor-pointer whitespace-nowrap ${
+              mobileUploadOpen
+                ? 'bg-blue-50 text-[#005aab] border-blue-300'
+                : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+            }`}
+          >
+            <FileUp className="w-3.5 h-3.5 text-[#005aab]" />
+            <span>{mobileUploadOpen ? 'Ẩn tải file' : 'Tải file lên'}</span>
+            {mobileUploadOpen ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setPdfBuilderState({ open: true, quote: null, pkg: null })}
-            className="h-8 px-3 rounded-md bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
+            className="flex-1 sm:flex-initial h-9 sm:h-8 px-3 rounded-lg sm:rounded-md bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
           >
             <ReceiptText className="w-3.5 h-3.5" />
             <span>Tạo Báo Giá PDF</span>
@@ -634,7 +656,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
           <button
             type="button"
             onClick={onBackToRecords}
-            className="h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            className="hidden sm:inline-flex h-8 px-3 rounded-md bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Quay lại Bảng công việc</span>
@@ -689,9 +711,9 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
       </div>
 
       {/* Main Content */}
-      <div className="p-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1">
-        {/* Left Column: Upload Panel (4 cols) */}
-        <div className="lg:col-span-4 space-y-3">
+      <div className="p-3 sm:p-3.5 grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1">
+        {/* Left Column: Upload Panel (4 cols) — Collapsible on mobile so saved quotes show first */}
+        <div className={`lg:col-span-4 space-y-3 mobile-touch-form ${mobileUploadOpen ? 'block' : 'hidden lg:block'}`}>
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
             <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
               <FileUp className="w-4 h-4 text-[#005aab]" />
@@ -847,7 +869,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
         {/* Right Column: Filter & Saved Quotes List (8 cols) */}
         <div className="lg:col-span-8 flex flex-col gap-3">
           {/* Toolbar */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div className="mobile-touch-form flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="relative flex-1">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -855,12 +877,13 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                 value={searchKw}
                 onChange={(e) => setSearchKw(e.target.value)}
                 placeholder="Tìm tên báo giá, file, gói cước, ghi chú..."
-                className="w-full h-9 pl-8 pr-8 rounded-lg border border-slate-300 bg-slate-50 text-xs"
+                className="w-full h-10 sm:h-9 pl-8 pr-8 rounded-lg border border-slate-300 bg-slate-50 text-xs"
               />
               {searchKw && (
                 <button
                   type="button"
                   onClick={() => setSearchKw('')}
+                  aria-label="Xóa từ khóa"
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -871,7 +894,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
             <select
               value={serviceFilter}
               onChange={(e) => setServiceFilter(e.target.value)}
-              className="h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium sm:max-w-[200px]"
+              className="w-full sm:w-auto h-10 sm:h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium sm:max-w-[200px]"
             >
               <option value="ALL_FILTER">Tất cả dịch vụ ({quotes.length})</option>
               <option value="ALL">Báo giá dùng chung</option>
@@ -882,7 +905,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
               ))}
             </select>
 
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
+            <div className="grid grid-cols-4 sm:inline-flex w-full sm:w-auto rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
               {(
                 [
                   { id: 'ALL', label: 'Tất cả' },
@@ -895,7 +918,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setFormatFilter(tab.id)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`h-8 sm:h-auto px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
                     formatFilter === tab.id
                       ? 'bg-white text-[#005aab] shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -922,11 +945,19 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                   : 'Không có báo giá nào khớp bộ lọc'}
               </div>
               <p className="text-[11px] text-slate-500 max-w-md">
-                Tải lên báo giá .doc, .docx, .pdf hoặc bảng tính ở cột bên trái để lưu trữ lâu dài và chọn nhanh khi tạo công việc.
+                Tải lên báo giá .doc, .docx, .pdf hoặc bảng tính để lưu trữ lâu dài và chọn nhanh khi tạo công việc.
               </p>
+              <button
+                type="button"
+                onClick={() => setMobileUploadOpen(true)}
+                className="lg:hidden mt-1 h-9 px-3.5 rounded-lg bg-[#005aab] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                <span>Mở khung tải file báo giá</span>
+              </button>
             </div>
           ) : (
-            <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-0.5">
+            <div className="space-y-2.5 lg:max-h-[600px] lg:overflow-y-auto lg:pr-0.5">
               {visibleQuotes.map((q) => {
                 const badge = getExtBadgeInfo(q.fileExt);
                 const busy = busyQuoteId === q.id || reParsingQuoteId === q.id;
@@ -945,7 +976,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                     }`}
                   >
                     {isEditing ? (
-                      <div className="space-y-2.5">
+                      <div className="mobile-touch-form space-y-2.5">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <div>
                             <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
@@ -1241,7 +1272,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onCreateRecordFromQuote(q, quotePackages[0])}
-                              className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
+                              className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
                             >
                               <FilePlus2 className="w-3.5 h-3.5" />
                               <span>Tạo công việc</span>
@@ -1257,7 +1288,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 })
                               }
                               title="Tạo file Báo giá PDF có logo VNPT từ mẫu này để gửi khách"
-                              className="h-8 px-2.5 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
+                              className="h-9 sm:h-8 px-3 sm:px-2.5 rounded-lg bg-[#005aab] hover:bg-[#00488a] text-white text-xs font-bold inline-flex items-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
                             >
                               <ReceiptText className="w-3.5 h-3.5" />
                               <span>Báo giá PDF</span>
@@ -1268,7 +1299,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               disabled={busy}
                               onClick={() => void handleReParseQuote(q)}
                               title="Cho AI đọc lại file để bóc tách danh sách gói cước"
-                              className="h-8 px-2 rounded-lg bg-white hover:bg-blue-50 text-[#005aab] border border-blue-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                              className="h-9 sm:h-8 px-2.5 sm:px-2 rounded-lg bg-white hover:bg-blue-50 text-[#005aab] border border-blue-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
                             >
                               {isReParsing ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1284,7 +1315,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 disabled={busy}
                                 onClick={() => void handlePreviewQuote(q)}
                                 title="Xem nhanh nội dung báo giá"
-                                className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                className="h-9 sm:h-8 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                               >
                                 <Eye className="w-3.5 h-3.5 text-[#005aab]" />
                                 <span>Xem</span>
@@ -1296,7 +1327,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               disabled={busy}
                               onClick={() => void handleDownloadQuote(q)}
                               title="Tải file báo giá về máy"
-                              className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                              className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
                             >
                               <Download className="w-3.5 h-3.5" />
                             </button>
@@ -1307,7 +1338,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 disabled={busy}
                                 onClick={() => void handleSetDefault(q)}
                                 title="Đặt làm báo giá mặc định cho dịch vụ"
-                                className="h-8 w-8 rounded-lg bg-white hover:bg-amber-50 text-amber-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                                className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-white hover:bg-amber-50 text-amber-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
                               >
                                 <Star className="w-3.5 h-3.5" />
                               </button>
@@ -1318,7 +1349,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                               disabled={busy}
                               onClick={() => startEditMeta(q)}
                               title="Sửa tên, gói cước, đơn giá gợi ý"
-                              className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                              className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -1329,14 +1360,14 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => void handleConfirmDelete(q)}
-                                  className="h-8 px-2 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                  className="h-9 sm:h-8 px-2.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
                                 >
                                   Xóa
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteId(null)}
-                                  className="h-8 px-2 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
+                                  className="h-9 sm:h-8 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
                                 >
                                   Hủy
                                 </button>
@@ -1346,7 +1377,7 @@ export const QuotesView: React.FC<QuotesViewProps> = ({
                                 type="button"
                                 onClick={() => setConfirmDeleteId(q.id)}
                                 title="Xóa báo giá"
-                                className="h-8 w-8 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                                className="h-9 w-9 sm:h-8 sm:w-8 rounded-lg bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>

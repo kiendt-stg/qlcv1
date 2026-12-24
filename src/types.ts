@@ -55,6 +55,13 @@ export interface ContractRecord {
   unitSalaryPct: number;
   commissionPct: number;
   note: string;
+  customerLat?: number;
+  customerLng?: number;
+  customerLocationNote?: string;
+  serviceSerial?: string;
+  serviceAccount?: string;
+  servicePassword?: string;
+  servicePortalUrl?: string;
   preferredTemplateId?: string;
   attachments?: ContractAttachment[];
   updatedAt?: string;
@@ -259,6 +266,9 @@ export interface SavedCustomerEntry {
   handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
+  customerLat?: number;
+  customerLng?: number;
+  customerLocationNote?: string;
   note?: string;
   attachments?: ContractAttachment[];
   createdAt: string;
@@ -289,6 +299,9 @@ export interface CustomerDirectoryItem {
   handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
+  customerLat?: number;
+  customerLng?: number;
+  customerLocationNote?: string;
   note?: string;
   contractCount: number;
   lastDate: string;

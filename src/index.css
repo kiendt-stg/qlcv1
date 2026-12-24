@@ -304,15 +304,19 @@ tr.row-billed-paid:nth-child(even) {
 
 tr.row-unbilled-unpaid td.sticky-col-stt {
   background-color: #ffe8ec;
+  box-shadow: inset 3.5px 0 0 #f43f5e;
 }
 tr.row-unbilled-paid td.sticky-col-stt {
   background-color: #dcf7f2;
+  box-shadow: inset 3.5px 0 0 #14b8a6;
 }
 tr.row-billed-unpaid td.sticky-col-stt {
   background-color: #fef3c7;
+  box-shadow: inset 3.5px 0 0 #f59e0b;
 }
 tr.row-billed-paid td.sticky-col-stt {
   background-color: #f1f5f9;
+  box-shadow: inset 3.5px 0 0 #10b981;
 }
 
 tr.row-unbilled-unpaid td.sticky-col-customer {
@@ -348,29 +352,37 @@ tr.row-billed-paid:hover td.sticky-col-customer {
   background-color: #f1f6fd !important;
 }
 
-/* Mobile Card Clean Flat Surfaces with Clear Status Framing */
+/* Mobile Card Clean Flat Surfaces with G2 3.5px Left Status Accent Bar */
 .card-unbilled-unpaid {
   background-color: #ffffff;
   color: #0f172a;
-  border-color: #fecdd3;
-  box-shadow: 0 1px 2px rgba(225, 29, 72, 0.04);
+  border-color: #e2e8f0;
+  border-left-width: 3.5px;
+  border-left-color: #f43f5e;
+  box-shadow: 0 1px 2px rgba(225, 29, 72, 0.05);
 }
 .card-unbilled-paid {
   background-color: #ffffff;
   color: #0f172a;
-  border-color: #99f6e4;
-  box-shadow: 0 1px 2px rgba(13, 148, 136, 0.04);
+  border-color: #e2e8f0;
+  border-left-width: 3.5px;
+  border-left-color: #14b8a6;
+  box-shadow: 0 1px 2px rgba(13, 148, 136, 0.05);
 }
 .card-billed-unpaid {
   background-color: #ffffff;
   color: #0f172a;
-  border-color: #fde68a;
-  box-shadow: 0 1px 2px rgba(217, 119, 6, 0.04);
+  border-color: #e2e8f0;
+  border-left-width: 3.5px;
+  border-left-color: #f59e0b;
+  box-shadow: 0 1px 2px rgba(217, 119, 6, 0.05);
 }
 .card-billed-paid {
   background-color: #ffffff;
   color: #0f172a;
-  border-color: #cbd5e1;
+  border-color: #e2e8f0;
+  border-left-width: 3.5px;
+  border-left-color: #10b981;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
@@ -1245,15 +1257,19 @@ body.dark-theme {
 
 .dark-theme tr.row-unbilled-unpaid td.sticky-col-stt {
   background-color: #2c192b !important;
+  box-shadow: inset 3.5px 0 0 #fb7185 !important;
 }
 .dark-theme tr.row-unbilled-paid td.sticky-col-stt {
   background-color: #132e33 !important;
+  box-shadow: inset 3.5px 0 0 #2dd4bf !important;
 }
 .dark-theme tr.row-billed-unpaid td.sticky-col-stt {
   background-color: #2b2315 !important;
+  box-shadow: inset 3.5px 0 0 #fbbf24 !important;
 }
 .dark-theme tr.row-billed-paid td.sticky-col-stt {
   background-color: #17233a !important;
+  box-shadow: inset 3.5px 0 0 #34d399 !important;
 }
 
 .dark-theme tr.row-unbilled-unpaid td.sticky-col-customer {
@@ -1292,26 +1308,34 @@ body.dark-theme {
   filter: brightness(1.08);
 }
 
-/* Dark Mode Mobile Card Surfaces — Clean Crisp Slate */
+/* Dark Mode Mobile Card Surfaces — Clean Crisp Slate with G2 3.5px Status Accent Bar */
 .dark-theme .card-unbilled-unpaid {
   background-color: #191524 !important;
   color: #f1f5f9 !important;
-  border-color: rgba(244, 63, 94, 0.34) !important;
+  border-color: rgba(148, 163, 184, 0.18) !important;
+  border-left-width: 3.5px !important;
+  border-left-color: #fb7185 !important;
 }
 .dark-theme .card-unbilled-paid {
   background-color: #102027 !important;
   color: #f1f5f9 !important;
-  border-color: rgba(20, 184, 166, 0.34) !important;
+  border-color: rgba(148, 163, 184, 0.18) !important;
+  border-left-width: 3.5px !important;
+  border-left-color: #2dd4bf !important;
 }
 .dark-theme .card-billed-unpaid {
   background-color: #1d1b15 !important;
   color: #f1f5f9 !important;
-  border-color: rgba(245, 158, 11, 0.34) !important;
+  border-color: rgba(148, 163, 184, 0.18) !important;
+  border-left-width: 3.5px !important;
+  border-left-color: #fbbf24 !important;
 }
 .dark-theme .card-billed-paid {
   background-color: #131d31 !important;
   color: #f1f5f9 !important;
-  border-color: rgba(148, 163, 184, 0.2) !important;
+  border-color: rgba(148, 163, 184, 0.18) !important;
+  border-left-width: 3.5px !important;
+  border-left-color: #34d399 !important;
 }
 
 /* Dark Scrollbar */

@@ -706,20 +706,21 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
   return (
     <div
       id="payslipModal"
-      className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[94] flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-[94] flex items-end sm:items-center justify-center p-0 sm:p-4 sm:overflow-y-auto"
     >
       <div
         id="payslipModalDialog"
-        className="bg-white rounded-2xl shadow-2xl max-w-[1260px] w-full p-4 sm:p-6 border border-slate-200 my-auto"
+        className="mobile-touch-form bg-white rounded-none sm:rounded-2xl shadow-2xl max-w-[1260px] w-full h-[100dvh] sm:h-auto sm:max-h-[94vh] border-0 sm:border sm:border-slate-200 sm:my-auto flex flex-col overflow-hidden print:block print:h-auto print:max-h-none print:overflow-visible"
       >
-        <div className="no-print flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
-          <div className="flex items-center gap-2.5">
-            <IllustratedEmblem kind="finance" size={40} rounded="xl" />
-            <div>
-              <h3 className="text-base font-extrabold text-slate-900">
-                Phiếu Lương & Đối Soát Cuối Tháng
+        {/* Sticky Header */}
+        <div className="no-print shrink-0 px-4 sm:px-6 pt-3.5 sm:pt-5 pb-3 border-b border-slate-200 bg-white flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <IllustratedEmblem kind="finance" size={36} rounded="xl" />
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
+                Phiếu Lương &amp; Đối Soát
               </h3>
-              <p className="text-xs text-slate-500">
+              <p className="hidden sm:block text-xs text-slate-500">
                 Chốt số liệu kỳ lương, bảo vệ dữ liệu đã đối soát và xuất Phiếu lương A4 khổ ngang
               </p>
             </div>
@@ -727,103 +728,269 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+            aria-label="Đóng"
+            className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center shrink-0 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="no-print mt-3.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-indigo-600" />
-              <span>Chọn kỳ lương:</span>
-            </label>
-            <select
-              value={selectedYm}
-              onChange={(e) => setSelectedYm(e.target.value)}
-              className="px-3 py-1.5 rounded-xl border border-indigo-300 bg-white text-xs font-extrabold text-slate-900"
-            >
-              {availablePeriods.map((ym) => (
-                <option key={ym} value={ym}>
-                  Tháng {formatPeriodLabel(ym)}
-                  {isPeriodLocked(ym, lockedPeriods) ? ' (Đã chốt)' : ''}
-                </option>
-              ))}
-            </select>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${
-                locked
-                  ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                  : 'bg-blue-50 text-blue-700 border-blue-200'
-              }`}
-            >
-              {locked ? 'Đã chốt sổ (Khóa sửa)' : 'Chưa chốt sổ'}
-            </span>
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-3.5 sm:px-6 py-3.5 sm:py-4 print:overflow-visible print:p-0">
+          <div className="no-print p-3 sm:p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2">
+              <div className="flex items-center gap-2 flex-1 sm:flex-initial">
+                <label className="text-xs font-bold text-slate-700 hidden sm:flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4 text-indigo-600" />
+                  <span>Chọn kỳ lương:</span>
+                </label>
+                <select
+                  value={selectedYm}
+                  onChange={(e) => setSelectedYm(e.target.value)}
+                  className="flex-1 sm:flex-initial h-10 sm:h-8 px-3 rounded-xl border border-indigo-300 bg-white text-xs font-extrabold text-slate-900"
+                >
+                  {availablePeriods.map((ym) => (
+                    <option key={ym} value={ym}>
+                      Tháng {formatPeriodLabel(ym)}
+                      {isPeriodLocked(ym, lockedPeriods) ? ' (Đã chốt)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-bold border shrink-0 ${
+                  locked
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                }`}
+              >
+                {locked ? 'Đã chốt sổ' : 'Chưa chốt sổ'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onToggleLockPeriod(selectedYm)}
+                className={`h-10 sm:h-auto inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 sm:py-1.5 rounded-xl text-white text-xs font-bold shadow-xs transition cursor-pointer ${
+                  locked ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {locked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                <span>{locked ? 'Mở khóa kỳ' : 'Chốt sổ kỳ'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isExportingPdf}
+                onClick={() => void exportPayslipToPdf(false)}
+                className="h-10 sm:h-auto inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 sm:py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                {isExportingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FileCheck2 className="w-3.5 h-3.5" />
+                )}
+                <span className="sm:hidden">{isExportingPdf ? 'Đang tạo...' : 'Xuất PDF'}</span>
+                <span className="hidden sm:inline">
+                  {isExportingPdf ? 'Đang tạo PDF...' : 'Xuất PDF (A4 ngang)'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={exportPayslipToExcel}
+                className="h-10 sm:h-auto inline-flex items-center justify-center gap-1.5 px-3 sm:py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="sm:hidden">Xuất Excel</span>
+                <span className="hidden sm:inline">Xuất Excel Phiếu Lương</span>
+              </button>
+              <button
+                type="button"
+                disabled={isExportingPdf}
+                onClick={handlePrintPayslip}
+                className="h-10 sm:h-auto inline-flex items-center justify-center gap-1.5 px-3 sm:py-1.5 rounded-xl bg-white hover:bg-blue-50 disabled:opacity-60 text-blue-700 border border-blue-300 text-xs font-bold shadow-2xs transition cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>In trực tiếp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenProfileModal()}
+                className="col-span-2 sm:col-span-1 h-10 sm:h-auto inline-flex items-center justify-center gap-1.5 px-3 sm:py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-bold shadow-2xs transition cursor-pointer"
+              >
+                <UserCog className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Thông tin cá nhân &amp; người ký duyệt</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenProfileModal()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-bold shadow-2xs transition cursor-pointer"
-            >
-              <UserCog className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Sửa thông tin cá nhân & người ký duyệt</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleLockPeriod(selectedYm)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-white text-xs font-bold shadow-xs transition cursor-pointer ${
-                locked ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
-              }`}
-            >
-              {locked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-              <span>{locked ? 'Mở khóa kỳ này' : 'Chốt sổ kỳ này'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={exportPayslipToExcel}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold transition cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Xuất Excel Phiếu Lương</span>
-            </button>
-            <button
-              type="button"
-              disabled={isExportingPdf}
-              onClick={() => void exportPayslipToPdf(false)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition cursor-pointer"
-            >
-              {isExportingPdf ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          {/* MOBILE QUICK-READ PAYSLIP SUMMARY (Zero horizontal scroll on phones; hidden in print & sm+) */}
+          <div className="no-print sm:hidden mt-3.5 space-y-3 tabular-nums">
+            <div className="p-3.5 rounded-2xl bg-blue-50/75 border-2 border-[#005aab] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#005aab]">
+                  Tổng thu nhập thực lãnh · T{formatPeriodLabel(selectedYm)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSigModalOpen(true)}
+                  className="px-2 py-1 rounded-lg bg-white text-[#005aab] border border-blue-200 text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <PenTool className="w-3 h-3" />
+                  <span>{targetProfile.preparerSignatureSigned ? 'Đã ký' : 'Ký tên'}</span>
+                </button>
+              </div>
+              <div className="text-xl font-extrabold text-slate-950">{formatVND(netTotal)}</div>
+              <div className="text-[11px] italic text-slate-700 leading-snug">
+                Bằng chữ: <strong>{numberToVietnameseCurrencyWords(netTotal)}</strong>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                  1. Lương đơn giá
+                </div>
+                <div className="text-sm font-extrabold text-indigo-900 mt-0.5">
+                  {formatVND(totalUnit)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">{newInPeriod.length} HĐ trong kỳ</div>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                  2. Hoa hồng nhận
+                </div>
+                <div className="text-sm font-extrabold text-emerald-800 mt-0.5">
+                  {formatVND(totalComm)}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  Gồm {priorPaidInPeriod.length} HĐ kỳ trước TT
+                </div>
+              </div>
+            </div>
+
+            {/* Mobile Section I */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-0.5">
+                <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800">
+                  I. HĐ xuất hóa đơn trong kỳ
+                </h4>
+                <span className="text-[11px] font-bold text-indigo-700">{newInPeriod.length} HĐ</span>
+              </div>
+              {newInPeriod.length === 0 ? (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-400">
+                  Không có hợp đồng xuất hóa đơn trong kỳ này.
+                </div>
               ) : (
-                <FileCheck2 className="w-3.5 h-3.5" />
+                <div className="space-y-2">
+                  {newInPeriod.map(({ rec, m }, idx) => (
+                    <div
+                      key={rec.id}
+                      className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 leading-snug">
+                            {idx + 1}. {rec.customerName}
+                          </div>
+                          <div className="text-[11px] text-blue-700 font-medium truncate">
+                            {parseRecordServices(rec).join(', ')} · SL {formatQtyVN(m.serviceQty)}
+                          </div>
+                        </div>
+                        <span className="text-[10.5px] font-semibold text-slate-500 shrink-0">
+                          {formatDateVN(rec.invoiceDate)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 pt-1.5 border-t border-slate-100 text-[11px]">
+                        <div>
+                          <div className="text-[9.5px] text-slate-500">Đơn giá TT</div>
+                          <div className="font-bold text-slate-800">{formatVND(m.feePreTax)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[9.5px] text-slate-500">Lương ĐG ({m.unitSalaryPct}%)</div>
+                          <div className="font-bold text-indigo-700">{formatVND(m.unitSalaryAmount)}</div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-[9.5px] text-slate-500">
+                            {rec.paymentDate ? `HH (${m.commissionPct}%)` : 'Chưa TT'}
+                          </div>
+                          <div className="font-bold text-emerald-700">{formatVND(m.commissionAmount)}</div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  <div className="px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-between text-xs font-bold">
+                    <span className="text-slate-700">Cộng mục I</span>
+                    <span className="text-indigo-800">
+                      ĐG {formatVND(t1Unit)} · HH {formatVND(t1Comm)}
+                    </span>
+                  </div>
+                </div>
               )}
-              <span>{isExportingPdf ? 'Đang tạo PDF...' : 'Xuất PDF (A4 ngang)'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={isExportingPdf}
-              onClick={handlePrintPayslip}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-blue-50 disabled:opacity-60 text-blue-700 border border-blue-300 text-xs font-bold shadow-2xs transition cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>In trực tiếp</span>
-            </button>
-          </div>
-        </div>
+            </div>
 
-        {/* A4 LANDSCAPE PAYSLIP PREVIEW TRAY */}
-        <div className="a4-preview-stage mt-4 rounded-xl p-3 sm:p-5 overflow-x-auto">
-          <div className="no-print flex items-center justify-between gap-2 max-w-[1123px] mx-auto mb-2.5 text-[11px] text-slate-600">
-            <span className="font-semibold">
-              Bản xem trước chuẩn khổ giấy A4 ngang (297 × 210 mm)
-            </span>
-            <span className="hidden sm:inline text-slate-500">
-              Tự động lặp tiêu đề bảng và giữ nguyên khối ký khi in nhiều trang
-            </span>
+            {/* Mobile Section II */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-0.5">
+                <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800">
+                  II. Kỳ trước thanh toán trong kỳ
+                </h4>
+                <span className="text-[11px] font-bold text-emerald-700">{priorPaidInPeriod.length} HĐ</span>
+              </div>
+              {priorPaidInPeriod.length === 0 ? (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-400">
+                  Không có hợp đồng kỳ trước thanh toán trong kỳ này.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {priorPaidInPeriod.map(({ rec, m }, idx) => (
+                    <div
+                      key={rec.id}
+                      className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 leading-snug">
+                            {idx + 1}. {rec.customerName}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Kỳ {formatPeriodLabel(m.invoiceMonth || m.contractMonth)} · TT {formatDateVN(rec.paymentDate)}
+                          </div>
+                        </div>
+                        <span className="text-xs font-extrabold text-emerald-700 shrink-0">
+                          +{formatVND(m.commissionAmount)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 pt-1 border-t border-slate-100">
+                        <span className="truncate pr-2">{parseRecordServices(rec).join(', ')}</span>
+                        <span className="shrink-0 font-semibold">
+                          ĐG {formatVND(m.feePreTax)} ({m.commissionPct}%)
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs font-bold">
+                    <span className="text-emerald-900">Cộng mục II</span>
+                    <span className="text-emerald-800">Hoa hồng {formatVND(t2Comm)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
+
+          {/* A4 LANDSCAPE PAYSLIP PREVIEW TRAY (Always mounted for 100% faithful PDF & Print) */}
+          <div className="a4-preview-stage mt-4 rounded-xl p-2.5 sm:p-5 overflow-x-auto">
+            <div className="no-print flex items-center justify-between gap-2 max-w-[1123px] mx-auto mb-2.5 text-[11px] text-slate-600">
+              <span className="font-semibold">
+                <span className="sm:hidden">Bản A4 ngang chuẩn in (vuốt ngang để xem &amp; ký tên)</span>
+                <span className="hidden sm:inline">
+                  Bản xem trước chuẩn khổ giấy A4 ngang (297 × 210 mm)
+                </span>
+              </span>
+              <span className="hidden sm:inline text-slate-500">
+                Tự động lặp tiêu đề bảng và giữ nguyên khối ký khi in nhiều trang
+              </span>
+            </div>
 
           <div
             id="payslipPrintArea"
@@ -1490,16 +1657,21 @@ export const PayslipModal: React.FC<PayslipModalProps> = ({
               </span>
             </div>
           </div>
+          </div>
         </div>
 
-        <div className="no-print flex items-center justify-between pt-4 mt-4 border-t border-slate-100">
-          <span className="text-[11px] text-slate-500">
+        {/* Sticky Footer */}
+        <div className="no-print shrink-0 px-4 sm:px-6 py-3 pb-safe border-t border-slate-100 bg-white flex items-center justify-between gap-2">
+          <span className="hidden sm:inline text-[11px] text-slate-500">
             Khi kỳ lương đã <strong>Chốt sổ</strong>, hệ thống sẽ khóa chỉnh sửa các hợp đồng thuộc kỳ đó để bảo toàn số liệu.
+          </span>
+          <span className="sm:hidden text-[11px] font-semibold text-slate-600 tabular-nums">
+            Thực lãnh: <strong className="text-[#005aab]">{formatVND(netTotal)}</strong>
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
+            className="h-10 sm:h-9 px-5 sm:px-4 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer"
           >
             Đóng
           </button>

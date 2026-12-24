@@ -4,16 +4,29 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Edit3,
+  ExternalLink,
+  Eye,
+  EyeOff,
   FileSignature,
   FileText,
+  KeyRound,
   Lock,
+  MapPin,
+  Navigation,
   Paperclip,
   QrCode,
   Trash2,
   X,
 } from 'lucide-react';
 import { ContractRecord, ToastType } from '../types';
+import {
+  buildGoogleMapsNavUrl,
+  buildShareLocationText,
+  formatCoordinates,
+  hasValidCoordinates,
+} from '../utils/geoLocation';
 import {
   canEditInvoiceDate,
   canEditPaymentDate,
@@ -65,6 +78,7 @@ interface ContractDetailDrawerProps {
   onOpenWordExport: (rec: ContractRecord) => void;
   onOpenAttachments: (rec: ContractRecord) => void;
   onDeleteRecord: (rec: ContractRecord) => void;
+  resolvedCustomerGeo?: { lat?: number; lng?: number; note?: string };
   showToast: (msg: string, type: ToastType) => void;
 }
 
@@ -88,6 +102,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   onOpenWordExport,
   onOpenAttachments,
   onDeleteRecord,
+  resolvedCustomerGeo,
   showToast,
 }) => {
   const [contractNumberDraft, setContractNumberDraft] = useState('');
@@ -96,6 +111,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   const [paymentDateDraft, setPaymentDateDraft] = useState('');
   const [taxRateDraft, setTaxRateDraft] = useState('8');
   const [taxAmountDraft, setTaxAmountDraft] = useState('0');
+  const [showServicePassword, setShowServicePassword] = useState(false);
 
   useEffect(() => {
     if (!record) return;
@@ -106,6 +122,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
     const metrics = computeRecordMetrics(record, selectedPeriod);
     setTaxRateDraft(String(metrics.taxRatePct));
     setTaxAmountDraft(formatQtyVN(metrics.serviceTaxAmount));
+    setShowServicePassword(false);
   }, [record, selectedPeriod]);
 
   useEffect(() => {
@@ -128,6 +145,51 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   const hasInvoiceNo = Boolean(record.invoiceNo && record.invoiceNo.trim());
   const canShowQr = hasInvoiceNo && Boolean(record.paymentCode && record.paymentCode.trim());
   const attachments = record.attachments || [];
+
+  const effectiveLat = hasValidCoordinates(record.customerLat, record.customerLng)
+    ? record.customerLat
+    : hasValidCoordinates(resolvedCustomerGeo?.lat, resolvedCustomerGeo?.lng)
+      ? resolvedCustomerGeo?.lat
+      : undefined;
+  const effectiveLng = hasValidCoordinates(record.customerLat, record.customerLng)
+    ? record.customerLng
+    : hasValidCoordinates(resolvedCustomerGeo?.lat, resolvedCustomerGeo?.lng)
+      ? resolvedCustomerGeo?.lng
+      : undefined;
+  const effectiveGeoNote =
+    (record.customerLocationNote || '').trim() || (resolvedCustomerGeo?.note || '').trim();
+  const hasGeo = hasValidCoordinates(effectiveLat, effectiveLng);
+
+  const hasHandoverVault = Boolean(
+    record.serviceSerial?.trim() ||
+      record.serviceAccount?.trim() ||
+      record.servicePassword?.trim() ||
+      record.servicePortalUrl?.trim()
+  );
+
+  const copyQuickText = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      showToast(`Đã sao chép ${label}.`, 'success');
+    } catch {
+      showToast(`Không thể sao chép tự động ${label}.`, 'warning');
+    }
+  };
+
+  const handleCopyHandoverZalo = async () => {
+    const lines = [
+      `THÔNG TIN BÀN GIAO DỊCH VỤ VNPT`,
+      `Khách hàng: ${record.customerName || 'Khách hàng'}`,
+      record.taxId ? `MST: ${record.taxId}` : '',
+      services.length > 0 ? `Dịch vụ: ${services.join(', ')}` : '',
+      record.packageName ? `Gói cước: ${record.packageName}` : '',
+      record.serviceSerial ? `Serial USB Token / Thiết bị: ${record.serviceSerial}` : '',
+      record.serviceAccount ? `Tài khoản đăng nhập: ${record.serviceAccount}` : '',
+      record.servicePassword ? `Mật khẩu / Mã PIN: ${record.servicePassword}` : '',
+      record.servicePortalUrl ? `Cổng dịch vụ: ${record.servicePortalUrl}` : '',
+    ].filter(Boolean);
+    await copyQuickText(lines.join('\n'), 'tin nhắn bàn giao gửi Zalo');
+  };
 
   const handleFillTodayInvoiceDate = () => {
     if (!canEditInv) {
@@ -668,6 +730,188 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               )}
             </div>
           </div>
+
+          {/* USB Token Serial & Service Account Handover Vault (#46) */}
+          {hasHandoverVault && (
+            <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                  <KeyRound className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                  <span>USB Token &amp; Tài khoản dịch vụ</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyHandoverZalo()}
+                  className="h-7 px-2 rounded-md bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>Copy bàn giao Zalo</span>
+                </button>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 space-y-1.5">
+                {record.serviceSerial?.trim() && (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-slate-500">Serial Token: </span>
+                      <span className="font-mono font-semibold text-slate-900 break-all">
+                        {record.serviceSerial.trim()}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyQuickText(record.serviceSerial!.trim(), 'Serial USB Token')
+                      }
+                      title="Copy Serial"
+                      className="p-1 rounded text-slate-500 hover:text-[#005aab] hover:bg-white cursor-pointer shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {record.serviceAccount?.trim() && (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-slate-500">Tài khoản: </span>
+                      <span className="font-mono font-semibold text-slate-900 break-all">
+                        {record.serviceAccount.trim()}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyQuickText(record.serviceAccount!.trim(), 'Tài khoản dịch vụ')
+                      }
+                      title="Copy Tài khoản"
+                      className="p-1 rounded text-slate-500 hover:text-[#005aab] hover:bg-white cursor-pointer shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {record.servicePassword?.trim() && (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-slate-500">Mật khẩu / PIN: </span>
+                      <span className="font-mono font-semibold text-slate-900">
+                        {showServicePassword ? record.servicePassword.trim() : '••••••••'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowServicePassword((v) => !v)}
+                        title={showServicePassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                        className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-white cursor-pointer"
+                      >
+                        {showServicePassword ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void copyQuickText(record.servicePassword!.trim(), 'Mật khẩu / PIN')
+                        }
+                        title="Copy Mật khẩu"
+                        className="p-1 rounded text-slate-500 hover:text-[#005aab] hover:bg-white cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {record.servicePortalUrl?.trim() && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <a
+                      href={
+                        /^https?:\/\//i.test(record.servicePortalUrl.trim())
+                          ? record.servicePortalUrl.trim()
+                          : `https://${record.servicePortalUrl.trim()}`
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#005aab] hover:underline font-medium inline-flex items-center gap-1 truncate"
+                    >
+                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{record.servicePortalUrl.trim()}</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyQuickText(record.servicePortalUrl!.trim(), 'Link cổng dịch vụ')
+                      }
+                      title="Copy Link"
+                      className="p-1 rounded text-slate-500 hover:text-[#005aab] hover:bg-white cursor-pointer shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Customer GPS Location & Navigation (#29) */}
+          {(hasGeo || effectiveGeoNote) && (
+            <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Vị trí GPS khách hàng</span>
+                </div>
+                {hasGeo && (
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={buildGoogleMapsNavUrl(effectiveLat, effectiveLng)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                    >
+                      <Navigation className="w-3 h-3" />
+                      <span>Chỉ đường</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void copyQuickText(
+                          buildShareLocationText({
+                            customerName: record.customerName,
+                            address: record.customerAddress,
+                            note: effectiveGeoNote,
+                            lat: effectiveLat,
+                            lng: effectiveLng,
+                          }),
+                          'tọa độ & link Google Maps'
+                        )
+                      }
+                      className="h-7 px-2 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy Zalo</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/50 p-2.5 space-y-1">
+                {hasGeo && (
+                  <div className="font-mono text-[11.5px] font-semibold text-emerald-900 tabular-nums">
+                    {formatCoordinates(effectiveLat, effectiveLng)}
+                  </div>
+                )}
+                {effectiveGeoNote && (
+                  <div className="text-[11.5px] text-slate-700">
+                    Mốc đường: <span className="font-medium">{effectiveGeoNote}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Attachments Preview */}
           {attachments.length > 0 && (

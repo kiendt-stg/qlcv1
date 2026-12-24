@@ -7,13 +7,17 @@ import {
   ChevronUp,
   Contact,
   Copy,
+  Crosshair,
   FilePlus2,
   FileSignature,
   Globe,
   Loader2,
+  MapPin,
+  Navigation,
   Paperclip,
   Pencil,
   Plus,
+  QrCode,
   Save,
   Search,
   Trash2,
@@ -39,6 +43,16 @@ import {
   CCCD_ISSUE_PLACE_SUGGESTIONS,
   DateTextWithPicker,
 } from './DateTextWithPicker';
+import { QrMultiScanModal } from './QrMultiScanModal';
+import { ParsedQrResult } from '../utils/qrScanner';
+import {
+  buildGoogleMapsNavUrl,
+  buildShareLocationText,
+  formatCoordinates,
+  hasValidCoordinates,
+  parseCoordinatesFromInput,
+  requestCurrentGpsPosition,
+} from '../utils/geoLocation';
 
 export interface SaveCustomerDirectoryPayload {
   id?: string;
@@ -65,6 +79,9 @@ export interface SaveCustomerDirectoryPayload {
   handoverContactIdDate?: string;
   handoverContactPhone?: string;
   handoverContactEmail?: string;
+  customerLat?: number;
+  customerLng?: number;
+  customerLocationNote?: string;
   note?: string;
   attachments: ContractAttachment[];
 }
@@ -122,6 +139,12 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
   const [draftHandoverIdDate, setDraftHandoverIdDate] = useState('');
   const [draftHandoverPhone, setDraftHandoverPhone] = useState('');
   const [draftHandoverEmail, setDraftHandoverEmail] = useState('');
+  const [draftLat, setDraftLat] = useState<number | undefined>(undefined);
+  const [draftLng, setDraftLng] = useState<number | undefined>(undefined);
+  const [draftLocationNote, setDraftLocationNote] = useState('');
+  const [draftGpsInput, setDraftGpsInput] = useState('');
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [qrScanOpen, setQrScanOpen] = useState(false);
   const [draftNote, setDraftNote] = useState('');
   const [draftAttachments, setDraftAttachments] = useState<ContractAttachment[]>([]);
   const [showExtraDetails, setShowExtraDetails] = useState(false);
@@ -234,6 +257,10 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
     setDraftHandoverIdDate('');
     setDraftHandoverPhone('');
     setDraftHandoverEmail('');
+    setDraftLat(undefined);
+    setDraftLng(undefined);
+    setDraftLocationNote('');
+    setDraftGpsInput('');
     setDraftNote('');
     setDraftAttachments([]);
     setShowExtraDetails(false);
@@ -271,6 +298,16 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
     setDraftHandoverIdDate(item.handoverContactIdDate || '');
     setDraftHandoverPhone(item.handoverContactPhone || '');
     setDraftHandoverEmail(item.handoverContactEmail || '');
+    if (hasValidCoordinates(item.customerLat, item.customerLng)) {
+      setDraftLat(item.customerLat);
+      setDraftLng(item.customerLng);
+      setDraftGpsInput(formatCoordinates(item.customerLat, item.customerLng));
+    } else {
+      setDraftLat(undefined);
+      setDraftLng(undefined);
+      setDraftGpsInput('');
+    }
+    setDraftLocationNote(item.customerLocationNote || '');
     setDraftNote(item.note || '');
     setDraftAttachments(item.savedAttachments ? [...item.savedAttachments] : []);
     setShowExtraDetails(
@@ -319,6 +356,9 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
       handoverContactIdDate: draftHandoverIdDate.trim() || undefined,
       handoverContactPhone: draftHandoverPhone.trim() || undefined,
       handoverContactEmail: draftHandoverEmail.trim() || undefined,
+      customerLat: hasValidCoordinates(draftLat, draftLng) ? draftLat : undefined,
+      customerLng: hasValidCoordinates(draftLat, draftLng) ? draftLng : undefined,
+      customerLocationNote: draftLocationNote.trim() || undefined,
       note: draftNote.trim() || undefined,
       attachments: draftAttachments,
     };
@@ -387,6 +427,79 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
     }
   };
 
+  const handleCaptureGps = async () => {
+    if (gpsLoading) return;
+    setGpsLoading(true);
+    try {
+      const pos = await requestCurrentGpsPosition();
+      setDraftLat(pos.lat);
+      setDraftLng(pos.lng);
+      setDraftGpsInput(formatCoordinates(pos.lat, pos.lng));
+      showToast(
+        `Đã ghim tọa độ GPS (${formatCoordinates(pos.lat, pos.lng)} · sai số ~${pos.accuracy}m).`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không lấy được vị trí GPS hiện tại.',
+        'error'
+      );
+    } finally {
+      setGpsLoading(false);
+    }
+  };
+
+  const handleQrDecoded = (res: ParsedQrResult) => {
+    if (res.kind === 'CCCD') {
+      if (res.idCard) setDraftRepIdCard(res.idCard);
+      if (res.fullName) setDraftRepName(res.fullName);
+      if (res.issueDateISO) setDraftRepIdDate(res.issueDateISO);
+      if (!draftRepIdPlace.trim()) {
+        setDraftRepIdPlace(res.issuePlace || 'Cục Cảnh sát QLHC về TTXH');
+      }
+      if (res.address && (!draftAddress.trim() || draftCategory === 'INDIVIDUAL')) {
+        setDraftAddress(res.address);
+      }
+      if (!draftName.trim() && res.fullName) setDraftName(res.fullName);
+      if (!draftTaxId.trim() && res.idCard) {
+        setDraftTaxId(res.idCard);
+        if (!draftName.trim()) setDraftCategory('INDIVIDUAL');
+      }
+      showToast('Đã quét QR CCCD và điền thông tin — không tốn AI!', 'success');
+      return;
+    }
+
+    if ((res.kind === 'GPKD_MST' || res.kind === 'EINVOICE') && res.taxId) {
+      const nextTax = res.taxId;
+      setDraftTaxId(nextTax);
+      setDraftBizLicense((prev) => prev.trim() || nextTax);
+      if (isEnterpriseTaxIdFormat(nextTax)) {
+        setTaxLookingUp(true);
+        void lookupEnterpriseByTaxId(nextTax)
+          .then((info) => {
+            if (info.taxId) setDraftTaxId(info.taxId);
+            if (info.customerName) setDraftName(info.customerName);
+            if (info.address) setDraftAddress(info.address);
+            if (info.representativeName) {
+              setDraftRepName((prev) => prev.trim() || info.representativeName || '');
+            }
+            if (draftCategory === 'INDIVIDUAL') setDraftCategory('INDIVIDUAL_IN_ORG');
+            setTaxLookupSource({ source: info.source, status: info.status });
+            showToast(`QR MST ${nextTax} → Đã điền: ${info.customerName}`, 'success');
+          })
+          .catch(() => {
+            showToast(`Đã điền MST ${nextTax} từ QR.`, 'info');
+          })
+          .finally(() => setTaxLookingUp(false));
+      } else {
+        showToast(`Đã điền MST ${nextTax} từ QR.`, 'success');
+      }
+      return;
+    }
+
+    showToast('Đã đọc mã QR nhưng chưa khớp mẫu CCCD hoặc GPKD/MST.', 'info');
+  };
+
   const handleSaveAndExportDraft = async () => {
     if (!draftName.trim() && !draftTaxId.trim()) {
       showToast('Vui lòng nhập Tên khách hàng hoặc Mã số thuế trước khi xuất hợp đồng.', 'warning');
@@ -420,6 +533,9 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
         handoverContactIdDate: payload.handoverContactIdDate,
         handoverContactPhone: payload.handoverContactPhone,
         handoverContactEmail: payload.handoverContactEmail,
+        customerLat: payload.customerLat,
+        customerLng: payload.customerLng,
+        customerLocationNote: payload.customerLocationNote,
         note: payload.note,
         contractCount: editingContractCount,
         lastDate: new Date().toISOString().slice(0, 10),
@@ -542,16 +658,26 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                     : 'Thêm mới / Bổ sung hồ sơ Khách hàng'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  resetDraftFields();
-                  setShowEditorPanel(false);
-                }}
-                className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-              >
-                Thu gọn
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQrScanOpen(true)}
+                  className="h-7 px-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>Quét QR CCCD / GPKD</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetDraftFields();
+                    setShowEditorPanel(false);
+                  }}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  Thu gọn
+                </button>
+              </div>
             </div>
 
             {/* Scrollable Organized Sections */}
@@ -842,6 +968,84 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                       onChange={(e) => setDraftEmail(e.target.value)}
                       placeholder="ketoan@congty.vn"
                       className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                </div>
+
+                {/* GPS Location Capture (#29) */}
+                <div className="p-2.5 rounded-lg bg-sky-50/70 border border-sky-200/80 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#005aab] inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Tọa độ GPS khách hàng (chỉ đường)</span>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={gpsLoading}
+                        onClick={() => void handleCaptureGps()}
+                        className="h-7 px-2.5 rounded-md bg-[#005aab] hover:bg-[#004687] disabled:opacity-60 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {gpsLoading ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Crosshair className="w-3 h-3" />
+                        )}
+                        <span>{gpsLoading ? 'Đang định vị...' : 'Lấy GPS hiện tại'}</span>
+                      </button>
+                      {hasValidCoordinates(draftLat, draftLng) && (
+                        <>
+                          <a
+                            href={buildGoogleMapsNavUrl(draftLat, draftLng)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="h-7 px-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Navigation className="w-3 h-3" />
+                            <span>Chỉ đường</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftLat(undefined);
+                              setDraftLng(undefined);
+                              setDraftGpsInput('');
+                              setDraftLocationNote('');
+                            }}
+                            title="Xóa tọa độ GPS"
+                            className="h-7 w-7 rounded-md bg-white hover:bg-rose-50 border border-slate-200 text-slate-500 hover:text-rose-600 inline-flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={draftGpsInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftGpsInput(val);
+                        const parsed = parseCoordinatesFromInput(val);
+                        if (parsed) {
+                          setDraftLat(parsed.lat);
+                          setDraftLng(parsed.lng);
+                        } else if (!val.trim()) {
+                          setDraftLat(undefined);
+                          setDraftLng(undefined);
+                        }
+                      }}
+                      placeholder="Dán tọa độ (10.045, 105.746) hoặc link Google Maps..."
+                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums"
+                    />
+                    <input
+                      type="text"
+                      value={draftLocationNote}
+                      onChange={(e) => setDraftLocationNote(e.target.value)}
+                      placeholder="Ghi chú mốc đường (gần chợ, cổng màu xanh...)"
+                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
                     />
                   </div>
                 </div>
@@ -1199,6 +1403,23 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                     </div>
                   )}
 
+                  {(hasValidCoordinates(item.customerLat, item.customerLng) ||
+                    item.customerLocationNote) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-emerald-700">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      {hasValidCoordinates(item.customerLat, item.customerLng) && (
+                        <span className="font-mono tabular-nums">
+                          {formatCoordinates(item.customerLat, item.customerLng)}
+                        </span>
+                      )}
+                      {item.customerLocationNote && (
+                        <span className="text-slate-600 truncate">
+                          · {item.customerLocationNote}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {item.savedAttachments && item.savedAttachments.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {item.savedAttachments.map((att) =>
@@ -1224,6 +1445,39 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {hasValidCoordinates(item.customerLat, item.customerLng) && (
+                    <>
+                      <a
+                        href={buildGoogleMapsNavUrl(item.customerLat, item.customerLng)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Mở Google Maps chỉ đường đến khách hàng"
+                        className="h-8 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1 transition"
+                      >
+                        <Navigation className="w-3.5 h-3.5" />
+                        <span>Chỉ đường</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const share = buildShareLocationText({
+                            customerName: item.customerName,
+                            address: item.customerAddress,
+                            note: item.customerLocationNote,
+                            lat: item.customerLat,
+                            lng: item.customerLng,
+                          });
+                          if (await copyTextValue(share)) {
+                            showToast('Đã copy vị trí & link Google Maps gửi Zalo.', 'success');
+                          }
+                        }}
+                        title="Copy vị trí gửi Zalo"
+                        className="h-8 w-8 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center justify-center cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => openEditPanel(item)}
@@ -1271,6 +1525,14 @@ export const CustomerDirectoryModal: React.FC<CustomerDirectoryModalProps> = ({
           )}
         </div>
       </div>
+
+      <QrMultiScanModal
+        open={qrScanOpen}
+        title="Quét QR CCCD / GPKD khách hàng"
+        subtitle="Đưa mã QR trên CCCD gắn chip hoặc GPKD/MST vào khung để điền nhanh (không tốn AI)."
+        onClose={() => setQrScanOpen(false)}
+        onDecoded={handleQrDecoded}
+      />
     </div>
   );
 };

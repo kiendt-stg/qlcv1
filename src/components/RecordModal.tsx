@@ -8,22 +8,30 @@ import {
   ChevronDown,
   ChevronUp,
   Contact,
+  Copy,
+  Crosshair,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileCode2,
   FilePlus2,
   FileSignature,
   Globe,
+  KeyRound,
   Loader2,
   MapPin,
+  Navigation,
   Paperclip,
   Plus,
   PlusCircle,
+  QrCode,
   ReceiptText,
   Save,
   ScanText,
   Search,
   Sparkles,
+  Trash2,
   Upload,
   UserCheck,
   X,
@@ -79,6 +87,16 @@ import {
 } from '../utils/ocr';
 import { AttachmentsEditor } from './AttachmentsEditor';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import { QrMultiScanModal } from './QrMultiScanModal';
+import { ParsedQrResult } from '../utils/qrScanner';
+import {
+  buildGoogleMapsNavUrl,
+  buildShareLocationText,
+  formatCoordinates,
+  hasValidCoordinates,
+  parseCoordinatesFromInput,
+  requestCurrentGpsPosition,
+} from '../utils/geoLocation';
 import {
   CCCD_ISSUE_PLACE_SUGGESTIONS,
   DateTextWithPicker,
@@ -194,6 +212,9 @@ interface RecordModalProps {
     handoverContactEmail?: string;
     handoverContactIdCard?: string;
     handoverContactIdDate?: string;
+    customerLat?: number;
+    customerLng?: number;
+    customerLocationNote?: string;
     attachments: ContractAttachment[];
   }) => Promise<void> | void;
   autoOpenCamera?: boolean;
@@ -257,6 +278,17 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [handoverContactEmail, setHandoverContactEmail] = useState('');
   const [handoverContactIdCard, setHandoverContactIdCard] = useState('');
   const [handoverContactIdDate, setHandoverContactIdDate] = useState('');
+  const [customerLat, setCustomerLat] = useState<number | undefined>(undefined);
+  const [customerLng, setCustomerLng] = useState<number | undefined>(undefined);
+  const [customerLocationNote, setCustomerLocationNote] = useState('');
+  const [gpsCoordInput, setGpsCoordInput] = useState('');
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [serviceSerial, setServiceSerial] = useState('');
+  const [serviceAccount, setServiceAccount] = useState('');
+  const [servicePassword, setServicePassword] = useState('');
+  const [servicePortalUrl, setServicePortalUrl] = useState('');
+  const [showServicePassword, setShowServicePassword] = useState(false);
+  const [showHandoverVault, setShowHandoverVault] = useState(false);
   const [showLegalDetails, setShowLegalDetails] = useState(false);
   const [activeModalTab, setActiveModalTab] = useState<'core' | 'legal' | 'attachments'>('core');
 
@@ -329,6 +361,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [fieldOcrScanning, setFieldOcrScanning] = useState(false);
   const [fieldOcrProgress, setFieldOcrProgress] = useState('');
   const [fieldCameraModalOpen, setFieldCameraModalOpen] = useState(false);
+  const [qrScanOpen, setQrScanOpen] = useState(false);
+  const [qrScanMode, setQrScanMode] = useState<'auto' | 'serial'>('auto');
   const [appliedInvoiceInfo, setAppliedInvoiceInfo] = useState<ParsedEInvoiceData | null>(null);
   const [appliedFieldOcrInfo, setAppliedFieldOcrInfo] = useState<ExtractedCustomerInfo | null>(null);
 
@@ -469,6 +503,37 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHandoverContactIdDate(
         editingRecord.handoverContactIdDate || found?.handoverContactIdDate || ''
       );
+      const editLat = hasValidCoordinates(editingRecord.customerLat, editingRecord.customerLng)
+        ? editingRecord.customerLat
+        : hasValidCoordinates(found?.customerLat, found?.customerLng)
+          ? found?.customerLat
+          : undefined;
+      const editLng = hasValidCoordinates(editingRecord.customerLat, editingRecord.customerLng)
+        ? editingRecord.customerLng
+        : hasValidCoordinates(found?.customerLat, found?.customerLng)
+          ? found?.customerLng
+          : undefined;
+      setCustomerLat(editLat);
+      setCustomerLng(editLng);
+      setCustomerLocationNote(
+        editingRecord.customerLocationNote || found?.customerLocationNote || ''
+      );
+      setGpsCoordInput(
+        hasValidCoordinates(editLat, editLng) ? formatCoordinates(editLat, editLng) : ''
+      );
+      setServiceSerial(editingRecord.serviceSerial || '');
+      setServiceAccount(editingRecord.serviceAccount || '');
+      setServicePassword(editingRecord.servicePassword || '');
+      setServicePortalUrl(editingRecord.servicePortalUrl || '');
+      setShowServicePassword(false);
+      setShowHandoverVault(
+        Boolean(
+          editingRecord.serviceSerial ||
+            editingRecord.serviceAccount ||
+            editingRecord.servicePassword ||
+            editingRecord.servicePortalUrl
+        )
+      );
       manualContractNumberRef.current = Boolean(editingRecord.contractNumber?.trim());
       setShowLegalDetails(
         Boolean(
@@ -578,6 +643,24 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHandoverContactEmail(found?.handoverContactEmail || '');
       setHandoverContactIdCard(found?.handoverContactIdCard || '');
       setHandoverContactIdDate(found?.handoverContactIdDate || '');
+      const invLat = hasValidCoordinates(found?.customerLat, found?.customerLng)
+        ? found?.customerLat
+        : undefined;
+      const invLng = hasValidCoordinates(found?.customerLat, found?.customerLng)
+        ? found?.customerLng
+        : undefined;
+      setCustomerLat(invLat);
+      setCustomerLng(invLng);
+      setCustomerLocationNote(found?.customerLocationNote || '');
+      setGpsCoordInput(
+        hasValidCoordinates(invLat, invLng) ? formatCoordinates(invLat, invLng) : ''
+      );
+      setServiceSerial('');
+      setServiceAccount('');
+      setServicePassword('');
+      setServicePortalUrl('');
+      setShowServicePassword(false);
+      setShowHandoverVault(false);
       manualContractNumberRef.current = false;
       setShowLegalDetails(
         Boolean(invAddr || invPhone || found?.representativeName || found?.representativeIdCard)
@@ -690,6 +773,24 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHandoverContactIdDate(
         prefillDraft.handoverContactIdDate || found?.handoverContactIdDate || ''
       );
+      const draftLat = hasValidCoordinates(found?.customerLat, found?.customerLng)
+        ? found?.customerLat
+        : undefined;
+      const draftLng = hasValidCoordinates(found?.customerLat, found?.customerLng)
+        ? found?.customerLng
+        : undefined;
+      setCustomerLat(draftLat);
+      setCustomerLng(draftLng);
+      setCustomerLocationNote(found?.customerLocationNote || '');
+      setGpsCoordInput(
+        hasValidCoordinates(draftLat, draftLng) ? formatCoordinates(draftLat, draftLng) : ''
+      );
+      setServiceSerial('');
+      setServiceAccount('');
+      setServicePassword('');
+      setServicePortalUrl('');
+      setShowServicePassword(false);
+      setShowHandoverVault(false);
       manualContractNumberRef.current = Boolean(prefillDraft.contractNumber?.trim());
       setShowLegalDetails(
         Boolean(
@@ -796,6 +897,16 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHandoverContactEmail('');
       setHandoverContactIdCard('');
       setHandoverContactIdDate('');
+      setCustomerLat(undefined);
+      setCustomerLng(undefined);
+      setCustomerLocationNote('');
+      setGpsCoordInput('');
+      setServiceSerial('');
+      setServiceAccount('');
+      setServicePassword('');
+      setServicePortalUrl('');
+      setShowServicePassword(false);
+      setShowHandoverVault(false);
       manualContractNumberRef.current = false;
       setShowLegalDetails(false);
       setCycleMonths(
@@ -881,6 +992,24 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setHandoverContactEmail(prefillCustomer?.handoverContactEmail || '');
       setHandoverContactIdCard(prefillCustomer?.handoverContactIdCard || '');
       setHandoverContactIdDate(prefillCustomer?.handoverContactIdDate || '');
+      const preLat = hasValidCoordinates(prefillCustomer?.customerLat, prefillCustomer?.customerLng)
+        ? prefillCustomer?.customerLat
+        : undefined;
+      const preLng = hasValidCoordinates(prefillCustomer?.customerLat, prefillCustomer?.customerLng)
+        ? prefillCustomer?.customerLng
+        : undefined;
+      setCustomerLat(preLat);
+      setCustomerLng(preLng);
+      setCustomerLocationNote(prefillCustomer?.customerLocationNote || '');
+      setGpsCoordInput(
+        hasValidCoordinates(preLat, preLng) ? formatCoordinates(preLat, preLng) : ''
+      );
+      setServiceSerial('');
+      setServiceAccount('');
+      setServicePassword('');
+      setServicePortalUrl('');
+      setShowServicePassword(false);
+      setShowHandoverVault(false);
       manualContractNumberRef.current = false;
       setShowLegalDetails(Boolean(nextAddr || nextRep || nextRepIdCard || nextPhone));
       setCycleMonths('12');
@@ -1018,6 +1147,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     if (item.handoverContactEmail) setHandoverContactEmail(item.handoverContactEmail);
     if (item.handoverContactIdCard) setHandoverContactIdCard(item.handoverContactIdCard);
     if (item.handoverContactIdDate) setHandoverContactIdDate(item.handoverContactIdDate);
+    if (hasValidCoordinates(item.customerLat, item.customerLng)) {
+      setCustomerLat(item.customerLat);
+      setCustomerLng(item.customerLng);
+      setGpsCoordInput(formatCoordinates(item.customerLat, item.customerLng));
+    }
+    if (item.customerLocationNote) setCustomerLocationNote(item.customerLocationNote);
     if (
       item.customerAddress ||
       item.representativeName ||
@@ -1106,6 +1241,17 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       if (found.handoverContactIdDate && !handoverContactIdDate.trim()) {
         setHandoverContactIdDate(found.handoverContactIdDate);
       }
+      if (
+        hasValidCoordinates(found.customerLat, found.customerLng) &&
+        !hasValidCoordinates(customerLat, customerLng)
+      ) {
+        setCustomerLat(found.customerLat);
+        setCustomerLng(found.customerLng);
+        setGpsCoordInput(formatCoordinates(found.customerLat, found.customerLng));
+      }
+      if (found.customerLocationNote && !customerLocationNote.trim()) {
+        setCustomerLocationNote(found.customerLocationNote);
+      }
       setHistoryBadgeCount(found.contractCount);
       if (notifyOnMatch && found.customerName) {
         showToast(`Tự động điền tên KH theo MST: ${found.customerName}`, 'info');
@@ -1158,6 +1304,215 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       );
     } finally {
       setTaxOnlineLookingUp(false);
+    }
+  };
+
+  const handleCaptureCurrentGps = async () => {
+    if (gpsLoading) return;
+    setGpsLoading(true);
+    try {
+      const pos = await requestCurrentGpsPosition();
+      setCustomerLat(pos.lat);
+      setCustomerLng(pos.lng);
+      setGpsCoordInput(formatCoordinates(pos.lat, pos.lng));
+      showToast(
+        `Đã ghim tọa độ GPS (${formatCoordinates(pos.lat, pos.lng)} · sai số ~${pos.accuracy}m).`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không lấy được vị trí GPS hiện tại.',
+        'error'
+      );
+    } finally {
+      setGpsLoading(false);
+    }
+  };
+
+  const handleApplyGpsCoordInput = (raw: string, notify = true) => {
+    setGpsCoordInput(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setCustomerLat(undefined);
+      setCustomerLng(undefined);
+      return;
+    }
+    const parsed = parseCoordinatesFromInput(trimmed);
+    if (parsed) {
+      setCustomerLat(parsed.lat);
+      setCustomerLng(parsed.lng);
+      if (notify) {
+        showToast(
+          `Đã nhận tọa độ khách hàng: ${formatCoordinates(parsed.lat, parsed.lng)}`,
+          'success'
+        );
+      }
+    } else if (notify) {
+      showToast(
+        'Chưa nhận diện được tọa độ. Dán dạng "10.0452, 105.7469" hoặc link Google Maps có chứa tọa độ.',
+        'warning'
+      );
+    }
+  };
+
+  const handleClearGps = () => {
+    setCustomerLat(undefined);
+    setCustomerLng(undefined);
+    setCustomerLocationNote('');
+    setGpsCoordInput('');
+    showToast('Đã xóa tọa độ GPS khỏi hợp đồng này.', 'info');
+  };
+
+  const handleCopyGpsForZalo = async () => {
+    if (!hasValidCoordinates(customerLat, customerLng)) return;
+    const text = buildShareLocationText({
+      customerName: customerName.trim(),
+      address: customerAddress.trim(),
+      note: customerLocationNote.trim(),
+      lat: customerLat,
+      lng: customerLng,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Đã sao chép vị trí & link Google Maps để gửi Zalo!', 'success');
+    } catch {
+      showToast('Không thể sao chép tự động — hãy bấm mở Google Maps.', 'warning');
+    }
+  };
+
+  const lookupTaxIdSilently = async (targetTax: string) => {
+    const clean = targetTax.trim();
+    if (!clean) return;
+    const localFound = customerDirectory.find(
+      (c) => c.taxId && c.taxId.toLowerCase() === clean.toLowerCase()
+    );
+    if (localFound) {
+      handleTaxIdLookup(clean, false);
+      return;
+    }
+    if (!isEnterpriseTaxIdFormat(clean)) return;
+    setTaxOnlineLookingUp(true);
+    try {
+      const res = await lookupEnterpriseByTaxId(clean);
+      if (res.taxId) setTaxId(res.taxId);
+      if (res.customerName) setCustomerName(res.customerName);
+      if (res.address) {
+        setCustomerAddress(res.address);
+        setShowLegalDetails(true);
+      }
+      if (res.representativeName && !representativeName.trim()) {
+        setRepresentativeName(res.representativeName);
+        setShowLegalDetails(true);
+      }
+      if (res.businessLicenseNo && !businessLicenseNo.trim()) {
+        setBusinessLicenseNo(res.businessLicenseNo);
+      }
+      if (customerCategory === 'INDIVIDUAL') {
+        setCustomerCategory('INDIVIDUAL_IN_ORG');
+      }
+      showToast(`QR GPKD/MST → Đã tự điền: ${res.customerName || clean}`, 'success');
+    } catch {
+      showToast(`Đã điền MST ${clean} từ QR. Bạn có thể bấm Tra MST hoặc nhập tên KH.`, 'info');
+    } finally {
+      setTaxOnlineLookingUp(false);
+    }
+  };
+
+  const handleQrDecoded = (res: ParsedQrResult) => {
+    if (qrScanMode === 'serial') {
+      const serial = (res.serialCandidate || res.raw || '').trim();
+      if (serial) {
+        setServiceSerial(serial);
+        setShowHandoverVault(true);
+        showToast(`Đã quét Serial USB Token: ${serial}`, 'success');
+      }
+      return;
+    }
+
+    if (res.kind === 'CCCD') {
+      const filled: string[] = [];
+      if (res.idCard) {
+        setRepresentativeIdCard(res.idCard);
+        filled.push('Số CCCD');
+      }
+      if (res.fullName) {
+        setRepresentativeName(res.fullName);
+        filled.push('Họ tên');
+      }
+      if (res.issueDateISO) {
+        setRepresentativeIdDate(res.issueDateISO);
+        filled.push('Ngày cấp');
+      }
+      if (!representativeIdPlace.trim()) {
+        setRepresentativeIdPlace(res.issuePlace || 'Cục Cảnh sát QLHC về TTXH');
+      }
+      if (res.address && (!customerAddress.trim() || customerCategory === 'INDIVIDUAL')) {
+        setCustomerAddress(res.address);
+        filled.push('Địa chỉ');
+      }
+      if (!customerName.trim() && res.fullName) {
+        setCustomerName(res.fullName);
+      }
+      if (!taxId.trim() && res.idCard) {
+        setTaxId(res.idCard);
+        if (!customerName.trim()) {
+          setCustomerCategory('INDIVIDUAL');
+        }
+      }
+      setShowLegalDetails(true);
+      showToast(
+        `Đã quét QR CCCD (${filled.join(', ')}) — không tốn AI!`,
+        'success'
+      );
+      return;
+    }
+
+    if (res.kind === 'EINVOICE') {
+      const filled: string[] = [];
+      if (res.invoiceNo) {
+        setInvoiceNo(res.invoiceNo);
+        filled.push(`Số HĐ ${res.invoiceNo}`);
+      }
+      if (res.invoiceDateISO) {
+        setInvoiceDateISO(res.invoiceDateISO);
+        setInvoiceDateText(formatDateVN(res.invoiceDateISO));
+        filled.push(`Ngày ${formatDateVN(res.invoiceDateISO)}`);
+      }
+      if (res.totalAmount && res.totalAmount > 0 && !feePreTax.trim()) {
+        const rate = resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT);
+        const estimatedPreTax = Math.round(res.totalAmount / (1 + rate / 100));
+        setFeePreTax(String(estimatedPreTax));
+        filled.push('Phí trước thuế');
+      }
+      if (res.taxId) {
+        if (!taxId.trim()) setTaxId(res.taxId);
+        filled.push(`MST ${res.taxId}`);
+        if (!customerName.trim()) {
+          void lookupTaxIdSilently(res.taxId);
+        }
+      }
+      showToast(
+        filled.length > 0
+          ? `Đã đọc QR Hóa đơn điện tử: ${filled.join(' · ')}`
+          : 'Đã đọc QR Hóa đơn điện tử.',
+        'success'
+      );
+      return;
+    }
+
+    if (res.kind === 'GPKD_MST' && res.taxId) {
+      setTaxId(res.taxId);
+      setBusinessLicenseNo((prev) => prev.trim() || res.taxId || '');
+      setShowLegalDetails(true);
+      void lookupTaxIdSilently(res.taxId);
+      return;
+    }
+
+    const serialVal = (res.serialCandidate || res.raw || '').trim();
+    if (serialVal) {
+      setServiceSerial(serialVal);
+      setShowHandoverVault(true);
+      showToast(`Đã lưu nhanh mã quét vào Serial USB Token: ${serialVal}`, 'success');
     }
   };
 
@@ -2090,6 +2445,16 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       ...(handoverContactEmail.trim() ? { handoverContactEmail: handoverContactEmail.trim() } : {}),
       ...(handoverContactIdCard.trim() ? { handoverContactIdCard: handoverContactIdCard.trim() } : {}),
       ...(handoverContactIdDate.trim() ? { handoverContactIdDate: handoverContactIdDate.trim() } : {}),
+      ...(hasValidCoordinates(customerLat, customerLng)
+        ? { customerLat, customerLng }
+        : {}),
+      ...(customerLocationNote.trim()
+        ? { customerLocationNote: customerLocationNote.trim() }
+        : {}),
+      ...(serviceSerial.trim() ? { serviceSerial: serviceSerial.trim() } : {}),
+      ...(serviceAccount.trim() ? { serviceAccount: serviceAccount.trim() } : {}),
+      ...(servicePassword.trim() ? { servicePassword: servicePassword.trim() } : {}),
+      ...(servicePortalUrl.trim() ? { servicePortalUrl: servicePortalUrl.trim() } : {}),
       cycleMonths: Math.max(0, Math.round(Number(cycleMonths) || 0)),
       serviceQty: parseVnIntegerInput(serviceQty, 1, 1),
       packageName: packageName.trim(),
@@ -2415,7 +2780,21 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-3 sm:flex items-center gap-1.5 shrink-0">
+                  <div className="grid grid-cols-2 sm:flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQrScanMode('auto');
+                        setQrScanOpen(true);
+                      }}
+                      title="Quét QR trực tiếp CCCD gắn chip, Hóa đơn điện tử, GPKD/MST hoặc Serial USB Token (không tốn AI)"
+                      className="h-9 sm:h-8 inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-[11.5px] font-semibold transition border whitespace-nowrap bg-sky-600 hover:bg-sky-700 text-white border-sky-700 cursor-pointer"
+                    >
+                      <QrCode className="w-3.5 h-3.5 shrink-0" />
+                      <span className="sm:hidden">Quét QR</span>
+                      <span className="hidden sm:inline">Quét QR</span>
+                    </button>
+
                     <button
                       type="button"
                       disabled={fieldOcrScanning || invoiceParsing}
@@ -2435,7 +2814,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       ) : (
                         <>
                           <Camera className="w-3.5 h-3.5 shrink-0" />
-                          <span className="sm:hidden">Quét ĐKKD</span>
+                          <span className="sm:hidden">Chụp OCR</span>
                           <span className="hidden sm:inline">Quét ĐKKD / CCCD</span>
                         </>
                       )}
@@ -3954,6 +4333,154 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* QUICK HANDOVER BAR: USB TOKEN / ACCOUNT VAULT (#46) + 1-TAP GPS PIN (#29) */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 overflow-hidden">
+                <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowHandoverVault((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 hover:text-[#005aab] transition cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
+                    <span>Serial USB Token &amp; Tài khoản bàn giao</span>
+                    {(serviceSerial || serviceAccount || servicePassword || servicePortalUrl) && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                        Đã nhập
+                      </span>
+                    )}
+                    {showHandoverVault ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    {hasValidCoordinates(customerLat, customerLng) ? (
+                      <>
+                        <a
+                          href={buildGoogleMapsNavUrl(customerLat, customerLng)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-7 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                          title={`Tọa độ đã lưu: ${formatCoordinates(customerLat, customerLng)}`}
+                        >
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span>Đã ghim GPS</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => setActiveModalTab('legal')}
+                          className="h-7 px-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold transition cursor-pointer"
+                        >
+                          Sửa vị trí
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={gpsLoading}
+                        onClick={() => void handleCaptureCurrentGps()}
+                        title="Lưu nhanh tọa độ GPS nơi đứng tại nhà/công ty khách hàng"
+                        className="h-7 px-2.5 rounded-lg bg-white hover:bg-sky-50 border border-slate-200 hover:border-sky-300 text-slate-700 hover:text-[#005aab] text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-60"
+                      >
+                        {gpsLoading ? (
+                          <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                        ) : (
+                          <Crosshair className="w-3 h-3 shrink-0 text-[#005aab]" />
+                        )}
+                        <span>{gpsLoading ? 'Đang lấy GPS...' : 'Ghim GPS khách hàng'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {showHandoverVault && (
+                  <div className="px-3 pb-3 pt-2 border-t border-slate-200/80 bg-white grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-0.5">
+                        <label className="text-[11px] font-semibold text-slate-700">
+                          Serial USB Token / Thiết bị
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQrScanMode('serial');
+                            setQrScanOpen(true);
+                          }}
+                          className="text-[10.5px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                          title="Quét mã vạch / QR trên thân USB Token"
+                        >
+                          <QrCode className="w-3 h-3" />
+                          <span>Quét mã</span>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={serviceSerial}
+                        onChange={(e) => setServiceSerial(e.target.value)}
+                        placeholder="VD: VNPT-CA-54018293..."
+                        className="w-full h-9 sm:h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                        Tài khoản / User dịch vụ
+                      </label>
+                      <input
+                        type="text"
+                        value={serviceAccount}
+                        onChange={(e) => setServiceAccount(e.target.value)}
+                        placeholder="VD: admin_1800123456"
+                        className="w-full h-9 sm:h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                        Mật khẩu / Mã PIN ban đầu
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={showServicePassword ? 'text' : 'password'}
+                          value={servicePassword}
+                          onChange={(e) => setServicePassword(e.target.value)}
+                          placeholder="PIN Token / mật khẩu..."
+                          autoComplete="off"
+                          className="w-full h-9 sm:h-8 pl-2.5 pr-8 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowServicePassword((v) => !v)}
+                          aria-label={showServicePassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                        >
+                          {showServicePassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                        Link cổng dịch vụ (nếu có)
+                      </label>
+                      <input
+                        type="text"
+                        value={servicePortalUrl}
+                        onChange={(e) => setServicePortalUrl(e.target.value)}
+                        placeholder="VD: https://1800123456.vnpt-invoice.com.vn"
+                        className="w-full h-9 sm:h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* ==================== TAB 2: LEGAL DETAILS FOR WORD EXPORT ==================== */}
@@ -4257,6 +4784,115 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 </div>
               </div>
 
+              {/* CUSTOMER GPS COORDINATES BLOCK (#29) */}
+              <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200/80 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-[#005aab]">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span>Tọa độ GPS khách hàng (chỉ đường Google Maps)</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={gpsLoading}
+                      onClick={() => void handleCaptureCurrentGps()}
+                      className="h-7 px-2.5 rounded-lg bg-[#005aab] hover:bg-[#004687] disabled:opacity-60 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                    >
+                      {gpsLoading ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Crosshair className="w-3 h-3" />
+                      )}
+                      <span>{gpsLoading ? 'Đang định vị...' : 'Lấy GPS hiện tại'}</span>
+                    </button>
+                    {hasValidCoordinates(customerLat, customerLng) && (
+                      <>
+                        <a
+                          href={buildGoogleMapsNavUrl(customerLat, customerLng)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="h-7 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                        >
+                          <Navigation className="w-3 h-3" />
+                          <span>Chỉ đường</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyGpsForZalo()}
+                          className="h-7 px-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Copy Zalo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearGps}
+                          title="Xóa tọa độ GPS"
+                          className="h-7 w-7 rounded-lg bg-white hover:bg-rose-50 border border-slate-200 text-slate-500 hover:text-rose-600 inline-flex items-center justify-center transition cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                      Tọa độ (vĩ độ, kinh độ) hoặc dán link Google Maps
+                    </label>
+                    <input
+                      type="text"
+                      value={gpsCoordInput}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setGpsCoordInput(val);
+                        const parsed = parseCoordinatesFromInput(val);
+                        if (parsed) {
+                          setCustomerLat(parsed.lat);
+                          setCustomerLng(parsed.lng);
+                        } else if (!val.trim()) {
+                          setCustomerLat(undefined);
+                          setCustomerLng(undefined);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (gpsCoordInput.trim()) {
+                          handleApplyGpsCoordInput(gpsCoordInput, false);
+                        }
+                      }}
+                      placeholder="VD: 10.045162, 105.746854 hoặc link maps.google.com/..."
+                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] font-semibold text-slate-600 mb-0.5">
+                      Ghi chú mốc đường / nhận diện địa điểm
+                    </label>
+                    <input
+                      type="text"
+                      value={customerLocationNote}
+                      onChange={(e) => setCustomerLocationNote(e.target.value)}
+                      placeholder="VD: Cổng màu xanh đối diện chợ, hẻm 12 đi vào 50m..."
+                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs"
+                    />
+                  </div>
+                </div>
+
+                {hasValidCoordinates(customerLat, customerLng) && (
+                  <div className="text-[11px] text-emerald-800 font-medium flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="font-mono tabular-nums">
+                      {formatCoordinates(customerLat, customerLng)}
+                    </span>
+                    <span className="text-slate-500">
+                      · Tọa độ sẽ tự lưu cùng hợp đồng và đồng bộ vào danh bạ khách hàng.
+                    </span>
+                  </div>
+                )}
+              </div>
+
               <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="text-[11px] font-bold text-[#005aab] mb-2">
                   Mục V. Đầu mối tiếp nhận bàn giao (để trống tự lấy theo Người đại diện)
@@ -4351,6 +4987,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                           handoverContactEmail: handoverContactEmail.trim() || undefined,
                           handoverContactIdCard: handoverContactIdCard.trim() || undefined,
                           handoverContactIdDate: handoverContactIdDate.trim() || undefined,
+                          ...(hasValidCoordinates(customerLat, customerLng)
+                            ? { customerLat, customerLng }
+                            : {}),
+                          customerLocationNote: customerLocationNote.trim() || undefined,
                           attachments: payload.attachments,
                         });
                       }
@@ -4416,6 +5056,22 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         onCaptureMultiple={(files, sideHints) => {
           void processFieldOcrFiles(files, sideHints);
         }}
+      />
+
+      <QrMultiScanModal
+        open={qrScanOpen}
+        title={
+          qrScanMode === 'serial'
+            ? 'Quét mã Serial USB Token / Thiết bị'
+            : 'Quét QR đa năng (CCCD · Hóa đơn · GPKD)'
+        }
+        subtitle={
+          qrScanMode === 'serial'
+            ? 'Đưa mã QR hoặc mã vạch trên thân USB Token / hộp thiết bị vào khung.'
+            : 'Đưa mã QR trên CCCD gắn chip, Hóa đơn điện tử, GPKD hoặc USB Token vào khung (không tốn AI).'
+        }
+        onClose={() => setQrScanOpen(false)}
+        onDecoded={handleQrDecoded}
       />
     </div>
   );
