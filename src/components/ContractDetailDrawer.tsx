@@ -186,16 +186,16 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
         aria-hidden="true"
       />
 
-      <aside className="animate-drawer-right relative z-10 w-full max-w-[460px] h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+      <aside className="mobile-touch-form animate-drawer-right relative z-10 w-full max-w-[460px] h-[100dvh] sm:h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden">
         {/* Top Navigation Bar */}
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={!canPrev}
               onClick={onPrev}
               title="Hợp đồng trước"
-              className="w-7 h-7 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+              className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg sm:rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -204,7 +204,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               disabled={!canNext}
               onClick={onNext}
               title="Hợp đồng tiếp theo"
-              className="w-7 h-7 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+              className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg sm:rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -217,7 +217,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Đóng chi tiết"
-            className="w-7 h-7 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 inline-flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 sm:w-7 sm:h-7 rounded-lg sm:rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 inline-flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -291,7 +291,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                 onClose();
                 onEditFull(record);
               }}
-              className="h-8 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>{locked ? 'Xem biểu mẫu' : 'Sửa đầy đủ'}</span>
@@ -301,7 +301,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               type="button"
               disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate)}
               onClick={() => void onToggleQuickPayment(record.id)}
-              className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+              className={`h-9 sm:h-8 px-3 rounded-lg sm:rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition ${
                 !canEditPay || (!m.isPaid && !m.hasInvoiceDate)
                   ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
                   : m.isPaid
@@ -317,7 +317,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenQr(record)}
-                className="h-8 px-3 rounded-md bg-white hover:bg-blue-50 text-[#005aab] border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-md bg-white hover:bg-blue-50 text-[#005aab] border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <QrCode className="w-3.5 h-3.5" />
                 <span>Mã QR SHB</span>
@@ -327,7 +327,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
             <button
               type="button"
               onClick={() => onOpenPaymentNotice(record)}
-              className="h-8 px-3 rounded-md bg-white hover:bg-blue-50 text-[#005aab] border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-md bg-white hover:bg-blue-50 text-[#005aab] border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Giấy báo phí</span>
@@ -336,7 +336,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
             <button
               type="button"
               onClick={() => onOpenWordExport(record)}
-              className="h-8 px-3 rounded-md bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-md bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <FileSignature className="w-3.5 h-3.5" />
               <span>Xuất Word (.docx)</span>
@@ -345,7 +345,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
             <button
               type="button"
               onClick={() => onOpenAttachments(record)}
-              className="h-8 px-3 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Paperclip className="w-3.5 h-3.5 text-slate-500" />
               <span>Chứng từ ({attachments.length})</span>
@@ -374,7 +374,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                       void onInlineFieldUpdate(record.id, 'contractNumber', clean);
                     }
                   }}
-                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 text-xs font-mono text-slate-800 disabled:opacity-60"
+                  className="w-full h-10 sm:h-8 px-2.5 rounded-lg sm:rounded-md border border-slate-300 text-xs font-mono text-slate-800 disabled:opacity-60"
                 />
               </div>
 
@@ -386,7 +386,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                   value={record.docStatus || 'Đủ hồ sơ'}
                   disabled={locked}
                   onChange={(e) => void onInlineFieldUpdate(record.id, 'docStatus', e.target.value)}
-                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-800 disabled:opacity-60"
+                  className="w-full h-10 sm:h-8 px-2.5 rounded-lg sm:rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-800 disabled:opacity-60"
                 >
                   {docStatuses.map((st) => (
                     <option key={st} value={st}>
@@ -403,7 +403,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                     <button
                       type="button"
                       onClick={handleFillTodayInvoiceDate}
-                      className="text-[10.5px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                      className="text-[11px] sm:text-[10.5px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                     >
                       <CalendarCheck2 className="w-3 h-3" />
                       <span>Điền ngày</span>
@@ -425,7 +425,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                       void onInlineFieldUpdate(record.id, 'invoiceDate', invoiceDateDraft);
                     }
                   }}
-                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 text-xs tabular-nums"
+                  className="w-full h-10 sm:h-8 px-2.5 rounded-lg sm:rounded-md border border-slate-300 text-xs tabular-nums"
                 />
               </div>
 
@@ -444,7 +444,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                       void onInlineFieldUpdate(record.id, 'invoiceNo', invoiceNoDraft);
                     }
                   }}
-                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 text-xs tabular-nums"
+                  className="w-full h-10 sm:h-8 px-2.5 rounded-lg sm:rounded-md border border-slate-300 text-xs tabular-nums"
                 />
               </div>
 
@@ -455,7 +455,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                     <button
                       type="button"
                       onClick={handleFillTodayPaymentDate}
-                      className="text-[10.5px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                      className="text-[11px] sm:text-[10.5px] font-semibold text-emerald-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                     >
                       <CalendarCheck2 className="w-3 h-3" />
                       <span>
@@ -481,7 +481,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                       void onInlineFieldUpdate(record.id, 'paymentDate', paymentDateDraft);
                     }
                   }}
-                  className="w-full h-8 px-2.5 rounded-md border border-slate-300 text-xs tabular-nums"
+                  className="w-full h-10 sm:h-8 px-2.5 rounded-lg sm:rounded-md border border-slate-300 text-xs tabular-nums"
                 />
               </div>
             </div>
@@ -715,7 +715,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-2.5 pb-safe bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
           {!locked ? (
             <button
               type="button"
@@ -723,7 +723,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                 onClose();
                 onDeleteRecord(record);
               }}
-              className="h-8 px-3 rounded-md bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="h-10 sm:h-8 px-3 rounded-lg sm:rounded-md bg-white hover:bg-rose-50 text-rose-600 border border-slate-200 hover:border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Xóa hợp đồng</span>
@@ -735,7 +735,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="h-8 px-4 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+            className="h-10 sm:h-8 px-5 sm:px-4 rounded-lg sm:rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
           >
             Đóng
           </button>

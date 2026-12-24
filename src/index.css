@@ -2140,4 +2140,35 @@ body.dark-theme {
   flex: 1 1 0%;
 }
 
+/* ============================================================================
+   MOBILE TOUCH ERGONOMICS & FAST DATA ENTRY (< 640px)
+   ============================================================================ */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 
+@media (max-width: 639px) {
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Prevent iOS Safari automatic zoom & ensure comfortable touch height inside touch sheets & modals */
+  .mobile-touch-form input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  .mobile-touch-form select,
+  .mobile-touch-form textarea {
+    font-size: 16px !important;
+  }
+
+  .mobile-touch-form input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  .mobile-touch-form select {
+    min-height: 2.5rem;
+  }
+}

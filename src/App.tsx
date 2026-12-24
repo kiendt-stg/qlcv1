@@ -5479,7 +5479,7 @@ export default function App() {
               onClick={() => setSidebarOpen(true)}
               title="Mở menu điều hướng, báo cáo & biểu đồ phân tích"
               aria-label="Mở menu điều hướng"
-              className="boat-rail-btn relative w-8 h-8 rounded-lg header-action-btn flex items-center justify-center shrink-0 cursor-pointer"
+              className="boat-rail-btn relative w-9 h-9 sm:w-8 sm:h-8 rounded-lg header-action-btn flex items-center justify-center shrink-0 cursor-pointer"
             >
               <Menu className="w-4 h-4" />
               {!isAdminPortalMode && renewalNeedActionCount > 0 && (
@@ -5949,7 +5949,7 @@ export default function App() {
                     : 'Đang ở chế độ Đầy đủ — Nhấn để chuyển sang Giao diện Gọn cho nhẹ & mượt hơn'
                 }
                 aria-pressed={compactFocusMode}
-                className={`h-8 px-2 sm:px-2.5 inline-flex items-center justify-center gap-1 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
+                className={`hidden sm:inline-flex h-8 px-2.5 items-center justify-center gap-1 rounded-lg text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
                   compactFocusMode
                     ? 'bg-emerald-400/20 hover:bg-emerald-400/30 text-emerald-100 border-emerald-300/40'
                     : 'header-action-btn border-transparent'
@@ -5972,7 +5972,7 @@ export default function App() {
                 title="Chọn tông màu chủ đạo của giao diện"
                 aria-label="Chọn tông màu chủ đạo"
                 aria-expanded={accentPickerOpen}
-                className="boat-nav-link-header h-8 w-8 inline-flex items-center justify-center rounded-lg header-action-btn cursor-pointer relative"
+                className="boat-nav-link-header h-9 w-9 sm:h-8 sm:w-8 inline-flex items-center justify-center rounded-lg header-action-btn cursor-pointer relative"
               >
                 <Palette className="w-3.5 h-3.5 text-white/90" />
                 <span
@@ -6037,7 +6037,7 @@ export default function App() {
               onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               title="Chuyển đổi giao diện Sáng / Tối"
               aria-label="Chuyển đổi giao diện Sáng hoặc Tối"
-              className="boat-nav-link-header h-8 w-8 2xl:w-auto 2xl:px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg header-action-btn text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+              className="boat-nav-link-header h-9 w-9 sm:h-8 sm:w-8 2xl:w-auto 2xl:px-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg header-action-btn text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
             >
               {themeMode === 'dark' ? (
                 <>
@@ -6285,7 +6285,7 @@ export default function App() {
                 setToolsMenuOpen(false);
                 setWorkspaceMenu('records');
               }}
-              className={`boat-nav-link h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap min-w-0 ${
+              className={`boat-nav-link h-9 sm:h-8 px-1.5 sm:px-2.5 rounded-lg text-[11.5px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap min-w-0 ${
                 workspaceMenu === 'records'
                   ? 'text-[#005aab] bg-blue-50/90'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -6310,7 +6310,7 @@ export default function App() {
                 }}
                 aria-expanded={contractMenuOpen}
                 aria-haspopup="menu"
-                className={`boat-nav-link w-full h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap min-w-0 ${
+                className={`boat-nav-link w-full h-9 sm:h-8 px-1.5 sm:px-2.5 rounded-lg text-[11.5px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap min-w-0 ${
                   workspaceMenu === 'quotes' ||
                   workspaceMenu === 'templates' ||
                   workspaceMenu === 'generatedContracts'
@@ -6439,7 +6439,7 @@ export default function App() {
                 setToolsMenuOpen(false);
                 setWorkspaceMenu('aiAssistant');
               }}
-              className={`boat-nav-link h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap min-w-0 ${
+              className={`boat-nav-link h-9 sm:h-8 px-1.5 sm:px-2.5 rounded-lg text-[11.5px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap min-w-0 ${
                 workspaceMenu === 'aiAssistant'
                   ? 'text-[#005aab] bg-blue-50/90'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -6459,7 +6459,7 @@ export default function App() {
                 }}
                 aria-expanded={toolsMenuOpen}
                 aria-haspopup="menu"
-                className="boat-nav-link w-full h-9 inline-flex items-center justify-center gap-1 px-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                className="boat-nav-link w-full h-9 inline-flex items-center justify-center gap-1 px-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11.5px] font-semibold cursor-pointer whitespace-nowrap"
               >
                 <span className="truncate">Công cụ</span>
                 <ChevronDown
@@ -7250,20 +7250,21 @@ export default function App() {
                 ? 'Nhấn để mở rộng chỉ số'
                 : 'Nhấn để thu gọn / mở rộng chỉ số'
             }
-            className={`px-3.5 py-2 bg-[#f7f8fa]/85 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none ${
+            className={`px-2.5 sm:px-3.5 py-2 bg-[#f7f8fa]/85 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 cursor-pointer select-none ${
               isKpiCollapsed ? 'rounded-2xl' : 'rounded-t-2xl border-b border-slate-200/75'
             }`}
           >
-            <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs min-w-0">
               <span className="font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
                 <BarChart3 className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
-                <span>Tổng quan chỉ số</span>
+                <span className="sm:hidden">Chỉ số</span>
+                <span className="hidden sm:inline">Tổng quan chỉ số</span>
               </span>
               <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
               <span className="font-semibold text-[#005aab] whitespace-nowrap">
                 {selectedPeriod === 'ALL'
-                  ? 'Tất cả các kỳ'
-                  : `Kỳ ${formatPeriodLabel(selectedPeriod)}`}
+                  ? 'Tất cả'
+                  : `T${formatPeriodLabel(selectedPeriod)}`}
               </span>
 
               {/* Direct Monthly Target Progress + Inline Editor */}
@@ -7439,14 +7440,14 @@ export default function App() {
                 }}
                 title="Bật / tắt bảng biểu đồ phân tích trực quan"
                 data-active={!isKpiCollapsed && dashboardChartsOpen}
-                className={`boat-nav-link inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap ${
+                className={`boat-nav-link inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer whitespace-nowrap ${
                   !isKpiCollapsed && dashboardChartsOpen
                     ? 'bg-blue-50 border-blue-200 text-[#005aab] font-semibold'
                     : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
                 }`}
               >
-                <BarChart3 className="w-3 h-3" />
-                <span>Biểu đồ</span>
+                <BarChart3 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                <span className="hidden sm:inline">Biểu đồ</span>
               </button>
 
               <div className="relative" ref={kpiCustomizeWrapperRef} data-no-bar-toggle="true">
@@ -7456,10 +7457,12 @@ export default function App() {
                   onClick={() => setKpiCustomizeOpen((v) => !v)}
                   aria-expanded={kpiCustomizeOpen}
                   aria-haspopup="true"
-                  className="boat-nav-link inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                  title="Tùy chỉnh thẻ chỉ số hiển thị"
+                  className="boat-nav-link inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-medium cursor-pointer whitespace-nowrap"
                 >
-                  <Sliders className="w-3 h-3 text-slate-500" />
-                  <span>Tùy chỉnh ({visibleKpiConfigs.length})</span>
+                  <Sliders className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-slate-500" />
+                  <span className="hidden sm:inline">Tùy chỉnh ({visibleKpiConfigs.length})</span>
+                  <span className="sm:hidden tabular-nums">{visibleKpiConfigs.length}</span>
                 </button>
 
                 {kpiCustomizeOpen && (
@@ -7529,7 +7532,7 @@ export default function App() {
 
           {!isKpiCollapsed && (
             <div className="overflow-hidden rounded-b-2xl">
-              <div className={`grid ${kpiColsClass} gap-2 p-2.5`}>
+              <div className={`grid ${kpiColsClass} gap-1.5 p-2 sm:gap-2 sm:p-2.5`}>
                 {visibleKpiConfigs.map((cfg) => {
                   const st = kpiColorClasses[cfg.badgeColor] || kpiColorClasses.blue;
                   const isPrimary = PRIMARY_KPI_IDS.has(cfg.id);
@@ -7589,7 +7592,7 @@ export default function App() {
                           safeStorage.setItem(DASHBOARD_CHARTS_OPEN_KEY, String(next));
                         }
                       }}
-                      className={`studio-kpi-card group text-left px-3.5 py-2.5 cursor-pointer ${
+                      className={`studio-kpi-card group text-left px-2.5 py-2 sm:px-3.5 sm:py-2.5 cursor-pointer ${
                         isFilterActive ? 'studio-kpi-card--active' : ''
                       }`}
                     >
@@ -7655,32 +7658,56 @@ export default function App() {
         {!isZenTableActive && (
         <div className="shrink-0">
         <section
-          className="studio-surface px-3 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
+          className="studio-surface px-2.5 sm:px-3 py-2 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 shrink-0"
         >
           {/* Group 1: Search & Single Month Selector */}
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full xl:w-auto xl:flex-1 min-w-0">
-            <div className="relative flex items-center w-full sm:w-auto sm:flex-1 min-w-[180px] xl:max-w-[380px] 2xl:max-w-[460px]">
-              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 sm:left-3 pointer-events-none" />
-              <input
-                type="text"
-                value={filterKeyword}
-                onChange={(e) => setFilterKeyword(e.target.value)}
-                placeholder="Tìm khách hàng, MST, mã TB..."
-                className="studio-recessed h-10 sm:h-8 w-full pl-9 sm:pl-8.5 pr-8 sm:pr-7 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#005aab]"
-              />
-              {filterKeyword && (
-                <button
-                  type="button"
-                  onClick={() => setFilterKeyword('')}
-                  title="Xóa từ khóa tìm kiếm"
-                  className="absolute right-2 sm:right-1.5 p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 w-full xl:w-auto xl:flex-1 min-w-0">
+            <div className="flex items-center gap-1.5 w-full sm:w-auto sm:flex-1 min-w-0 xl:max-w-[380px] 2xl:max-w-[460px]">
+              <div className="relative flex items-center flex-1 min-w-0">
+                <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  value={filterKeyword}
+                  onChange={(e) => setFilterKeyword(e.target.value)}
+                  placeholder="Tìm khách hàng, MST, mã TB..."
+                  className="studio-recessed h-10 sm:h-8 w-full pl-9 sm:pl-8.5 pr-8 sm:pr-7 rounded-xl text-[14px] sm:text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-[#005aab]"
+                />
+                {filterKeyword && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterKeyword('')}
+                    title="Xóa từ khóa tìm kiếm"
+                    className="absolute right-1.5 p-1.5 sm:p-1 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Mobile Filter Popover Trigger (always accessible on <640px) */}
+              <button
+                ref={mobileFilterTriggerRef}
+                type="button"
+                data-active={filterPopoverOpen || activeFilterCount > 0}
+                onClick={() => setFilterPopoverOpen((v) => !v)}
+                aria-label="Mở bộ lọc nâng cao"
+                className={`sm:hidden relative h-10 px-2.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer transition ${
+                  activeFilterCount > 0 || filterPopoverOpen
+                    ? 'bg-blue-50 border-[#005aab] text-[#005aab]'
+                    : 'bg-white border-slate-300 text-slate-700'
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                <span>Lọc</span>
+                {activeFilterCount > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#005aab] text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto shrink-0">
               <div
                 className={`h-10 sm:h-8 flex-1 sm:flex-initial flex items-center gap-1 border rounded-md px-1.5 min-w-0 ${
                   selectedPeriod !== 'ALL'
@@ -7779,6 +7806,75 @@ export default function App() {
                   <span>Thẻ</span>
                 </button>
               </div>
+            </div>
+
+            {/* Mobile 1-Tap Quick Status Filter Bar */}
+            <div
+              className="flex sm:hidden items-center gap-1.5 w-full overflow-x-auto no-scrollbar pt-0.5"
+              role="group"
+              aria-label="Lọc nhanh trạng thái hợp đồng"
+            >
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap shrink-0 border cursor-pointer transition ${
+                  filterInvoiceStatus === 'ALL' &&
+                  filterPaymentStatus === 'ALL' &&
+                  filterRenewalStatus === 'ALL' &&
+                  filterService === 'ALL' &&
+                  filterDocStatus === 'ALL'
+                    ? 'bg-[#005aab] text-white border-[#005aab]'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                Tất cả ({records.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleStatusBucket('UNBILLED')}
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap shrink-0 border cursor-pointer transition ${
+                  filterInvoiceStatus === 'UNBILLED' && filterPaymentStatus === 'ALL'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                Chưa XHĐ
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleStatusBucket('BILLED_UNPAID')}
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap shrink-0 border cursor-pointer transition ${
+                  filterInvoiceStatus === 'BILLED' && filterPaymentStatus === 'UNPAID'
+                    ? 'bg-orange-600 text-white border-orange-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                Chưa TT
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleStatusBucket('PAID')}
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap shrink-0 border cursor-pointer transition ${
+                  filterPaymentStatus === 'PAID'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                Đã TT
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFilterRenewalStatus((prev) => (prev === 'NEED_ACTION' ? 'ALL' : 'NEED_ACTION'))
+                }
+                className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold whitespace-nowrap shrink-0 border cursor-pointer transition ${
+                  filterRenewalStatus === 'NEED_ACTION'
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200'
+                }`}
+              >
+                Gia hạn
+              </button>
             </div>
           </div>
 
@@ -8747,19 +8843,36 @@ export default function App() {
               </div>
             )}
 
-            <div className="bg-slate-900 text-white rounded-2xl p-3.5 text-xs tabular-nums shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  Tổng: <strong>{totals.count} HĐ</strong> ({formatQtyVN(totals.totalServiceQty)} SL) · Trước thuế:{' '}
-                  <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong> · Sau thuế:{' '}
-                  <strong className="text-sky-300">{formatVND(totals.totalFeeAfterTax)}</strong>
-                </span>
-                <span>
-                  Thực nhận:{' '}
+            <div className="bg-slate-900 text-white rounded-2xl p-3 sm:p-3.5 text-xs tabular-nums shadow-sm">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-between gap-x-3 gap-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2">
+                  <span className="text-[10.5px] sm:text-xs text-slate-400 sm:text-slate-300">
+                    Tổng hợp đồng
+                  </span>
+                  <strong className="text-white">
+                    {totals.count} HĐ ({formatQtyVN(totals.totalServiceQty)} SL)
+                  </strong>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2 text-right sm:text-left">
+                  <span className="text-[10.5px] sm:text-xs text-slate-400 sm:text-slate-300">
+                    Thực nhận
+                  </span>
                   <strong className="text-emerald-400 text-sm">
                     {formatVND(totals.netSalaryTotal)}
                   </strong>
-                </span>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2">
+                  <span className="text-[10.5px] sm:text-xs text-slate-400 sm:text-slate-300">
+                    Trước thuế
+                  </span>
+                  <strong className="text-amber-300">{formatVND(totals.totalFeePreTax)}</strong>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2 text-right sm:text-left">
+                  <span className="text-[10.5px] sm:text-xs text-slate-400 sm:text-slate-300">
+                    Sau thuế
+                  </span>
+                  <strong className="text-sky-300">{formatVND(totals.totalFeeAfterTax)}</strong>
+                </div>
               </div>
             </div>
           </section>

@@ -65,7 +65,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         aria-label="Điều hướng nhanh quản trị trên điện thoại"
         className="lg:hidden print:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
       >
-        <div className="grid grid-cols-4 items-stretch h-[60px] max-w-xl mx-auto px-1">
+        <div className="grid grid-cols-4 items-stretch h-[56px] max-w-xl mx-auto px-1">
           {adminItems.map((item) => {
             const Icon = item.icon;
             const active = adminActiveTab === item.id;
@@ -75,7 +75,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onSelectAdminTab(item.id)}
-                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10.5px] font-semibold tracking-tight active:scale-[0.97] cursor-pointer whitespace-nowrap ${
+                className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-semibold tracking-tight active:scale-[0.97] cursor-pointer whitespace-nowrap ${
                   active ? 'text-[#005aab]' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
@@ -103,7 +103,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       className="lg:hidden print:hidden fixed bottom-0 left-0 right-0 z-30 mobile-bottom-bar pb-safe"
     >
       <div
-        className={`grid items-stretch h-[62px] max-w-xl mx-auto px-1.5 ${
+        className={`grid items-stretch h-[58px] max-w-xl mx-auto px-1.5 ${
           onQuickCameraScan ? 'grid-cols-5' : 'grid-cols-4'
         }`}
       >

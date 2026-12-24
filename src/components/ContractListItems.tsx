@@ -912,30 +912,66 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
           </div>
         </div>
 
-        {/* Inline Quick Edit: Số HĐ & Ngày thanh toán directly on card */}
-        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-[11px] tabular-nums">
-          <div>
-            <div className="text-[10px] font-medium text-slate-500 mb-0.5">Số hóa đơn</div>
-            <InlineTextCell
-              value={rec.invoiceNo || ''}
-              placeholder="Nhập số HĐ"
-              disabled={!canEditInv}
-              onCommit={(val) => onInlineFieldUpdate(rec.id, 'invoiceNo', val)}
-              className="cell-input w-full h-8 px-2 font-mono text-[11.5px] bg-white"
-            />
+        {/* Inline Quick Edit on pending cards; clean 1-line metadata strip on paid/locked cards */}
+        {!m.isPaid && !locked ? (
+          <div className="mobile-touch-form grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-[11px] tabular-nums">
+            <div>
+              <div className="text-[10.5px] font-medium text-slate-500 mb-0.5">Số hóa đơn</div>
+              <InlineTextCell
+                value={rec.invoiceNo || ''}
+                placeholder="Nhập số HĐ"
+                disabled={!canEditInv}
+                onCommit={(val) => onInlineFieldUpdate(rec.id, 'invoiceNo', val)}
+                className="cell-input w-full h-9 sm:h-8 px-2 font-mono text-[13px] sm:text-[11.5px] bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-1 mb-0.5">
+                <span className="text-[10.5px] font-medium text-slate-500 truncate">Ngày TT</span>
+                {canEditPay && (
+                  <button
+                    type="button"
+                    onClick={() => onQuickFillTodayPaymentDate(rec)}
+                    className="text-[10.5px] font-semibold text-emerald-700 hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Hôm nay
+                  </button>
+                )}
+              </div>
+              <InlineDateQuickCell
+                isoValue={rec.paymentDate || ''}
+                placeholder="dd/mm/yyyy"
+                disabled={!canEditPay}
+                onQuickToday={() => onQuickFillTodayPaymentDate(rec)}
+                onCommit={(val) => onInlineFieldUpdate(rec.id, 'paymentDate', val)}
+                inputClassName="cell-input w-full h-9 sm:h-8 px-2 text-[13px] sm:text-[11.5px] bg-white border border-slate-200 rounded-lg"
+              />
+            </div>
           </div>
-          <div>
-            <div className="text-[10px] font-medium text-slate-500 mb-0.5">Ngày thanh toán</div>
-            <InlineDateQuickCell
-              isoValue={rec.paymentDate || ''}
-              placeholder="dd/mm/yyyy"
-              disabled={!canEditPay}
-              onQuickToday={() => onQuickFillTodayPaymentDate(rec)}
-              onCommit={(val) => onInlineFieldUpdate(rec.id, 'paymentDate', val)}
-              inputClassName="cell-input w-full h-8 px-2 text-[11.5px] bg-white"
-            />
+        ) : (
+          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 pt-2 border-t border-slate-100 text-[11px] text-slate-500 tabular-nums">
+            <span>
+              Số HĐ:{' '}
+              <strong className="font-mono font-semibold text-slate-700">
+                {rec.invoiceNo || '—'}
+              </strong>
+            </span>
+            {rec.invoiceDate && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>XHĐ: {formatDateVN(rec.invoiceDate)}</span>
+              </>
+            )}
+            {rec.paymentDate && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-emerald-700 font-semibold">
+                  TT: {formatDateVN(rec.paymentDate)}
+                </span>
+              </>
+            )}
           </div>
-        </div>
+        )}
 
         {/* 1-Tap Field Action Bar: Đã thu | VietQR | Gọi | Thêm */}
         <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-100">
@@ -943,7 +979,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
             type="button"
             disabled={!canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)}
             onClick={() => onToggleQuickPayment(rec.id)}
-            className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1 ${
+            className={`min-h-[42px] sm:min-h-[38px] px-1.5 rounded-lg text-[11.5px] sm:text-[11px] font-bold inline-flex items-center justify-center gap-1 ${
               !canEditPay || (!m.isPaid && !m.hasInvoiceDate && !canEditInv)
                 ? 'bg-slate-100 text-slate-400 border border-dashed border-slate-300 cursor-not-allowed'
                 : m.isPaid
@@ -969,7 +1005,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
               }
               onPaymentCodeClick(rec);
             }}
-            className={`min-h-[38px] px-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
+            className={`min-h-[42px] sm:min-h-[38px] px-1.5 rounded-lg border text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer ${
               hasPaymentCode && hasInvoiceNo && !m.isPaid
                 ? 'bg-blue-50 hover:bg-[#005aab] text-[#005aab] hover:text-white border-blue-200'
                 : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'
@@ -983,7 +1019,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
             <a
               href={telHref}
               title={`Gọi khách hàng: ${customerPhone}`}
-              className="min-h-[38px] px-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1"
+              className="min-h-[42px] sm:min-h-[38px] px-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1"
             >
               <Phone className="w-3.5 h-3.5 shrink-0" />
               <span>Gọi</span>
@@ -995,7 +1031,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
                 showToast('Khách hàng chưa lưu SĐT. Đang mở chỉnh sửa để bổ sung SĐT.', 'info');
                 onOpenEditModal(rec);
               }}
-              className="min-h-[38px] px-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-500 border border-slate-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+              className="min-h-[42px] sm:min-h-[38px] px-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-500 border border-slate-200 text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
             >
               <Phone className="w-3.5 h-3.5 shrink-0" />
               <span>Gọi</span>
@@ -1006,7 +1042,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
             type="button"
             onClick={() => onToggleExpand(rec.id)}
             aria-expanded={isExpanded}
-            className="min-h-[38px] px-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+            className="min-h-[42px] sm:min-h-[38px] px-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
           >
             <span>{isExpanded ? 'Gọn' : 'Thêm'}</span>
             {isExpanded ? (
@@ -1065,7 +1101,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
               <button
                 type="button"
                 onClick={() => onOpenNotice(rec)}
-                className="h-8 px-2.5 rounded-md bg-white text-[#005aab] hover:bg-blue-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[38px] sm:min-h-0 sm:h-8 px-2.5 rounded-lg sm:rounded-md bg-white text-[#005aab] hover:bg-blue-50 border border-slate-200 text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Giấy báo phí</span>
@@ -1073,7 +1109,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
               <button
                 type="button"
                 onClick={() => onOpenWordExport(rec)}
-                className="h-8 px-2.5 rounded-md bg-white text-indigo-700 hover:bg-indigo-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[38px] sm:min-h-0 sm:h-8 px-2.5 rounded-lg sm:rounded-md bg-white text-indigo-700 hover:bg-indigo-50 border border-slate-200 text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <FileSignature className="w-3.5 h-3.5" />
                 <span>Word HĐ</span>
@@ -1081,7 +1117,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
               <button
                 type="button"
                 onClick={() => onOpenAttachments(rec)}
-                className="h-8 px-2.5 rounded-md bg-white text-slate-700 hover:bg-slate-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[38px] sm:min-h-0 sm:h-8 px-2.5 rounded-lg sm:rounded-md bg-white text-slate-700 hover:bg-slate-50 border border-slate-200 text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Paperclip className="w-3.5 h-3.5" />
                 <span>UNC ({rec.attachments?.length || 0})</span>
@@ -1089,7 +1125,7 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
               <button
                 type="button"
                 onClick={() => onOpenEditModal(rec)}
-                className="h-8 px-2.5 rounded-md bg-white text-slate-700 hover:text-[#005aab] border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[38px] sm:min-h-0 sm:h-8 px-2.5 rounded-lg sm:rounded-md bg-white text-slate-700 hover:text-[#005aab] border border-slate-200 text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Edit3 className="w-3.5 h-3.5" />
                 <span>Sửa</span>
@@ -1098,7 +1134,8 @@ export const ContractCardItem: React.FC<ContractCardItemProps> = memo(
                 <button
                   type="button"
                   onClick={() => onDeleteRecord(rec)}
-                  className="h-8 px-2 rounded-md bg-white text-red-600 hover:bg-red-50 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  aria-label="Xóa hợp đồng"
+                  className="min-h-[38px] sm:min-h-0 sm:h-8 px-2.5 sm:px-2 rounded-lg sm:rounded-md bg-white text-red-600 hover:bg-red-50 border border-slate-200 text-[11.5px] sm:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

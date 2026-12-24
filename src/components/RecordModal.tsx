@@ -315,6 +315,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [invoiceParsing, setInvoiceParsing] = useState(false);
   const [taxOnlineLookingUp, setTaxOnlineLookingUp] = useState(false);
   const [aiEnterpriseQuery, setAiEnterpriseQuery] = useState('');
+  const [mobileShowCompanySearch, setMobileShowCompanySearch] = useState(false);
   const [aiEnterpriseLoading, setAiEnterpriseLoading] = useState(false);
   const [aiEnterpriseResult, setAiEnterpriseResult] = useState<EnterpriseSearchLookupResult | null>(
     null
@@ -379,6 +380,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setShowEquipmentFields(false);
       setActiveModalTab('core');
       setAiEnterpriseQuery('');
+      setMobileShowCompanySearch(false);
       setAiEnterpriseLoading(false);
       setAiEnterpriseResult(null);
       setAiEnterpriseError('');
@@ -408,6 +410,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     setSvcDropdownOpen(false);
     setSvcSearch('');
     setAiEnterpriseQuery('');
+    setMobileShowCompanySearch(false);
     setAiEnterpriseLoading(false);
     setAiEnterpriseResult(null);
     setAiEnterpriseError('');
@@ -2193,12 +2196,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   };
 
   return (
-    <div className="animate-modal-backdrop fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-1.5 sm:p-3">
-      <div className="animate-modal-dialog bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[95vh] border border-slate-200 flex flex-col overflow-hidden">
+    <div className="animate-modal-backdrop fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-0 sm:p-3">
+      <div className="mobile-touch-form animate-modal-dialog bg-white rounded-none sm:rounded-2xl shadow-2xl max-w-4xl w-full h-[100dvh] sm:h-auto sm:max-h-[95vh] border-0 sm:border sm:border-slate-200 flex flex-col overflow-hidden">
         {/* Compact Modal Header + Clean 3-Tab Bar */}
         <div className="border-b border-slate-200 bg-white shrink-0">
-          <div className="flex items-center justify-between px-3.5 sm:px-5 py-2.5 gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center justify-between px-3 sm:px-5 py-2 sm:py-2.5 gap-2">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/70 text-[#005aab] flex items-center justify-center shrink-0">
                 <FilePlus2 className="w-4 h-4" />
               </div>
@@ -2206,7 +2209,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 <h3 className="text-sm sm:text-[15px] font-bold text-slate-900 truncate leading-tight">
                   {editingRecord ? 'Chỉnh Sửa Hợp Đồng / Công Việc' : 'Thêm Công Việc / Hợp Đồng Mới'}
                 </h3>
-                <p className="text-[11px] text-slate-500 truncate">
+                <p className="hidden sm:block text-[11px] text-slate-500 truncate">
                   Nhập nhanh thông tin chính · Tự tính VAT, ngày hết hạn và tạm tính lương
                 </p>
               </div>
@@ -2215,7 +2218,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Đóng biểu mẫu"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              className="w-9 h-9 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -2352,9 +2355,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         setCustDirSearch(e.target.value);
                         setCustDirOpen(true);
                       }}
-                      placeholder="Điền nhanh khách quen (gõ MST / CCCD hoặc Tên)..."
+                      placeholder="Điền nhanh khách quen (MST / CCCD / Tên)..."
                       autoComplete="off"
-                      className="w-full h-8 pl-8 pr-7 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-[#005aab]"
+                      className="w-full h-10 sm:h-8 pl-8 pr-8 sm:pr-7 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:border-[#005aab]"
                     />
                     {custDirSearch && (
                       <button
@@ -2382,7 +2385,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                               key={`${c.taxId}-${idx}`}
                               type="button"
                               onClick={() => handleSelectDirectoryItem(c)}
-                              className="w-full px-3 py-1.5 text-left hover:bg-blue-50 transition flex items-center justify-between gap-2 cursor-pointer"
+                              className="w-full px-3 py-2 sm:py-1.5 text-left hover:bg-blue-50 transition flex items-center justify-between gap-2 cursor-pointer"
                             >
                               <div className="min-w-0">
                                 <div className="text-xs font-bold text-slate-900 truncate">
@@ -2412,13 +2415,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 sm:flex items-center gap-1.5 shrink-0">
+                  <div className="grid grid-cols-3 sm:flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       disabled={fieldOcrScanning || invoiceParsing}
                       onClick={() => setFieldCameraModalOpen(true)}
                       title="Chụp ĐKKD / CCCD 2 mặt bằng camera để tự động điền thông tin"
-                      className={`h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition border whitespace-nowrap ${
+                      className={`h-9 sm:h-8 inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-[11.5px] font-semibold transition border whitespace-nowrap ${
                         fieldOcrScanning
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-wait'
                           : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 cursor-pointer'
@@ -2427,12 +2430,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       {fieldOcrScanning ? (
                         <>
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          <span>{fieldOcrProgress || 'Đang quét'}</span>
+                          <span className="truncate">{fieldOcrProgress || 'Đang quét'}</span>
                         </>
                       ) : (
                         <>
                           <Camera className="w-3.5 h-3.5 shrink-0" />
-                          <span>Quét ĐKKD / CCCD</span>
+                          <span className="sm:hidden">Quét ĐKKD</span>
+                          <span className="hidden sm:inline">Quét ĐKKD / CCCD</span>
                         </>
                       )}
                     </button>
@@ -2449,7 +2453,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       disabled={invoiceParsing || fieldOcrScanning}
                       onClick={() => invoiceFileInputRef.current?.click()}
                       title="Đọc nhanh từ file hóa đơn điện tử .XML hoặc .PDF"
-                      className={`h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg text-[11.5px] font-semibold transition border whitespace-nowrap ${
+                      className={`h-9 sm:h-8 inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 rounded-lg text-[11px] sm:text-[11.5px] font-semibold transition border whitespace-nowrap ${
                         invoiceParsing
                           ? 'bg-slate-200 text-slate-500 border-slate-300 cursor-wait'
                           : 'bg-white hover:bg-blue-50 text-[#005aab] border-blue-200 cursor-pointer'
@@ -2466,6 +2470,27 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                           <span>XML / PDF</span>
                         </>
                       )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileShowCompanySearch((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            setTimeout(() => aiEnterpriseInputRef.current?.focus(), 60);
+                          }
+                          return next;
+                        });
+                      }}
+                      className={`sm:hidden h-9 inline-flex items-center justify-center gap-1 px-2 rounded-lg text-[11px] font-semibold transition border whitespace-nowrap cursor-pointer ${
+                        mobileShowCompanySearch
+                          ? 'bg-[#005aab] text-white border-[#005aab]'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      }`}
+                    >
+                      <Globe className="w-3.5 h-3.5 shrink-0" />
+                      <span>Tìm Cty</span>
                     </button>
                   </div>
                 </div>
@@ -2580,8 +2605,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   </div>
                 </div>
 
-                {/* Google Search Grounding Enterprise Lookup Bar */}
-                <div className="rounded-lg border border-blue-200/90 bg-blue-50/45 p-2 space-y-2">
+                {/* Google Search Grounding Enterprise Lookup Bar (1-tap toggle on mobile; always open on desktop) */}
+                <div
+                  className={`rounded-lg border border-blue-200/90 bg-blue-50/45 p-2 space-y-2 ${
+                    mobileShowCompanySearch || aiEnterpriseResult || aiEnterpriseError || aiEnterpriseLoading
+                      ? 'block'
+                      : 'hidden sm:block'
+                  }`}
+                >
                   <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
                     <div className="relative flex-1 min-w-0">
                       <Sparkles className="w-3.5 h-3.5 text-[#005aab] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2599,8 +2630,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             void handleGoogleEnterpriseLookup();
                           }
                         }}
-                        placeholder="Tra cứu doanh nghiệp qua Google Search (gõ Tên công ty hoặc MST — tự điền MST, tên, địa chỉ, đại diện PL)..."
-                        className="w-full h-8 pl-8 pr-7 rounded-lg border border-blue-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005aab]"
+                        placeholder="Gõ Tên công ty hoặc MST để tra cứu tự động..."
+                        className="w-full h-10 sm:h-8 pl-8 pr-7 rounded-lg border border-blue-200 bg-white text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005aab]"
                       />
                       {aiEnterpriseQuery && (
                         <button
@@ -2621,7 +2652,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       disabled={aiEnterpriseLoading}
                       onClick={() => void handleGoogleEnterpriseLookup()}
                       title="Dùng Google Search AI tra cứu MST, tên công ty, địa chỉ trụ sở và đại diện pháp luật"
-                      className="h-8 px-3 rounded-lg bg-[#005aab] hover:bg-[#004687] disabled:opacity-60 text-white text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer whitespace-nowrap"
+                      className="h-10 sm:h-8 px-3 rounded-lg bg-[#005aab] hover:bg-[#004687] disabled:opacity-60 text-white text-xs sm:text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer whitespace-nowrap"
                     >
                       {aiEnterpriseLoading ? (
                         <>
@@ -2785,9 +2816,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   )}
                 </div>
 
-                {/* Row 1: Customer Name + Tax ID + Contract Date */}
+                {/* Row 1: MST-first on mobile for instant auto-fill; Customer Name first on desktop */}
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <div className="sm:col-span-6">
+                  <div className="order-2 sm:order-1 sm:col-span-6">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                       Tên khách hàng / Đơn vị <span className="text-red-500">*</span>
                     </label>
@@ -2797,14 +2828,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       value={customerName}
                       onChange={(e) => setCustomerName(e.target.value)}
                       placeholder="Nhập đầy đủ tên công ty hoặc cá nhân"
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium focus:outline-none focus:border-[#005aab]"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium focus:outline-none focus:border-[#005aab]"
                     />
                   </div>
-                  <div className="sm:col-span-4">
+                  <div className="order-1 sm:order-2 sm:col-span-4">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                       MST / Số CCCD
                     </label>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1.5 sm:gap-1">
                       <input
                         type="text"
                         value={taxId}
@@ -2820,14 +2851,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                           }
                         }}
                         placeholder="VD: 1801234567"
-                        className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium tabular-nums focus:outline-none focus:border-[#005aab]"
+                        className="flex-1 min-w-0 h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium tabular-nums focus:outline-none focus:border-[#005aab]"
                       />
                       <button
                         type="button"
                         disabled={taxOnlineLookingUp}
                         onClick={() => void handleOnlineTaxLookup()}
                         title="Tra cứu tên & địa chỉ doanh nghiệp từ cổng thuế theo MST"
-                        className={`h-8 px-2 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition cursor-pointer disabled:opacity-60 ${
+                        className={`h-10 sm:h-8 px-3 sm:px-2 rounded-lg border text-xs sm:text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition cursor-pointer disabled:opacity-60 ${
                           isEnterpriseTaxIdFormat(taxId)
                             ? 'bg-[#005aab] hover:bg-[#004687] text-white border-[#005aab]'
                             : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
@@ -2842,7 +2873,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       </button>
                     </div>
                   </div>
-                  <div className="sm:col-span-2">
+                  <div className="order-3 sm:col-span-2">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                       Ngày tạo HĐ <span className="text-red-500">*</span>
                     </label>
@@ -2851,7 +2882,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       required
                       value={contractDate}
                       onChange={(e) => setContractDate(e.target.value)}
-                      className="w-full h-8 px-2 rounded-lg border border-slate-300 text-xs font-medium tabular-nums"
+                      className="w-full h-10 sm:h-8 px-2 rounded-lg border border-slate-300 text-xs font-medium tabular-nums"
                     />
                   </div>
                 </div>
@@ -2916,8 +2947,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 )}
 
                 {/* Row 2: Service + Payment Code + Subscriber Code + Doc Status */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <div className="sm:col-span-4">
+                <div className="grid grid-cols-2 sm:grid-cols-12 gap-2">
+                  <div className="col-span-2 sm:col-span-4">
                     <div className="flex items-center justify-between mb-0.5">
                       <label className="block text-[11px] font-semibold text-slate-700">
                         Loại dịch vụ <span className="text-red-500">*</span>
@@ -2942,7 +2973,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             setTimeout(() => svcSearchInputRef.current?.focus(), 10);
                           }
                         }}
-                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs bg-white text-left flex items-center justify-between gap-2 cursor-pointer"
+                        className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs bg-white text-left flex items-center justify-between gap-2 cursor-pointer"
                       >
                         <span
                           className={`truncate ${
@@ -3045,9 +3076,32 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         </div>
                       )}
                     </div>
+
+                    {/* Mobile 1-Tap Quick Service Chips (top 6 services) */}
+                    {services.length > 0 && (
+                      <div className="flex sm:hidden items-center gap-1.5 overflow-x-auto no-scrollbar pt-1.5">
+                        {services.slice(0, 6).map((svc) => {
+                          const active = selectedServices.includes(svc);
+                          return (
+                            <button
+                              key={svc}
+                              type="button"
+                              onClick={() => toggleServiceSelection(svc)}
+                              className={`h-8 px-2.5 rounded-lg border text-[11.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition ${
+                                active
+                                  ? 'bg-[#005aab] text-white border-[#005aab]'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              {svc}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="sm:col-span-3">
+                  <div className="col-span-1 sm:col-span-3">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                       Mã thanh toán <span className="text-red-500">*</span>
                     </label>
@@ -3057,11 +3111,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       value={paymentCode}
                       onChange={(e) => setPaymentCode(e.target.value)}
                       placeholder="VD: STG-LD/00287976"
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium tabular-nums"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium tabular-nums"
                     />
                   </div>
 
-                  <div className="sm:col-span-3">
+                  <div className="col-span-1 sm:col-span-3">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                       Mã thuê bao <span className="text-red-500">*</span>
                     </label>
@@ -3071,11 +3125,11 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       value={subscriberCode}
                       onChange={(e) => setSubscriberCode(e.target.value)}
                       placeholder="VD: edu001orl"
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium tabular-nums"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium tabular-nums"
                     />
                   </div>
 
-                  <div className="sm:col-span-2">
+                  <div className="col-span-2 sm:col-span-2">
                     <div className="flex items-center justify-between mb-0.5">
                       <label className="block text-[11px] font-semibold text-slate-700">Trạng thái HS</label>
                       <button
@@ -3090,7 +3144,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     <select
                       value={docStatus}
                       onChange={(e) => setDocStatus(e.target.value)}
-                      className="w-full h-8 px-2 rounded-lg border border-slate-300 text-xs font-medium bg-white"
+                      className="w-full h-10 sm:h-8 px-2 rounded-lg border border-slate-300 text-xs font-medium bg-white"
                     >
                       {docStatuses.map((st) => (
                         <option key={st} value={st}>
@@ -3131,7 +3185,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                           setShowAllQuickPackages(false);
                           void handleApplyQuote(e.target.value);
                         }}
-                        className="flex-1 min-w-0 h-7 px-2 rounded-md border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
+                        className="flex-1 min-w-0 h-9 sm:h-7 px-2 rounded-md border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
                       >
                         <option value="">
                           {sortedQuotes.length > 0
@@ -3185,7 +3239,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                           setPreferredTemplateId(e.target.value);
                           manualTemplateOverrideRef.current = e.target.value !== '';
                         }}
-                        className="flex-1 min-w-0 h-7 px-2 rounded-md border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
+                        className="flex-1 min-w-0 h-9 sm:h-7 px-2 rounded-md border border-slate-300 bg-white text-[11px] font-medium text-slate-800"
                       >
                         <option value="">
                           {(() => {
@@ -3352,8 +3406,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 </div>
 
                 {/* Row 1: Package + Qty + Cycle */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <div className="sm:col-span-6">
+                <div className="grid grid-cols-3 sm:grid-cols-12 gap-2">
+                  <div className="col-span-3 sm:col-span-6">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                       Gói cước / Nội dung
                     </label>
@@ -3362,10 +3416,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       value={packageName}
                       onChange={(e) => setPackageName(e.target.value)}
                       placeholder="VD: CA-3 năm, HDDT 500 số..."
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium"
                     />
                   </div>
-                  <div className="sm:col-span-2">
+                  <div className="col-span-1 sm:col-span-2">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                       SL dịch vụ
                     </label>
@@ -3381,21 +3435,21 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         setServiceQty(formatQtyVN(parseVnIntegerInput(serviceQty, 1, 1)))
                       }
                       placeholder="1"
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-slate-800"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-slate-800"
                     />
                   </div>
-                  <div className="sm:col-span-4">
+                  <div className="col-span-2 sm:col-span-4">
                     <div className="flex items-center justify-between gap-1 mb-0.5">
-                      <label className="block text-[11px] font-semibold text-slate-700">
+                      <label className="block text-[11px] font-semibold text-slate-700 truncate">
                         Chu kỳ (Tháng)
                       </label>
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 shrink-0">
                         {[6, 12, 24, 36].map((m) => (
                           <button
                             key={m}
                             type="button"
                             onClick={() => setCycleMonths(String(m))}
-                            className={`px-1.5 py-0.25 rounded border text-[10px] font-semibold cursor-pointer transition ${
+                            className={`h-6 sm:h-auto px-1.5 py-0.25 rounded border text-[10.5px] sm:text-[10px] font-semibold cursor-pointer transition ${
                               Number(cycleMonths) === m
                                 ? 'bg-[#005aab] text-white border-[#005aab]'
                                 : 'bg-slate-50 hover:bg-blue-50 text-slate-600 border-slate-200'
@@ -3408,13 +3462,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     </div>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min={0}
                       max={120}
                       step={1}
                       value={cycleMonths}
                       onChange={(e) => setCycleMonths(e.target.value)}
                       placeholder="12"
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-indigo-700"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-indigo-700"
                     />
                   </div>
                 </div>
@@ -3428,6 +3483,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     <input
                       ref={feePreTaxRef}
                       type="number"
+                      inputMode="decimal"
                       required
                       min={0.0001}
                       step="any"
@@ -3437,7 +3493,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         if (hasManualTaxInput) setServiceTaxOverride('');
                       }}
                       placeholder="VD: 1650000"
-                      className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-bold tabular-nums text-[#005aab] focus:outline-none focus:border-[#005aab]"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-bold tabular-nums text-[#005aab] focus:outline-none focus:border-[#005aab]"
                     />
                   </div>
 
@@ -3453,7 +3509,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                               setTaxRatePct(String(rate));
                               setServiceTaxOverride('');
                             }}
-                            className={`px-1 py-0.25 rounded text-[9.5px] font-semibold border cursor-pointer transition ${
+                            className={`h-6 sm:h-auto px-1.5 sm:px-1 py-0.25 rounded text-[10px] sm:text-[9.5px] font-semibold border cursor-pointer transition ${
                               !hasManualTaxInput && liveTaxRatePct === rate
                                 ? 'bg-[#005aab] text-white border-[#005aab]'
                                 : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'
@@ -3466,6 +3522,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     </div>
                     <input
                       type="number"
+                      inputMode="decimal"
                       min={0}
                       max={100}
                       step="0.5"
@@ -3478,7 +3535,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         setTaxRatePct(String(resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT)))
                       }
                       placeholder="8"
-                      className="w-full h-8 px-2 rounded-lg border border-slate-300 text-xs font-bold tabular-nums text-amber-700 focus:outline-none focus:border-[#005aab]"
+                      className="w-full h-10 sm:h-8 px-2 rounded-lg border border-slate-300 text-xs font-bold tabular-nums text-amber-700 focus:outline-none focus:border-[#005aab]"
                     />
                   </div>
 
@@ -3532,7 +3589,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         setServiceTaxOverride(parsed < 0 ? '' : formatQtyVN(parsed));
                       }}
                       placeholder="0"
-                      className="w-full h-8 px-2 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-slate-800 focus:outline-none focus:border-[#005aab]"
+                      className="w-full h-10 sm:h-8 px-2 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-slate-800 focus:outline-none focus:border-[#005aab]"
                     />
                   </div>
 
@@ -3541,7 +3598,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setShowEquipmentFields(true)}
-                        className="w-full h-8 px-2.5 rounded-lg border border-dashed border-slate-300 hover:border-[#005aab] bg-slate-50 hover:bg-blue-50/50 text-[11.5px] font-semibold text-slate-700 hover:text-[#005aab] inline-flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap"
+                        className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-dashed border-slate-300 hover:border-[#005aab] bg-slate-50 hover:bg-blue-50/50 text-xs sm:text-[11.5px] font-semibold text-slate-700 hover:text-[#005aab] inline-flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Phí thiết bị / Token</span>
@@ -3566,11 +3623,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         </div>
                         <input
                           type="number"
+                          inputMode="decimal"
                           min={0}
                           step="any"
                           value={equipmentFee}
                           onChange={(e) => setEquipmentFee(e.target.value)}
-                          className="w-full h-8 px-2 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-purple-700"
+                          className="w-full h-10 sm:h-8 px-2 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-purple-700"
                         />
                       </div>
                       <div className="col-span-1 sm:col-span-1">
@@ -3579,11 +3637,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         </label>
                         <input
                           type="number"
+                          inputMode="numeric"
                           min={0}
                           step={1}
                           value={equipmentQty}
                           onChange={(e) => setEquipmentQty(e.target.value)}
-                          className="w-full h-8 px-2 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-slate-800"
+                          className="w-full h-10 sm:h-8 px-2 rounded-lg border border-slate-300 text-xs font-semibold tabular-nums text-slate-800"
                         />
                       </div>
                     </>
@@ -3633,13 +3692,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 </div>
 
                 <div className="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200 space-y-2">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="col-span-1">
                       <div className="flex items-center justify-between gap-1 mb-0.5">
-                        <label className="block text-[11px] font-semibold text-slate-700">
-                          Ngày xuất hóa đơn
+                        <label className="block text-[11px] font-semibold text-slate-700 truncate">
+                          Ngày xuất HĐ
                         </label>
-                        <div className="flex items-center gap-1.5 text-[10.5px]">
+                        <div className="flex items-center gap-1.5 text-[11px] sm:text-[10.5px] shrink-0">
                           <button
                             type="button"
                             onClick={fillTodayInvoiceDate}
@@ -3683,7 +3742,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             }
                           }}
                           placeholder="dd/mm/yyyy"
-                          className="w-full h-8 pl-2.5 pr-7 rounded-lg border border-slate-300 text-xs font-medium tabular-nums bg-white"
+                          className="w-full h-10 sm:h-8 pl-2.5 pr-7 rounded-lg border border-slate-300 text-xs font-medium tabular-nums bg-white"
                         />
                         <label
                           className="absolute right-2 text-slate-400 hover:text-blue-600 cursor-pointer"
@@ -3706,7 +3765,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       </div>
                     </div>
 
-                    <div>
+                    <div className="col-span-1">
                       <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                         Số hóa đơn
                       </label>
@@ -3715,19 +3774,19 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         value={invoiceNo}
                         disabled={!hasValidInvoice}
                         onChange={(e) => setInvoiceNo(e.target.value)}
-                        placeholder={hasValidInvoice ? 'VD: 0001245' : 'Cần ngày xuất HĐ'}
-                        className={`w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium tabular-nums ${
+                        placeholder={hasValidInvoice ? 'VD: 0001245' : 'Cần ngày XHĐ'}
+                        className={`w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-medium tabular-nums ${
                           hasValidInvoice ? 'bg-white' : 'bg-slate-100 text-slate-400'
                         }`}
                       />
                     </div>
 
-                    <div>
+                    <div className="col-span-2 sm:col-span-1">
                       <div className="flex items-center justify-between gap-1 mb-0.5">
                         <label className="block text-[11px] font-semibold text-slate-700">
                           Ngày thanh toán
                         </label>
-                        <div className="flex items-center gap-1.5 text-[10.5px]">
+                        <div className="flex items-center gap-1.5 text-[11px] sm:text-[10.5px]">
                           <button
                             type="button"
                             onClick={fillTodayPaymentDate}
@@ -3770,7 +3829,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             }
                           }}
                           placeholder="dd/mm/yyyy"
-                          className="w-full h-8 pl-2.5 pr-7 rounded-lg border border-slate-300 text-xs font-medium tabular-nums bg-white"
+                          className="w-full h-10 sm:h-8 pl-2.5 pr-7 rounded-lg border border-slate-300 text-xs font-medium tabular-nums bg-white"
                         />
                         <label
                           className="absolute right-2 text-slate-400 hover:text-blue-600 cursor-pointer"
@@ -3793,19 +3852,19 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                    <div className="sm:col-span-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-12 gap-2">
+                    <div className="col-span-1 sm:col-span-3">
                       <div className="flex items-center justify-between gap-1 mb-0.5">
-                        <label className="block text-[11px] font-semibold text-slate-700">
+                        <label className="block text-[11px] font-semibold text-slate-700 truncate">
                           % Lương ĐG
                         </label>
-                        <div className="flex items-center gap-0.5">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           {[10, 15, 20].map((pct) => (
                             <button
                               key={pct}
                               type="button"
                               onClick={() => setUnitSalaryPct(String(pct))}
-                              className={`px-1 py-0.25 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                              className={`h-6 sm:h-auto px-1.5 sm:px-1 py-0.25 rounded border text-[10px] sm:text-[9.5px] font-semibold cursor-pointer ${
                                 Number(unitSalaryPct) === pct
                                   ? 'bg-[#005aab] text-white border-[#005aab]'
                                   : 'bg-white hover:bg-blue-50 text-slate-600 border-slate-200'
@@ -3819,12 +3878,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       <div className="flex items-center gap-1.5">
                         <input
                           type="number"
+                          inputMode="decimal"
                           min={0}
                           max={100}
                           step={0.5}
                           value={unitSalaryPct}
                           onChange={(e) => setUnitSalaryPct(e.target.value)}
-                          className="w-20 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold tabular-nums"
+                          className="w-18 sm:w-20 h-10 sm:h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold tabular-nums"
                         />
                         <span
                           className={`text-[11px] tabular-nums truncate ${
@@ -3836,18 +3896,18 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="sm:col-span-3">
+                    <div className="col-span-1 sm:col-span-3">
                       <div className="flex items-center justify-between gap-1 mb-0.5">
-                        <label className="block text-[11px] font-semibold text-slate-700">
+                        <label className="block text-[11px] font-semibold text-slate-700 truncate">
                           % Hoa hồng
                         </label>
-                        <div className="flex items-center gap-0.5">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           {[0, 5, 10].map((pct) => (
                             <button
                               key={pct}
                               type="button"
                               onClick={() => setCommissionPct(String(pct))}
-                              className={`px-1 py-0.25 rounded border text-[9.5px] font-semibold cursor-pointer ${
+                              className={`h-6 sm:h-auto px-1.5 sm:px-1 py-0.25 rounded border text-[10px] sm:text-[9.5px] font-semibold cursor-pointer ${
                                 Number(commissionPct) === pct
                                   ? 'bg-emerald-600 text-white border-emerald-600'
                                   : 'bg-white hover:bg-emerald-50 text-slate-600 border-slate-200'
@@ -3861,12 +3921,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       <div className="flex items-center gap-1.5">
                         <input
                           type="number"
+                          inputMode="decimal"
                           min={0}
                           max={100}
                           step={0.5}
                           value={commissionPct}
                           onChange={(e) => setCommissionPct(e.target.value)}
-                          className="w-20 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold tabular-nums"
+                          className="w-18 sm:w-20 h-10 sm:h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold tabular-nums"
                         />
                         <span
                           className={`text-[11px] tabular-nums truncate ${
@@ -3878,7 +3939,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="sm:col-span-6">
+                    <div className="col-span-2 sm:col-span-6">
                       <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
                         Ghi chú hợp đồng
                       </label>
@@ -3887,7 +3948,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
                         placeholder="Ghi chú thêm về đầu mối, tiến độ hồ sơ..."
-                        className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
+                        className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
                       />
                     </div>
                   </div>
@@ -4302,40 +4363,43 @@ export const RecordModal: React.FC<RecordModalProps> = ({
           </div>
 
           {/* STICKY SUMMARY & ACTION BAR */}
-          <div className="px-3.5 sm:px-5 py-2.5 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
+          <div className="px-3.5 sm:px-5 py-2.5 pb-safe border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 shrink-0">
+            <div className="flex items-center justify-between sm:justify-start sm:flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums">
               <span className="text-slate-600">
-                Tổng sau VAT:{' '}
+                <span className="sm:hidden">Sau VAT: </span>
+                <span className="hidden sm:inline">Tổng sau VAT: </span>
                 <strong className="text-slate-900">{formatVND(liveTotalAfterTax)}</strong>
               </span>
               <span className="text-slate-300 hidden sm:inline">·</span>
               <span className="text-slate-600">
-                Tạm tính nhận:{' '}
+                <span className="sm:hidden">Nhận: </span>
+                <span className="hidden sm:inline">Tạm tính nhận: </span>
                 <strong className="text-emerald-700">{formatVND(liveNetIncome)}</strong>
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <div className="flex items-center justify-end gap-2 sm:gap-1.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                className="hidden sm:inline-flex items-center justify-center h-9 px-3.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold transition cursor-pointer"
               >
                 Hủy
               </button>
               <button
                 type="button"
                 onClick={() => void submitRecord(true)}
-                className="h-9 px-3.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition inline-flex items-center gap-1.5 cursor-pointer"
+                className="flex-1 sm:flex-initial h-11 sm:h-9 px-3 sm:px-3.5 rounded-xl sm:rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <FileSignature className="w-3.5 h-3.5" />
-                <span>Lưu &amp; Xuất Word</span>
+                <FileSignature className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+                <span className="sm:hidden">Lưu &amp; Word</span>
+                <span className="hidden sm:inline">Lưu &amp; Xuất Word</span>
               </button>
               <button
                 type="submit"
-                className="h-9 px-4 rounded-lg bg-[#005aab] hover:bg-[#004687] text-white text-xs font-bold shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
+                className="flex-[1.35] sm:flex-initial h-11 sm:h-9 px-4 rounded-xl sm:rounded-lg bg-[#005aab] hover:bg-[#004687] text-white text-xs font-bold shadow-xs transition inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Save className="w-3.5 h-3.5" />
+                <Save className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
                 <span>Lưu Công Việc</span>
               </button>
             </div>
