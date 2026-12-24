@@ -10,12 +10,38 @@ export interface TaxLookupResult {
   address: string;
   representativeName?: string;
   businessLicenseNo?: string;
+  phone?: string;
   status?: string;
   source?: string;
   sourceUrl?: string;
 }
 
 const taxLookupCache = new Map<string, TaxLookupResult>();
+const inFlightTaxLookup = new Map<string, Promise<TaxLookupResult>>();
+
+async function fetchJsonWithTimeout(
+  url: string,
+  body: Record<string, unknown>,
+  timeoutMs = 16000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Kết nối tra cứu MST mất quá nhiều thời gian. Vui lòng thử bấm tra cứu lại.');
+    }
+    throw new Error('Không thể kết nối máy chủ tra cứu MST. Vui lòng kiểm tra mạng và thử lại.');
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 export function isEnterpriseTaxIdFormat(rawTaxId: string): boolean {
   const normalized = normalizeEnterpriseTaxInput(rawTaxId);
@@ -24,44 +50,67 @@ export function isEnterpriseTaxIdFormat(rawTaxId: string): boolean {
 
 export async function lookupEnterpriseByTaxId(rawTaxId: string): Promise<TaxLookupResult> {
   const normalized = normalizeEnterpriseTaxInput(rawTaxId);
+  const digitsOnly = normalized.replace(/-/g, '');
+  if (!isEnterpriseTaxIdFormat(normalized)) {
+    if (/^\d{12}$/.test(digitsOnly)) {
+      throw new Error(
+        'Số có 12 chữ số là CCCD cá nhân. Tra cứu online chỉ hỗ trợ Mã số thuế doanh nghiệp (10 số hoặc 13 số dạng xxxxxxxxxx-xxx).'
+      );
+    }
+    throw new Error(
+      'Mã số thuế không hợp lệ. Vui lòng nhập đúng 10 chữ số (hoặc 13 số cho chi nhánh).'
+    );
+  }
+
   const cached = taxLookupCache.get(normalized);
   if (cached) {
     return cached;
   }
 
-  const resp = await fetch('/api/tax-lookup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ taxId: normalized }),
-  });
-
-  const payload = (await resp.json().catch(() => ({}))) as Partial<TaxLookupResult> & {
-    error?: string;
-  };
-
-  if (!resp.ok || !payload.found || !payload.customerName) {
-    throw new Error(
-      payload.error ||
-        `Không tìm thấy doanh nghiệp mang MST ${normalized || rawTaxId} trên hệ thống thuế.`
-    );
+  const existing = inFlightTaxLookup.get(normalized);
+  if (existing) {
+    return existing;
   }
 
-  const result: TaxLookupResult = {
-    found: true,
-    taxId: String(payload.taxId || normalized).trim(),
-    customerName: String(payload.customerName || '').trim(),
-    shortName: String(payload.shortName || '').trim(),
-    internationalName: String(payload.internationalName || '').trim(),
-    address: String(payload.address || '').trim(),
-    representativeName: String(payload.representativeName || '').trim(),
-    businessLicenseNo: String(payload.businessLicenseNo || normalized).trim(),
-    status: String(payload.status || '').trim(),
-    source: String(payload.source || '').trim(),
-    sourceUrl: String(payload.sourceUrl || '').trim(),
-  };
+  const promise = (async (): Promise<TaxLookupResult> => {
+    const resp = await fetchJsonWithTimeout('/api/tax-lookup', { taxId: normalized }, 16000);
 
-  taxLookupCache.set(normalized, result);
-  return result;
+    const payload = (await resp.json().catch(() => ({}))) as Partial<TaxLookupResult> & {
+      error?: string;
+    };
+
+    if (!resp.ok || !payload.found || !payload.customerName) {
+      throw new Error(
+        payload.error ||
+          `Không tìm thấy doanh nghiệp mang MST ${normalized || rawTaxId} trên hệ thống thuế.`
+      );
+    }
+
+    const result: TaxLookupResult = {
+      found: true,
+      taxId: String(payload.taxId || normalized).trim(),
+      customerName: String(payload.customerName || '').trim(),
+      shortName: String(payload.shortName || '').trim(),
+      internationalName: String(payload.internationalName || '').trim(),
+      address: String(payload.address || '').trim(),
+      representativeName: String(payload.representativeName || '').trim(),
+      businessLicenseNo: String(payload.businessLicenseNo || normalized).trim(),
+      phone: String(payload.phone || '').trim(),
+      status: String(payload.status || '').trim(),
+      source: String(payload.source || '').trim(),
+      sourceUrl: String(payload.sourceUrl || '').trim(),
+    };
+
+    taxLookupCache.set(normalized, result);
+    return result;
+  })();
+
+  inFlightTaxLookup.set(normalized, promise);
+  try {
+    return await promise;
+  } finally {
+    inFlightTaxLookup.delete(normalized);
+  }
 }
 
 export interface EnterpriseSearchCandidate {
@@ -90,15 +139,17 @@ export interface EnterpriseSearchLookupResult {
 }
 
 const enterpriseSearchCache = new Map<string, EnterpriseSearchLookupResult>();
+const inFlightEnterpriseSearch = new Map<string, Promise<EnterpriseSearchLookupResult>>();
 
 export async function lookupEnterpriseWithSearchGrounding(params: {
   query?: string;
   taxId?: string;
 }): Promise<EnterpriseSearchLookupResult> {
   const cleanQuery = String(params.query || '').trim();
-  const cleanTaxId = String(params.taxId || '').trim();
+  const rawTaxId = String(params.taxId || '').trim();
+  const cleanTaxId = rawTaxId ? normalizeEnterpriseTaxInput(rawTaxId) : '';
   if (!cleanQuery && !cleanTaxId) {
-    throw new Error('Vui lòng nhập Tên công ty hoặc Mã số thuế để tra cứu qua Google Search.');
+    throw new Error('Vui lòng nhập Tên công ty hoặc Mã số thuế để tra cứu.');
   }
 
   const cacheKey = `${cleanTaxId.toLowerCase()}::${cleanQuery.toLowerCase().replace(/\s+/g, ' ')}`;
@@ -107,63 +158,77 @@ export async function lookupEnterpriseWithSearchGrounding(params: {
     return cached;
   }
 
-  const resp = await fetch('/api/ai/enterprise-lookup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      query: cleanQuery || undefined,
-      taxId: cleanTaxId || undefined,
-    }),
-  });
+  const existing = inFlightEnterpriseSearch.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
 
-  const payload = (await resp.json().catch(() => ({}))) as Partial<EnterpriseSearchLookupResult> & {
-    error?: string;
-  };
-
-  if (!resp.ok) {
-    throw new Error(
-      payload.error || 'Không thể tra cứu thông tin doanh nghiệp qua Google Search.'
+  const promise = (async (): Promise<EnterpriseSearchLookupResult> => {
+    const resp = await fetchJsonWithTimeout(
+      '/api/ai/enterprise-lookup',
+      {
+        query: cleanQuery || undefined,
+        taxId: cleanTaxId || undefined,
+      },
+      18000
     );
+
+    const payload = (await resp.json().catch(() => ({}))) as Partial<EnterpriseSearchLookupResult> & {
+      error?: string;
+    };
+
+    if (!resp.ok) {
+      throw new Error(
+        payload.error || 'Không thể tra cứu thông tin doanh nghiệp lúc này.'
+      );
+    }
+
+    const candidates: EnterpriseSearchCandidate[] = Array.isArray(payload.candidates)
+      ? payload.candidates
+          .filter((c): c is EnterpriseSearchCandidate => Boolean(c && (c.customerName || c.taxId)))
+          .map((c) => ({
+            taxId: String(c.taxId || '').trim(),
+            customerName: String(c.customerName || '').trim(),
+            address: String(c.address || '').trim(),
+            representativeName: String(c.representativeName || '').trim(),
+            representativeTitle: String(c.representativeTitle || '').trim(),
+            businessLicenseNo: String(c.businessLicenseNo || c.taxId || '').trim(),
+            phone: String(c.phone || '').trim(),
+            status: String(c.status || '').trim(),
+            confidence: c.confidence === 'MEDIUM' ? 'MEDIUM' : 'HIGH',
+          }))
+      : [];
+
+    const citations: EnterpriseSearchCitation[] = Array.isArray(payload.citations)
+      ? payload.citations
+          .filter((c): c is EnterpriseSearchCitation => Boolean(c && c.url))
+          .map((c) => ({
+            url: String(c.url).trim(),
+            title: String(c.title || c.url).trim(),
+          }))
+      : [];
+
+    const result: EnterpriseSearchLookupResult = {
+      found: Boolean(payload.found && candidates.length > 0),
+      searchedQuery: String(payload.searchedQuery || cleanQuery || cleanTaxId).trim(),
+      primary: candidates[0] || null,
+      candidates,
+      citations,
+    };
+
+    if (result.found) {
+      enterpriseSearchCache.set(cacheKey, result);
+    }
+
+    return result;
+  })();
+
+  inFlightEnterpriseSearch.set(cacheKey, promise);
+  try {
+    return await promise;
+  } finally {
+    inFlightEnterpriseSearch.delete(cacheKey);
   }
-
-  const candidates: EnterpriseSearchCandidate[] = Array.isArray(payload.candidates)
-    ? payload.candidates
-        .filter((c): c is EnterpriseSearchCandidate => Boolean(c && (c.customerName || c.taxId)))
-        .map((c) => ({
-          taxId: String(c.taxId || '').trim(),
-          customerName: String(c.customerName || '').trim(),
-          address: String(c.address || '').trim(),
-          representativeName: String(c.representativeName || '').trim(),
-          representativeTitle: String(c.representativeTitle || '').trim(),
-          businessLicenseNo: String(c.businessLicenseNo || c.taxId || '').trim(),
-          phone: String(c.phone || '').trim(),
-          status: String(c.status || '').trim(),
-          confidence: c.confidence === 'MEDIUM' ? 'MEDIUM' : 'HIGH',
-        }))
-    : [];
-
-  const citations: EnterpriseSearchCitation[] = Array.isArray(payload.citations)
-    ? payload.citations
-        .filter((c): c is EnterpriseSearchCitation => Boolean(c && c.url))
-        .map((c) => ({
-          url: String(c.url).trim(),
-          title: String(c.title || c.url).trim(),
-        }))
-    : [];
-
-  const result: EnterpriseSearchLookupResult = {
-    found: Boolean(payload.found && candidates.length > 0),
-    searchedQuery: String(payload.searchedQuery || cleanQuery || cleanTaxId).trim(),
-    primary: candidates[0] || null,
-    candidates,
-    citations,
-  };
-
-  if (result.found) {
-    enterpriseSearchCache.set(cacheKey, result);
-  }
-
-  return result;
 }
 
 export type TaxMatchVerdict =

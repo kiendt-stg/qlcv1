@@ -1067,15 +1067,34 @@ async function startServer() {
     address: string;
     representativeName: string;
     businessLicenseNo: string;
+    phone?: string;
     status: string;
     source: string;
     sourceUrl: string;
   };
 
+  const TAX_LOOKUP_CACHE_MAX = 500;
   const taxLookupServerCache = new Map<
     string,
     { expiresAt: number; payload: ServerTaxLookupResult }
   >();
+  let vietQrCooldownUntil = 0;
+
+  function setBoundedCache<T>(
+    cache: Map<string, { expiresAt: number; payload: T }>,
+    key: string,
+    payload: T,
+    ttlMs: number,
+    maxEntries: number
+  ) {
+    if (cache.size >= maxEntries) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(key, { expiresAt: Date.now() + ttlMs, payload });
+  }
 
   function normalizeEnterpriseTaxInputServer(rawTax: string): {
     normalizedTax: string;
@@ -1083,17 +1102,576 @@ async function startServer() {
     isCccd: boolean;
     valid: boolean;
   } {
-    const stripped = String(rawTax || "")
+    const cleaned = String(rawTax || "")
       .trim()
-      .replace(/^mst[:\s]*/i, "")
-      .replace(/\s+/g, "");
-    let normalizedTax = stripped;
-    if (/^\d{13}$/.test(stripped)) {
-      normalizedTax = `${stripped.slice(0, 10)}-${stripped.slice(10)}`;
+      .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-")
+      .replace(/^(?:mã\s*số\s*thuế|ma\s*so\s*thue|mst)[:\s-]*/i, "")
+      .replace(/[\s._/]+/g, "")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
+    const digitsOnly = cleaned.replace(/-/g, "");
+    let normalizedTax = cleaned;
+    if (/^\d{13}$/.test(digitsOnly)) {
+      normalizedTax = `${digitsOnly.slice(0, 10)}-${digitsOnly.slice(10)}`;
+    } else if (/^\d{10}$/.test(digitsOnly)) {
+      normalizedTax = digitsOnly;
     }
     const valid = /^\d{10}(?:-\d{3})?$/.test(normalizedTax);
-    const isCccd = /^\d{12}$/.test(stripped);
-    return { normalizedTax, stripped, isCccd, valid };
+    const isCccd = /^\d{12}$/.test(digitsOnly) && !valid;
+    return { normalizedTax, stripped: digitsOnly, isCccd, valid };
+  }
+
+  function decodeHtmlEntitiesServer(input: string): string {
+    return String(input || "")
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+      })
+      .replace(/&#(\d+);/g, (_, dec: string) => {
+        const code = parseInt(dec, 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+      })
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&quot;/gi, '"')
+      .replace(/&apos;|&#039;/gi, "'")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&ndash;/gi, "-")
+      .replace(/&mdash;/gi, "-");
+  }
+
+  function stripHtmlToTextServer(html: string): string {
+    return decodeHtmlEntitiesServer(
+      String(html || "")
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<[^>]+>/g, " ")
+    )
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function cleanCompanyNameServer(name: string): string {
+    return decodeHtmlEntitiesServer(String(name || ""))
+      .replace(/\s*\(Loại hình(?:\s+doanh nghiệp)?:\s*[^)]*\)\s*$/i, "")
+      .replace(/\s*[-–|]\s*Mã số thuế\b.*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function cleanRepresentativeNameServer(rep: string): string {
+    const cleaned = decodeHtmlEntitiesServer(String(rep || ""))
+      .replace(/^(?:ông|bà|mr\.?|ms\.?|người\s*đại\s*diện(?:\s*theo)?(?:\s*pháp\s*luật)?|đại\s*diện(?:\s*theo)?\s*pháp\s*luật)[:\s]*/i, "")
+      .replace(/\s*\([^)]*\)\s*$/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (
+      cleaned.length < 4 ||
+      !/\s/.test(cleaned) ||
+      /^(?:đang\s*cập\s*nhật|chưa\s*cập\s*nhật|không\s*có|n\/a|-+)$/i.test(cleaned)
+    ) {
+      return "";
+    }
+    return cleaned;
+  }
+
+  function cleanPortalAddressServer(addr: string): string {
+    return decodeHtmlEntitiesServer(String(addr || ""))
+      .replace(/\s*Thông tin xuất hóa đơn\s*$/i, "")
+      .replace(/\s*\(tham khảo\)\s*$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  const VN_LEGAL_STOP_WORDS = new Set([
+    "cong",
+    "ty",
+    "trach",
+    "nhiem",
+    "huu",
+    "han",
+    "co",
+    "phan",
+    "mot",
+    "thanh",
+    "vien",
+    "chi",
+    "nhanh",
+    "doanh",
+    "nghiep",
+    "tu",
+    "nhan",
+    "tap",
+    "doan",
+    "ho",
+    "kinh",
+    "tnhh",
+    "mtv",
+    "cp",
+    "cty",
+    "dntn",
+    "hkd",
+    "va",
+    "tai",
+    "viet",
+    "nam",
+  ]);
+
+  function normalizeEnterpriseTokensServer(name: string): string[] {
+    const norm = String(name || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/[^a-z0-9]+/g, " ")
+      .replace(/\bcty\b/g, "cong ty")
+      .replace(/\btnhh\b/g, "trach nhiem huu han")
+      .replace(/\bmtv\b/g, "mot thanh vien")
+      .replace(/\bcp\b/g, "co phan")
+      .replace(/\btm\b/g, "thuong mai")
+      .replace(/\bdv\b/g, "dich vu")
+      .replace(/\bsx\b/g, "san xuat")
+      .replace(/\bxd\b/g, "xay dung")
+      .replace(/\bcn\b/g, "chi nhanh")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!norm) return [];
+    return norm.split(" ").filter(Boolean);
+  }
+
+  function areEnterpriseNamesCompatibleServer(nameA: string, nameB: string): boolean {
+    const tokensA = normalizeEnterpriseTokensServer(nameA);
+    const tokensB = normalizeEnterpriseTokensServer(nameB);
+    if (tokensA.length === 0 || tokensB.length === 0) return false;
+
+    const fullA = tokensA.join(" ");
+    const fullB = tokensB.join(" ");
+    if (fullA === fullB || fullA.includes(fullB) || fullB.includes(fullA)) {
+      return true;
+    }
+
+    const coreA = new Set(tokensA.filter((t) => !VN_LEGAL_STOP_WORDS.has(t)));
+    const coreB = new Set(tokensB.filter((t) => !VN_LEGAL_STOP_WORDS.has(t)));
+    const setA = coreA.size > 0 ? coreA : new Set(tokensA);
+    const setB = coreB.size > 0 ? coreB : new Set(tokensB);
+
+    let overlap = 0;
+    setA.forEach((token) => {
+      if (setB.has(token)) overlap += 1;
+    });
+    const minSize = Math.min(setA.size, setB.size);
+    return minSize > 0 && overlap / minSize >= 0.45;
+  }
+
+  function validateAllowedPortalUrl(
+    rawUrl: string,
+    allowedHostnames: readonly string[],
+    requiredPathPrefix?: string
+  ): string | null {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== "https:") return null;
+      const host = parsed.hostname.toLowerCase();
+      if (!allowedHostnames.includes(host)) return null;
+      if (requiredPathPrefix && !parsed.pathname.startsWith(requiredPathPrefix)) return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
+  const PORTAL_FETCH_HEADERS = {
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
+  };
+
+  async function fetchVietQrByTaxServer(
+    normalizedTax: string
+  ): Promise<ServerTaxLookupResult | null> {
+    if (Date.now() < vietQrCooldownUntil) {
+      return null;
+    }
+    try {
+      const vietQrResp = await fetch(
+        `https://api.vietqr.io/v2/business/${encodeURIComponent(normalizedTax)}`,
+        {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(3500),
+        }
+      );
+
+      if (vietQrResp.status === 429) {
+        vietQrCooldownUntil = Date.now() + 90_000;
+        return null;
+      }
+
+      if (!vietQrResp.ok) {
+        return null;
+      }
+
+      const body = (await vietQrResp.json().catch(() => null)) as {
+        code?: string;
+        data?: {
+          id?: string;
+          name?: string;
+          shortName?: string | null;
+          internationalName?: string | null;
+          address?: string;
+          status?: string;
+        } | null;
+        metadata?: {
+          source?: string;
+        };
+      } | null;
+
+      if (body?.code === "00" && body.data?.name) {
+        const returnedId = normalizeEnterpriseTaxInputServer(String(body.data.id || normalizedTax))
+          .normalizedTax;
+        if (returnedId && returnedId !== normalizedTax) {
+          return null;
+        }
+        const customerName = cleanCompanyNameServer(String(body.data.name || ""));
+        if (!customerName) return null;
+        return {
+          found: true,
+          taxId: returnedId || normalizedTax,
+          customerName,
+          shortName: cleanCompanyNameServer(String(body.data.shortName || "")),
+          internationalName: cleanCompanyNameServer(String(body.data.internationalName || "")),
+          address: cleanPortalAddressServer(String(body.data.address || "")),
+          representativeName: "",
+          businessLicenseNo: returnedId || normalizedTax,
+          status: String(body.data.status || "").trim(),
+          source: "Cổng thông tin ĐKDN / Tổng cục Thuế",
+          sourceUrl: body.metadata?.source || "https://www.gdt.gov.vn",
+        };
+      }
+    } catch {
+      // Fall through to secondary portals
+    }
+    return null;
+  }
+
+  async function fetchInfoDoanhNghiepDetailServer(
+    rawDetailUrl: string,
+    expectedTax?: string
+  ): Promise<ServerTaxLookupResult | null> {
+    const safeUrl = validateAllowedPortalUrl(
+      rawDetailUrl,
+      ["infodoanhnghiep.com", "www.infodoanhnghiep.com"],
+      "/thong-tin/"
+    );
+    if (!safeUrl) return null;
+
+    try {
+      const resp = await fetch(safeUrl, {
+        method: "GET",
+        headers: PORTAL_FETCH_HEADERS,
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!resp.ok) return null;
+      const html = await resp.text();
+
+      const cells = Array.from(
+        html.matchAll(
+          /<div[^>]*class="([^"]*responsive-table-cell[^"]*)"[^>]*>([\s\S]*?)<\/div>/gi
+        )
+      ).map((m) => ({
+        isHead: /responsive-table-cell-head/i.test(m[1]),
+        text: stripHtmlToTextServer(m[2]),
+      }));
+
+      let customerName = "";
+      let shortName = "";
+      let internationalName = "";
+      let parsedTax = "";
+      let status = "";
+      let addressNew = "";
+      let addressOld = "";
+      let representativeName = "";
+      let phone = "";
+
+      for (let i = 0; i < cells.length - 1; i += 1) {
+        const label = cells[i].text.toLowerCase().replace(/:+$/, "").trim();
+        const value = cells[i + 1].text;
+        if (!label || !value || cells[i + 1].isHead) continue;
+
+        if (label.startsWith("tên doanh nghiệp") || label.startsWith("tên chính thức")) {
+          if (!customerName) customerName = cleanCompanyNameServer(value);
+          i += 1;
+        } else if (label.startsWith("tên giao dịch") || label.startsWith("tên viết tắt")) {
+          if (!shortName) shortName = cleanCompanyNameServer(value);
+          i += 1;
+        } else if (label.startsWith("tên quốc tế") || label.startsWith("tên nước ngoài")) {
+          if (!internationalName) internationalName = cleanCompanyNameServer(value);
+          i += 1;
+        } else if (label.startsWith("mã số thuế")) {
+          if (!parsedTax) parsedTax = normalizeEnterpriseTaxInputServer(value).normalizedTax;
+          i += 1;
+        } else if (label.startsWith("tình trạng")) {
+          if (!status) status = value;
+          i += 1;
+        } else if (label.includes("địa chỉ") && label.includes("sau sáp nhập")) {
+          if (!addressNew) addressNew = cleanPortalAddressServer(value);
+          i += 1;
+        } else if (label.startsWith("địa chỉ")) {
+          if (!addressOld) addressOld = cleanPortalAddressServer(value);
+          i += 1;
+        } else if (label.includes("đại diện")) {
+          if (!representativeName) representativeName = cleanRepresentativeNameServer(value);
+          i += 1;
+        } else if (label.includes("điện thoại")) {
+          if (!phone) phone = value.replace(/[^0-9+().\s-]/g, "").trim();
+          i += 1;
+        }
+      }
+
+      if (!customerName) {
+        const h1Match = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html);
+        if (h1Match) {
+          customerName = cleanCompanyNameServer(stripHtmlToTextServer(h1Match[1]));
+        }
+      }
+
+      if (expectedTax && parsedTax !== expectedTax) {
+        return null;
+      }
+      if (!customerName || !parsedTax) {
+        return null;
+      }
+
+      return {
+        found: true,
+        taxId: parsedTax,
+        customerName,
+        shortName,
+        internationalName,
+        address: addressNew || addressOld,
+        representativeName,
+        businessLicenseNo: parsedTax,
+        phone,
+        status,
+        source: "Cổng tra cứu InfoDoanhNghiep",
+        sourceUrl: safeUrl,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function fetchInfoDoanhNghiepByTaxServer(
+    normalizedTax: string
+  ): Promise<ServerTaxLookupResult | null> {
+    try {
+      const searchUrl = `https://infodoanhnghiep.com/tim-kiem/ma-so-thue/${encodeURIComponent(
+        normalizedTax
+      )}/`;
+      const resp = await fetch(searchUrl, {
+        method: "GET",
+        headers: PORTAL_FETCH_HEADERS,
+        signal: AbortSignal.timeout(3200),
+      });
+      if (!resp.ok) return null;
+      const html = await resp.text();
+
+      const candidateUrls: string[] = [];
+      const linkMatches = html.matchAll(
+        /href=["'](https?:\/\/(?:www\.)?infodoanhnghiep\.com\/thong-tin\/[^"'<>#?]+)["']/gi
+      );
+      for (const m of linkMatches) {
+        const validated = validateAllowedPortalUrl(
+          m[1].replace(/^http:/i, "https:"),
+          ["infodoanhnghiep.com", "www.infodoanhnghiep.com"],
+          "/thong-tin/"
+        );
+        if (validated && !candidateUrls.includes(validated)) {
+          candidateUrls.push(validated);
+        }
+        if (candidateUrls.length >= 2) break;
+      }
+
+      for (const detailUrl of candidateUrls) {
+        const parsed = await fetchInfoDoanhNghiepDetailServer(detailUrl, normalizedTax);
+        if (parsed) return parsed;
+      }
+    } catch {
+      // Fall through to other portals
+    }
+    return null;
+  }
+
+  function parseTracuuMstDetailHtmlServer(
+    html: string,
+    finalUrl: string,
+    expectedTax?: string
+  ): (ServerTaxLookupResult & { urlMatchesTax: boolean }) | null {
+    const safeUrl = validateAllowedPortalUrl(finalUrl, ["tracuumst.com", "www.tracuumst.com"]);
+    if (!safeUrl) return null;
+
+    let customerName = "";
+    let shortName = "";
+    let internationalName = "";
+    let parsedTax = "";
+    let addressNew = "";
+    let addressOld = "";
+    let representativeName = "";
+    let businessLicenseNo = "";
+    let status = "";
+    let phone = "";
+
+    const rowMatches = html.matchAll(
+      /<tr[^>]*>\s*<th[^>]*>([\s\S]*?)<\/th>\s*<td[^>]*>([\s\S]*?)<\/td>\s*<\/tr>/gi
+    );
+    for (const m of rowMatches) {
+      const label = stripHtmlToTextServer(m[1]).toLowerCase().replace(/:+$/, "").trim();
+      const value = stripHtmlToTextServer(m[2]);
+      if (!label || !value) continue;
+
+      if (label.startsWith("mã số thuế")) {
+        if (!parsedTax) parsedTax = normalizeEnterpriseTaxInputServer(value).normalizedTax;
+      } else if (label.startsWith("tên quốc tế")) {
+        if (!internationalName) internationalName = cleanCompanyNameServer(value);
+      } else if (label.startsWith("tên viết tắt") || label.startsWith("tên giao dịch")) {
+        if (!shortName) shortName = cleanCompanyNameServer(value);
+      } else if (label.startsWith("địa chỉ mới")) {
+        if (!addressNew) addressNew = cleanPortalAddressServer(value);
+      } else if (label.startsWith("địa chỉ cũ") || label === "địa chỉ") {
+        if (!addressOld) addressOld = cleanPortalAddressServer(value);
+      } else if (label.includes("đdpl") || label.includes("đại diện")) {
+        if (!representativeName) representativeName = cleanRepresentativeNameServer(value);
+      } else if (label.includes("giấy phép kinh doanh") || label.includes("số đkkd")) {
+        if (!businessLicenseNo) businessLicenseNo = value;
+      } else if (label.startsWith("tình trạng")) {
+        if (!status) status = value;
+      } else if (label.includes("điện thoại")) {
+        if (!phone) {
+          const cleanedPhone = value.replace(/[^0-9+().\s-]/g, "").trim();
+          if (cleanedPhone.length >= 8) phone = cleanedPhone;
+        }
+      }
+    }
+
+    const h1Match = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html);
+    if (h1Match) {
+      customerName = cleanCompanyNameServer(stripHtmlToTextServer(h1Match[1]));
+    }
+
+    if (!customerName || !parsedTax) {
+      const jsonLdMatches = html.matchAll(
+        /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+      );
+      for (const jm of jsonLdMatches) {
+        try {
+          const obj = JSON.parse(jm[1]) as {
+            "@type"?: string;
+            name?: string;
+            taxID?: string;
+            address?: { streetAddress?: string } | string;
+          };
+          if (obj && obj["@type"] === "Organization") {
+            if (!customerName && obj.name) customerName = cleanCompanyNameServer(obj.name);
+            if (!parsedTax && obj.taxID) {
+              parsedTax = normalizeEnterpriseTaxInputServer(obj.taxID).normalizedTax;
+            }
+            if (!addressNew && !addressOld && obj.address) {
+              const addrStr =
+                typeof obj.address === "string"
+                  ? obj.address
+                  : String(obj.address.streetAddress || "");
+              addressOld = cleanPortalAddressServer(addrStr);
+            }
+          }
+        } catch {
+          // Ignore malformed JSON-LD blocks
+        }
+      }
+    }
+
+    if (expectedTax && parsedTax !== expectedTax) {
+      return null;
+    }
+    if (!customerName || !parsedTax) {
+      return null;
+    }
+
+    let urlMatchesTax = false;
+    try {
+      const path = new URL(safeUrl).pathname;
+      urlMatchesTax = path.startsWith(`/${parsedTax}-`) || path === `/${parsedTax}`;
+    } catch {
+      urlMatchesTax = false;
+    }
+
+    return {
+      found: true,
+      taxId: parsedTax,
+      customerName,
+      shortName,
+      internationalName,
+      address: addressNew || addressOld,
+      representativeName,
+      businessLicenseNo: businessLicenseNo || parsedTax,
+      phone,
+      status,
+      source: "Cổng tra cứu MST công khai",
+      sourceUrl: safeUrl,
+      urlMatchesTax,
+    };
+  }
+
+  async function fetchTracuuMstByTaxServer(
+    normalizedTax: string
+  ): Promise<(ServerTaxLookupResult & { urlMatchesTax: boolean }) | null> {
+    try {
+      const resp = await fetch(
+        `https://tracuumst.com/tim-kiem?q=${encodeURIComponent(normalizedTax)}`,
+        {
+          method: "GET",
+          headers: PORTAL_FETCH_HEADERS,
+          redirect: "follow",
+          signal: AbortSignal.timeout(4000),
+        }
+      );
+      if (!resp.ok) return null;
+      const finalUrl = validateAllowedPortalUrl(resp.url, ["tracuumst.com", "www.tracuumst.com"]);
+      if (!finalUrl) return null;
+
+      const html = await resp.text();
+      const parsedDirect = parseTracuuMstDetailHtmlServer(html, finalUrl, normalizedTax);
+      if (parsedDirect) return parsedDirect;
+
+      // If it rendered a search results page instead of redirecting, follow exact MST link once
+      const escapedTax = normalizedTax.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const exactHrefMatch = new RegExp(
+        `href=["'](https?:\\/\\/(?:www\\.)?tracuumst\\.com\\/${escapedTax}-[^"'<>#?]+)["']`,
+        "i"
+      ).exec(html);
+      if (exactHrefMatch) {
+        const detailUrl = validateAllowedPortalUrl(
+          exactHrefMatch[1].replace(/^http:/i, "https:"),
+          ["tracuumst.com", "www.tracuumst.com"]
+        );
+        if (detailUrl) {
+          const detailResp = await fetch(detailUrl, {
+            method: "GET",
+            headers: PORTAL_FETCH_HEADERS,
+            redirect: "follow",
+            signal: AbortSignal.timeout(3000),
+          });
+          if (detailResp.ok) {
+            const detailHtml = await detailResp.text();
+            return parseTracuuMstDetailHtmlServer(detailHtml, detailResp.url, normalizedTax);
+          }
+        }
+      }
+    } catch {
+      // Fall through
+    }
+    return null;
   }
 
   async function lookupEnterpriseByTaxServer(
@@ -1120,74 +1698,94 @@ async function startServer() {
       };
     }
 
-    const cleanCompanyName = (name: string) =>
-      name
-        .replace(/\s*\(Loại hình:[^)]*\)\s*$/i, "")
-        .replace(/\s+/g, " ")
-        .trim();
-
     const cachedHit = taxLookupServerCache.get(normalizedTax);
     if (cachedHit && cachedHit.expiresAt > Date.now()) {
       return { ok: true, payload: cachedHit.payload };
     }
 
-    try {
-      const vietQrResp = await fetch(
-        `https://api.vietqr.io/v2/business/${encodeURIComponent(normalizedTax)}`,
-        {
-          method: "GET",
-          headers: { Accept: "application/json" },
-          signal: AbortSignal.timeout(6500),
+    // Query authoritative sources + representative-name enrichment in parallel
+    const vietQrPromise = fetchVietQrByTaxServer(normalizedTax);
+    const infoDnPromise = fetchInfoDoanhNghiepByTaxServer(normalizedTax);
+    const tracuuMstPromise = fetchTracuuMstByTaxServer(normalizedTax);
+
+    const [vietQrRes, infoDnRes] = await Promise.all([vietQrPromise, infoDnPromise]);
+
+    let merged: ServerTaxLookupResult | null = null;
+
+    if (vietQrRes || infoDnRes) {
+      const primary = vietQrRes || infoDnRes!;
+      const secondary = vietQrRes ? infoDnRes : null;
+
+      merged = {
+        found: true,
+        taxId: primary.taxId || normalizedTax,
+        customerName: primary.customerName || secondary?.customerName || "",
+        shortName: primary.shortName || secondary?.shortName || "",
+        internationalName: primary.internationalName || secondary?.internationalName || "",
+        address: primary.address || secondary?.address || "",
+        representativeName: primary.representativeName || secondary?.representativeName || "",
+        businessLicenseNo: primary.businessLicenseNo || secondary?.businessLicenseNo || normalizedTax,
+        phone: primary.phone || secondary?.phone || "",
+        status: primary.status || secondary?.status || "",
+        source: primary.source,
+        sourceUrl: primary.sourceUrl,
+      };
+
+      // Briefly await tracuumst (up to 1.4s) to enrich Người ĐDPL / missing fields,
+      // strictly cross-checking company name to block misattributed portal rows.
+      const tracuuEnrich = await Promise.race([
+        tracuuMstPromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1400)),
+      ]);
+      if (
+        tracuuEnrich &&
+        tracuuEnrich.taxId === normalizedTax &&
+        areEnterpriseNamesCompatibleServer(merged.customerName, tracuuEnrich.customerName)
+      ) {
+        if (!merged.representativeName && tracuuEnrich.representativeName) {
+          merged.representativeName = tracuuEnrich.representativeName;
         }
-      );
-
-      if (vietQrResp.ok) {
-        const body = (await vietQrResp.json().catch(() => null)) as {
-          code?: string;
-          data?: {
-            id?: string;
-            name?: string;
-            shortName?: string | null;
-            internationalName?: string | null;
-            address?: string;
-            status?: string;
-          } | null;
-          metadata?: {
-            source?: string;
-            updatedAt?: string;
-          };
-        } | null;
-
-        if (body?.code === "00" && body.data?.name) {
-          const okPayload: ServerTaxLookupResult = {
-            found: true,
-            taxId: String(body.data.id || normalizedTax).trim(),
-            customerName: cleanCompanyName(String(body.data.name || "")),
-            shortName: String(body.data.shortName || "").trim(),
-            internationalName: String(body.data.internationalName || "").trim(),
-            address: String(body.data.address || "").trim(),
-            representativeName: "",
-            businessLicenseNo: String(body.data.id || normalizedTax).trim(),
-            status: String(body.data.status || "").trim(),
-            source: "Cổng thông tin ĐKDN / Tổng cục Thuế",
-            sourceUrl: body.metadata?.source || "https://www.gdt.gov.vn",
-          };
-          taxLookupServerCache.set(normalizedTax, {
-            expiresAt: Date.now() + 6 * 60 * 60 * 1000,
-            payload: okPayload,
-          });
-          return { ok: true, payload: okPayload };
+        if (!merged.address && tracuuEnrich.address) {
+          merged.address = tracuuEnrich.address;
+        }
+        if (!merged.status && tracuuEnrich.status) {
+          merged.status = tracuuEnrich.status;
+        }
+        if (!merged.internationalName && tracuuEnrich.internationalName) {
+          merged.internationalName = tracuuEnrich.internationalName;
+        }
+        if (!merged.shortName && tracuuEnrich.shortName) {
+          merged.shortName = tracuuEnrich.shortName;
+        }
+        if (!merged.phone && tracuuEnrich.phone) {
+          merged.phone = tracuuEnrich.phone;
         }
       }
-    } catch (err) {
-      console.warn("[TaxLookup] VietQR primary lookup failed:", err);
+    } else {
+      const tracuuFallback = await tracuuMstPromise;
+      if (tracuuFallback && tracuuFallback.taxId === normalizedTax && tracuuFallback.urlMatchesTax) {
+        const { urlMatchesTax: _ignored, ...cleanFallback } = tracuuFallback;
+        merged = cleanFallback;
+      }
     }
 
+    if (merged && merged.customerName) {
+      setBoundedCache(
+        taxLookupServerCache,
+        normalizedTax,
+        merged,
+        6 * 60 * 60 * 1000,
+        TAX_LOOKUP_CACHE_MAX
+      );
+      return { ok: true, payload: merged };
+    }
+
+    // Last-resort fast Gemini Google Search fallback (single minimal-thinking attempt, 10s cap)
     const ai = getGeminiClient();
     if (ai) {
       const searchPrompt =
-        `Tra cứu thông tin doanh nghiệp / hộ kinh doanh tại Việt Nam có Mã số thuế "${normalizedTax}" trên các trang công khai (tracuunnt.gdt.gov.vn, masothue.com, thuvienphapluat.vn, hosocongty.vn, dangkykinhdoanh.gov.vn).\n` +
-        `Chỉ trả về đúng 1 JSON object hợp lệ (không thêm giải thích ngoài JSON) với các trường:\n` +
+        `Tra cứu thông tin doanh nghiệp / hộ kinh doanh tại Việt Nam có Mã số thuế "${normalizedTax}" trên các trang công khai.\n` +
+        `Chỉ trả về đúng 1 JSON object hợp lệ:\n` +
         `{\n` +
         `  "found": true,\n` +
         `  "customerName": "Tên công ty viết bằng tiếng Việt đầy đủ",\n` +
@@ -1195,78 +1793,79 @@ async function startServer() {
         `  "representativeName": "Họ và tên người đại diện theo pháp luật nếu tìm thấy hoặc chuỗi rỗng",\n` +
         `  "status": "Tình trạng hoạt động nếu có hoặc chuỗi rỗng"\n` +
         `}\n` +
-        `Nếu không tìm thấy thông tin chính xác cho đúng MST ${normalizedTax}, đặt "found": false.`;
+        `Nếu không tìm thấy đúng MST ${normalizedTax}, đặt "found": false.`;
 
-      for (const model of ["gemini-helium", "gemini-4-hydrogen"]) {
-        try {
-          const interaction = await runWithTimeout(
-            ai.interactions.create({
-              model,
-              input: searchPrompt,
-              system_instruction:
-                "Bạn là chuyên gia tra cứu thông tin doanh nghiệp Việt Nam. Chỉ dựa trên kết quả Google Search thực tế, không bịa đặt thông tin.",
-              tools: [{ type: "google_search" }],
-              store: false,
-            }),
-            20000,
-            "tax-lookup-grounding"
-          );
+      try {
+        const interaction = await runWithTimeout(
+          ai.interactions.create({
+            model: "gemini-helium",
+            input: searchPrompt,
+            system_instruction:
+              "Bạn là chuyên gia tra cứu thông tin doanh nghiệp Việt Nam. Chỉ dựa trên kết quả Google Search thực tế, không bịa đặt thông tin.",
+            tools: [{ type: "google_search" }],
+            generation_config: { thinking_level: "minimal" },
+            store: false,
+          }),
+          10000,
+          "tax-lookup-grounding"
+        );
 
-          const text = String(interaction.output_text || "").trim();
-          const jsonBlockMatch =
-            /```(?:json)?\s*([\s\S]*?)```/i.exec(text) || /(\{[\s\S]*\})/.exec(text);
-          if (jsonBlockMatch) {
-            const parsed = JSON.parse(jsonBlockMatch[1]) as {
-              found?: boolean;
-              customerName?: string;
-              address?: string;
-              representativeName?: string;
-              status?: string;
-            };
-            const foundName = cleanCompanyName(String(parsed.customerName || ""));
-            if (parsed.found !== false && foundName) {
-              let firstWebUrl = "";
-              let firstWebTitle = "";
-              for (const step of interaction.steps ?? []) {
-                if (step.type === "model_output") {
-                  for (const block of step.content ?? []) {
-                    if (block.type === "text") {
-                      for (const ann of block.annotations ?? []) {
-                        if (ann.type === "url_citation" && ann.url && !firstWebUrl) {
-                          firstWebUrl = ann.url;
-                          firstWebTitle = String(ann.title || "").trim();
-                        }
+        const text = String(interaction.output_text || "").trim();
+        const jsonBlockMatch =
+          /```(?:json)?\s*([\s\S]*?)```/i.exec(text) || /(\{[\s\S]*\})/.exec(text);
+        if (jsonBlockMatch) {
+          const parsed = JSON.parse(jsonBlockMatch[1]) as {
+            found?: boolean;
+            customerName?: string;
+            address?: string;
+            representativeName?: string;
+            status?: string;
+          };
+          const foundName = cleanCompanyNameServer(String(parsed.customerName || ""));
+          if (parsed.found !== false && foundName) {
+            let firstWebUrl = "";
+            let firstWebTitle = "";
+            for (const step of interaction.steps ?? []) {
+              if (step.type === "model_output") {
+                for (const block of step.content ?? []) {
+                  if (block.type === "text") {
+                    for (const ann of block.annotations ?? []) {
+                      if (ann.type === "url_citation" && ann.url && !firstWebUrl) {
+                        firstWebUrl = ann.url;
+                        firstWebTitle = String(ann.title || "").trim();
                       }
                     }
                   }
                 }
               }
-              const okPayload: ServerTaxLookupResult = {
-                found: true,
-                taxId: normalizedTax,
-                customerName: foundName,
-                shortName: "",
-                internationalName: "",
-                address: String(parsed.address || "").trim(),
-                representativeName: String(parsed.representativeName || "").trim(),
-                businessLicenseNo: normalizedTax,
-                status: String(parsed.status || "").trim(),
-                source: firstWebTitle || "Google Search Grounding",
-                sourceUrl: firstWebUrl || "",
-              };
-              taxLookupServerCache.set(normalizedTax, {
-                expiresAt: Date.now() + 6 * 60 * 60 * 1000,
-                payload: okPayload,
-              });
-              return { ok: true, payload: okPayload };
             }
-          }
-          break;
-        } catch (err) {
-          if (!isRetryableGeminiError(err)) {
-            break;
+            const okPayload: ServerTaxLookupResult = {
+              found: true,
+              taxId: normalizedTax,
+              customerName: foundName,
+              shortName: "",
+              internationalName: "",
+              address: cleanPortalAddressServer(String(parsed.address || "")),
+              representativeName: cleanRepresentativeNameServer(
+                String(parsed.representativeName || "")
+              ),
+              businessLicenseNo: normalizedTax,
+              status: String(parsed.status || "").trim(),
+              source: firstWebTitle || "Google Search Grounding",
+              sourceUrl: firstWebUrl || "",
+            };
+            setBoundedCache(
+              taxLookupServerCache,
+              normalizedTax,
+              okPayload,
+              6 * 60 * 60 * 1000,
+              TAX_LOOKUP_CACHE_MAX
+            );
+            return { ok: true, payload: okPayload };
           }
         }
+      } catch {
+        // Fallback unavailable; return clean 404 below
       }
     }
 
@@ -1314,21 +1913,191 @@ async function startServer() {
     citations: Array<{ url: string; title: string }>;
   };
 
+  const ENTERPRISE_SEARCH_CACHE_MAX = 300;
   const enterpriseSearchGroundingCache = new Map<
     string,
     { expiresAt: number; payload: GroundedEnterpriseLookupPayload }
   >();
 
-  app.post("/api/ai/enterprise-lookup", async (req, res) => {
+  async function searchTracuuMstByNameServer(query: string): Promise<{
+    candidates: GroundedEnterpriseCandidate[];
+    citations: Array<{ url: string; title: string }>;
+  }> {
+    const candidates: GroundedEnterpriseCandidate[] = [];
+    const citations: Array<{ url: string; title: string }> = [];
     try {
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: "Hệ thống AI chưa sẵn sàng. Vui lòng kiểm tra cấu hình GEMINI_API_KEY trên máy chủ.",
+      const searchUrl = `https://tracuumst.com/tim-kiem?q=${encodeURIComponent(query)}`;
+      const resp = await fetch(searchUrl, {
+        method: "GET",
+        headers: PORTAL_FETCH_HEADERS,
+        redirect: "follow",
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!resp.ok) return { candidates, citations };
+      const finalUrl = validateAllowedPortalUrl(resp.url, ["tracuumst.com", "www.tracuumst.com"]);
+      if (!finalUrl) return { candidates, citations };
+
+      const html = await resp.text();
+
+      // If redirected directly to a single enterprise detail page
+      const directDetail = parseTracuuMstDetailHtmlServer(html, finalUrl);
+      if (directDetail) {
+        candidates.push({
+          taxId: directDetail.taxId,
+          customerName: directDetail.customerName,
+          address: directDetail.address,
+          representativeName: directDetail.representativeName,
+          representativeTitle: "",
+          businessLicenseNo: directDetail.businessLicenseNo || directDetail.taxId,
+          phone: directDetail.phone || "",
+          status: directDetail.status,
+          confidence: "HIGH",
         });
-        return;
+        citations.push({
+          url: directDetail.sourceUrl,
+          title: `Tra cứu MST — ${directDetail.taxId}`,
+        });
+        return { candidates, citations };
       }
 
+      // Parse ONLY the first <div class="tc-list"> (main search results, ignoring sidebar lists)
+      const listStartMatch = /<div[^>]*class="[^"]*\btc-list\b[^"]*"[^>]*>/i.exec(html);
+      if (!listStartMatch || listStartMatch.index === undefined) {
+        return { candidates, citations };
+      }
+      const afterListStart = html.slice(listStartMatch.index + listStartMatch[0].length);
+      const nextSectionIdx = afterListStart.search(
+        /<(?:nav|aside|section|footer)\b|<div[^>]*class="[^"]*\b(?:pagination|tc-pagination|tc-sidebar|tc-section|tc-card|tc-list)\b/i
+      );
+      const listSlice =
+        nextSectionIdx > 0 ? afterListStart.slice(0, nextSectionIdx) : afterListStart.slice(0, 18000);
+
+      const itemChunks = listSlice.split(/<div[^>]*class="[^"]*\btc-item\b[^"]*"[^>]*>/i).slice(1);
+      const seenTax = new Set<string>();
+
+      for (const chunk of itemChunks) {
+        const nameLinkMatch =
+          /<div[^>]*class="[^"]*tc-item__name[^"]*"[^>]*>[\s\S]*?<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(
+            chunk
+          );
+        if (!nameLinkMatch) continue;
+
+        const safeItemUrl = validateAllowedPortalUrl(
+          nameLinkMatch[1].replace(/^http:/i, "https:"),
+          ["tracuumst.com", "www.tracuumst.com"]
+        );
+        const customerName = cleanCompanyNameServer(stripHtmlToTextServer(nameLinkMatch[2]));
+        const taxMatch = /Mã số thuế:\s*(?:<[^>]+>)*\s*(\d{10}(?:-\d{3})?)/i.exec(chunk);
+        const repMatch = /Người đại diện:\s*([^<\n]+)/i.exec(chunk);
+        const addrMatch = /Địa chỉ:\s*([^<\n]+)/i.exec(chunk);
+
+        const taxParsed = taxMatch ? normalizeEnterpriseTaxInputServer(taxMatch[1]) : null;
+        const taxId = taxParsed?.valid ? taxParsed.normalizedTax : "";
+        if (!customerName || !taxId || seenTax.has(taxId)) continue;
+        seenTax.add(taxId);
+
+        candidates.push({
+          taxId,
+          customerName,
+          address: addrMatch ? cleanPortalAddressServer(addrMatch[1]) : "",
+          representativeName: repMatch ? cleanRepresentativeNameServer(repMatch[1]) : "",
+          representativeTitle: "",
+          businessLicenseNo: taxId,
+          phone: "",
+          status: "",
+          confidence: candidates.length === 0 ? "HIGH" : "MEDIUM",
+        });
+
+        if (safeItemUrl && citations.length < 5) {
+          citations.push({
+            url: safeItemUrl,
+            title: `Tra cứu MST — ${taxId}`,
+          });
+        }
+        if (candidates.length >= 5) break;
+      }
+    } catch {
+      // Fall through
+    }
+    return { candidates, citations };
+  }
+
+  function slugifyVietnameseQueryServer(input: string): string {
+    return String(input || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 100);
+  }
+
+  async function searchInfoDoanhNghiepByNameServer(query: string): Promise<{
+    candidates: GroundedEnterpriseCandidate[];
+    citations: Array<{ url: string; title: string }>;
+  }> {
+    const candidates: GroundedEnterpriseCandidate[] = [];
+    const citations: Array<{ url: string; title: string }> = [];
+    const slug = slugifyVietnameseQueryServer(query);
+    if (!slug) return { candidates, citations };
+
+    try {
+      const resp = await fetch(
+        `https://infodoanhnghiep.com/tim-kiem/ten-cong-ty/${encodeURIComponent(slug)}/`,
+        {
+          method: "GET",
+          headers: PORTAL_FETCH_HEADERS,
+          signal: AbortSignal.timeout(3500),
+        }
+      );
+      if (!resp.ok) return { candidates, citations };
+      const html = await resp.text();
+
+      const urls: string[] = [];
+      for (const m of html.matchAll(
+        /href=["'](https?:\/\/(?:www\.)?infodoanhnghiep\.com\/thong-tin\/[^"'<>#?]+)["']/gi
+      )) {
+        const safeUrl = validateAllowedPortalUrl(
+          m[1].replace(/^http:/i, "https:"),
+          ["infodoanhnghiep.com", "www.infodoanhnghiep.com"],
+          "/thong-tin/"
+        );
+        if (safeUrl && !urls.includes(safeUrl)) {
+          urls.push(safeUrl);
+        }
+        if (urls.length >= 3) break;
+      }
+
+      const details = await Promise.all(
+        urls.map((u) => fetchInfoDoanhNghiepDetailServer(u))
+      );
+      for (const detail of details) {
+        if (!detail || !detail.taxId) continue;
+        candidates.push({
+          taxId: detail.taxId,
+          customerName: detail.customerName,
+          address: detail.address,
+          representativeName: detail.representativeName,
+          representativeTitle: "",
+          businessLicenseNo: detail.businessLicenseNo || detail.taxId,
+          phone: detail.phone || "",
+          status: detail.status,
+          confidence: candidates.length === 0 ? "HIGH" : "MEDIUM",
+        });
+        citations.push({
+          url: detail.sourceUrl,
+          title: `InfoDoanhNghiep — ${detail.taxId}`,
+        });
+      }
+    } catch {
+      // Fall through
+    }
+    return { candidates, citations };
+  }
+
+  app.post("/api/ai/enterprise-lookup", async (req, res) => {
+    try {
       const body = (req.body || {}) as { query?: string; taxId?: string };
       const rawQuery = String(body.query || "").trim().slice(0, 220);
       const rawTaxId = String(body.taxId || "").trim().slice(0, 40);
@@ -1343,9 +2112,10 @@ async function startServer() {
       const parsedTaxFromExplicit = rawTaxId
         ? normalizeEnterpriseTaxInputServer(rawTaxId)
         : null;
-      const parsedTaxFromQuery = !parsedTaxFromExplicit?.valid && rawQuery
-        ? normalizeEnterpriseTaxInputServer(rawQuery)
-        : null;
+      const parsedTaxFromQuery =
+        !parsedTaxFromExplicit?.valid && rawQuery
+          ? normalizeEnterpriseTaxInputServer(rawQuery)
+          : null;
 
       const resolvedTaxId = parsedTaxFromExplicit?.valid
         ? parsedTaxFromExplicit.normalizedTax
@@ -1360,7 +2130,7 @@ async function startServer() {
       ) {
         res.status(400).json({
           error:
-            "Chuỗi 12 chữ số là số CCCD cá nhân. Công cụ tra cứu Google Search chỉ áp dụng cho Mã số thuế doanh nghiệp (10 hoặc 13 số) hoặc Tên doanh nghiệp.",
+            "Chuỗi 12 chữ số là số CCCD cá nhân. Công cụ tra cứu chỉ áp dụng cho Mã số thuế doanh nghiệp (10 hoặc 13 số) hoặc Tên doanh nghiệp.",
         });
         return;
       }
@@ -1379,85 +2149,168 @@ async function startServer() {
         return;
       }
 
-      const cleanCompanyName = (name: string) =>
-        name
-          .replace(/\s*\(Loại hình:[^)]*\)\s*$/i, "")
-          .replace(/\s+/g, " ")
-          .trim();
+      // Fast path 1: Exact MST lookup through resilient multi-source tax portals (<1s)
+      if (resolvedTaxId) {
+        const directTaxRes = await lookupEnterpriseByTaxServer(resolvedTaxId);
+        if (directTaxRes.ok) {
+          const item = directTaxRes.payload;
+          const candidate: GroundedEnterpriseCandidate = {
+            taxId: item.taxId || resolvedTaxId,
+            customerName: item.customerName,
+            address: item.address,
+            representativeName: item.representativeName || "",
+            representativeTitle: "",
+            businessLicenseNo: item.businessLicenseNo || item.taxId || resolvedTaxId,
+            phone: item.phone || "",
+            status: item.status || "",
+            confidence: "HIGH",
+          };
+          const payload: GroundedEnterpriseLookupPayload = {
+            found: true,
+            searchedQuery,
+            primary: candidate,
+            candidates: [candidate],
+            citations: item.sourceUrl
+              ? [{ url: item.sourceUrl, title: item.source || "Cổng tra cứu MST" }]
+              : [],
+          };
+          setBoundedCache(
+            enterpriseSearchGroundingCache,
+            cacheKey,
+            payload,
+            30 * 60 * 1000,
+            ENTERPRISE_SEARCH_CACHE_MAX
+          );
+          res.json(payload);
+          return;
+        }
+      }
 
-      const cleanRepresentativeName = (rep: string) =>
-        rep
-          .replace(/^(?:ông|bà|mr\.?|ms\.?|đại diện(?: theo)? pháp luật[:\s]*)/i, "")
-          .replace(/\s*\([^)]*\)\s*$/g, "")
-          .replace(/\s+/g, " ")
-          .trim();
+      // Fast path 2: Direct Vietnamese business directory search by company name (<1s)
+      if (cleanSearchText) {
+        const [tracuuRes, infoDnRes] = await Promise.all([
+          searchTracuuMstByNameServer(cleanSearchText),
+          searchInfoDoanhNghiepByNameServer(cleanSearchText),
+        ]);
+
+        const seenKeys = new Set<string>();
+        const mergedCandidates: GroundedEnterpriseCandidate[] = [];
+        const mergedCitations: Array<{ url: string; title: string }> = [];
+        const seenCitationUrls = new Set<string>();
+
+        for (const list of [tracuuRes.candidates, infoDnRes.candidates]) {
+          for (const cand of list) {
+            const key = (cand.taxId || cand.customerName).toLowerCase();
+            if (!key || seenKeys.has(key)) continue;
+            seenKeys.add(key);
+            mergedCandidates.push(cand);
+            if (mergedCandidates.length >= 5) break;
+          }
+          if (mergedCandidates.length >= 5) break;
+        }
+
+        for (const list of [tracuuRes.citations, infoDnRes.citations]) {
+          for (const cit of list) {
+            if (!cit.url || seenCitationUrls.has(cit.url)) continue;
+            seenCitationUrls.add(cit.url);
+            mergedCitations.push(cit);
+            if (mergedCitations.length >= 8) break;
+          }
+        }
+
+        if (mergedCandidates.length > 0) {
+          const payload: GroundedEnterpriseLookupPayload = {
+            found: true,
+            searchedQuery,
+            primary: mergedCandidates[0],
+            candidates: mergedCandidates,
+            citations: mergedCitations,
+          };
+          setBoundedCache(
+            enterpriseSearchGroundingCache,
+            cacheKey,
+            payload,
+            30 * 60 * 1000,
+            ENTERPRISE_SEARCH_CACHE_MAX
+          );
+          res.json(payload);
+          return;
+        }
+      }
+
+      // Fallback path: Single fast Gemini Google Search grounding call (12s timeout)
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.json({
+          found: false,
+          searchedQuery,
+          primary: null,
+          candidates: [],
+          citations: [],
+        } satisfies GroundedEnterpriseLookupPayload);
+        return;
+      }
 
       const searchLines = [
-        "Hãy sử dụng công cụ Google Search để tra cứu thông tin đăng ký doanh nghiệp / hộ kinh doanh / đơn vị sự nghiệp tại Việt Nam trên các cổng công khai uy tín (masothue.com, tracuunnt.gdt.gov.vn, dangkykinhdoanh.gov.vn, thuvienphapluat.vn, hosocongty.vn, infodoanhnghiep.com).",
+        "Hãy sử dụng công cụ Google Search để tra cứu thông tin đăng ký doanh nghiệp / hộ kinh doanh / đơn vị sự nghiệp tại Việt Nam trên các cổng công khai uy tín.",
         resolvedTaxId ? `- Mã số thuế cần tra cứu chính xác: ${resolvedTaxId}` : "",
         cleanSearchText ? `- Tên công ty / từ khóa tìm kiếm: ${cleanSearchText}` : "",
         "",
         "YÊU CẦU QUAN TRỌNG:",
         resolvedTaxId
-          ? `- Ưu tiên tìm đúng doanh nghiệp mang MST ${resolvedTaxId}, trích xuất đầy đủ: Mã số thuế, Tên công ty đầy đủ tiếng Việt, Địa chỉ trụ sở chính, Họ tên Người đại diện theo pháp luật, Chức vụ (nếu có), Số ĐKKD, SĐT công khai (nếu có) và Tình trạng hoạt động.`
-          : "- Nếu có nhiều doanh nghiệp gần giống tên tìm kiếm, liệt kê tối đa 5 doanh nghiệp khớp nhất (ưu tiên khớp tên/địa bàn nhất lên đầu) để người dùng chọn đúng đơn vị.",
-        "- KHÔNG bịa đặt bất kỳ trường nào. Trường nào không tìm thấy trong kết quả Google Search thì để chuỗi rỗng \"\".",
-        "- Chỉ trả về ĐÚNG 1 khối JSON hợp lệ (không thêm văn bản giải thích ngoài JSON) theo cấu trúc:",
+          ? `- Ưu tiên tìm đúng doanh nghiệp mang MST ${resolvedTaxId}.`
+          : "- Liệt kê tối đa 5 doanh nghiệp khớp nhất.",
+        '- KHÔNG bịa đặt bất kỳ trường nào. Trường nào không tìm thấy thì để chuỗi rỗng "".',
+        "- Chỉ trả về ĐÚNG 1 khối JSON hợp lệ:",
         "{",
         '  "found": true,',
         '  "candidates": [',
         "    {",
-        '      "taxId": "Mã số thuế 10 số hoặc 13 số (VD: 1801234567 hoặc 1801234567-001)",',
+        '      "taxId": "Mã số thuế 10 số hoặc 13 số",',
         '      "customerName": "Tên doanh nghiệp chính thức đầy đủ bằng tiếng Việt",',
         '      "address": "Địa chỉ trụ sở chính đầy đủ",',
-        '      "representativeName": "Họ và tên người đại diện theo pháp luật (không kèm chức danh)",',
-        '      "representativeTitle": "Chức vụ người đại diện nếu tìm thấy (VD: Giám đốc, Tổng Giám đốc, Chủ hộ kinh doanh), nếu không rõ để rỗng",',
-        '      "businessLicenseNo": "Số giấy phép ĐKKD / Mã số doanh nghiệp (nếu không tách biệt thì dùng MST)",',
-        '      "phone": "Số điện thoại công khai nếu có, ngược lại để rỗng",',
-        '      "status": "Tình trạng hoạt động thuế (VD: Đang hoạt động, Tạm ngừng kinh doanh...)",',
+        '      "representativeName": "Họ và tên người đại diện theo pháp luật",',
+        '      "representativeTitle": "Chức vụ người đại diện nếu tìm thấy",',
+        '      "businessLicenseNo": "Số ĐKKD hoặc MST",',
+        '      "phone": "Số điện thoại công khai nếu có",',
+        '      "status": "Tình trạng hoạt động thuế",',
         '      "confidence": "HIGH"',
         "    }",
         "  ]",
         "}",
-        'Nếu hoàn toàn không tìm thấy doanh nghiệp phù hợp trên Google Search, trả về {"found": false, "candidates": []}.',
+        'Nếu không tìm thấy, trả về {"found": false, "candidates": []}.',
       ]
         .filter(Boolean)
         .join("\n");
 
       let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
-      let lastError: unknown = null;
-
-      for (const model of ["gemini-helium", "gemini-4-hydrogen"]) {
-        try {
-          interaction = await runWithTimeout(
-            ai.interactions.create({
-              model,
-              input: searchLines,
-              system_instruction:
-                "Bạn là trợ lý tra cứu pháp lý doanh nghiệp Việt Nam cho hệ thống lập hợp đồng. Luôn dùng Google Search để xác minh thông tin thực tế mới nhất (MST, tên công ty, địa chỉ trụ sở, người đại diện pháp luật). Trả về đúng JSON hợp lệ, tuyệt đối trung thực và không suy diễn.",
-              tools: [{ type: "google_search" }],
-              generation_config: { thinking_level: "low" },
-              store: false,
-            }),
-            40000,
-            "ai-enterprise-lookup"
-          );
-          break;
-        } catch (err) {
-          lastError = err;
-          if (!isRetryableGeminiError(err)) {
-            throw err;
-          }
-        }
-      }
-
-      if (!interaction) {
-        throw lastError || new Error("Không nhận được phản hồi từ dịch vụ Google Search AI.");
+      try {
+        interaction = await runWithTimeout(
+          ai.interactions.create({
+            model: "gemini-helium",
+            input: searchLines,
+            system_instruction:
+              "Bạn là trợ lý tra cứu pháp lý doanh nghiệp Việt Nam. Dùng Google Search để xác minh thông tin thực tế và trả về đúng JSON hợp lệ.",
+            tools: [{ type: "google_search" }],
+            generation_config: { thinking_level: "minimal" },
+            store: false,
+          }),
+          12000,
+          "ai-enterprise-lookup"
+        );
+      } catch {
+        res.json({
+          found: false,
+          searchedQuery,
+          primary: null,
+          candidates: [],
+          citations: [],
+        } satisfies GroundedEnterpriseLookupPayload);
+        return;
       }
 
       const rawOutput = String(interaction.output_text || "").trim();
 
-      // Extract grounded web citations from model_output annotations
       const citationMap = new Map<string, { url: string; title: string }>();
       for (const step of interaction.steps ?? []) {
         if (step.type === "model_output") {
@@ -1502,7 +2355,7 @@ async function startServer() {
       const candidates: GroundedEnterpriseCandidate[] = [];
 
       for (const item of rawList) {
-        const name = cleanCompanyName(String(item?.customerName || ""));
+        const name = cleanCompanyNameServer(String(item?.customerName || ""));
         const itemTaxRaw = String(item?.taxId || "").trim();
         const itemTaxParsed = itemTaxRaw ? normalizeEnterpriseTaxInputServer(itemTaxRaw) : null;
         const taxNormalized = itemTaxParsed?.valid
@@ -1515,7 +2368,7 @@ async function startServer() {
         if (seenKeys.has(dedupKey)) continue;
         seenKeys.add(dedupKey);
 
-        const repName = cleanRepresentativeName(String(item?.representativeName || ""));
+        const repName = cleanRepresentativeNameServer(String(item?.representativeName || ""));
         const repTitle = String(item?.representativeTitle || "").trim();
         const bizLicense = String(item?.businessLicenseNo || "").trim() || taxNormalized;
         const confidence: "HIGH" | "MEDIUM" =
@@ -1524,7 +2377,7 @@ async function startServer() {
         candidates.push({
           taxId: taxNormalized,
           customerName: name,
-          address: String(item?.address || "").trim(),
+          address: cleanPortalAddressServer(String(item?.address || "")),
           representativeName: repName,
           representativeTitle: repTitle,
           businessLicenseNo: bizLicense,
@@ -1544,10 +2397,13 @@ async function startServer() {
       };
 
       if (payload.found) {
-        enterpriseSearchGroundingCache.set(cacheKey, {
-          expiresAt: Date.now() + 30 * 60 * 1000,
+        setBoundedCache(
+          enterpriseSearchGroundingCache,
+          cacheKey,
           payload,
-        });
+          30 * 60 * 1000,
+          ENTERPRISE_SEARCH_CACHE_MAX
+        );
       }
 
       res.json(payload);
@@ -1555,7 +2411,7 @@ async function startServer() {
       sendGeminiErrorResponse(
         res,
         err,
-        "Không thể tra cứu thông tin doanh nghiệp qua Google Search AI"
+        "Không thể tra cứu thông tin doanh nghiệp lúc này"
       );
     }
   });

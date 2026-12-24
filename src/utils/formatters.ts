@@ -1362,13 +1362,20 @@ export function suggestNextContractNumber(
 }
 
 export function normalizeEnterpriseTaxInput(rawTaxId: string): string {
-  const stripped = String(rawTaxId || '')
+  const cleaned = String(rawTaxId || '')
     .trim()
-    .replace(/^mst[:\s]*/i, '')
-    .replace(/\s+/g, '');
-  if (/^\d{13}$/.test(stripped)) {
-    return `${stripped.slice(0, 10)}-${stripped.slice(10)}`;
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-')
+    .replace(/^(?:mã\s*số\s*thuế|ma\s*so\s*thue|mst)[:\s-]*/i, '')
+    .replace(/[\s._/]+/g, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  const digitsOnly = cleaned.replace(/-/g, '');
+  if (/^\d{13}$/.test(digitsOnly)) {
+    return `${digitsOnly.slice(0, 10)}-${digitsOnly.slice(10)}`;
   }
-  return stripped;
+  if (/^\d{10}$/.test(digitsOnly)) {
+    return digitsOnly;
+  }
+  return cleaned;
 }
 
