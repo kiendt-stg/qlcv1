@@ -74,7 +74,8 @@ export type TokenInventoryStatus = 'IN_STOCK' | 'ISSUED' | 'WARRANTY' | 'RETURNE
 
 export interface TokenInventoryItem {
   id: string;
-  serial: string;
+  serial?: string;
+  quantity?: number;
   deviceType: TokenDeviceType;
   label?: string;
   status: TokenInventoryStatus;
@@ -84,6 +85,7 @@ export interface TokenInventoryItem {
   customerName?: string;
   customerTaxId?: string;
   contractId?: string;
+  autoDeducted?: boolean;
   note?: string;
   updatedAt: string;
 }

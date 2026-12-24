@@ -8,11 +8,11 @@ import {
   KeyRound,
   Package,
   Plus,
-  QrCode,
   RotateCcw,
   Search,
   Send,
   ShieldAlert,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,7 +25,11 @@ import {
 } from '../types';
 import { formatDateVN, getTodayISODate } from '../utils/formatters';
 import { copyTextValue } from '../utils/ocr';
-import { QrMultiScanModal } from './QrMultiScanModal';
+import {
+  getTokenInventoryStats,
+  getTokenItemQty,
+  transitionTokenItemQuantity,
+} from '../utils/tokenInventory';
 
 interface TokenInventoryModalProps {
   open: boolean;
@@ -78,6 +82,8 @@ const STATUS_META: Record<
   },
 };
 
+const QUICK_QTY_PRESETS = [1, 5, 10, 20];
+
 export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
   open,
   items,
@@ -85,44 +91,34 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
   readOnly = false,
   onClose,
   onChangeItems,
-  onAssignSerialToRecord,
   showToast,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'ALL' | TokenInventoryStatus>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [addMode, setAddMode] = useState<'single' | 'batch'>('single');
   const [deviceType, setDeviceType] = useState<TokenDeviceType>('USB_TOKEN');
-  const [serialInput, setSerialInput] = useState('');
-  const [batchSerialsInput, setBatchSerialsInput] = useState('');
+  const [qtyInput, setQtyInput] = useState('1');
   const [receivedDate, setReceivedDate] = useState(getTodayISODate());
   const [noteInput, setNoteInput] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // QR Scanner for serial input
-  const [qrScanOpen, setQrScanOpen] = useState(false);
-
   // Inline Issue-to-Customer workflow
   const [issuingItemId, setIssuingItemId] = useState<string | null>(null);
+  const [issueQtyInput, setIssueQtyInput] = useState('1');
   const [issueRecordId, setIssueRecordId] = useState('');
   const [issueCustomerName, setIssueCustomerName] = useState('');
   const [issueTaxId, setIssueTaxId] = useState('');
   const [issueNote, setIssueNote] = useState('');
-  const [syncSerialToContract, setSyncSerialToContract] = useState(true);
+
+  // Inline partial quantity transition for multi-unit batches (Warranty / Returned / Back to Stock)
+  const [partialAction, setPartialAction] = useState<{
+    itemId: string;
+    targetStatus: TokenInventoryStatus;
+    qty: string;
+  } | null>(null);
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const stats = useMemo(() => {
-    let inStock = 0;
-    let issued = 0;
-    let warranty = 0;
-    let returned = 0;
-    items.forEach((it) => {
-      if (it.status === 'IN_STOCK') inStock += 1;
-      else if (it.status === 'ISSUED') issued += 1;
-      else if (it.status === 'WARRANTY') warranty += 1;
-      else if (it.status === 'RETURNED') returned += 1;
-    });
-    return { total: items.length, inStock, issued, warranty, returned };
-  }, [items]);
+  const stats = useMemo(() => getTokenInventoryStats(items), [items]);
 
   const sortedRecords = useMemo(() => {
     return [...records]
@@ -138,6 +134,7 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
         if (!q) return true;
         const hay = [
           item.serial,
+          String(getTokenItemQty(item)),
           DEVICE_TYPE_LABELS[item.deviceType] || item.deviceType,
           item.customerName,
           item.customerTaxId,
@@ -151,7 +148,6 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
         return hay.includes(q);
       })
       .sort((a, b) => {
-        // Put IN_STOCK first, then newest updated
         if (a.status === 'IN_STOCK' && b.status !== 'IN_STOCK') return -1;
         if (a.status !== 'IN_STOCK' && b.status === 'IN_STOCK') return 1;
         return (b.updatedAt || '').localeCompare(a.updatedAt || '');
@@ -174,72 +170,77 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
     e.preventDefault();
     if (readOnly || saving) return;
 
-    const rawSerials =
-      addMode === 'batch'
-        ? batchSerialsInput
-            .split(/[\n,;]+/)
-            .map((s) => s.trim())
-            .filter(Boolean)
-        : [serialInput.trim()].filter(Boolean);
-
-    if (rawSerials.length === 0) {
-      showToast('Vui lòng nhập hoặc quét mã Serial thiết bị.', 'warning');
+    const parsedQty = Math.round(Number(qtyInput));
+    if (!Number.isFinite(parsedQty) || parsedQty < 1) {
+      showToast('Vui lòng nhập số lượng thiết bị lớn hơn hoặc bằng 1.', 'warning');
       return;
     }
 
-    const existingSerials = new Set(items.map((it) => it.serial.trim().toLowerCase()));
     const nowIso = new Date().toISOString();
-    const added: TokenInventoryItem[] = [];
-    const skipped: string[] = [];
+    const targetDate = receivedDate || getTodayISODate();
+    const cleanNote = noteInput.trim();
 
-    for (const s of rawSerials) {
-      const key = s.toLowerCase();
-      if (existingSerials.has(key)) {
-        skipped.push(s);
-        continue;
-      }
-      existingSerials.add(key);
-      added.push({
-        id: `tok_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        serial: s,
-        deviceType,
-        status: 'IN_STOCK',
-        receivedDate: receivedDate || getTodayISODate(),
-        note: noteInput.trim() || undefined,
-        updatedAt: nowIso,
-      });
-    }
+    // If an identical IN_STOCK quantity-only batch exists on the same date & deviceType & note, merge cleanly
+    const mergeTarget = items.find(
+      (it) =>
+        it.status === 'IN_STOCK' &&
+        it.deviceType === deviceType &&
+        it.receivedDate === targetDate &&
+        !(it.serial || '').trim() &&
+        (it.note || '').trim() === cleanNote
+    );
 
-    if (added.length === 0) {
-      showToast(
-        `Serial đã có trong sổ tồn kho (${skipped.join(', ')}).`,
-        'warning'
-      );
-      return;
-    }
+    const nextItems: TokenInventoryItem[] = mergeTarget
+      ? items.map((it) =>
+          it.id === mergeTarget.id
+            ? {
+                ...it,
+                quantity: getTokenItemQty(it) + parsedQty,
+                updatedAt: nowIso,
+              }
+            : it
+        )
+      : [
+          {
+            id: `tok_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            serial: '',
+            quantity: parsedQty,
+            deviceType,
+            status: 'IN_STOCK',
+            receivedDate: targetDate,
+            note: cleanNote || undefined,
+            updatedAt: nowIso,
+          },
+          ...items,
+        ];
 
     await commitItems(
-      [...added, ...items],
-      `Đã nhập kho ứng ${added.length} thiết bị ${DEVICE_TYPE_LABELS[deviceType]}${
-        skipped.length > 0 ? ` (bỏ qua ${skipped.length} mã trùng)` : ''
-      }.`
+      nextItems,
+      `Đã nhập kho ứng ${parsedQty} ${DEVICE_TYPE_LABELS[deviceType]}.`
     );
-    setSerialInput('');
-    setBatchSerialsInput('');
+    setQtyInput('1');
     setNoteInput('');
   };
 
   const openIssuePanel = (item: TokenInventoryItem) => {
+    setPartialAction(null);
     setIssuingItemId(item.id);
+    setIssueQtyInput('1');
     setIssueRecordId(item.contractId || '');
     setIssueCustomerName(item.customerName || '');
     setIssueTaxId(item.customerTaxId || '');
     setIssueNote(item.note || '');
-    setSyncSerialToContract(true);
   };
 
   const handleConfirmIssue = async (item: TokenInventoryItem) => {
     if (readOnly || saving) return;
+    const maxQty = getTokenItemQty(item);
+    const parsedMoveQty = Math.round(Number(issueQtyInput));
+    if (!Number.isFinite(parsedMoveQty) || parsedMoveQty < 1 || parsedMoveQty > maxQty) {
+      showToast(`Số lượng giao phải từ 1 đến ${maxQty}.`, 'warning');
+      return;
+    }
+
     const selectedRec = records.find((r) => r.id === issueRecordId);
     const finalCustomerName = issueCustomerName.trim() || selectedRec?.customerName || '';
     const finalTaxId = issueTaxId.trim() || selectedRec?.taxId || '';
@@ -249,67 +250,68 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    const next = items.map((it) =>
-      it.id === item.id
-        ? {
-            ...it,
-            status: 'ISSUED' as TokenInventoryStatus,
-            issuedDate: getTodayISODate(),
-            contractId: selectedRec?.id || undefined,
-            customerName: finalCustomerName || undefined,
-            customerTaxId: finalTaxId || undefined,
-            note: issueNote.trim() || it.note,
-            updatedAt: nowIso,
-          }
-        : it
-    );
+    const next = transitionTokenItemQuantity(items, item.id, parsedMoveQty, 'ISSUED', {
+      contractId: selectedRec?.id || undefined,
+      customerName: finalCustomerName || undefined,
+      customerTaxId: finalTaxId || undefined,
+      note: issueNote.trim() || item.note,
+    });
 
     await commitItems(
       next,
-      `Đã ghi nhận giao ${DEVICE_TYPE_LABELS[item.deviceType]} (${item.serial}) cho ${finalCustomerName || finalTaxId}.`
+      `Đã giao ${parsedMoveQty} ${DEVICE_TYPE_LABELS[item.deviceType]} cho ${finalCustomerName || finalTaxId}.`
     );
-
-    if (selectedRec && syncSerialToContract && onAssignSerialToRecord) {
-      try {
-        await onAssignSerialToRecord(selectedRec.id, item.serial);
-      } catch {
-        // Non-blocking
-      }
-    }
 
     setIssuingItemId(null);
   };
 
-  const handleQuickStatusChange = async (
+  const handleTriggerStatusChange = async (
     item: TokenInventoryItem,
     nextStatus: TokenInventoryStatus
   ) => {
     if (readOnly || saving) return;
-    const nowIso = new Date().toISOString();
-    const next = items.map((it) =>
-      it.id === item.id
-        ? {
-            ...it,
-            status: nextStatus,
-            ...(nextStatus === 'RETURNED' ? { returnedDate: getTodayISODate() } : {}),
-            ...(nextStatus === 'IN_STOCK'
-              ? { issuedDate: undefined, returnedDate: undefined }
-              : {}),
-            updatedAt: nowIso,
-          }
-        : it
-    );
+    const qty = getTokenItemQty(item);
+    if (qty > 1) {
+      setIssuingItemId(null);
+      setPartialAction({
+        itemId: item.id,
+        targetStatus: nextStatus,
+        qty: String(qty),
+      });
+      return;
+    }
+
+    const next = transitionTokenItemQuantity(items, item.id, 1, nextStatus);
     await commitItems(
       next,
-      `Đã chuyển ${item.serial} sang trạng thái "${STATUS_META[nextStatus].label}".`
+      `Đã chuyển 1 ${DEVICE_TYPE_LABELS[item.deviceType]} sang "${STATUS_META[nextStatus].label}".`
     );
+  };
+
+  const handleConfirmPartialStatusChange = async (item: TokenInventoryItem) => {
+    if (!partialAction || readOnly || saving) return;
+    const maxQty = getTokenItemQty(item);
+    const moveQty = Math.round(Number(partialAction.qty));
+    if (!Number.isFinite(moveQty) || moveQty < 1 || moveQty > maxQty) {
+      showToast(`Số lượng chuyển phải từ 1 đến ${maxQty}.`, 'warning');
+      return;
+    }
+    const next = transitionTokenItemQuantity(items, item.id, moveQty, partialAction.targetStatus);
+    await commitItems(
+      next,
+      `Đã chuyển ${moveQty} ${DEVICE_TYPE_LABELS[item.deviceType]} sang "${STATUS_META[partialAction.targetStatus].label}".`
+    );
+    setPartialAction(null);
   };
 
   const handleDeleteItem = async (item: TokenInventoryItem) => {
     if (readOnly || saving) return;
     const next = items.filter((it) => it.id !== item.id);
-    await commitItems(next, `Đã xóa thiết bị ${item.serial} khỏi sổ theo dõi.`);
+    const qty = getTokenItemQty(item);
+    await commitItems(
+      next,
+      `Đã xóa dòng ${qty} ${DEVICE_TYPE_LABELS[item.deviceType]} khỏi sổ theo dõi.`
+    );
   };
 
   const handleExportExcel = () => {
@@ -317,11 +319,14 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
       showToast('Chưa có thiết bị nào để xuất bảng đối soát kho.', 'warning');
       return;
     }
+    const hasAnySerial = items.some((it) => Boolean((it.serial || '').trim()));
     const rows = items.map((it, idx) => ({
       STT: idx + 1,
       'Loại thiết bị': DEVICE_TYPE_LABELS[it.deviceType] || it.deviceType,
-      'Số Serial': it.serial,
+      'Số lượng': getTokenItemQty(it),
+      ...(hasAnySerial ? { 'Số Serial': it.serial || '' } : {}),
       'Trạng thái': STATUS_META[it.status].label,
+      Nguồn: it.autoDeducted ? 'Tự trừ HĐ VNPT-CA' : 'Nhập / giao thủ công',
       'Ngày ứng kho': it.receivedDate ? formatDateVN(it.receivedDate) : '',
       'Ngày giao khách': it.issuedDate ? formatDateVN(it.issuedDate) : '',
       'Ngày hoàn kho': it.returnedDate ? formatDateVN(it.returnedDate) : '',
@@ -334,8 +339,10 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
     ws['!cols'] = [
       { wch: 5 },
       { wch: 15 },
-      { wch: 24 },
+      { wch: 10 },
+      ...(hasAnySerial ? [{ wch: 22 }] : []),
       { wch: 18 },
+      { wch: 20 },
       { wch: 14 },
       { wch: 14 },
       { wch: 14 },
@@ -347,13 +354,15 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
     XLSX.utils.book_append_sheet(wb, ws, 'DoiSoatToken');
     const dateStamp = getTodayISODate().replace(/-/g, '');
     XLSX.writeFile(wb, `DoiSoat_TonKho_Token_${dateStamp}.xlsx`);
-    showToast(`Đã xuất file Excel đối soát ${items.length} thiết bị.`, 'success');
+    showToast(`Đã xuất file Excel đối soát (${stats.total} thiết bị).`, 'success');
   };
 
   const handleCopySerial = async (item: TokenInventoryItem) => {
-    if (await copyTextValue(item.serial)) {
+    const s = (item.serial || '').trim();
+    if (!s) return;
+    if (await copyTextValue(s)) {
       setCopiedId(item.id);
-      showToast(`Đã copy Serial: ${item.serial}`, 'success');
+      showToast(`Đã copy Serial: ${s}`, 'success');
       window.setTimeout(() => setCopiedId((cur) => (cur === item.id ? null : cur)), 1500);
     }
   };
@@ -375,10 +384,10 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
-                Sổ Tồn Kho USB Token &amp; Thiết Bị Ứng Thị Trường
+                Kho USB Token &amp; Thiết Bị Ứng Thị Trường
               </h3>
               <p className="text-[11px] text-slate-500 truncate">
-                Theo dõi Serial thiết bị mang theo, gán nhanh vào hợp đồng &amp; xuất bảng đối soát cuối tháng
+                Quản lý theo số lượng thiết bị (không cần nhập Serial) · Tự động trừ kho khi tạo công việc VNPT-CA
               </p>
             </div>
           </div>
@@ -468,7 +477,7 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
             </button>
           </div>
 
-          {/* Quick Add Form */}
+          {/* Quick Quantity Add Form */}
           {!readOnly && (
             <form
               onSubmit={(e) => void handleAddTokens(e)}
@@ -477,31 +486,11 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
                   <Package className="w-4 h-4 text-[#005aab]" />
-                  <span>Nhập thiết bị ứng từ kho</span>
+                  <span>Nhập số lượng thiết bị ứng từ kho</span>
                 </div>
-                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setAddMode('single')}
-                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
-                      addMode === 'single'
-                        ? 'bg-[#005aab] text-white'
-                        : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Nhập lẻ / Quét QR
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAddMode('batch')}
-                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition ${
-                      addMode === 'batch'
-                        ? 'bg-[#005aab] text-white'
-                        : 'text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Ứng lô nhiều Serial
-                  </button>
+                <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                  <Sparkles className="w-3 h-3" />
+                  <span>Tự trừ kho khi tạo việc VNPT-CA</span>
                 </div>
               </div>
 
@@ -518,34 +507,41 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                   ))}
                 </select>
 
-                {addMode === 'single' ? (
-                  <div className="sm:col-span-5 flex items-center gap-1.5">
+                <div className="sm:col-span-5 flex items-center gap-1.5">
+                  <div className="relative flex-1">
                     <input
-                      type="text"
-                      value={serialInput}
-                      onChange={(e) => setSerialInput(e.target.value)}
-                      placeholder="Nhập hoặc quét Serial USB Token..."
-                      className="flex-1 h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      step={1}
+                      value={qtyInput}
+                      onChange={(e) => setQtyInput(e.target.value)}
+                      placeholder="Số lượng..."
+                      aria-label="Số lượng thiết bị"
+                      className="w-full h-9 pl-3 pr-14 rounded-lg border border-slate-300 bg-white text-xs font-extrabold text-slate-900 tabular-nums"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setQrScanOpen(true)}
-                      className="h-9 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#005aab] border border-blue-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                      title="Quét QR / Mã vạch trên vỏ hộp USB Token"
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                      <span>Quét</span>
-                    </button>
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-400">
+                      thiết bị
+                    </span>
                   </div>
-                ) : (
-                  <textarea
-                    value={batchSerialsInput}
-                    onChange={(e) => setBatchSerialsInput(e.target.value)}
-                    rows={2}
-                    placeholder="Dán danh sách nhiều Serial (mỗi dòng 1 mã hoặc cách nhau bằng dấu phẩy)..."
-                    className="sm:col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
-                  />
-                )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {QUICK_QTY_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setQtyInput(String(preset))}
+                        className={`h-9 px-2 rounded-lg border text-[11px] font-bold tabular-nums cursor-pointer transition ${
+                          Number(qtyInput) === preset
+                            ? 'bg-blue-50 border-[#005aab] text-[#005aab]'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                        title={`Chọn nhanh ${preset} thiết bị`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <input
                   type="date"
@@ -569,7 +565,7 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                 type="text"
                 value={noteInput}
                 onChange={(e) => setNoteInput(e.target.value)}
-                placeholder="Ghi chú tùy chọn (VD: Ứng kho Phòng Bán hàng ngày 15/12, lô Token PKI v5...)"
+                placeholder="Ghi chú tùy chọn (VD: Ứng kho Phòng Bán hàng đợt 1, Token PKI v5...)"
                 className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white text-xs"
               />
             </form>
@@ -608,7 +604,7 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm Serial, tên KH, MST..."
+                placeholder="Tìm loại TB, tên KH, MST, ghi chú..."
                 className="w-full h-8 pl-8 pr-2.5 rounded-lg border border-slate-300 bg-white text-xs"
               />
             </div>
@@ -624,14 +620,17 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                   : 'Không có thiết bị khớp bộ lọc hiện tại'}
               </div>
               <div className="text-[11px] text-slate-500">
-                Nhập Serial hoặc bấm &quot;Quét&quot; mã vạch trên hộp USB Token để theo dõi tồn kho mang đi thị trường.
+                Chỉ cần nhập số lượng thiết bị ở phía trên — không cần nhập số Serial. Khi tạo công việc VNPT-CA có chọn SL thiết bị, kho sẽ tự động trừ tồn.
               </div>
             </div>
           ) : (
             <div className="space-y-2">
               {filteredItems.map((item) => {
                 const stMeta = STATUS_META[item.status];
+                const qty = getTokenItemQty(item);
+                const hasLegacySerial = Boolean((item.serial || '').trim());
                 const isIssuing = issuingItemId === item.id;
+                const isPartialEditing = partialAction?.itemId === item.id;
                 return (
                   <div
                     key={item.id}
@@ -640,30 +639,43 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[10.5px] font-bold">
+                          <span className="px-2 py-0.5 rounded-md bg-[#005aab] text-white text-xs font-extrabold tabular-nums">
+                            × {qty}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-800 text-[11px] font-bold">
                             {DEVICE_TYPE_LABELS[item.deviceType] || item.deviceType}
                           </span>
-                          <span className="font-mono text-xs sm:text-sm font-extrabold text-slate-900 select-all">
-                            {item.serial}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopySerial(item)}
-                            className="p-1 rounded text-slate-400 hover:text-[#005aab] hover:bg-blue-50 cursor-pointer"
-                            title="Copy Serial"
-                          >
-                            {copiedId === item.id ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                          </button>
                           <span
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-bold ${stMeta.badgeClass}`}
                           >
                             <span className={`w-1.5 h-1.5 rounded-full ${stMeta.dotClass}`} />
                             {stMeta.label}
                           </span>
+                          {item.autoDeducted && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                              <Sparkles className="w-2.5 h-2.5" />
+                              Tự trừ HĐ VNPT-CA
+                            </span>
+                          )}
+                          {hasLegacySerial && (
+                            <>
+                              <span className="font-mono text-[11px] font-bold text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 select-all">
+                                SN: {item.serial}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopySerial(item)}
+                                className="p-1 rounded text-slate-400 hover:text-[#005aab] hover:bg-blue-50 cursor-pointer"
+                                title="Copy Serial"
+                              >
+                                {copiedId === item.id ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500">
@@ -705,7 +717,7 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                           {item.status !== 'WARRANTY' && (
                             <button
                               type="button"
-                              onClick={() => void handleQuickStatusChange(item, 'WARRANTY')}
+                              onClick={() => void handleTriggerStatusChange(item, 'WARRANTY')}
                               className="h-7 px-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                               title="Đánh dấu bảo hành / lỗi"
                             >
@@ -716,7 +728,7 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                           {item.status !== 'RETURNED' && (
                             <button
                               type="button"
-                              onClick={() => void handleQuickStatusChange(item, 'RETURNED')}
+                              onClick={() => void handleTriggerStatusChange(item, 'RETURNED')}
                               className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                               title="Hoàn trả thiết bị về kho"
                             >
@@ -727,7 +739,7 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                           {item.status !== 'IN_STOCK' && (
                             <button
                               type="button"
-                              onClick={() => void handleQuickStatusChange(item, 'IN_STOCK')}
+                              onClick={() => void handleTriggerStatusChange(item, 'IN_STOCK')}
                               className="h-7 px-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                               title="Đưa lại về tồn mang theo"
                             >
@@ -747,11 +759,69 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                       )}
                     </div>
 
+                    {/* Inline Partial Quantity Transition Panel (when batch qty > 1) */}
+                    {isPartialEditing && partialAction && (
+                      <div className="p-2.5 rounded-xl bg-amber-50/75 border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                          <span>
+                            Chuyển sang &quot;{STATUS_META[partialAction.targetStatus].label}&quot; — SL:
+                          </span>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={qty}
+                            step={1}
+                            value={partialAction.qty}
+                            onChange={(e) =>
+                              setPartialAction((prev) =>
+                                prev ? { ...prev, qty: e.target.value } : null
+                              )
+                            }
+                            className="w-16 h-7 px-2 rounded-lg border border-amber-300 bg-white text-xs font-extrabold tabular-nums text-center"
+                          />
+                          <span className="text-[11px] font-medium text-amber-800">/ {qty}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleConfirmPartialStatusChange(item)}
+                            disabled={saving}
+                            className="h-7 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            Xác nhận
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPartialAction(null)}
+                            className="h-7 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {/* Inline Issue-to-Customer Drawer */}
                     {isIssuing && (
                       <div className="p-3 rounded-xl bg-blue-50/75 border border-blue-200 space-y-2">
-                        <div className="text-[11px] font-bold text-blue-900">
-                          Gán Serial <span className="font-mono">{item.serial}</span> cho khách hàng / hợp đồng:
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-blue-900">
+                          <span>
+                            Giao {DEVICE_TYPE_LABELS[item.deviceType]} cho khách hàng / hợp đồng (đang tồn {qty}):
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span>SL giao:</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              max={qty}
+                              step={1}
+                              value={issueQtyInput}
+                              onChange={(e) => setIssueQtyInput(e.target.value)}
+                              className="w-16 h-7 px-2 rounded-lg border border-blue-300 bg-white text-xs font-extrabold tabular-nums text-center"
+                            />
+                          </div>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                           <select
@@ -763,6 +833,9 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                               if (rec) {
                                 setIssueCustomerName(rec.customerName || '');
                                 setIssueTaxId(rec.taxId || '');
+                                if (rec.equipmentQty && rec.equipmentQty > 0) {
+                                  setIssueQtyInput(String(Math.min(qty, rec.equipmentQty)));
+                                }
                               }
                             }}
                             className="sm:col-span-5 h-8 px-2 rounded-lg border border-blue-200 bg-white text-xs"
@@ -789,34 +862,22 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
                             className="sm:col-span-3 h-8 px-2.5 rounded-lg border border-blue-200 bg-white text-xs font-mono"
                           />
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="inline-flex items-center gap-1.5 text-[11px] text-blue-900 font-medium cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={syncSerialToContract}
-                              onChange={(e) => setSyncSerialToContract(e.target.checked)}
-                              disabled={!issueRecordId}
-                              className="rounded border-blue-300"
-                            />
-                            <span>Tự ghi Serial này vào hợp đồng đã chọn</span>
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => void handleConfirmIssue(item)}
-                              disabled={saving}
-                              className="h-7 px-3 rounded-lg bg-[#005aab] hover:bg-[#004687] text-white text-[11px] font-bold cursor-pointer disabled:opacity-60"
-                            >
-                              Xác nhận giao khách
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setIssuingItemId(null)}
-                              className="h-7 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] font-semibold cursor-pointer"
-                            >
-                              Hủy
-                            </button>
-                          </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleConfirmIssue(item)}
+                            disabled={saving}
+                            className="h-7 px-3 rounded-lg bg-[#005aab] hover:bg-[#004687] text-white text-[11px] font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            Xác nhận giao khách
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIssuingItemId(null)}
+                            className="h-7 px-2.5 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Hủy
+                          </button>
                         </div>
                       </div>
                     )}
@@ -827,26 +888,6 @@ export const TokenInventoryModal: React.FC<TokenInventoryModalProps> = ({
           )}
         </div>
       </div>
-
-      {/* QR / Barcode Scanner for Token Serial */}
-      <QrMultiScanModal
-        open={qrScanOpen}
-        title="Quét QR / Mã vạch USB Token"
-        subtitle="Đưa camera vào mã vạch / QR trên hộp hoặc thân USB Token để lấy nhanh số Serial"
-        onClose={() => setQrScanOpen(false)}
-        onDecoded={(res) => {
-          const picked = (res.serialCandidate || res.raw || '').trim();
-          if (picked) {
-            if (addMode === 'batch') {
-              setBatchSerialsInput((prev) => (prev.trim() ? `${prev.trim()}\n${picked}` : picked));
-            } else {
-              setSerialInput(picked);
-            }
-            showToast(`Đã quét Serial: ${picked}`, 'success');
-          }
-          setQrScanOpen(false);
-        }}
-      />
     </div>
   );
 };

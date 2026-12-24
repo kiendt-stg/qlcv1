@@ -77,6 +77,10 @@ import {
   pingOneBssExtension,
   subscribeOneBssExtensionBridge,
 } from './utils/onebssExtensionBuilder';
+import {
+  getTokenInStockCount,
+  reconcileTokenInventoryForRecord,
+} from './utils/tokenInventory';
 import { ToastContainer } from './components/ToastContainer';
 import { VnptLogo } from './components/VnptLogo';
 import { IllustratedEmblem, RichMenuBadge } from './components/VisualEmblems';
@@ -2535,6 +2539,11 @@ export default function App() {
 
     const convertingContractId = !isEdit ? prefillDraftForModal?.generatedContractId : undefined;
 
+    const tokenReconcile = reconcileTokenInventoryForRecord(tokenInventory, stampedPayload);
+    if (tokenReconcile.changed) {
+      setTokenInventory(tokenReconcile.nextItems);
+    }
+
     setRecords(nextRecords);
     setRecordModalOpen(false);
     setEditingRecord(null);
@@ -2542,10 +2551,34 @@ export default function App() {
     setPrefillInvoiceForModal(null);
     setPrefillDraftForModal(null);
     setPrefillQuoteForModal(null);
-    showToast(
-      isEdit ? 'Đã cập nhật công việc.' : 'Đã thêm công việc mới.',
-      'success'
-    );
+
+    if (tokenReconcile.deltaDeducted > 0 && tokenReconcile.shortage > 0) {
+      showToast(
+        `${isEdit ? 'Đã cập nhật' : 'Đã thêm'} công việc & trừ ${tokenReconcile.deltaDeducted} TB trong kho Token (còn thiếu ${tokenReconcile.shortage} TB do hết tồn).`,
+        'warning'
+      );
+    } else if (tokenReconcile.deltaDeducted > 0) {
+      showToast(
+        `${isEdit ? 'Đã cập nhật' : 'Đã thêm'} công việc & tự động trừ ${tokenReconcile.deltaDeducted} thiết bị trong kho Token.`,
+        'success'
+      );
+    } else if (tokenReconcile.deltaReturned > 0) {
+      showToast(
+        `${isEdit ? 'Đã cập nhật' : 'Đã thêm'} công việc & tự hoàn ${tokenReconcile.deltaReturned} thiết bị về kho Token.`,
+        'success'
+      );
+    } else if (tokenReconcile.shortage > 0) {
+      showToast(
+        `${isEdit ? 'Đã cập nhật' : 'Đã thêm'} công việc VNPT-CA, nhưng kho Token hiện còn 0 tồn (chưa trừ được ${tokenReconcile.shortage} TB).`,
+        'warning'
+      );
+    } else {
+      showToast(
+        isEdit ? 'Đã cập nhật công việc.' : 'Đã thêm công việc mới.',
+        'success'
+      );
+    }
+
     if (stampedPayload.contractNumber?.trim()) {
       rememberContractNumberPattern(
         parseRecordServices(stampedPayload),
@@ -2554,6 +2587,12 @@ export default function App() {
       );
     }
     await executeCloudMutation({ type: 'upsertRecord', record: stampedPayload });
+    if (tokenReconcile.changed) {
+      await executeCloudMutation({
+        type: 'updateFields',
+        fields: { tokenInventory: tokenReconcile.nextItems },
+      });
+    }
     if (convertingContractId) {
       await markGeneratedContractConverted(convertingContractId, stampedPayload.id, targetUsername);
       void reloadGeneratedContracts();
@@ -2722,6 +2761,36 @@ export default function App() {
       .sort(compareRecordsByContractDateAsc);
     setRecords(nextRecords);
     await executeCloudMutation({ type: 'upsertRecord', record: updated });
+
+    if (field === 'equipmentQty') {
+      const tokenReconcile = reconcileTokenInventoryForRecord(tokenInventory, updated);
+      if (tokenReconcile.changed) {
+        setTokenInventory(tokenReconcile.nextItems);
+        await executeCloudMutation({
+          type: 'updateFields',
+          fields: { tokenInventory: tokenReconcile.nextItems },
+        });
+        if (tokenReconcile.deltaDeducted > 0) {
+          showToast(
+            tokenReconcile.shortage > 0
+              ? `Đã tự trừ ${tokenReconcile.deltaDeducted} TB trong kho Token (thiếu ${tokenReconcile.shortage} TB).`
+              : `Đã tự trừ ${tokenReconcile.deltaDeducted} thiết bị trong kho Token.`,
+            tokenReconcile.shortage > 0 ? 'warning' : 'success'
+          );
+        } else if (tokenReconcile.deltaReturned > 0) {
+          showToast(
+            `Đã tự hoàn ${tokenReconcile.deltaReturned} thiết bị về kho Token.`,
+            'success'
+          );
+        }
+      } else if (tokenReconcile.shortage > 0) {
+        showToast(
+          `Kho Token hiện còn 0 tồn (chưa trừ được ${tokenReconcile.shortage} TB).`,
+          'warning'
+        );
+      }
+    }
+
     if (field === 'invoiceNo') {
       const cleanInvNo = rawValue.trim();
       const autoFilledDate = cleanInvNo && (!rec.invoiceDate || !rec.invoiceDate.trim());
@@ -4483,6 +4552,12 @@ export default function App() {
           { record: rec, deletedAt: nowIso },
           ...validExistingTrash,
         ];
+        const tokenReconcile = reconcileTokenInventoryForRecord(tokenInventory, rec, {
+          deleted: true,
+        });
+        if (tokenReconcile.changed) {
+          setTokenInventory(tokenReconcile.nextItems);
+        }
         setRecords(nextRecords);
         setTrashedRecords(nextTrash);
         await executeCloudMutation({
@@ -4491,7 +4566,18 @@ export default function App() {
           fallbackRecord: rec,
           deletedAt: nowIso,
         });
-        showToast('Đã chuyển vào Thùng rác (lưu giữ 24 giờ để khôi phục).', 'info');
+        if (tokenReconcile.changed) {
+          await executeCloudMutation({
+            type: 'updateFields',
+            fields: { tokenInventory: tokenReconcile.nextItems },
+          });
+        }
+        showToast(
+          tokenReconcile.deltaReturned > 0
+            ? `Đã chuyển vào Thùng rác & tự hoàn ${tokenReconcile.deltaReturned} thiết bị về kho Token.`
+            : 'Đã chuyển vào Thùng rác (lưu giữ 24 giờ để khôi phục).',
+          'info'
+        );
       }
     );
   };
@@ -4521,11 +4607,26 @@ export default function App() {
       compareRecordsByContractDateAsc
     );
     const nextTrash = validTrash.filter((t) => t.record.id !== recordId);
+    const tokenReconcile = reconcileTokenInventoryForRecord(tokenInventory, targetItem.record);
+    if (tokenReconcile.changed) {
+      setTokenInventory(tokenReconcile.nextItems);
+    }
 
     setRecords(nextRecords);
     setTrashedRecords(nextTrash);
     await executeCloudMutation({ type: 'restoreTrashRecord', recordId });
-    showToast(`Đã khôi phục hợp đồng "${targetItem.record.customerName}".`, 'success');
+    if (tokenReconcile.changed) {
+      await executeCloudMutation({
+        type: 'updateFields',
+        fields: { tokenInventory: tokenReconcile.nextItems },
+      });
+    }
+    showToast(
+      tokenReconcile.deltaDeducted > 0
+        ? `Đã khôi phục hợp đồng "${targetItem.record.customerName}" & trừ lại ${tokenReconcile.deltaDeducted} TB trong kho Token.`
+        : `Đã khôi phục hợp đồng "${targetItem.record.customerName}".`,
+      'success'
+    );
   };
 
   const handleRestoreAllTrash = async () => {
@@ -5756,7 +5857,7 @@ export default function App() {
         onTriggerQuickInvoiceImport={() => quickInvoiceInputRef.current?.click()}
         onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
         onOpenTokenInventory={() => setTokenInventoryModalOpen(true)}
-        tokenInStockCount={tokenInventory.filter((t) => t.status === 'IN_STOCK').length}
+        tokenInStockCount={getTokenInStockCount(tokenInventory)}
         onOpenOneBssExtension={() =>
           setOneBssExtModalState({ open: true, recordId: detailRecordId || oneBssRelayRecordId })
         }
@@ -6259,7 +6360,7 @@ export default function App() {
                         <span className="text-xs font-semibold truncate">Kho USB Token ứng</span>
                       </span>
                       <span className="text-[11px] font-bold text-emerald-700 tabular-nums shrink-0">
-                        {tokenInventory.filter((t) => t.status === 'IN_STOCK').length} tồn
+                        {getTokenInStockCount(tokenInventory)} tồn
                       </span>
                     </button>
 
@@ -9762,6 +9863,7 @@ export default function App() {
               ? records.find((r) => r.id === oneBssExtModalState.recordId) || null
               : null
           }
+          userProfile={targetProfile}
           extensionConnected={oneBssExtConnected}
           extensionVersion={oneBssExtVersion}
           capturedCodes={capturedOneBssCodes}

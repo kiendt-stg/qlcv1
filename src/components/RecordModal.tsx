@@ -107,6 +107,11 @@ import {
   findMatchingCustomTemplate,
 } from '../utils/wordTemplateStore';
 import {
+  getAutoDeductedQtyForContract,
+  getTokenInStockCount,
+  isVnptCaServicesList,
+} from '../utils/tokenInventory';
+import {
   QuoteConversionPrefill,
   QuotePackageItem,
   QuoteTemplateMeta,
@@ -2518,8 +2523,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const liveSubtotalPreTax = Math.round(numericFeePreTax * numericServiceQty);
   const numericEquipFee = Math.max(0, Number(equipmentFee) || 0);
   const numericEquipQty = Math.max(0, Math.round(Number(equipmentQty) || 0));
+  const isVnptCaSelected = isVnptCaServicesList(selectedServices);
+  const tokenInStockTotal = useMemo(() => getTokenInStockCount(tokenInventory), [tokenInventory]);
+  const prevAutoDeductedForThisRecord = useMemo(
+    () => (editingRecord ? getAutoDeductedQtyForContract(tokenInventory, editingRecord.id) : 0),
+    [tokenInventory, editingRecord]
+  );
   const hasEquipmentValues = numericEquipFee > 0 || numericEquipQty > 0;
-  const equipmentExpanded = showEquipmentFields || hasEquipmentValues;
+  const equipmentExpanded = showEquipmentFields || hasEquipmentValues || isVnptCaSelected;
 
   const liveTaxRatePct = resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT);
   const liveTaxMultiplier = 1 + liveTaxRatePct / 100;
@@ -4081,6 +4092,40 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                   )}
                 </div>
 
+                {/* Live Token Stock Auto-Deduct Notice for VNPT-CA */}
+                {isVnptCaSelected && (() => {
+                  const deltaNeed = numericEquipQty - prevAutoDeductedForThisRecord;
+                  const afterStock = Math.max(0, tokenInStockTotal - Math.max(0, deltaNeed));
+                  const shortage = deltaNeed > tokenInStockTotal ? deltaNeed - tokenInStockTotal : 0;
+                  return (
+                    <div
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex flex-wrap items-center justify-between gap-2 ${
+                        shortage > 0
+                          ? 'bg-amber-50 border-amber-200 text-amber-900'
+                          : numericEquipQty > 0
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : 'bg-blue-50/70 border-blue-200 text-blue-900'
+                      }`}
+                    >
+                      <span>
+                        <strong className="font-bold">Kho Token VNPT-CA:</strong> còn tồn{' '}
+                        <strong className="tabular-nums">{tokenInStockTotal}</strong> thiết bị
+                      </span>
+                      <span className="font-semibold">
+                        {deltaNeed > 0
+                          ? shortage > 0
+                            ? `Tự trừ ${tokenInStockTotal} TB khi lưu (thiếu ${shortage} TB)`
+                            : `Tự trừ ${deltaNeed} TB khi lưu (còn ${afterStock})`
+                          : deltaNeed < 0
+                            ? `Tự hoàn ${Math.abs(deltaNeed)} TB về kho khi lưu`
+                            : numericEquipQty > 0
+                              ? `Đã trừ ${prevAutoDeductedForThisRecord} TB cho công việc này`
+                              : 'Nhập SL TB > 0 để tự động trừ kho'}
+                      </span>
+                    </div>
+                  );
+                })()}
+
                 {/* Single-Line Live Revenue Summary */}
                 <div className="text-[11px] tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-slate-600">
                   {numericFeePreTax > 0 ? (
@@ -4479,14 +4524,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                         placeholder="VD: VNPT-CA-54018293..."
                         className="w-full h-9 sm:h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
                       />
-                      {tokenInventory.some((t) => t.status === 'IN_STOCK') && (
+                      {tokenInventory.some((t) => t.status === 'IN_STOCK' && Boolean((t.serial || '').trim())) && (
                         <select
                           value={selectedInventoryTokenId}
                           onChange={(e) => {
                             const tokId = e.target.value;
                             setSelectedInventoryTokenId(tokId);
                             const foundTok = tokenInventory.find((t) => t.id === tokId);
-                            if (foundTok) {
+                            if (foundTok && foundTok.serial) {
                               setServiceSerial(foundTok.serial);
                               if (onIssueTokenFromInventory) {
                                 void onIssueTokenFromInventory(foundTok.id, {
@@ -4512,10 +4557,10 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                           className="mt-1 w-full h-7 px-2 rounded-md border border-emerald-200 bg-emerald-50/70 text-[11px] font-semibold text-emerald-900"
                         >
                           <option value="">
-                            -- Chọn từ kho ứng ({tokenInventory.filter((t) => t.status === 'IN_STOCK').length} còn tồn) --
+                            -- Chọn Serial từ kho ({tokenInventory.filter((t) => t.status === 'IN_STOCK' && Boolean((t.serial || '').trim())).length}) --
                           </option>
                           {tokenInventory
-                            .filter((t) => t.status === 'IN_STOCK')
+                            .filter((t) => t.status === 'IN_STOCK' && Boolean((t.serial || '').trim()))
                             .map((t) => (
                               <option key={t.id} value={t.id}>
                                 {t.deviceType === 'USB_TOKEN'
