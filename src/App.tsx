@@ -27,6 +27,7 @@ import {
   HardDrive,
   Hash,
   Inbox,
+  KeyRound,
   Layers,
   LayoutDashboard,
   LayoutGrid,
@@ -41,6 +42,7 @@ import {
   PieChart,
   PlusCircle,
   Printer,
+  Puzzle,
   ReceiptText,
   Search,
   ShieldCheck,
@@ -70,6 +72,11 @@ import { GeneratedContractsView } from './components/GeneratedContractsView';
 import { DraftInvoiceView } from './components/DraftInvoiceView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { runPreCloseAudit } from './utils/preCloseAudit';
+import {
+  OneBssCapturedCodes,
+  pingOneBssExtension,
+  subscribeOneBssExtensionBridge,
+} from './utils/onebssExtensionBuilder';
 import { ToastContainer } from './components/ToastContainer';
 import { VnptLogo } from './components/VnptLogo';
 import { IllustratedEmblem, RichMenuBadge } from './components/VisualEmblems';
@@ -359,6 +366,21 @@ const ContractCodeRegistryModal = lazyWithRetry(() =>
     default: m.ContractCodeRegistryModal,
   }))
 );
+const TokenInventoryModal = lazyWithRetry(() =>
+  import('./components/TokenInventoryModal').then((m) => ({
+    default: m.TokenInventoryModal,
+  }))
+);
+const OneBssRelayModal = lazyWithRetry(() =>
+  import('./components/OneBssRelayModal').then((m) => ({
+    default: m.OneBssRelayModal,
+  }))
+);
+const OneBssExtensionModal = lazyWithRetry(() =>
+  import('./components/OneBssExtensionModal').then((m) => ({
+    default: m.OneBssExtensionModal,
+  }))
+);
 const ContractDetailDrawer = lazyWithRetry(() =>
   import('./components/ContractDetailDrawer').then((m) => ({ default: m.ContractDetailDrawer }))
 );
@@ -475,6 +497,7 @@ import {
   ThemeMode,
   ToastItem,
   ToastType,
+  TokenInventoryItem,
   TrashedContractRecord,
   UserAccountData,
   UserProfile,
@@ -593,6 +616,7 @@ export default function App() {
   const [records, setRecords] = useState<ContractRecord[]>([]);
   const [trashedRecords, setTrashedRecords] = useState<TrashedContractRecord[]>([]);
   const [savedCustomers, setSavedCustomers] = useState<SavedCustomerEntry[]>([]);
+  const [tokenInventory, setTokenInventory] = useState<TokenInventoryItem[]>([]);
   const [services, setServices] = useState<string[]>([...DEFAULT_SERVICES]);
   const [docStatuses, setDocStatuses] = useState<string[]>([...DEFAULT_DOC_STATUSES]);
   const [lockedPeriods, setLockedPeriods] = useState<Record<string, boolean>>({});
@@ -917,6 +941,15 @@ export default function App() {
   const [wordExportRecord, setWordExportRecord] = useState<ContractRecord | null>(null);
   const [attachmentRecord, setAttachmentRecord] = useState<ContractRecord | null>(null);
   const [customerDirModalOpen, setCustomerDirModalOpen] = useState(false);
+  const [tokenInventoryModalOpen, setTokenInventoryModalOpen] = useState(false);
+  const [oneBssRelayRecordId, setOneBssRelayRecordId] = useState<string | null>(null);
+  const [oneBssExtModalState, setOneBssExtModalState] = useState<{
+    open: boolean;
+    recordId: string | null;
+  }>({ open: false, recordId: null });
+  const [oneBssExtConnected, setOneBssExtConnected] = useState(false);
+  const [oneBssExtVersion, setOneBssExtVersion] = useState('');
+  const [capturedOneBssCodes, setCapturedOneBssCodes] = useState<OneBssCapturedCodes | null>(null);
   const [preCloseAuditOpen, setPreCloseAuditOpen] = useState(false);
   const [backupSnapshotModalOpen, setBackupSnapshotModalOpen] = useState(false);
   const [authorModalOpen, setAuthorModalOpen] = useState(false);
@@ -963,6 +996,7 @@ export default function App() {
     profileModalState.open ||
     customOptionModalType !== null ||
     customerDirModalOpen ||
+    tokenInventoryModalOpen ||
     changePwdModalState.open ||
     attachmentRecord !== null ||
     detailRecordId !== null ||
@@ -995,6 +1029,7 @@ export default function App() {
     records,
     trashedRecords,
     savedCustomers,
+    tokenInventory,
     services,
     docStatuses,
     lockedPeriods,
@@ -1015,6 +1050,7 @@ export default function App() {
       records,
       trashedRecords,
       savedCustomers,
+      tokenInventory,
       services,
       docStatuses,
       lockedPeriods,
@@ -1033,6 +1069,7 @@ export default function App() {
     records,
     trashedRecords,
     savedCustomers,
+    tokenInventory,
     services,
     docStatuses,
     lockedPeriods,
@@ -1069,6 +1106,33 @@ export default function App() {
     document.documentElement.setAttribute('data-accent', accentTheme);
     safeStorage.setItem(ACCENT_THEME_STORAGE_KEY, accentTheme);
   }, [accentTheme]);
+
+  // Listen to Chrome/Edge OneBSS Auto-Fill Extension live bridge (#144)
+  useEffect(() => {
+    const unsubscribe = subscribeOneBssExtensionBridge({
+      onPong: (version) => {
+        setOneBssExtConnected(true);
+        setOneBssExtVersion(version);
+      },
+      onCapturedCodes: (codes) => {
+        setCapturedOneBssCodes(codes);
+        showToast(
+          'Đã nhận bộ mã OneBSS từ Extension! Kiểm tra và bấm Lưu vào hợp đồng.',
+          'success'
+        );
+        setOneBssExtModalState((prev) => ({
+          open: true,
+          recordId: prev.recordId || detailRecordId || oneBssRelayRecordId,
+        }));
+      },
+    });
+    pingOneBssExtension();
+    const retryTimer = window.setTimeout(() => pingOneBssExtension(), 1400);
+    return () => {
+      window.clearTimeout(retryTimer);
+      unsubscribe();
+    };
+  }, [detailRecordId, oneBssRelayRecordId, showToast]);
 
   const refreshDriveStatus = useCallback(() => {
     void loadGoogleDriveSafe().then((gd) => {
@@ -1206,6 +1270,7 @@ export default function App() {
       records: cur.records,
       trashedRecords: pruneExpiredTrashItems(cur.trashedRecords),
       savedCustomers: cur.savedCustomers,
+      tokenInventory: cur.tokenInventory,
       services: cur.services,
       docStatuses: cur.docStatuses,
       lockedPeriods: cur.lockedPeriods,
@@ -1262,6 +1327,10 @@ export default function App() {
     setWordExportRecord(null);
     setAttachmentRecord(null);
     setCustomerDirModalOpen(false);
+    setTokenInventoryModalOpen(false);
+    setOneBssRelayRecordId(null);
+    setOneBssExtModalState({ open: false, recordId: null });
+    setCapturedOneBssCodes(null);
     setPreCloseAuditOpen(false);
     setBackupSnapshotModalOpen(false);
     setPrefillCustomerForModal(null);
@@ -1277,6 +1346,7 @@ export default function App() {
     setRecords([]);
     setTrashedRecords([]);
     setSavedCustomers([]);
+    setTokenInventory([]);
     setPairedTelegramChats([]);
     setAllSubAccountChatbotItems([]);
     setChatbotContractsModalOpen(false);
@@ -1358,6 +1428,9 @@ export default function App() {
       const nextSavedCustomers = Array.isArray(remoteData.savedCustomers)
         ? remoteData.savedCustomers
         : [];
+      const nextTokenInventory = Array.isArray(remoteData.tokenInventory)
+        ? remoteData.tokenInventory
+        : [];
       const nextServices =
         Array.isArray(remoteData.services) && remoteData.services.length
           ? [...remoteData.services]
@@ -1405,6 +1478,7 @@ export default function App() {
         records: cur.records,
         trashedRecords: cur.trashedRecords,
         savedCustomers: cur.savedCustomers,
+        tokenInventory: cur.tokenInventory,
         services: cur.services,
         docStatuses: cur.docStatuses,
         lockedPeriods: cur.lockedPeriods,
@@ -1429,6 +1503,7 @@ export default function App() {
         records: nextRecords,
         trashedRecords: nextTrashedRecords,
         savedCustomers: nextSavedCustomers,
+        tokenInventory: nextTokenInventory,
         services: nextServices,
         docStatuses: nextDocStatuses,
         lockedPeriods: nextLockedPeriods,
@@ -1455,6 +1530,7 @@ export default function App() {
         setRecords(nextRecords);
         setTrashedRecords(nextTrashedRecords);
         setSavedCustomers(nextSavedCustomers);
+        setTokenInventory(nextTokenInventory);
         setServices(nextServices);
         setDocStatuses(nextDocStatuses);
         setLockedPeriods(nextLockedPeriods);
@@ -2235,6 +2311,8 @@ export default function App() {
       const searchHaystack = [
         rec.paymentCode,
         rec.subscriberCode,
+        rec.onebssTransactionCode,
+        rec.onebssCustomerCode,
         rec.taxId,
         rec.customerName,
         recServices.join(' '),
@@ -2628,6 +2706,14 @@ export default function App() {
       } else {
         delete updated.contractNumber;
       }
+    } else if (field === 'onebssTransactionCode') {
+      const cleanCode = rawValue.trim();
+      if (cleanCode) updated.onebssTransactionCode = cleanCode;
+      else delete updated.onebssTransactionCode;
+    } else if (field === 'onebssCustomerCode') {
+      const cleanCode = rawValue.trim();
+      if (cleanCode) updated.onebssCustomerCode = cleanCode;
+      else delete updated.onebssCustomerCode;
     }
 
     updated.updatedAt = new Date().toISOString();
@@ -3002,6 +3088,10 @@ export default function App() {
           ? existing?.customerLng
           : undefined;
     const nextLocationNote = pickVal(payload.customerLocationNote, existing?.customerLocationNote);
+    const nextOneBssCustomerCode = pickVal(
+      payload.onebssCustomerCode,
+      existing?.onebssCustomerCode
+    );
     const nextNote = pickVal(payload.note, existing?.note);
     const nextCategory = payload.customerCategory || existing?.customerCategory;
 
@@ -3033,6 +3123,7 @@ export default function App() {
         ? { customerLat: nextLat, customerLng: nextLng }
         : {}),
       ...(nextLocationNote ? { customerLocationNote: nextLocationNote } : {}),
+      ...(nextOneBssCustomerCode ? { onebssCustomerCode: nextOneBssCustomerCode } : {}),
       attachments: mergedAtts.slice(0, 6),
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
@@ -3046,6 +3137,125 @@ export default function App() {
     setSavedCustomers(nextSaved);
     await executeCloudMutation({ type: 'upsertSavedCustomer', customer: entry });
     showToast('Đã lưu thông tin khách hàng vào Danh bạ KH.', 'success');
+  };
+
+  // #62 — USB Token / Field Device Inventory persistence
+  const handleUpdateTokenInventory = async (next: TokenInventoryItem[]) => {
+    setTokenInventory(next);
+    await executeCloudMutation({ type: 'updateFields', fields: { tokenInventory: next } });
+  };
+
+  const handleIssueTokenFromInventory = async (
+    tokenId: string,
+    info: { customerName: string; taxId: string; contractId?: string }
+  ) => {
+    const nowIso = new Date().toISOString();
+    const todayIso = getTodayISODate();
+    const next = tokenInventory.map((item) =>
+      item.id === tokenId
+        ? {
+            ...item,
+            status: 'ISSUED' as const,
+            issuedDate: todayIso,
+            customerName: info.customerName || item.customerName,
+            customerTaxId: info.taxId || item.customerTaxId,
+            contractId: info.contractId || item.contractId,
+            updatedAt: nowIso,
+          }
+        : item
+    );
+    await handleUpdateTokenInventory(next);
+  };
+
+  const handleAssignSerialToRecord = async (recordId: string, serial: string) => {
+    const rec = records.find((r) => r.id === recordId);
+    if (!rec) return;
+    if (isRecordLocked(rec, lockedPeriods)) {
+      showToast('Hợp đồng này đã chốt sổ, không thể tự cập nhật Serial.', 'warning');
+      return;
+    }
+    const updated: ContractRecord = {
+      ...rec,
+      serviceSerial: serial.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    setRecords((prev) =>
+      prev.map((r) => (r.id === recordId ? updated : r)).sort(compareRecordsByContractDateAsc)
+    );
+    await executeCloudMutation({ type: 'upsertRecord', record: updated });
+    showToast(`Đã ghi Serial ${serial} vào hợp đồng "${rec.customerName}".`, 'success');
+  };
+
+  // #121/#126 — Save OneBSS codes back from OneBSS Relay modal
+  const handleSaveOneBssCodes = async (
+    recordId: string,
+    codes: {
+      onebssTransactionCode?: string;
+      onebssCustomerCode?: string;
+      paymentCode?: string;
+      subscriberCode?: string;
+    }
+  ) => {
+    const rec = records.find((r) => r.id === recordId);
+    if (!rec) return;
+    if (isRecordLocked(rec, lockedPeriods)) {
+      showToast('Kỳ lương hợp đồng này đã chốt sổ, không thể cập nhật mã OneBSS.', 'warning');
+      return;
+    }
+    const updated: ContractRecord = {
+      ...rec,
+      ...(codes.onebssTransactionCode !== undefined
+        ? codes.onebssTransactionCode
+          ? { onebssTransactionCode: codes.onebssTransactionCode }
+          : { onebssTransactionCode: undefined }
+        : {}),
+      ...(codes.onebssCustomerCode !== undefined
+        ? codes.onebssCustomerCode
+          ? { onebssCustomerCode: codes.onebssCustomerCode }
+          : { onebssCustomerCode: undefined }
+        : {}),
+      ...(codes.paymentCode !== undefined && codes.paymentCode
+        ? { paymentCode: codes.paymentCode }
+        : {}),
+      ...(codes.subscriberCode !== undefined && codes.subscriberCode
+        ? { subscriberCode: codes.subscriberCode }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    if (!updated.onebssTransactionCode) delete updated.onebssTransactionCode;
+    if (!updated.onebssCustomerCode) delete updated.onebssCustomerCode;
+
+    setRecords((prev) =>
+      prev.map((r) => (r.id === recordId ? updated : r)).sort(compareRecordsByContractDateAsc)
+    );
+    await executeCloudMutation({ type: 'upsertRecord', record: updated });
+  };
+
+  // #86 — 1-click Full Contract ZIP Bundle export from Detail Drawer
+  const handleExportFullZipBundleForRecord = async (rec: ContractRecord) => {
+    try {
+      const [{ exportFullContractZipBundle }, { triggerBlobDownload }] = await Promise.all([
+        import('./utils/contractBundleExport'),
+        import('./utils/pdfTools'),
+      ]);
+      const result = await exportFullContractZipBundle({
+        record: rec,
+        profile: targetProfile,
+        targetUsername: targetUsername || activeUsername,
+        wordTemplates,
+        includeAttachments: true,
+      });
+      triggerBlobDownload(result.blob, result.fileName);
+      showToast(
+        `Đã xuất trọn bộ hồ sơ (${result.includedFiles.length} file): ${result.fileName}`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể đóng gói trọn bộ hồ sơ (.zip).',
+        'error'
+      );
+    }
   };
 
   const handleDeleteSavedCustomer = async (customerId: string) => {
@@ -5545,6 +5755,12 @@ export default function App() {
         }}
         onTriggerQuickInvoiceImport={() => quickInvoiceInputRef.current?.click()}
         onOpenCustomerDirectory={() => setCustomerDirModalOpen(true)}
+        onOpenTokenInventory={() => setTokenInventoryModalOpen(true)}
+        tokenInStockCount={tokenInventory.filter((t) => t.status === 'IN_STOCK').length}
+        onOpenOneBssExtension={() =>
+          setOneBssExtModalState({ open: true, recordId: detailRecordId || oneBssRelayRecordId })
+        }
+        oneBssExtensionConnected={oneBssExtConnected}
         onOpenDebtModal={() => setDebtModalOpen(true)}
         onOpenRenewalModal={() => setRenewalModalOpen(true)}
         onOpenPayslipModal={() => setPayslipModalOpen(true)}
@@ -6026,6 +6242,49 @@ export default function App() {
                       </span>
                       <span className={`text-[11px] font-medium shrink-0 ${driveConnected ? 'text-emerald-600' : 'text-slate-400'}`}>
                         {driveConnected ? 'Đã bật' : driveLinkedEmail ? 'Tự động' : 'Kết nối'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setTokenInventoryModalOpen(true);
+                      }}
+                      className="boat-menu-item w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <KeyRound className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span className="text-xs font-semibold truncate">Kho USB Token ứng</span>
+                      </span>
+                      <span className="text-[11px] font-bold text-emerald-700 tabular-nums shrink-0">
+                        {tokenInventory.filter((t) => t.status === 'IN_STOCK').length} tồn
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setOneBssExtModalState({
+                          open: true,
+                          recordId: detailRecordId || oneBssRelayRecordId,
+                        });
+                      }}
+                      className="boat-menu-item w-full px-2.5 py-1.5 rounded-lg text-left flex items-center justify-between gap-2 hover:bg-indigo-50/70 text-slate-700 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Puzzle className="w-4 h-4 text-indigo-600 shrink-0" />
+                        <span className="text-xs font-semibold truncate">Extension OneBSS (Auto-Fill)</span>
+                      </span>
+                      <span
+                        className={`text-[10.5px] font-bold shrink-0 ${
+                          oneBssExtConnected ? 'text-emerald-700' : 'text-indigo-600'
+                        }`}
+                      >
+                        {oneBssExtConnected ? 'Đã kết nối' : 'Tải .ZIP'}
                       </span>
                     </button>
 
@@ -9126,6 +9385,8 @@ export default function App() {
         onOpenCustomOption={(t) => setCustomOptionModalType(t)}
         onQuickAddService={handleQuickAddService}
         onLinkCustomer={handleUpsertSavedCustomer}
+        tokenInventory={tokenInventory}
+        onIssueTokenFromInventory={handleIssueTokenFromInventory}
         autoOpenCamera={autoOpenCameraInModal}
         onAutoOpenCameraConsumed={() => setAutoOpenCameraInModal(false)}
         showToast={showToast}
@@ -9447,11 +9708,77 @@ export default function App() {
         onOpenQr={(rec) => setQrRecord(rec)}
         onOpenPaymentNotice={(rec) => setNoticeRecord(rec)}
         onOpenWordExport={(rec) => setWordExportRecord(rec)}
+        onOpenOneBssRelay={(rec) => setOneBssRelayRecordId(rec.id)}
+        onOpenOneBssExtension={(rec) => setOneBssExtModalState({ open: true, recordId: rec.id })}
+        onExportFullZipBundle={handleExportFullZipBundleForRecord}
         onOpenAttachments={(rec) => setAttachmentRecord(rec)}
         onDeleteRecord={handleDeleteRecord}
         resolvedCustomerGeo={detailRecord ? resolveCustomerGeo(detailRecord) : undefined}
         showToast={showToast}
       />
+      )}
+
+      {tokenInventoryModalOpen && (
+        <TokenInventoryModal
+          open={tokenInventoryModalOpen}
+          items={tokenInventory}
+          records={records}
+          onClose={() => setTokenInventoryModalOpen(false)}
+          onChangeItems={handleUpdateTokenInventory}
+          onAssignSerialToRecord={handleAssignSerialToRecord}
+          showToast={showToast}
+        />
+      )}
+
+      {Boolean(oneBssRelayRecordId) && (() => {
+        const relayRec = records.find((r) => r.id === oneBssRelayRecordId) || null;
+        if (!relayRec) return null;
+        const matchedSaved = relayRec.taxId
+          ? savedCustomers.find(
+              (c) => c.taxId && c.taxId.trim().toLowerCase() === relayRec.taxId.trim().toLowerCase()
+            )
+          : undefined;
+        return (
+          <OneBssRelayModal
+            record={relayRec}
+            resolvedCustomerPhone={resolveCustomerPhone(relayRec)}
+            resolvedOneBssCustomerCode={matchedSaved?.onebssCustomerCode || ''}
+            readOnly={isRecordLocked(relayRec, lockedPeriods)}
+            onClose={() => setOneBssRelayRecordId(null)}
+            onSaveOneBssCodes={handleSaveOneBssCodes}
+            onOpenExtensionModal={(rec) => setOneBssExtModalState({ open: true, recordId: rec.id })}
+            extensionConnected={oneBssExtConnected}
+            showToast={showToast}
+          />
+        );
+      })()}
+
+      {oneBssExtModalState.open && (
+        <OneBssExtensionModal
+          open={oneBssExtModalState.open}
+          records={records}
+          initialRecord={
+            oneBssExtModalState.recordId
+              ? records.find((r) => r.id === oneBssExtModalState.recordId) || null
+              : null
+          }
+          extensionConnected={oneBssExtConnected}
+          extensionVersion={oneBssExtVersion}
+          capturedCodes={capturedOneBssCodes}
+          resolveCustomerPhone={resolveCustomerPhone}
+          resolveOneBssCustomerCode={(rec) => {
+            if (rec.onebssCustomerCode) return rec.onebssCustomerCode;
+            if (!rec.taxId) return '';
+            const matched = savedCustomers.find(
+              (c) => c.taxId && c.taxId.trim().toLowerCase() === rec.taxId.trim().toLowerCase()
+            );
+            return matched?.onebssCustomerCode || '';
+          }}
+          onSaveOneBssCodes={handleSaveOneBssCodes}
+          onClearCapturedCodes={() => setCapturedOneBssCodes(null)}
+          onClose={() => setOneBssExtModalState({ open: false, recordId: null })}
+          showToast={showToast}
+        />
       )}
 
       {commandPaletteOpen && (

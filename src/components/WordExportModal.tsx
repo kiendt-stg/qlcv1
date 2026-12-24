@@ -14,6 +14,7 @@ import {
   FileText,
   FileUp,
   Filter,
+  FolderArchive,
   FolderOpen,
   Globe,
   Loader2,
@@ -317,6 +318,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     'Hệ thống đã kích hoạt đầy đủ, khách hàng kiểm tra truy cập và ký biên bản nghiệm thu.'
   );
   const [exporting, setExporting] = useState(false);
+  const [exportingZip, setExportingZip] = useState(false);
   const [savingLegal, setSavingLegal] = useState(false);
   const [taxLookingUp, setTaxLookingUp] = useState(false);
 
@@ -1499,6 +1501,48 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     }
   };
 
+  const handleDownloadFullZipBundle = async () => {
+    if (exportingZip || exporting) return;
+    setExportingZip(true);
+    try {
+      const { exportFullContractZipBundle } = await import('../utils/contractBundleExport');
+      const result = await exportFullContractZipBundle({
+        record: activeRecord,
+        profile: targetProfile,
+        targetUsername,
+        wordTemplates: customTemplates,
+        formOverrides: formValues,
+        customMergeVars,
+        includeAttachments: true,
+      });
+      triggerBlobDownload(result.blob, result.fileName);
+
+      if (hasDriveSyncConfigured() && getDriveAutoSaveEnabled() && isDriveConnected()) {
+        try {
+          await uploadBlobToVnptDrive({
+            blob: result.blob,
+            fileName: result.fileName,
+            interactiveAuthFallback: false,
+          });
+        } catch {
+          // Optional Drive mirror; do not block local ZIP download
+        }
+      }
+
+      showToast(
+        `Đã xuất trọn bộ hồ sơ (${result.includedFiles.length} file): ${result.fileName} (${formatBytesReadable(result.sizeBytes)})`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể đóng gói trọn bộ hồ sơ (.zip).',
+        'error'
+      );
+    } finally {
+      setExportingZip(false);
+    }
+  };
+
   const handleUploadTemplateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -1847,19 +1891,35 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
               </button>
             )}
             {activeTab === 'export' && (
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => void handleDownloadDocx()}
-                className="h-8 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                {exporting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Download className="w-3.5 h-3.5" />
-                )}
-                <span>Xuất &amp; Lưu .DOCX</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={exportingZip || exporting}
+                  onClick={() => void handleDownloadFullZipBundle()}
+                  className="h-8 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition"
+                  title="Xuất 1 file .ZIP gồm: Hợp đồng (.docx) + Biên bản bàn giao (.docx) + Giấy báo phí VietQR (.pdf) + Chứng từ đính kèm"
+                >
+                  {exportingZip ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FolderArchive className="w-3.5 h-3.5" />
+                  )}
+                  <span>{exportingZip ? 'Đang đóng gói...' : 'Trọn bộ .ZIP'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exporting || exportingZip}
+                  onClick={() => void handleDownloadDocx()}
+                  className="h-8 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {exporting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>Xuất &amp; Lưu .DOCX</span>
+                </button>
+              </>
             )}
             <button
               type="button"

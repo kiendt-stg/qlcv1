@@ -8,11 +8,14 @@ import {
   ExternalLink,
   FileText,
   ImagePlus,
+  Layers,
   Link2,
   Loader2,
+  Minimize2,
   Paperclip,
   ScanText,
   Trash2,
+  Upload,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -34,6 +37,15 @@ import {
   prepareFileForOcr,
 } from '../utils/ocr';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import {
+  blobToFile,
+  compressPdfToTargetSize,
+  CompressPdfResult,
+  mergeImagesToA4Pdf,
+  MergeImagesToPdfResult,
+  sanitizeFileSlug,
+  triggerBlobDownload,
+} from '../utils/pdfTools';
 
 interface AttachmentsEditorProps {
   attachments: ContractAttachment[];
@@ -83,6 +95,21 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
   const [scanningAttId, setScanningAttId] = useState<string | null>(null);
   const [ocrCandidates, setOcrCandidates] = useState<CustomerOcrCandidate[]>([]);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
+
+  // #101 Merge images -> A4 PDF state
+  const [showMergePdfPanel, setShowMergePdfPanel] = useState(false);
+  const [mergeLayout, setMergeLayout] = useState<'two_per_page' | 'one_per_page'>('two_per_page');
+  const [mergeWorking, setMergeWorking] = useState(false);
+  const [mergeResult, setMergeResult] = useState<MergeImagesToPdfResult | null>(null);
+
+  // #112 Compress PDF (<1MB / <2MB / <135KB) state
+  const [showCompressPdfPanel, setShowCompressPdfPanel] = useState(false);
+  const [compressTargetPreset, setCompressTargetPreset] = useState<'1mb' | '2mb' | '135kb'>('1mb');
+  const [compressWorking, setCompressWorking] = useState(false);
+  const [compressProgress, setCompressProgress] = useState('');
+  const [compressResult, setCompressResult] = useState<CompressPdfResult | null>(null);
+  const [compressSourceAttId, setCompressSourceAttId] = useState<string | null>(null);
+
   const ocrSourceMapRef = useRef<Record<string, string>>({});
   const ocrSideHintMapRef = useRef<Record<string, OcrSideHint>>({});
   const linkCustNameRef = useRef(defaultCustomerName);
@@ -340,6 +367,159 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
     }
   };
 
+  const imageAttachments = attachments.filter((a) => a.kind === 'image');
+  const pdfAttachments = attachments.filter(
+    (a) =>
+      a.kind === 'file' &&
+      (a.mimeType === 'application/pdf' || a.name.toLowerCase().endsWith('.pdf'))
+  );
+
+  const buildDefaultPdfName = (prefix: string) => {
+    const taxPart = sanitizeFileSlug(linkTaxId || defaultTaxId || '', '');
+    const namePart = sanitizeFileSlug(linkCustName || defaultCustomerName || 'KhachHang');
+    return `${prefix}_${taxPart ? `${taxPart}_` : ''}${namePart}.pdf`;
+  };
+
+  // #101 — Merge attached images or freshly picked photos into an A4 PDF
+  const handleRunMergeImagesToPdf = async (pickedFiles?: FileList | null) => {
+    if (mergeWorking) return;
+    setMergeWorking(true);
+    setMergeResult(null);
+    const objectUrlsToRevoke: string[] = [];
+    try {
+      let sources: Array<{ src: string; name?: string }> = [];
+      if (pickedFiles && pickedFiles.length > 0) {
+        const imgs = Array.from(pickedFiles).filter((f) => f.type.startsWith('image/'));
+        if (imgs.length === 0) {
+          showToast('Vui lòng chọn ít nhất 1 file ảnh (JPG/PNG).', 'warning');
+          return;
+        }
+        sources = imgs.map((f) => {
+          const url = URL.createObjectURL(f);
+          objectUrlsToRevoke.push(url);
+          return { src: url, name: f.name };
+        });
+      } else {
+        if (imageAttachments.length === 0) {
+          showToast('Chưa có ảnh nào đính kèm. Bạn hãy chọn ảnh từ máy để ghép PDF A4.', 'warning');
+          return;
+        }
+        sources = imageAttachments.map((att) => ({
+          src: ocrSourceMapRef.current[att.id] || att.url,
+          name: att.name,
+        }));
+      }
+
+      const result = await mergeImagesToA4Pdf(sources, {
+        layout: mergeLayout,
+        fileName: buildDefaultPdfName('HoSo'),
+      });
+      setMergeResult(result);
+      showToast(
+        `Đã ghép ${sources.length} ảnh thành PDF A4 (${result.pageCount} trang · ${formatBytesCompact(result.sizeBytes)}).`,
+        'success'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể ghép ảnh thành file PDF A4.',
+        'error'
+      );
+    } finally {
+      objectUrlsToRevoke.forEach((u) => URL.revokeObjectURL(u));
+      setMergeWorking(false);
+    }
+  };
+
+  const handleAttachPdfBlob = async (blob: Blob, fileName: string, replaceAttId?: string | null) => {
+    if (readOnly) return;
+    setCompressing(true);
+    try {
+      let workingBlob = blob;
+      // Attachment storage enforces <= 140 KB; auto-compress if larger so user can still attach cleanly
+      if (workingBlob.size > 138 * 1024) {
+        showToast('Đang tự tối ưu dung lượng PDF để đính kèm mượt vào hợp đồng...', 'info');
+        const autoComp = await compressPdfToTargetSize(workingBlob, {
+          targetMaxBytes: 135 * 1024,
+          fileName,
+        });
+        workingBlob = autoComp.blob;
+      }
+      if (workingBlob.size > 140 * 1024) {
+        showToast(
+          `File PDF (${formatBytesCompact(workingBlob.size)}) vượt mức đính kèm trực tiếp 140 KB. Hãy bấm "Tải về" để nộp lên OneBSS hoặc gắn link Drive!`,
+          'warning'
+        );
+        return;
+      }
+      const file = blobToFile(workingBlob, fileName);
+      const att = await fileToAttachment(file, 'Hồ sơ / ĐKKD');
+      if (replaceAttId) {
+        onChange(attachments.map((item) => (item.id === replaceAttId ? att : item)));
+        showToast(`Đã thay thế tệp bằng bản PDF nén (${formatBytesCompact(workingBlob.size)}).`, 'success');
+      } else {
+        if (remainingSlots <= 0) {
+          showToast(`Hợp đồng đã đủ ${MAX_ATTACHMENTS_PER_RECORD} chứng từ. Hãy tải file PDF về máy.`, 'warning');
+          return;
+        }
+        onChange([...attachments, att]);
+        showToast(`Đã đính kèm ${fileName} (${formatBytesCompact(workingBlob.size)}) vào hợp đồng.`, 'success');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể đính kèm file PDF.',
+        'error'
+      );
+    } finally {
+      setCompressing(false);
+    }
+  };
+
+  // #112 — Compress PDF to < 1 MB / < 2 MB / < 135 KB
+  const resolveCompressTargetBytes = (preset: '1mb' | '2mb' | '135kb') => {
+    if (preset === '2mb') return Math.round(1.92 * 1024 * 1024);
+    if (preset === '135kb') return 135 * 1024;
+    return Math.round(0.95 * 1024 * 1024);
+  };
+
+  const handleRunCompressPdf = async (
+    source: File | string,
+    fileName?: string,
+    sourceAttId?: string | null
+  ) => {
+    if (compressWorking) return;
+    setCompressWorking(true);
+    setCompressResult(null);
+    setCompressSourceAttId(sourceAttId || null);
+    setCompressProgress('Đang đọc cấu trúc file PDF...');
+    try {
+      const targetBytes = resolveCompressTargetBytes(compressTargetPreset);
+      const res = await compressPdfToTargetSize(source, {
+        targetMaxBytes: targetBytes,
+        fileName,
+        onProgress: (msg) => setCompressProgress(msg),
+      });
+      setCompressResult(res);
+      const savedPct =
+        res.originalBytes > 0
+          ? Math.max(0, Math.round((1 - res.compressedBytes / res.originalBytes) * 100))
+          : 0;
+      showToast(
+        `Đã nén PDF: ${formatBytesCompact(res.originalBytes)} → ${formatBytesCompact(res.compressedBytes)}${
+          savedPct > 0 ? ` (-${savedPct}%)` : ''
+        }`,
+        res.reachedTarget ? 'success' : 'warning'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể nén file PDF này.',
+        'error'
+      );
+    } finally {
+      setCompressWorking(false);
+      setCompressProgress('');
+    }
+  };
+
   return (
     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
@@ -425,9 +605,305 @@ export const AttachmentsEditor: React.FC<AttachmentsEditorProps> = ({
               <Link2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
               <span>Gắn Link</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowMergePdfPanel((v) => !v);
+                setShowCompressPdfPanel(false);
+              }}
+              className={`min-h-[44px] sm:min-h-[34px] px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                showMergePdfPanel
+                  ? 'bg-violet-600 text-white border-violet-700'
+                  : 'bg-violet-50 hover:bg-violet-100 text-violet-800 border-violet-200'
+              }`}
+              title="Ghép nhiều ảnh CCCD / GPKD thành 1 file PDF chuẩn A4"
+            >
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span>Ghép PDF A4</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowCompressPdfPanel((v) => !v);
+                setShowMergePdfPanel(false);
+              }}
+              className={`min-h-[44px] sm:min-h-[34px] px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                showCompressPdfPanel
+                  ? 'bg-amber-600 text-white border-amber-700'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+              }`}
+              title="Nén file PDF hồ sơ xuống dưới 1MB / 2MB để nộp OneBSS"
+            >
+              <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Nén PDF</span>
+            </button>
           </div>
         )}
       </div>
+
+      {/* #101 — Inline A4 PDF Image Merger Panel */}
+      {showMergePdfPanel && !readOnly && (
+        <div className="p-3 rounded-xl bg-violet-50/80 border border-violet-200 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-violet-900">
+              <Layers className="w-4 h-4 text-violet-600 shrink-0" />
+              <span>Ghép nhiều ảnh chụp CCCD / GPKD thành 1 file PDF chuẩn A4</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMergePdfPanel(false)}
+              className="p-1 rounded-md text-violet-500 hover:bg-violet-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-violet-200 bg-white p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setMergeLayout('two_per_page')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+                  mergeLayout === 'two_per_page'
+                    ? 'bg-violet-600 text-white'
+                    : 'text-slate-600 hover:bg-violet-50'
+                }`}
+              >
+                2 ảnh / trang (CCCD 2 mặt)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMergeLayout('one_per_page')}
+                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+                  mergeLayout === 'one_per_page'
+                    ? 'bg-violet-600 text-white'
+                    : 'text-slate-600 hover:bg-violet-50'
+                }`}
+              >
+                1 ảnh / trang (GPKD / HĐ)
+              </button>
+            </div>
+
+            {imageAttachments.length > 0 && (
+              <button
+                type="button"
+                disabled={mergeWorking}
+                onClick={() => void handleRunMergeImagesToPdf(null)}
+                className="h-8 px-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {mergeWorking ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Layers className="w-3.5 h-3.5" />
+                )}
+                <span>Ghép {imageAttachments.length} ảnh đã đính kèm</span>
+              </button>
+            )}
+
+            <label
+              className={`h-8 px-3 rounded-lg bg-white hover:bg-violet-50 text-violet-800 border border-violet-300 text-[11px] font-bold inline-flex items-center gap-1.5 select-none ${
+                mergeWorking ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Chọn nhiều ảnh từ máy → PDF A4</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={mergeWorking}
+                className="sr-only"
+                onChange={(e) => {
+                  const files = e.target.files;
+                  if (files && files.length > 0) {
+                    void handleRunMergeImagesToPdf(files);
+                  }
+                  e.currentTarget.value = '';
+                }}
+              />
+            </label>
+          </div>
+
+          {mergeResult && (
+            <div className="p-2.5 rounded-lg bg-white border border-violet-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 text-[11px]">
+                <div className="font-bold text-slate-800 truncate">{mergeResult.fileName}</div>
+                <div className="text-slate-500">
+                  {mergeResult.pageCount} trang A4 · Dung lượng:{' '}
+                  <strong className="text-violet-700">
+                    {formatBytesCompact(mergeResult.sizeBytes)}
+                  </strong>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => triggerBlobDownload(mergeResult.blob, mergeResult.fileName)}
+                  className="h-7 px-2.5 rounded-md bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Tải PDF A4</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={compressing}
+                  onClick={() => void handleAttachPdfBlob(mergeResult.blob, mergeResult.fileName)}
+                  className="h-7 px-2.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <Paperclip className="w-3 h-3" />
+                  <span>Đính kèm HĐ</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* #112 — Inline PDF Compressor Panel (<1MB / <2MB / <135KB) */}
+      {showCompressPdfPanel && !readOnly && (
+        <div className="p-3 rounded-xl bg-amber-50/85 border border-amber-200 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+              <Minimize2 className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Nén file PDF hồ sơ ngay trên máy (chuẩn nộp OneBSS / Cổng Thuế)</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCompressPdfPanel(false)}
+              className="p-1 rounded-md text-amber-600 hover:bg-amber-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-amber-200 bg-white p-0.5 text-[11px]">
+              {(
+                [
+                  { id: '1mb', label: 'Dưới 1 MB (OneBSS)' },
+                  { id: '2mb', label: 'Dưới 2 MB (Nét cao)' },
+                  { id: '135kb', label: 'Dưới 135 KB (Đính kèm app)' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCompressTargetPreset(opt.id)}
+                  className={`px-2 py-1 rounded-md font-semibold transition cursor-pointer ${
+                    compressTargetPreset === opt.id
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-600 hover:bg-amber-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <label
+              className={`h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 select-none ${
+                compressWorking ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+              }`}
+            >
+              {compressWorking ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
+              <span>{compressWorking ? 'Đang nén...' : 'Chọn file PDF từ máy'}</span>
+              <input
+                type="file"
+                accept="application/pdf,.pdf"
+                disabled={compressWorking}
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleRunCompressPdf(f, f.name, null);
+                  e.currentTarget.value = '';
+                }}
+              />
+            </label>
+          </div>
+
+          {pdfAttachments.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-amber-800 font-semibold">Hoặc nén nhanh PDF đã đính kèm:</span>
+              {pdfAttachments.map((att) => (
+                <button
+                  key={att.id}
+                  type="button"
+                  disabled={compressWorking}
+                  onClick={() => void handleRunCompressPdf(att.url, att.name, att.id)}
+                  className="px-2 py-1 rounded-md bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {att.name} ({formatBytesCompact(att.sizeBytes)})
+                </button>
+              ))}
+            </div>
+          )}
+
+          {compressWorking && compressProgress && (
+            <div className="text-[11px] font-semibold text-amber-800 flex items-center gap-1.5">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span>{compressProgress}</span>
+            </div>
+          )}
+
+          {compressResult && (
+            <div className="p-2.5 rounded-lg bg-white border border-amber-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 text-[11px]">
+                <div className="font-bold text-slate-800 truncate">{compressResult.fileName}</div>
+                <div className="text-slate-600 tabular-nums">
+                  {compressResult.pageCount} trang ·{' '}
+                  <span className="line-through text-slate-400">
+                    {formatBytesCompact(compressResult.originalBytes)}
+                  </span>{' '}
+                  →{' '}
+                  <strong className="text-emerald-700">
+                    {formatBytesCompact(compressResult.compressedBytes)}
+                  </strong>
+                  {compressResult.originalBytes > compressResult.compressedBytes && (
+                    <span className="ml-1 text-emerald-700 font-bold">
+                      (-
+                      {Math.round(
+                        (1 - compressResult.compressedBytes / compressResult.originalBytes) * 100
+                      )}
+                      %)
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => triggerBlobDownload(compressResult.blob, compressResult.fileName)}
+                  className="h-7 px-2.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Tải PDF đã nén</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={compressing}
+                  onClick={() =>
+                    void handleAttachPdfBlob(
+                      compressResult.blob,
+                      compressResult.fileName,
+                      compressSourceAttId
+                    )
+                  }
+                  className="h-7 px-2.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <Paperclip className="w-3 h-3" />
+                  <span>{compressSourceAttId ? 'Thay thế file' : 'Đính kèm HĐ'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {showLinkForm && !readOnly && (
         <div className="p-2.5 rounded-xl bg-white border border-indigo-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">

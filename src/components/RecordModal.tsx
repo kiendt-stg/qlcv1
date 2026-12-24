@@ -51,6 +51,7 @@ import {
   CustomerDirectoryItem,
   SavedCustomerEntry,
   ToastType,
+  TokenInventoryItem,
 } from '../types';
 import {
   DEFAULT_TAX_RATE_PCT,
@@ -215,8 +216,14 @@ interface RecordModalProps {
     customerLat?: number;
     customerLng?: number;
     customerLocationNote?: string;
+    onebssCustomerCode?: string;
     attachments: ContractAttachment[];
   }) => Promise<void> | void;
+  tokenInventory?: TokenInventoryItem[];
+  onIssueTokenFromInventory?: (
+    tokenId: string,
+    info: { customerName: string; taxId: string; contractId?: string }
+  ) => Promise<void> | void;
   autoOpenCamera?: boolean;
   onAutoOpenCameraConsumed?: () => void;
   showToast: (msg: string, type?: ToastType) => void;
@@ -245,6 +252,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   onOpenCustomOption,
   onQuickAddService,
   onLinkCustomer,
+  tokenInventory = [],
+  onIssueTokenFromInventory,
   autoOpenCamera = false,
   onAutoOpenCameraConsumed,
   showToast,
@@ -254,6 +263,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [docStatus, setDocStatus] = useState('Đủ hồ sơ');
   const [paymentCode, setPaymentCode] = useState('');
   const [subscriberCode, setSubscriberCode] = useState('');
+  const [onebssTransactionCode, setOnebssTransactionCode] = useState('');
+  const [onebssCustomerCode, setOnebssCustomerCode] = useState('');
+  const [selectedInventoryTokenId, setSelectedInventoryTokenId] = useState('');
   const [taxId, setTaxId] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
@@ -455,11 +467,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setDocStatus(editingRecord.docStatus || docStatuses[0] || 'Đủ hồ sơ');
       setPaymentCode(editingRecord.paymentCode || '');
       setSubscriberCode(editingRecord.subscriberCode || '');
+      setOnebssTransactionCode(editingRecord.onebssTransactionCode || '');
+      setSelectedInventoryTokenId('');
       setSelectedServices(parseRecordServices(editingRecord));
       const cleanTax = String(editingRecord.taxId || '').trim().toLowerCase();
       const found = cleanTax
         ? customerDirectory.find((c) => c.taxId && c.taxId.toLowerCase() === cleanTax)
         : null;
+      setOnebssCustomerCode(editingRecord.onebssCustomerCode || found?.onebssCustomerCode || '');
 
       setTaxId(editingRecord.taxId || '');
       setCustomerName(editingRecord.customerName || '');
@@ -616,6 +631,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setDocStatus(docStatuses[0] || 'Đủ hồ sơ');
       setPaymentCode(prefillInvoice.customerCode || '');
       setSubscriberCode('');
+      setOnebssTransactionCode('');
+      setOnebssCustomerCode(found?.onebssCustomerCode || '');
+      setSelectedInventoryTokenId('');
       setTaxId(prefillInvoice.taxId || '');
       setCustomerName(prefillInvoice.customerName || found?.customerName || '');
       const invAddr = prefillInvoice.customerAddress || found?.customerAddress || '';
@@ -960,6 +978,9 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setDocStatus(docStatuses[0] || 'Đủ hồ sơ');
       setPaymentCode('');
       setSubscriberCode('');
+      setOnebssTransactionCode('');
+      setOnebssCustomerCode(prefillCustomer?.onebssCustomerCode || '');
+      setSelectedInventoryTokenId('');
       setTaxId(prefillCustomer?.taxId || '');
       setCustomerName(prefillCustomer?.customerName || '');
       const nextAddr = prefillCustomer?.customerAddress || '';
@@ -2419,6 +2440,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       docStatus,
       paymentCode: paymentCode.trim(),
       subscriberCode: subscriberCode.trim(),
+      ...(onebssTransactionCode.trim()
+        ? { onebssTransactionCode: onebssTransactionCode.trim() }
+        : {}),
+      ...(onebssCustomerCode.trim()
+        ? { onebssCustomerCode: onebssCustomerCode.trim() }
+        : {}),
       services: [...selectedServices],
       service: selectedServices.join(', '),
       taxId: taxId.trim(),
@@ -3508,6 +3535,32 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     />
                   </div>
 
+                  <div className="col-span-1 sm:col-span-3">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                      Mã giao dịch OneBSS <span className="text-[10px] text-slate-400 font-normal">(MA_GD)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={onebssTransactionCode}
+                      onChange={(e) => setOnebssTransactionCode(e.target.value)}
+                      placeholder="VD: HCM-LD/00981234"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-mono"
+                    />
+                  </div>
+
+                  <div className="col-span-1 sm:col-span-3">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">
+                      Mã KH OneBSS <span className="text-[10px] text-slate-400 font-normal">(MA_KH)</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={onebssCustomerCode}
+                      onChange={(e) => setOnebssCustomerCode(e.target.value)}
+                      placeholder="VD: STG-00012456"
+                      className="w-full h-10 sm:h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-mono"
+                    />
+                  </div>
+
                   <div className="col-span-2 sm:col-span-2">
                     <div className="flex items-center justify-between mb-0.5">
                       <label className="block text-[11px] font-semibold text-slate-700">Trạng thái HS</label>
@@ -4419,10 +4472,64 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       <input
                         type="text"
                         value={serviceSerial}
-                        onChange={(e) => setServiceSerial(e.target.value)}
+                        onChange={(e) => {
+                          setServiceSerial(e.target.value);
+                          setSelectedInventoryTokenId('');
+                        }}
                         placeholder="VD: VNPT-CA-54018293..."
                         className="w-full h-9 sm:h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-mono"
                       />
+                      {tokenInventory.some((t) => t.status === 'IN_STOCK') && (
+                        <select
+                          value={selectedInventoryTokenId}
+                          onChange={(e) => {
+                            const tokId = e.target.value;
+                            setSelectedInventoryTokenId(tokId);
+                            const foundTok = tokenInventory.find((t) => t.id === tokId);
+                            if (foundTok) {
+                              setServiceSerial(foundTok.serial);
+                              if (onIssueTokenFromInventory) {
+                                void onIssueTokenFromInventory(foundTok.id, {
+                                  customerName: customerName.trim(),
+                                  taxId: taxId.trim(),
+                                  contractId: editingRecord?.id,
+                                });
+                              }
+                              showToast(
+                                `Đã chọn ${
+                                  foundTok.deviceType === 'USB_TOKEN'
+                                    ? 'USB Token'
+                                    : foundTok.deviceType === 'SIM_CA'
+                                    ? 'SIM CA'
+                                    : foundTok.deviceType === 'SMART_CA_CARD'
+                                    ? 'Thẻ SmartCA'
+                                    : 'Thiết bị'
+                                } (${foundTok.serial}) từ kho ứng thị trường.`,
+                                'success'
+                              );
+                            }
+                          }}
+                          className="mt-1 w-full h-7 px-2 rounded-md border border-emerald-200 bg-emerald-50/70 text-[11px] font-semibold text-emerald-900"
+                        >
+                          <option value="">
+                            -- Chọn từ kho ứng ({tokenInventory.filter((t) => t.status === 'IN_STOCK').length} còn tồn) --
+                          </option>
+                          {tokenInventory
+                            .filter((t) => t.status === 'IN_STOCK')
+                            .map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.deviceType === 'USB_TOKEN'
+                                  ? 'USB Token'
+                                  : t.deviceType === 'SIM_CA'
+                                  ? 'SIM CA'
+                                  : t.deviceType === 'SMART_CA_CARD'
+                                  ? 'Thẻ SmartCA'
+                                  : 'Thiết bị'}{' '}
+                                · {t.serial}
+                              </option>
+                            ))}
+                        </select>
+                      )}
                     </div>
 
                     <div>

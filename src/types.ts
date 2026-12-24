@@ -62,9 +62,30 @@ export interface ContractRecord {
   serviceAccount?: string;
   servicePassword?: string;
   servicePortalUrl?: string;
+  onebssTransactionCode?: string;
+  onebssCustomerCode?: string;
   preferredTemplateId?: string;
   attachments?: ContractAttachment[];
   updatedAt?: string;
+}
+
+export type TokenDeviceType = 'USB_TOKEN' | 'SIM_CA' | 'SMART_CA_CARD' | 'OTHER';
+export type TokenInventoryStatus = 'IN_STOCK' | 'ISSUED' | 'WARRANTY' | 'RETURNED';
+
+export interface TokenInventoryItem {
+  id: string;
+  serial: string;
+  deviceType: TokenDeviceType;
+  label?: string;
+  status: TokenInventoryStatus;
+  receivedDate: string;
+  issuedDate?: string;
+  returnedDate?: string;
+  customerName?: string;
+  customerTaxId?: string;
+  contractId?: string;
+  note?: string;
+  updatedAt: string;
 }
 
 export interface TrashedContractRecord {
@@ -132,6 +153,7 @@ export interface UserAccountData extends UserProfile {
   records: ContractRecord[];
   trashedRecords?: TrashedContractRecord[];
   savedCustomers?: SavedCustomerEntry[];
+  tokenInventory?: TokenInventoryItem[];
   pairedTelegramChats?: PairedTelegramChatEntry[];
   services: string[];
   docStatuses: string[];
@@ -269,6 +291,7 @@ export interface SavedCustomerEntry {
   customerLat?: number;
   customerLng?: number;
   customerLocationNote?: string;
+  onebssCustomerCode?: string;
   note?: string;
   attachments?: ContractAttachment[];
   createdAt: string;
@@ -302,6 +325,7 @@ export interface CustomerDirectoryItem {
   customerLat?: number;
   customerLng?: number;
   customerLocationNote?: string;
+  onebssCustomerCode?: string;
   note?: string;
   contractCount: number;
   lastDate: string;

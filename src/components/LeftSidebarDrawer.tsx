@@ -32,6 +32,7 @@ import {
   Pencil,
   PieChart,
   PlusCircle,
+  Puzzle,
   ReceiptText,
   RefreshCw,
   RotateCcw,
@@ -105,6 +106,10 @@ interface LeftSidebarDrawerProps {
   onOpenNewRecord: () => void;
   onTriggerQuickInvoiceImport: () => void;
   onOpenCustomerDirectory: () => void;
+  onOpenTokenInventory?: () => void;
+  tokenInStockCount?: number;
+  onOpenOneBssExtension?: () => void;
+  oneBssExtensionConnected?: boolean;
   onOpenDebtModal: () => void;
   onOpenRenewalModal: () => void;
   onOpenPayslipModal: () => void;
@@ -174,6 +179,10 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
   onOpenNewRecord,
   onTriggerQuickInvoiceImport,
   onOpenCustomerDirectory,
+  onOpenTokenInventory,
+  tokenInStockCount = 0,
+  onOpenOneBssExtension,
+  oneBssExtensionConnected = false,
   onOpenDebtModal,
   onOpenRenewalModal,
   onOpenPayslipModal,
@@ -942,6 +951,41 @@ export const LeftSidebarDrawer: React.FC<LeftSidebarDrawerProps> = ({
                     <Contact className="w-3.5 h-3.5 text-[#005aab] shrink-0" />
                     <span className="truncate">Danh bạ KH</span>
                   </button>
+                  {onOpenTokenInventory && (
+                    <button
+                      type="button"
+                      onClick={() => runAction(onOpenTokenInventory)}
+                      className="h-8 px-2 rounded-md bg-white border border-slate-200 hover:bg-emerald-50 text-[11px] font-medium flex items-center justify-between gap-1 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <KeyRound className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span className="truncate">Kho Token</span>
+                      </span>
+                      {tokenInStockCount > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold tabular-nums shrink-0">
+                          {tokenInStockCount}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {onOpenOneBssExtension && (
+                    <button
+                      type="button"
+                      onClick={() => runAction(onOpenOneBssExtension)}
+                      className="h-8 px-2 rounded-md bg-white border border-slate-200 hover:bg-indigo-50 text-[11px] font-medium flex items-center justify-between gap-1 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Puzzle className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                        <span className="truncate">Ext OneBSS</span>
+                      </span>
+                      {oneBssExtensionConnected && (
+                        <span
+                          className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                          title="Extension đã kết nối"
+                        />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => runAction(onOpenDriveModal)}

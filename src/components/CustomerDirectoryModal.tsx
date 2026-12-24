@@ -82,6 +82,7 @@ export interface SaveCustomerDirectoryPayload {
   customerLat?: number;
   customerLng?: number;
   customerLocationNote?: string;
+  onebssCustomerCode?: string;
   note?: string;
   attachments: ContractAttachment[];
 }

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Copy,
   Edit3,
   ExternalLink,
@@ -11,11 +12,14 @@ import {
   EyeOff,
   FileSignature,
   FileText,
+  FolderArchive,
   KeyRound,
+  Loader2,
   Lock,
   MapPin,
   Navigation,
   Paperclip,
+  Puzzle,
   QrCode,
   Trash2,
   X,
@@ -63,6 +67,8 @@ interface ContractDetailDrawerProps {
     field:
       | 'docStatus'
       | 'contractNumber'
+      | 'onebssTransactionCode'
+      | 'onebssCustomerCode'
       | 'invoiceDate'
       | 'invoiceNo'
       | 'paymentDate'
@@ -76,6 +82,9 @@ interface ContractDetailDrawerProps {
   onOpenQr: (rec: ContractRecord) => void;
   onOpenPaymentNotice: (rec: ContractRecord) => void;
   onOpenWordExport: (rec: ContractRecord) => void;
+  onOpenOneBssRelay?: (rec: ContractRecord) => void;
+  onOpenOneBssExtension?: (rec: ContractRecord) => void;
+  onExportFullZipBundle?: (rec: ContractRecord) => Promise<void> | void;
   onOpenAttachments: (rec: ContractRecord) => void;
   onDeleteRecord: (rec: ContractRecord) => void;
   resolvedCustomerGeo?: { lat?: number; lng?: number; note?: string };
@@ -100,12 +109,18 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   onOpenQr,
   onOpenPaymentNotice,
   onOpenWordExport,
+  onOpenOneBssRelay,
+  onOpenOneBssExtension,
+  onExportFullZipBundle,
   onOpenAttachments,
   onDeleteRecord,
   resolvedCustomerGeo,
   showToast,
 }) => {
   const [contractNumberDraft, setContractNumberDraft] = useState('');
+  const [maGdDraft, setMaGdDraft] = useState('');
+  const [maKhDraft, setMaKhDraft] = useState('');
+  const [exportingZip, setExportingZip] = useState(false);
   const [invoiceDateDraft, setInvoiceDateDraft] = useState('');
   const [invoiceNoDraft, setInvoiceNoDraft] = useState('');
   const [paymentDateDraft, setPaymentDateDraft] = useState('');
@@ -116,6 +131,8 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   useEffect(() => {
     if (!record) return;
     setContractNumberDraft(record.contractNumber || '');
+    setMaGdDraft(record.onebssTransactionCode || '');
+    setMaKhDraft(record.onebssCustomerCode || '');
     setInvoiceDateDraft(record.invoiceDate ? formatDateVN(record.invoiceDate) : '');
     setInvoiceNoDraft(record.invoiceNo || '');
     setPaymentDateDraft(record.paymentDate ? formatDateVN(record.paymentDate) : '');
@@ -342,6 +359,12 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               {record.taxId && <span>MST: {record.taxId}</span>}
               {record.subscriberCode && <span>TB: {record.subscriberCode}</span>}
               {record.paymentCode && <span>TT: {record.paymentCode}</span>}
+              {record.onebssTransactionCode && (
+                <span className="text-[#005aab] font-bold">GD: {record.onebssTransactionCode}</span>
+              )}
+              {record.onebssCustomerCode && (
+                <span className="text-indigo-700 font-bold">KH: {record.onebssCustomerCode}</span>
+              )}
             </div>
           </div>
 
@@ -403,6 +426,55 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
               <FileSignature className="w-3.5 h-3.5" />
               <span>Xuất Word (.docx)</span>
             </button>
+
+            {onExportFullZipBundle && (
+              <button
+                type="button"
+                disabled={exportingZip}
+                onClick={async () => {
+                  if (exportingZip) return;
+                  setExportingZip(true);
+                  try {
+                    await onExportFullZipBundle(record);
+                  } finally {
+                    setExportingZip(false);
+                  }
+                }}
+                className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                title="Đóng gói 1 chạm (.zip): Hợp đồng + Biên bản bàn giao + Giấy báo phí VietQR + Chứng từ"
+              >
+                {exportingZip ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FolderArchive className="w-3.5 h-3.5" />
+                )}
+                <span>{exportingZip ? 'Đang tạo .ZIP...' : 'Trọn bộ .ZIP'}</span>
+              </button>
+            )}
+
+            {onOpenOneBssRelay && (
+              <button
+                type="button"
+                onClick={() => onOpenOneBssRelay(record)}
+                className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-md bg-sky-50 hover:bg-sky-100 text-[#005aab] border border-sky-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                title="Mở thanh Copy tuần tự từng ô cho OneBSS (hỗ trợ tách cửa sổ nổi trên tab OneBSS)"
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                <span>Copy OneBSS</span>
+              </button>
+            )}
+
+            {onOpenOneBssExtension && (
+              <button
+                type="button"
+                onClick={() => onOpenOneBssExtension(record)}
+                className="h-9 sm:h-8 px-3 rounded-lg sm:rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                title="Đẩy dữ liệu hợp đồng sang Chrome/Edge Extension để tự điền Form OneBSS 1 chạm"
+              >
+                <Puzzle className="w-3.5 h-3.5" />
+                <span>Auto-Fill OneBSS</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -544,6 +616,70 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
                     }
                   }}
                   className="w-full h-10 sm:h-8 px-2.5 rounded-lg sm:rounded-md border border-slate-300 text-xs tabular-nums"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="block text-[11px] font-medium text-slate-500">
+                    Mã giao dịch (MA_GD)
+                  </label>
+                  {maGdDraft.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void copyQuickText(maGdDraft.trim(), 'Mã giao dịch (MA_GD)')}
+                      className="text-[10.5px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Copy className="w-2.5 h-2.5" />
+                      <span>Copy</span>
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={maGdDraft}
+                  disabled={locked}
+                  placeholder="VD: HCM-LD/00981234"
+                  onChange={(e) => setMaGdDraft(e.target.value)}
+                  onBlur={() => {
+                    const current = (record.onebssTransactionCode || '').trim();
+                    if (maGdDraft.trim() !== current) {
+                      void onInlineFieldUpdate(record.id, 'onebssTransactionCode', maGdDraft.trim());
+                    }
+                  }}
+                  className="w-full h-10 sm:h-8 px-2.5 rounded-lg sm:rounded-md border border-slate-300 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="block text-[11px] font-medium text-slate-500">
+                    Mã KH OneBSS (MA_KH)
+                  </label>
+                  {maKhDraft.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void copyQuickText(maKhDraft.trim(), 'Mã KH OneBSS (MA_KH)')}
+                      className="text-[10.5px] font-semibold text-[#005aab] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Copy className="w-2.5 h-2.5" />
+                      <span>Copy</span>
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={maKhDraft}
+                  disabled={locked}
+                  placeholder="VD: STG-00012456"
+                  onChange={(e) => setMaKhDraft(e.target.value)}
+                  onBlur={() => {
+                    const current = (record.onebssCustomerCode || '').trim();
+                    if (maKhDraft.trim() !== current) {
+                      void onInlineFieldUpdate(record.id, 'onebssCustomerCode', maKhDraft.trim());
+                    }
+                  }}
+                  className="w-full h-10 sm:h-8 px-2.5 rounded-lg sm:rounded-md border border-slate-300 text-xs font-mono"
                 />
               </div>
             </div>

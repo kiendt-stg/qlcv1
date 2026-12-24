@@ -670,6 +670,7 @@ export function buildCustomerDirectory(
         customerLat: typeof sc.customerLat === 'number' && Number.isFinite(sc.customerLat) ? sc.customerLat : undefined,
         customerLng: typeof sc.customerLng === 'number' && Number.isFinite(sc.customerLng) ? sc.customerLng : undefined,
         customerLocationNote: sc.customerLocationNote?.trim() || undefined,
+        onebssCustomerCode: sc.onebssCustomerCode?.trim() || undefined,
         note: sc.note?.trim() || undefined,
         contractCount: 0,
         lastDate,
@@ -754,6 +755,9 @@ export function buildCustomerDirectory(
       if (sc.customerLocationNote?.trim() && !existing.customerLocationNote) {
         existing.customerLocationNote = sc.customerLocationNote.trim();
       }
+      if (sc.onebssCustomerCode?.trim() && !existing.onebssCustomerCode) {
+        existing.onebssCustomerCode = sc.onebssCustomerCode.trim();
+      }
       if (sc.note?.trim() && !existing.note) {
         existing.note = sc.note.trim();
       }
@@ -804,6 +808,7 @@ export function buildCustomerDirectory(
         customerLat: typeof r.customerLat === 'number' && Number.isFinite(r.customerLat) ? r.customerLat : undefined,
         customerLng: typeof r.customerLng === 'number' && Number.isFinite(r.customerLng) ? r.customerLng : undefined,
         customerLocationNote: r.customerLocationNote?.trim() || undefined,
+        onebssCustomerCode: r.onebssCustomerCode?.trim() || undefined,
         contractCount: 1,
         lastDate: r.contractDate || '',
         lastServices: svcs,
@@ -891,6 +896,12 @@ export function buildCustomerDirectory(
         (!existing.customerLocationNote || (r.contractDate || '') >= existing.lastDate)
       ) {
         existing.customerLocationNote = r.customerLocationNote.trim();
+      }
+      if (
+        r.onebssCustomerCode?.trim() &&
+        (!existing.onebssCustomerCode || (r.contractDate || '') >= existing.lastDate)
+      ) {
+        existing.onebssCustomerCode = r.onebssCustomerCode.trim();
       }
       if ((r.contractDate || '') >= existing.lastDate) {
         existing.lastDate = r.contractDate || '';
