@@ -167,6 +167,11 @@ export interface DraftConversionPrefill {
   invoiceNo?: string;
   invoiceDate?: string;
   note?: string;
+  sourceBadge?: string;
+  onebssTransactionCode?: string;
+  onebssCustomerCode?: string;
+  serviceSerial?: string;
+  serviceAccount?: string;
 }
 
 interface RecordModalProps {
@@ -760,6 +765,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setDocStatus(docStatuses[0] || 'Đủ hồ sơ');
       setPaymentCode(prefillDraft.paymentCode || '');
       setSubscriberCode(prefillDraft.subscriberCode || '');
+      setOnebssTransactionCode(prefillDraft.onebssTransactionCode || '');
+      setOnebssCustomerCode(prefillDraft.onebssCustomerCode || found?.onebssCustomerCode || '');
       setTaxId(prefillDraft.taxId || found?.taxId || '');
       setCustomerName(prefillDraft.customerName || found?.customerName || '');
       const nextAddr = prefillDraft.customerAddress || found?.customerAddress || '';
@@ -808,12 +815,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setGpsCoordInput(
         hasValidCoordinates(draftLat, draftLng) ? formatCoordinates(draftLat, draftLng) : ''
       );
-      setServiceSerial('');
-      setServiceAccount('');
+      setServiceSerial(prefillDraft.serviceSerial || '');
+      setServiceAccount(prefillDraft.serviceAccount || '');
       setServicePassword('');
       setServicePortalUrl('');
       setShowServicePassword(false);
-      setShowHandoverVault(false);
+      setShowHandoverVault(Boolean(prefillDraft.serviceSerial || prefillDraft.serviceAccount));
       manualContractNumberRef.current = Boolean(prefillDraft.contractNumber?.trim());
       setShowLegalDetails(
         Boolean(
@@ -2706,7 +2713,18 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                 <div className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
                   <FileSignature className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span className="truncate">
-                    Đang chốt từ HĐ đi ký trước <strong>{prefillDraft.displayName || prefillDraft.customerName}</strong> — kiểm tra phí &amp; dịch vụ rồi bấm <strong>Lưu Công Việc</strong>.
+                    {prefillDraft.sourceBadge ? (
+                      <>
+                        Đã tự nạp từ <strong>{prefillDraft.sourceBadge}</strong>:{' '}
+                        <strong>{prefillDraft.displayName || prefillDraft.customerName}</strong> — kiểm tra phí &amp; dịch vụ rồi bấm{' '}
+                        <strong>Lưu Công Việc</strong> (hoặc <strong>Lưu &amp; Xuất Word</strong>).
+                      </>
+                    ) : (
+                      <>
+                        Đang chốt từ HĐ đi ký trước <strong>{prefillDraft.displayName || prefillDraft.customerName}</strong> — kiểm tra phí &amp; dịch vụ rồi bấm{' '}
+                        <strong>Lưu Công Việc</strong>.
+                      </>
+                    )}
                   </span>
                 </div>
               )}

@@ -73,8 +73,13 @@ import { DraftInvoiceView } from './components/DraftInvoiceView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { runPreCloseAudit } from './utils/preCloseAudit';
 import {
+  buildContractRecordFromOneBssDraft,
+  convertOneBssRecordedDraftToPrefill,
   OneBssCapturedCodes,
+  OneBssRecordedDraft,
+  parseOneBssDraftClipboardPacket,
   pingOneBssExtension,
+  requestRecordedDraftFromOneBssExtension,
   subscribeOneBssExtensionBridge,
 } from './utils/onebssExtensionBuilder';
 import {
@@ -954,6 +959,7 @@ export default function App() {
   const [oneBssExtConnected, setOneBssExtConnected] = useState(false);
   const [oneBssExtVersion, setOneBssExtVersion] = useState('');
   const [capturedOneBssCodes, setCapturedOneBssCodes] = useState<OneBssCapturedCodes | null>(null);
+  const [recordedOneBssDraft, setRecordedOneBssDraft] = useState<OneBssRecordedDraft | null>(null);
   const [preCloseAuditOpen, setPreCloseAuditOpen] = useState(false);
   const [backupSnapshotModalOpen, setBackupSnapshotModalOpen] = useState(false);
   const [authorModalOpen, setAuthorModalOpen] = useState(false);
@@ -1127,6 +1133,28 @@ export default function App() {
         setOneBssExtModalState((prev) => ({
           open: true,
           recordId: prev.recordId || detailRecordId || oneBssRelayRecordId,
+        }));
+      },
+      onRecordedDraft: (draft) => {
+        const hasUsefulData = Boolean(
+          draft &&
+            (draft.customerName ||
+              draft.subscriberName ||
+              draft.taxId ||
+              draft.docNumber ||
+              draft.subscriberCode ||
+              draft.onebssTransactionCode ||
+              draft.packageName)
+        );
+        if (!hasUsefulData) return;
+        setRecordedOneBssDraft(draft);
+        showToast(
+          `Đã nhận dữ liệu tự ghi nhớ OneBSS (F2 + F3): "${draft.customerName || draft.subscriberName || draft.taxId || 'Khách hàng mới'}" — sẵn sàng tạo công việc & xuất hợp đồng!`,
+          'success'
+        );
+        setOneBssExtModalState((prev) => ({
+          open: true,
+          recordId: prev.recordId,
         }));
       },
     });
@@ -1335,6 +1363,7 @@ export default function App() {
     setOneBssRelayRecordId(null);
     setOneBssExtModalState({ open: false, recordId: null });
     setCapturedOneBssCodes(null);
+    setRecordedOneBssDraft(null);
     setPreCloseAuditOpen(false);
     setBackupSnapshotModalOpen(false);
     setPrefillCustomerForModal(null);
@@ -9867,6 +9896,7 @@ export default function App() {
           extensionConnected={oneBssExtConnected}
           extensionVersion={oneBssExtVersion}
           capturedCodes={capturedOneBssCodes}
+          recordedDraft={recordedOneBssDraft}
           resolveCustomerPhone={resolveCustomerPhone}
           resolveOneBssCustomerCode={(rec) => {
             if (rec.onebssCustomerCode) return rec.onebssCustomerCode;
@@ -9878,6 +9908,59 @@ export default function App() {
           }}
           onSaveOneBssCodes={handleSaveOneBssCodes}
           onClearCapturedCodes={() => setCapturedOneBssCodes(null)}
+          onPullRecordedDraft={() => {
+            requestRecordedDraftFromOneBssExtension();
+            showToast('Đang lấy dữ liệu F2 + F3 mới nhất từ Extension OneBSS...', 'info');
+          }}
+          onImportDraftFromClipboard={async () => {
+            try {
+              const txt = await navigator.clipboard.readText();
+              const parsed = parseOneBssDraftClipboardPacket(txt);
+              if (!parsed) {
+                showToast(
+                  'Clipboard chưa có gói ghi nhớ từ Extension OneBSS. Hãy bấm "Gửi tạo việc & Xuất HĐ" trên OneBSS trước!',
+                  'warning'
+                );
+                return;
+              }
+              setRecordedOneBssDraft(parsed);
+              showToast(
+                `Đã nạp hồ sơ F2 + F3 từ Clipboard: "${parsed.customerName || parsed.subscriberName || parsed.taxId || 'Khách hàng mới'}".`,
+                'success'
+              );
+            } catch {
+              showToast('Trình duyệt chưa cấp quyền đọc Clipboard.', 'warning');
+            }
+          }}
+          onCreateJobFromRecordedDraft={(draft) => {
+            const prefill = convertOneBssRecordedDraftToPrefill(draft, services);
+            setEditingRecord(null);
+            setPrefillCustomerForModal(null);
+            setPrefillInvoiceForModal(null);
+            setPrefillQuoteForModal(null);
+            setPrefillDraftForModal({
+              ...prefill,
+              customerName: prefill.customerName || '',
+              taxId: prefill.taxId || '',
+            });
+            setOneBssExtModalState({ open: false, recordId: null });
+            setRecordModalOpen(true);
+            showToast(
+              `Đã nạp sẵn dữ liệu F2 + F3 của "${prefill.customerName || prefill.taxId || 'Khách hàng'}" vào form Tạo công việc!`,
+              'success'
+            );
+          }}
+          onCreateAndExportWordFromRecordedDraft={async (draft) => {
+            const newRecord = buildContractRecordFromOneBssDraft(
+              draft,
+              services,
+              docStatuses[0] || 'Đủ hồ sơ'
+            );
+            await handleSaveRecord(newRecord, false, { openWordExport: true });
+            setOneBssExtModalState({ open: false, recordId: null });
+            setRecordedOneBssDraft(null);
+          }}
+          onClearRecordedDraft={() => setRecordedOneBssDraft(null)}
           onClose={() => setOneBssExtModalState({ open: false, recordId: null })}
           showToast={showToast}
         />

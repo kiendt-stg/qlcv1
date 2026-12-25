@@ -1,9 +1,11 @@
 import PizZip from 'pizzip';
 import { ContractRecord, UserProfile } from '../types';
-import { formatDateVN, parseRecordServices } from './formatters';
+import { formatDateVN, getTodayISODate, parseRecordServices, parseVNDateInputToISO } from './formatters';
+import { isVnptCaServicesList } from './tokenInventory';
 
-export const ONEBSS_EXTENSION_VERSION = '2.0.0';
+export const ONEBSS_EXTENSION_VERSION = '3.0.0';
 export const ONEBSS_CLIPBOARD_PREFIX = 'VNPT_ONEBSS_JSON::';
+export const ONEBSS_DRAFT_CLIPBOARD_PREFIX = 'VNPT_ONEBSS_DRAFT_JSON::';
 
 export interface OneBssDefaultsConfig {
   caHostUnit: string;
@@ -36,24 +38,24 @@ export interface OneBssExtensionContractPayload {
   contractDate: string; // dd/mm/yyyy
   onebssCustomerCode: string;
   onebssTransactionCode: string;
-  customerCategoryLabel: string; // Doanh nghiệp / Cá nhân / Hộ kinh doanh
+  customerCategoryLabel: string;
   customerName: string;
   customerAddress: string;
-  docTypeLabel: string; // Thẻ căn cước công dân / Giấy phép kinh doanh
-  docNumber: string; // Số giấy tờ *
+  docTypeLabel: string;
+  docNumber: string;
   representativeIdCard: string;
-  representativeIdDate: string; // dd/mm/yyyy -> Ngày cấp *
-  representativeIdPlace: string; // Nơi cấp
-  birthOrFoundDate: string; // dd/mm/yyyy -> Ngày sinh/TL *
+  representativeIdDate: string;
+  representativeIdPlace: string;
+  birthOrFoundDate: string;
   representativeName: string;
   representativeTitle: string;
-  representativeAddress: string; // Địa chỉ NĐD
+  representativeAddress: string;
   customerPhone: string;
   customerEmail: string;
   customerBankName: string;
   customerBankAccount: string;
   taxId: string;
-  marketingChannel: string; // HT tiếp thị *
+  marketingChannel: string;
   nationality: string;
   ethnicity: string;
   note: string;
@@ -69,32 +71,32 @@ export interface OneBssExtensionContractPayload {
   paymentEmail: string;
 
   // --- F3 Thông tin thuê bao (Cột trái) ---
-  onebssServiceGroup: string; // Dịch vụ (VD: An toàn bảo mật thông tin / Dịch vụ CNTT)
-  onebssServiceType: string; // Loại hình (VD: VNPT CA / VNPT Invoice / VNPT BHXH)
-  requestType: string; // Kiểu yêu cầu *
+  onebssServiceGroup: string;
+  onebssServiceType: string;
+  requestType: string;
   service: string;
   packageName: string;
-  cycleMonths: string; // Tháng CK & Số tháng *
+  cycleMonths: string;
   feePreTax: string;
   equipmentFee: string;
   subscriberName: string;
   subscriberAddress: string;
 
   // --- F3 Chi tiết VNPT CA / DVCNTT (Cột phải) ---
-  subscriberCode: string; // Mã thuê bao *
-  appendixCode: string; // Mã phụ lục *
-  serviceSerial: string; // Certificate Serial Number
-  caHostUnit: string; // Chủ quản * (VD: VNPT-STG, VNPT-CTO)
-  caCertType: string; // Loại chứng thư số *
-  contactPhone: string; // SĐT liên hệ *
-  contactEmail: string; // Email liên hệ *
-  serviceAccount: string; // User name
-  budgetCode: string; // Mã ngân sách
-  caWard: string; // L (Phường/Xã) *
-  caProvince: string; // ST (Tỉnh/Thành phố)
-  caOrgUnit: string; // OU (Đơn vị/Phòng ban trực thuộc)
-  caOrgName: string; // O (Tên tổ chức)
-  caKeyGenMode: string; // Hình thức sinh cặp khóa *
+  subscriberCode: string;
+  appendixCode: string;
+  serviceSerial: string;
+  caHostUnit: string;
+  caCertType: string;
+  contactPhone: string;
+  contactEmail: string;
+  serviceAccount: string;
+  budgetCode: string;
+  caWard: string;
+  caProvince: string;
+  caOrgUnit: string;
+  caOrgName: string;
+  caKeyGenMode: string;
 }
 
 export interface OneBssCapturedCodes {
@@ -108,8 +110,100 @@ export interface OneBssCapturedCodes {
 }
 
 /**
- * Parses a Vietnamese address into ward/commune (L - Phường/Xã) and province/city (ST - Tỉnh/Thành phố).
+ * Full F2 + F3 customer/subscriber/contract draft automatically recorded
+ * by the Chrome/Edge Extension while the user enters data on OneBSS.
  */
+export interface OneBssRecordedDraft {
+  recordedAt: string;
+  sourceUrl?: string;
+  f2CapturedKeys?: string[];
+  f3CapturedKeys?: string[];
+  autoTriggeredBySave?: boolean;
+
+  // F2 Customer & Payment
+  onebssTransactionCode?: string;
+  contractNumber?: string;
+  onebssCustomerCode?: string;
+  contractDate?: string; // dd/mm/yyyy
+  customerCategoryLabel?: string;
+  customerName?: string;
+  customerAddress?: string;
+  docTypeLabel?: string;
+  docNumber?: string;
+  representativeIdDate?: string; // dd/mm/yyyy
+  representativeIdPlace?: string;
+  birthOrFoundDate?: string;
+  representativeName?: string;
+  representativeTitle?: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerBankName?: string;
+  customerBankAccount?: string;
+  taxId?: string;
+  paymentCode?: string;
+  paymentName?: string;
+  paymentAddress?: string;
+  note?: string;
+  totalMoney?: string;
+
+  // F3 Subscriber & VNPT CA
+  onebssServiceGroup?: string;
+  onebssServiceType?: string;
+  requestType?: string;
+  cycleMonths?: string;
+  subscriberName?: string;
+  subscriberAddress?: string;
+  subscriberCode?: string;
+  appendixCode?: string;
+  serviceSerial?: string;
+  caHostUnit?: string;
+  caCertType?: string;
+  packageName?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  serviceAccount?: string;
+  caWard?: string;
+  caProvince?: string;
+  caOrgUnit?: string;
+  caOrgName?: string;
+}
+
+export interface OneBssDraftPrefillPayload {
+  displayName?: string;
+  sourceBadge?: string;
+  contractDate?: string;
+  contractNumber?: string;
+  onebssTransactionCode?: string;
+  onebssCustomerCode?: string;
+  paymentCode?: string;
+  subscriberCode?: string;
+  taxId?: string;
+  customerName?: string;
+  customerAddress?: string;
+  representativeName?: string;
+  representativeTitle?: string;
+  representativeIdCard?: string;
+  representativeIdDate?: string;
+  representativeIdPlace?: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  customerBankAccount?: string;
+  customerBankName?: string;
+  businessLicenseNo?: string;
+  customerCategory?: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL';
+  registrationType?: 'NEW' | 'RENEW';
+  handoverContactPhone?: string;
+  handoverContactEmail?: string;
+  services?: string[];
+  packageName?: string;
+  cycleMonths?: number;
+  feePreTax?: number;
+  equipmentQty?: number;
+  serviceSerial?: string;
+  serviceAccount?: string;
+  note?: string;
+}
+
 export function parseVietnameseAddressParts(address: string): {
   ward: string;
   province: string;
@@ -127,7 +221,10 @@ export function parseVietnameseAddressParts(address: string): {
 
   for (const seg of segments) {
     if (!ward && /^(?:phường|phuong|p\.|xã|xa|x\.|thị\s*trấn|thi\s*tran|tt\.)\s*/i.test(seg)) {
-      ward = seg.replace(/^p\.\s*/i, 'Phường ').replace(/^x\.\s*/i, 'Xã ').replace(/^tt\.\s*/i, 'Thị trấn ');
+      ward = seg
+        .replace(/^p\.\s*/i, 'Phường ')
+        .replace(/^x\.\s*/i, 'Xã ')
+        .replace(/^tt\.\s*/i, 'Thị trấn ');
     }
   }
 
@@ -185,6 +282,256 @@ export function inferOneBssServiceMapping(services: string[]): {
     serviceGroup: 'Dịch vụ CNTT',
     serviceType: services[0] || '',
   };
+}
+
+/**
+ * Reverse-maps OneBSS F3 Loại hình / Dịch vụ dropdown text back to this app's configured services catalog.
+ */
+export function resolveAppServicesFromOneBssDraft(
+  draft: OneBssRecordedDraft,
+  availableServices: string[]
+): string[] {
+  const rawType = (draft.onebssServiceType || '').trim().toLowerCase();
+  const rawGroup = (draft.onebssServiceGroup || '').trim().toLowerCase();
+  const combined = `${rawType} ${rawGroup} ${(draft.packageName || '').toLowerCase()}`.trim();
+
+  const pickByRegex = (regex: RegExp) =>
+    availableServices.find((s) => regex.test(s.toLowerCase()));
+
+  if (/smart[\s-]*ca/.test(combined)) {
+    const m = pickByRegex(/smart[\s-]*ca/);
+    if (m) return [m];
+  }
+  if (/vnpt[\s-]*ca|chữ\s*ký\s*số|chu\s*ky\s*so|pki|token/.test(combined)) {
+    const m = availableServices.find(
+      (s) => !/smart[\s-]*ca/i.test(s) && /vnpt[\s-]*ca|chữ\s*ký\s*số/i.test(s)
+    );
+    if (m) return [m];
+  }
+  if (/invoice|hóa\s*đơn|hoa\s*don/.test(combined)) {
+    const m = pickByRegex(/invoice|hóa\s*đơn/);
+    if (m) return [m];
+  }
+  if (/bhxh|bảo\s*hiểm|bao\s*hiem/.test(combined)) {
+    const m = pickByRegex(/bhxh|bảo\s*hiểm/);
+    if (m) return [m];
+  }
+  if (/econtract|hợp\s*đồng\s*điện\s*tử/.test(combined)) {
+    const m = pickByRegex(/econtract|hợp\s*đồng/);
+    if (m) return [m];
+  }
+  if (/hkd|hộ\s*kinh\s*doanh/.test(combined)) {
+    const m = pickByRegex(/hkd|hộ\s*kinh\s*doanh/);
+    if (m) return [m];
+  }
+  if (/his|y\s*tế/.test(combined)) {
+    const m = pickByRegex(/his|y\s*tế/);
+    if (m) return [m];
+  }
+  if (/edu|giáo\s*dục/.test(combined)) {
+    const m = pickByRegex(/edu|giáo\s*dục/);
+    if (m) return [m];
+  }
+  if (/fiber|internet|ftth|truyền\s*số\s*liệu/.test(combined)) {
+    const m = pickByRegex(/fiber|internet/);
+    if (m) return [m];
+  }
+  if (/cloud|vps|hosting/.test(combined)) {
+    const m = pickByRegex(/cloud|vps|hosting/);
+    if (m) return [m];
+  }
+
+  if (draft.onebssServiceType?.trim()) {
+    return [draft.onebssServiceType.trim()];
+  }
+  return availableServices.length > 0 ? [availableServices[0]] : [];
+}
+
+function parseMoneyString(raw?: string): number {
+  const digits = String(raw || '').replace(/[^\d]/g, '');
+  if (!digits) return 0;
+  const n = Number(digits);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function parseCycleFromDraft(draft: OneBssRecordedDraft): number {
+  const direct = Math.round(Number(String(draft.cycleMonths || '').replace(/[^\d]/g, '')));
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  const pkg = (draft.packageName || '').toLowerCase();
+  const yearMatch = pkg.match(/(\d+)\s*(?:năm|nam)/);
+  if (yearMatch) return Number(yearMatch[1]) * 12;
+  const monthMatch = pkg.match(/(\d+)\s*(?:tháng|thang)/);
+  if (monthMatch) return Number(monthMatch[1]);
+  return 12;
+}
+
+/**
+ * Converts a recorded OneBSS F2+F3 draft into a complete RecordModal DraftConversionPrefill.
+ */
+export function convertOneBssRecordedDraftToPrefill(
+  draft: OneBssRecordedDraft,
+  availableServices: string[]
+): OneBssDraftPrefillPayload {
+  const matchedServices = resolveAppServicesFromOneBssDraft(draft, availableServices);
+  const customerName = (
+    draft.customerName ||
+    draft.paymentName ||
+    draft.subscriberName ||
+    draft.caOrgName ||
+    ''
+  ).trim();
+
+  const addressPartsFallback = [draft.caWard, draft.caProvince].filter(Boolean).join(', ');
+  const customerAddress = (
+    draft.customerAddress ||
+    draft.paymentAddress ||
+    draft.subscriberAddress ||
+    addressPartsFallback
+  ).trim();
+
+  const contractDateISO =
+    (draft.contractDate && parseVNDateInputToISO(draft.contractDate)) || getTodayISODate();
+  const repIdDateISO =
+    (draft.representativeIdDate && parseVNDateInputToISO(draft.representativeIdDate)) || '';
+
+  const docTypeLower = (draft.docTypeLabel || '').toLowerCase();
+  const docNum = (draft.docNumber || '').trim();
+  const isBusinessDoc = /kinh\s*doanh|đkkd|dkkd|gpkd|doanh\s*nghiệp/i.test(docTypeLower);
+
+  const certTypeLower = (draft.caCertType || '').toLowerCase();
+  const catLower = (draft.customerCategoryLabel || '').toLowerCase();
+  let customerCategory: 'ORG' | 'INDIVIDUAL_IN_ORG' | 'INDIVIDUAL' = 'ORG';
+  if (/cá\s*nhân\s*thuộc\s*tổ\s*chức|ca\s*nhan\s*thuoc\s*to\s*chuc/.test(certTypeLower)) {
+    customerCategory = 'INDIVIDUAL_IN_ORG';
+  } else if (/cá\s*nhân|ca\s*nhan/.test(certTypeLower) || (/cá\s*nhân|ca\s*nhan/.test(catLower) && !/doanh\s*nghiệp|tổ\s*chức|hộ\s*kinh\s*doanh/.test(catLower))) {
+    customerCategory = 'INDIVIDUAL';
+  } else {
+    customerCategory = 'ORG';
+  }
+
+  const reqLower = (draft.requestType || '').toLowerCase();
+  const registrationType: 'NEW' | 'RENEW' = /gia\s*hạn|gia\s*han|nâng\s*cấp/.test(reqLower)
+    ? 'RENEW'
+    : 'NEW';
+
+  const primaryPhone = (draft.customerPhone || draft.contactPhone || '').trim();
+  const primaryEmail = (draft.customerEmail || draft.contactEmail || '').trim();
+  const isVnptCa = isVnptCaServicesList(matchedServices);
+  const equipmentQty = isVnptCa && registrationType === 'NEW' ? 1 : 0;
+  const parsedTotalMoney = parseMoneyString(draft.totalMoney);
+
+  return {
+    displayName: customerName || draft.taxId || 'Hồ sơ OneBSS',
+    sourceBadge: 'OneBSS (F2 + F3)',
+    contractDate: contractDateISO,
+    contractNumber: (draft.contractNumber || draft.appendixCode || '').trim(),
+    onebssTransactionCode: (draft.onebssTransactionCode || '').trim(),
+    onebssCustomerCode: (draft.onebssCustomerCode || '').trim(),
+    paymentCode: (draft.paymentCode || '').trim(),
+    subscriberCode: (draft.subscriberCode || '').trim(),
+    taxId: (draft.taxId || '').trim(),
+    customerName,
+    customerAddress,
+    representativeName: (draft.representativeName || '').trim(),
+    representativeTitle: (draft.representativeTitle || '').trim(),
+    representativeIdCard: isBusinessDoc ? '' : docNum,
+    representativeIdDate: repIdDateISO,
+    representativeIdPlace: (draft.representativeIdPlace || '').trim(),
+    customerPhone: primaryPhone,
+    customerEmail: primaryEmail,
+    customerBankAccount: (draft.customerBankAccount || '').trim(),
+    customerBankName: (draft.customerBankName || '').trim(),
+    businessLicenseNo: isBusinessDoc ? docNum : '',
+    customerCategory,
+    registrationType,
+    handoverContactPhone: (draft.contactPhone || primaryPhone).trim(),
+    handoverContactEmail: (draft.contactEmail || primaryEmail).trim(),
+    services: matchedServices,
+    packageName: (draft.packageName || '').trim(),
+    cycleMonths: parseCycleFromDraft(draft),
+    feePreTax: parsedTotalMoney > 0 ? parsedTotalMoney : 0,
+    equipmentQty,
+    serviceSerial: (draft.serviceSerial || '').trim(),
+    serviceAccount: (draft.serviceAccount || '').trim(),
+    note: (draft.note || '').trim(),
+  };
+}
+
+/**
+ * Builds a ready-to-save ContractRecord directly from a recorded OneBSS F2+F3 draft
+ * (for 1-click "Tạo việc & Xuất Hợp đồng Word (.docx) ngay").
+ */
+export function buildContractRecordFromOneBssDraft(
+  draft: OneBssRecordedDraft,
+  availableServices: string[],
+  defaultDocStatus = 'Đủ hồ sơ'
+): ContractRecord {
+  const prefill = convertOneBssRecordedDraftToPrefill(draft, availableServices);
+  const servicesList =
+    prefill.services && prefill.services.length > 0
+      ? prefill.services
+      : availableServices.length > 0
+        ? [availableServices[0]]
+        : ['VNPT-CA (Chữ ký số)'];
+
+  return {
+    id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    contractDate: prefill.contractDate || getTodayISODate(),
+    docStatus: defaultDocStatus,
+    paymentCode: prefill.paymentCode || '',
+    subscriberCode: prefill.subscriberCode || '',
+    services: servicesList,
+    service: servicesList.join(', '),
+    taxId: prefill.taxId || '',
+    customerName: prefill.customerName || 'Khách hàng OneBSS',
+    customerAddress: prefill.customerAddress || undefined,
+    representativeName: prefill.representativeName || undefined,
+    representativeTitle: prefill.representativeTitle || undefined,
+    representativeIdCard: prefill.representativeIdCard || undefined,
+    representativeIdDate: prefill.representativeIdDate || undefined,
+    representativeIdPlace: prefill.representativeIdPlace || undefined,
+    customerPhone: prefill.customerPhone || undefined,
+    customerEmail: prefill.customerEmail || undefined,
+    customerBankAccount: prefill.customerBankAccount || undefined,
+    customerBankName: prefill.customerBankName || undefined,
+    businessLicenseNo: prefill.businessLicenseNo || undefined,
+    contractNumber: prefill.contractNumber || undefined,
+    customerCategory: prefill.customerCategory || 'ORG',
+    registrationType: prefill.registrationType || 'NEW',
+    handoverContactPhone: prefill.handoverContactPhone || undefined,
+    handoverContactEmail: prefill.handoverContactEmail || undefined,
+    cycleMonths: prefill.cycleMonths ?? 12,
+    serviceQty: 1,
+    packageName: prefill.packageName || '',
+    feePreTax: prefill.feePreTax || 0,
+    equipmentFee: 0,
+    equipmentQty: prefill.equipmentQty || 0,
+    invoiceDate: '',
+    invoiceNo: '',
+    paymentDate: '',
+    unitSalaryPct: 10,
+    commissionPct: 0,
+    note: prefill.note || 'Tạo tự động từ dữ liệu ghi nhớ OneBSS (F2 + F3)',
+    serviceSerial: prefill.serviceSerial || undefined,
+    serviceAccount: prefill.serviceAccount || undefined,
+    onebssTransactionCode: prefill.onebssTransactionCode || undefined,
+    onebssCustomerCode: prefill.onebssCustomerCode || undefined,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function parseOneBssDraftClipboardPacket(rawText: string): OneBssRecordedDraft | null {
+  const txt = (rawText || '').trim();
+  if (!txt.startsWith(ONEBSS_DRAFT_CLIPBOARD_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(txt.slice(ONEBSS_DRAFT_CLIPBOARD_PREFIX.length));
+    if (parsed && typeof parsed === 'object') {
+      return parsed as OneBssRecordedDraft;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export function inferCaHostUnitFromProfile(profile?: Partial<UserProfile>): string {
@@ -263,7 +610,6 @@ export function buildExtensionPayloadFromRecord(
     recordId: record.id,
     sentAt: new Date().toISOString(),
 
-    // F2 Customer
     contractNumber: (record.contractNumber || '').trim(),
     contractDate: contractDateVN,
     onebssCustomerCode: (
@@ -294,7 +640,6 @@ export function buildExtensionPayloadFromRecord(
     ethnicity: defaults.ethnicity,
     note: (record.note || '').trim(),
 
-    // F2 Payment
     paymentCode: (record.paymentCode || '').trim(),
     paymentName: (record.customerName || '').trim(),
     paymentAddress: address,
@@ -304,11 +649,9 @@ export function buildExtensionPayloadFromRecord(
     paymentPhone: phone,
     paymentEmail: email,
 
-    // F3 Subscriber (Left)
     onebssServiceGroup: serviceGroup,
     onebssServiceType: serviceType,
-    requestType:
-      record.registrationType === 'RENEW' ? 'Gia hạn' : defaults.requestType,
+    requestType: record.registrationType === 'RENEW' ? 'Gia hạn' : defaults.requestType,
     service: servicesList.join(', '),
     packageName: (record.packageName || '').trim(),
     cycleMonths: record.cycleMonths ? String(record.cycleMonths) : '',
@@ -318,7 +661,6 @@ export function buildExtensionPayloadFromRecord(
     subscriberName: (record.customerName || '').trim(),
     subscriberAddress: address,
 
-    // F3 VNPT CA / DVCNTT Grid (Right)
     subscriberCode: (record.subscriberCode || '').trim(),
     appendixCode: (record.contractNumber || '').trim(),
     serviceSerial: (record.serviceSerial || '').trim(),
@@ -370,10 +712,22 @@ export function pingOneBssExtension(): void {
   );
 }
 
+export function requestRecordedDraftFromOneBssExtension(): void {
+  if (typeof window === 'undefined') return;
+  window.postMessage(
+    {
+      source: 'VNPT_APP_ONEBSS_BRIDGE',
+      type: 'PULL_RECORDED_DRAFT',
+    },
+    '*'
+  );
+}
+
 export function subscribeOneBssExtensionBridge(callbacks: {
   onPong?: (version: string) => void;
   onPushAck?: (recordId: string) => void;
   onCapturedCodes?: (codes: OneBssCapturedCodes) => void;
+  onRecordedDraft?: (draft: OneBssRecordedDraft) => void;
 }): () => void {
   if (typeof window === 'undefined') return () => {};
   const handler = (event: MessageEvent) => {
@@ -387,6 +741,8 @@ export function subscribeOneBssExtensionBridge(callbacks: {
       callbacks.onPushAck?.(String(data.recordId || ''));
     } else if (data.type === 'CAPTURED_CODES' && data.codes && typeof data.codes === 'object') {
       callbacks.onCapturedCodes?.(data.codes as OneBssCapturedCodes);
+    } else if (data.type === 'RECORDED_DRAFT' && data.draft && typeof data.draft === 'object') {
+      callbacks.onRecordedDraft?.(data.draft as OneBssRecordedDraft);
     }
   };
   window.addEventListener('message', handler);
@@ -464,11 +820,11 @@ function buildManifestJson(extraDomainPattern?: string): string {
 
   const manifest = {
     manifest_version: 3,
-    name: 'VNPT OneBSS Auto-Fill Assistant Pro',
+    name: 'VNPT OneBSS Auto-Fill & Recorder Pro',
     short_name: 'OneBSS Pro',
     version: ONEBSS_EXTENSION_VERSION,
     description:
-      'Tự điền đầy đủ 2 menu OneBSS: Khách hàng/Thanh toán (F2) và Thuê bao/VNPT CA (F3), hỗ trợ dropdown, thanh nổi nhanh & lấy ngược MA_GD / MA_KH / MA_TT / MA_TB.',
+      'Tự ghi nhớ dữ liệu khi bạn nhập trên OneBSS mục F2 & F3 để gửi về App tạo công việc & xuất hợp đồng 1 chạm, đồng thời hỗ trợ tự điền ngược từ App sang OneBSS.',
     permissions: ['storage', 'activeTab', 'scripting', 'clipboardRead'],
     host_permissions: [...hostPermissions, '<all_urls>'],
     icons: {
@@ -477,7 +833,7 @@ function buildManifestJson(extraDomainPattern?: string): string {
       '128': 'icons/icon128.png',
     },
     action: {
-      default_title: 'VNPT OneBSS Auto-Fill Pro (F2 & F3)',
+      default_title: 'VNPT OneBSS Pro v3 (Tự ghi nhớ F2+F3 & Auto-Fill)',
       default_popup: 'popup.html',
       default_icon: {
         '16': 'icons/icon16.png',
@@ -500,51 +856,147 @@ function buildManifestJson(extraDomainPattern?: string): string {
   return JSON.stringify(manifest, null, 2);
 }
 
-const BACKGROUND_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — Background Service Worker (MV3)
+const BACKGROUND_JS = `// VNPT OneBSS Pro v3 — Background Service Worker (MV3)
 const STORAGE_KEY_CONTRACT = 'vnptOneBssActiveContract';
 const STORAGE_KEY_CAPTURED = 'vnptOneBssCapturedCodes';
 const STORAGE_KEY_CUSTOM_MAP = 'vnptOneBssCustomMap';
+const STORAGE_KEY_RECORDED_DRAFT = 'vnptOneBssRecordedDraft';
 
-function updateBadge(hasContract) {
-  chrome.action.setBadgeText({ text: hasContract ? '1' : '' });
-  if (hasContract) {
-    chrome.action.setBadgeBackgroundColor({ color: '#059669' });
-  }
+function refreshBadge() {
+  chrome.storage.local.get([STORAGE_KEY_CONTRACT, STORAGE_KEY_RECORDED_DRAFT], (res) => {
+    const draft = res[STORAGE_KEY_RECORDED_DRAFT];
+    const f2Len = draft && Array.isArray(draft.f2CapturedKeys) ? draft.f2CapturedKeys.length : 0;
+    const f3Len = draft && Array.isArray(draft.f3CapturedKeys) ? draft.f3CapturedKeys.length : 0;
+    const totalRecorded = f2Len + f3Len;
+    if (totalRecorded > 0) {
+      chrome.action.setBadgeText({ text: String(totalRecorded) });
+      chrome.action.setBadgeBackgroundColor({ color: '#0284c7' });
+    } else if (res[STORAGE_KEY_CONTRACT]) {
+      chrome.action.setBadgeText({ text: '1' });
+      chrome.action.setBadgeBackgroundColor({ color: '#059669' });
+    } else {
+      chrome.action.setBadgeText({ text: '' });
+    }
+  });
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get([STORAGE_KEY_CONTRACT], (res) => {
-    updateBadge(Boolean(res[STORAGE_KEY_CONTRACT]));
-  });
+  refreshBadge();
 });
+
+function broadcastToTabs(message, done) {
+  chrome.tabs.query({}, (tabs) => {
+    for (const tab of tabs) {
+      if (tab.id) {
+        chrome.tabs.sendMessage(tab.id, message).catch(() => {});
+      }
+    }
+    if (done) done();
+  });
+}
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== 'object') return;
 
   if (msg.type === 'STORE_CONTRACT' && msg.payload) {
     chrome.storage.local.set({ [STORAGE_KEY_CONTRACT]: msg.payload }, () => {
-      updateBadge(true);
+      refreshBadge();
       sendResponse({ ok: true, recordId: msg.payload.recordId || '' });
     });
     return true;
   }
 
   if (msg.type === 'GET_CONTRACT') {
-    chrome.storage.local.get([STORAGE_KEY_CONTRACT, STORAGE_KEY_CAPTURED, STORAGE_KEY_CUSTOM_MAP], (res) => {
-      sendResponse({
-        ok: true,
-        payload: res[STORAGE_KEY_CONTRACT] || null,
-        capturedCodes: res[STORAGE_KEY_CAPTURED] || null,
-        customMap: res[STORAGE_KEY_CUSTOM_MAP] || {},
-      });
-    });
+    chrome.storage.local.get(
+      [STORAGE_KEY_CONTRACT, STORAGE_KEY_CAPTURED, STORAGE_KEY_CUSTOM_MAP, STORAGE_KEY_RECORDED_DRAFT],
+      (res) => {
+        sendResponse({
+          ok: true,
+          payload: res[STORAGE_KEY_CONTRACT] || null,
+          capturedCodes: res[STORAGE_KEY_CAPTURED] || null,
+          customMap: res[STORAGE_KEY_CUSTOM_MAP] || {},
+          recordedDraft: res[STORAGE_KEY_RECORDED_DRAFT] || null,
+        });
+      }
+    );
     return true;
   }
 
   if (msg.type === 'CLEAR_CONTRACT') {
     chrome.storage.local.remove([STORAGE_KEY_CONTRACT], () => {
-      updateBadge(false);
+      refreshBadge();
       sendResponse({ ok: true });
+    });
+    return true;
+  }
+
+  if (msg.type === 'MERGE_RECORDED_DRAFT' && msg.partial) {
+    chrome.storage.local.get([STORAGE_KEY_RECORDED_DRAFT], (res) => {
+      const prev = res[STORAGE_KEY_RECORDED_DRAFT] || {};
+      const partial = msg.partial || {};
+      const merged = { ...prev };
+
+      // Merge all non-empty string values cleanly
+      for (const [k, v] of Object.entries(partial)) {
+        if (k === 'f2CapturedKeys' || k === 'f3CapturedKeys') continue;
+        if (typeof v === 'string' && v.trim()) {
+          merged[k] = v.trim();
+        } else if (typeof v === 'boolean') {
+          merged[k] = v;
+        }
+      }
+
+      const prevF2 = Array.isArray(prev.f2CapturedKeys) ? prev.f2CapturedKeys : [];
+      const addF2 = Array.isArray(partial.f2CapturedKeys) ? partial.f2CapturedKeys : [];
+      merged.f2CapturedKeys = Array.from(new Set([...prevF2, ...addF2]));
+
+      const prevF3 = Array.isArray(prev.f3CapturedKeys) ? prev.f3CapturedKeys : [];
+      const addF3 = Array.isArray(partial.f3CapturedKeys) ? partial.f3CapturedKeys : [];
+      merged.f3CapturedKeys = Array.from(new Set([...prevF3, ...addF3]));
+
+      merged.recordedAt = new Date().toISOString();
+
+      chrome.storage.local.set({ [STORAGE_KEY_RECORDED_DRAFT]: merged }, () => {
+        refreshBadge();
+        if (msg.broadcastToApp) {
+          broadcastToTabs({ type: 'FORWARD_RECORDED_DRAFT', draft: merged }, () => {
+            sendResponse({ ok: true, draft: merged });
+          });
+        } else {
+          sendResponse({ ok: true, draft: merged });
+        }
+      });
+    });
+    return true;
+  }
+
+  if (msg.type === 'GET_RECORDED_DRAFT') {
+    chrome.storage.local.get([STORAGE_KEY_RECORDED_DRAFT], (res) => {
+      sendResponse({ ok: true, draft: res[STORAGE_KEY_RECORDED_DRAFT] || null });
+    });
+    return true;
+  }
+
+  if (msg.type === 'CLEAR_RECORDED_DRAFT') {
+    chrome.storage.local.remove([STORAGE_KEY_RECORDED_DRAFT], () => {
+      refreshBadge();
+      sendResponse({ ok: true });
+    });
+    return true;
+  }
+
+  if (msg.type === 'PUSH_RECORDED_DRAFT_TO_APP') {
+    chrome.storage.local.get([STORAGE_KEY_RECORDED_DRAFT], (res) => {
+      const draft = msg.draft || res[STORAGE_KEY_RECORDED_DRAFT] || null;
+      if (!draft) {
+        sendResponse({ ok: false });
+        return;
+      }
+      chrome.storage.local.set({ [STORAGE_KEY_RECORDED_DRAFT]: draft }, () => {
+        broadcastToTabs({ type: 'FORWARD_RECORDED_DRAFT', draft }, () => {
+          sendResponse({ ok: true, draft });
+        });
+      });
     });
     return true;
   }
@@ -552,11 +1004,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === 'CLEAR_CUSTOM_MAP') {
     chrome.storage.local.get([STORAGE_KEY_CUSTOM_MAP], (res) => {
       const map = res[STORAGE_KEY_CUSTOM_MAP] || {};
-      if (msg.host) {
-        delete map[msg.host];
-      } else {
-        Object.keys(map).forEach((k) => delete map[k]);
-      }
+      if (msg.host) delete map[msg.host];
+      else Object.keys(map).forEach((k) => delete map[k]);
       chrome.storage.local.set({ [STORAGE_KEY_CUSTOM_MAP]: map }, () => {
         sendResponse({ ok: true });
       });
@@ -566,17 +1015,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === 'PUSH_CAPTURED_TO_APP' && msg.codes) {
     chrome.storage.local.set({ [STORAGE_KEY_CAPTURED]: msg.codes }, () => {
-      chrome.tabs.query({}, (tabs) => {
-        for (const tab of tabs) {
-          if (tab.id) {
-            chrome.tabs
-              .sendMessage(tab.id, {
-                type: 'FORWARD_CAPTURED_CODES',
-                codes: msg.codes,
-              })
-              .catch(() => {});
-          }
-        }
+      broadcastToTabs({ type: 'FORWARD_CAPTURED_CODES', codes: msg.codes }, () => {
         sendResponse({ ok: true });
       });
     });
@@ -585,12 +1024,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 `;
 
-const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Content Bridge
+const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fill Content Bridge
 (() => {
-  if (window.__VNPT_ONEBSS_BRIDGE_V2__) return;
-  window.__VNPT_ONEBSS_BRIDGE_V2__ = true;
+  if (window.__VNPT_ONEBSS_BRIDGE_V3__) return;
+  window.__VNPT_ONEBSS_BRIDGE_V3__ = true;
 
   const EXT_VERSION = '${ONEBSS_EXTENSION_VERSION}';
+  const DRAFT_CLIPBOARD_PREFIX = '${ONEBSS_DRAFT_CLIPBOARD_PREFIX}';
 
   // 1. Listen for messages from our VNPT Web App
   window.addEventListener('message', (event) => {
@@ -603,6 +1043,22 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
         { source: 'VNPT_EXT_ONEBSS_BRIDGE', type: 'PONG', version: EXT_VERSION },
         '*'
       );
+      return;
+    }
+
+    if (data.type === 'PULL_RECORDED_DRAFT') {
+      chrome.runtime.sendMessage({ type: 'GET_RECORDED_DRAFT' }, (res) => {
+        if (res && res.draft) {
+          window.postMessage(
+            {
+              source: 'VNPT_EXT_ONEBSS_BRIDGE',
+              type: 'RECORDED_DRAFT',
+              draft: res.draft,
+            },
+            '*'
+          );
+        }
+      });
       return;
     }
 
@@ -636,11 +1092,16 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
 
     if (msg.type === 'FORWARD_CAPTURED_CODES' && msg.codes) {
       window.postMessage(
-        {
-          source: 'VNPT_EXT_ONEBSS_BRIDGE',
-          type: 'CAPTURED_CODES',
-          codes: msg.codes,
-        },
+        { source: 'VNPT_EXT_ONEBSS_BRIDGE', type: 'CAPTURED_CODES', codes: msg.codes },
+        '*'
+      );
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'FORWARD_RECORDED_DRAFT' && msg.draft) {
+      window.postMessage(
+        { source: 'VNPT_EXT_ONEBSS_BRIDGE', type: 'RECORDED_DRAFT', draft: msg.draft },
         '*'
       );
       sendResponse({ ok: true });
@@ -649,6 +1110,18 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
 
     if (msg.type === 'RUN_ONEBSS_AUTOFILL' && msg.payload) {
       runOneBssAutoFillAsync(msg.payload, msg.customMap || {}, msg.mode || 'auto').then(sendResponse);
+      return true;
+    }
+
+    if (msg.type === 'SCRAPE_ONEBSS_DRAFT') {
+      const partial = scrapeOneBssScreenToDraft();
+      chrome.runtime.sendMessage(
+        { type: 'MERGE_RECORDED_DRAFT', partial, broadcastToApp: Boolean(msg.pushToApp) },
+        (res) => {
+          updateFloatingBarCounter(res && res.draft);
+          sendResponse({ ok: true, partial, draft: (res && res.draft) || partial });
+        }
+      );
       return true;
     }
 
@@ -694,12 +1167,12 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
   function isLikelyOneBssPage() {
     const h = (window.location.hostname || '').toLowerCase();
     if (h.includes('vnpt.vn') || h.includes('onebss')) return true;
-    const txt = norm((document.title || '') + ' ' + ((document.body && document.body.innerText) || '').slice(0, 1200));
+    const txt = norm((document.title || '') + ' ' + ((document.body && document.body.innerText) || '').slice(0, 1400));
     return (
       txt.includes('khach hang f2') ||
       txt.includes('thue bao f3') ||
       txt.includes('lap dat moi') ||
-      txt.includes('thong tin khach hang') && txt.includes('thong tin thanh toan')
+      (txt.includes('thong tin khach hang') && txt.includes('thong tin thanh toan'))
     );
   }
 
@@ -739,8 +1212,82 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
     return out;
   }
 
+  function readControlDisplayValue(el) {
+    if (!el) return '';
+    if (el.tagName === 'SELECT') {
+      const opt = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
+      const txt = (opt && opt.textContent ? opt.textContent : '').trim();
+      if (!txt || /^ch[ọo]n\s/i.test(txt) || txt === '--' || txt === '---') return '';
+      return txt;
+    }
+    return String(el.value || '').trim();
+  }
+
+  function getControlPrimaryLabel(el) {
+    const cleanText = (s) => norm(String(s || '').replace(/\\*/g, ' '));
+
+    if (el.id) {
+      try {
+        const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+        if (lbl && lbl.textContent && lbl.textContent.trim().length <= 65) {
+          return cleanText(lbl.textContent);
+        }
+      } catch {}
+    }
+
+    const td = el.closest('td');
+    if (td && td.previousElementSibling && td.previousElementSibling.textContent) {
+      const prevTxt = td.previousElementSibling.textContent.trim();
+      if (prevTxt && prevTxt.length <= 65) return cleanText(prevTxt);
+    }
+
+    const infoRow = el.closest('.info-row, .form-group, .el-form-item, .ant-form-item, .box-form-item');
+    if (infoRow) {
+      const keyEl = infoRow.querySelector(':scope > .key, :scope > label, :scope > .label, :scope > .el-form-item__label, :scope > .control-label');
+      if (keyEl && !keyEl.contains(el) && keyEl.textContent) {
+        const txt = keyEl.textContent.trim();
+        if (txt && txt.length <= 65) return cleanText(txt);
+      }
+    }
+
+    let box = el;
+    for (let depth = 0; depth < 4 && box && box.parentElement; depth += 1) {
+      let prev = box.previousElementSibling;
+      while (prev) {
+        const t = (prev.textContent || '').trim();
+        if (t && t !== '...' && t !== '…' && t.length <= 65 && !prev.querySelector('input, select, textarea')) {
+          return cleanText(t);
+        }
+        prev = prev.previousElementSibling;
+      }
+      box = box.parentElement;
+    }
+
+    const fallback = [
+      el.getAttribute('aria-label'),
+      el.placeholder,
+      el.name,
+      el.id,
+      el.getAttribute('formcontrolname'),
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return cleanText(fallback);
+  }
+
+  function getControlFullDescriptor(el) {
+    const parts = [
+      getControlPrimaryLabel(el),
+      el.name,
+      el.id,
+      el.placeholder,
+      el.getAttribute('aria-label'),
+      el.getAttribute('formcontrolname'),
+    ].filter(Boolean);
+    return norm(parts.join(' '));
+  }
+
   function detectActiveOneBssTab() {
-    const bodyTxt = norm((document.body && document.body.innerText) || '');
     const controls = collectControls(document, true);
     let f2Hits = 0;
     let f3Hits = 0;
@@ -768,6 +1315,7 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
     }
     if (f3Hits > f2Hits && f3Hits > 0) return 'f3';
     if (f2Hits > 0) return 'f2';
+    const bodyTxt = norm((document.body && document.body.innerText) || '');
     if (bodyTxt.includes('loai chung thu so') || bodyTxt.includes('ma phu luc')) return 'f3';
     return 'f2';
   }
@@ -790,138 +1338,198 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
   }
 
   /**
-   * Determines which OneBSS section a control belongs to:
-   * 'payment' (Thông tin thanh toán), 'customer' (Thông tin khách hàng),
-   * 'ca_grid' (Right panel VNPT CA table), or 'subscriber' (Left panel Thuê bao).
+   * Scrapes all visible F2 & F3 controls (including readonly/disabled codes & selected dropdown labels)
+   * into a partial OneBssRecordedDraft object.
    */
-  function detectControlSection(el) {
-    // Check if inside a table row (right-hand CA grid on Tab F3)
-    const tr = el.closest('tr');
-    if (tr) {
-      const tableTxt = norm((tr.closest('table') && tr.closest('table').textContent) || '').slice(0, 400);
-      if (
-        tableTxt.includes('ma thue bao') ||
-        tableTxt.includes('loai chung thu so') ||
-        tableTxt.includes('certificate serial') ||
-        tableTxt.includes('hinh thuc sinh cap khoa')
-      ) {
-        return 'ca_grid';
+  function scrapeOneBssScreenToDraft() {
+    const controls = collectControls(document, true);
+    const activeTab = detectActiveOneBssTab();
+    const partial = {
+      sourceUrl: window.location.href,
+      f2CapturedKeys: [],
+      f3CapturedKeys: [],
+    };
+
+    const setField = (tabGroup, key, val) => {
+      const clean = String(val || '').trim();
+      if (!clean) return;
+      if (!partial[key]) {
+        partial[key] = clean;
+      }
+      if (tabGroup === 'f2' && !partial.f2CapturedKeys.includes(key)) {
+        partial.f2CapturedKeys.push(key);
+      } else if (tabGroup === 'f3' && !partial.f3CapturedKeys.includes(key)) {
+        partial.f3CapturedKeys.push(key);
+      }
+    };
+
+    for (const el of controls) {
+      const val = readControlDisplayValue(el);
+      if (!val) continue;
+      const lbl = getControlPrimaryLabel(el);
+      if (!lbl) continue;
+
+      // Top bar shared
+      if (lbl === 'tong tien') {
+        const digits = val.replace(/[^\\d]/g, '');
+        if (digits && Number(digits) > 0) setField(activeTab, 'totalMoney', digits);
+        continue;
+      }
+
+      // ======================== F2 CAPTURE ========================
+      if (lbl === 'ma giao dich') {
+        setField('f2', 'onebssTransactionCode', val);
+      } else if (lbl === 'ma hop dong' || lbl === 'so hop dong') {
+        setField('f2', 'contractNumber', val);
+      } else if (lbl === 'ma khach hang') {
+        setField('f2', 'onebssCustomerCode', val);
+      } else if (lbl === 'ngay lap hd' || lbl === 'ngay yeu cau') {
+        setField('f2', 'contractDate', val);
+      } else if (lbl === 'loai khach hang') {
+        setField('f2', 'customerCategoryLabel', val);
+      } else if (lbl === 'ten khach hang') {
+        setField('f2', 'customerName', val);
+      } else if (lbl === 'dia chi kh' || lbl === 'dia chi khach hang') {
+        setField('f2', 'customerAddress', val);
+      } else if (lbl === 'loai giay to') {
+        setField('f2', 'docTypeLabel', val);
+      } else if (lbl === 'so giay to') {
+        setField('f2', 'docNumber', val);
+      } else if (lbl === 'ngay cap') {
+        setField('f2', 'representativeIdDate', val);
+      } else if (lbl === 'noi cap') {
+        setField('f2', 'representativeIdPlace', val);
+      } else if (lbl === 'ngay sinh tl') {
+        setField('f2', 'birthOrFoundDate', val);
+      } else if (lbl === 'nguoi dai dien') {
+        setField('f2', 'representativeName', val);
+      } else if (lbl === 'chuc vu') {
+        setField('f2', 'representativeTitle', val);
+      } else if (lbl === 'dien thoai' || lbl === 'so dien thoai') {
+        setField('f2', 'customerPhone', val);
+      } else if (lbl === 'email') {
+        setField('f2', 'customerEmail', val);
+      } else if (lbl === 'ngan hang') {
+        setField('f2', 'customerBankName', val);
+      } else if (lbl === 'tai khoan') {
+        setField('f2', 'customerBankAccount', val);
+      } else if (lbl === 'ma so thue') {
+        setField('f2', 'taxId', val);
+      } else if (lbl === 'ma thanh toan') {
+        setField('f2', 'paymentCode', val);
+      } else if (lbl === 'ten thanh toan') {
+        setField('f2', 'paymentName', val);
+      } else if (lbl === 'dia chi tt' || lbl === 'dia chi ct') {
+        setField('f2', 'paymentAddress', val);
+      }
+      // ======================== F3 CAPTURE ========================
+      else if (lbl === 'dich vu') {
+        setField('f3', 'onebssServiceGroup', val);
+      } else if (lbl === 'loai hinh') {
+        setField('f3', 'onebssServiceType', val);
+      } else if (lbl === 'kieu yeu cau') {
+        setField('f3', 'requestType', val);
+      } else if (lbl === 'thang ck' || lbl === 'so thang') {
+        const num = Number(val.replace(/[^\\d]/g, ''));
+        if (num > 0) setField('f3', 'cycleMonths', String(num));
+      } else if (lbl === 'ten thue bao') {
+        setField('f3', 'subscriberName', val);
+      } else if (lbl === 'dia chi tb' || lbl === 'dia chi ld') {
+        setField('f3', 'subscriberAddress', val);
+      } else if (lbl === 'ma thue bao') {
+        setField('f3', 'subscriberCode', val);
+      } else if (lbl === 'ma phu luc') {
+        setField('f3', 'appendixCode', val);
+      } else if (lbl === 'ngay ky hd' || lbl === 'ngay bat dau') {
+        setField('f3', 'contractDate', val);
+      } else if (lbl.includes('certificate serial')) {
+        setField('f3', 'serviceSerial', val);
+      } else if (lbl === 'chu quan') {
+        setField('f3', 'caHostUnit', val);
+      } else if (lbl === 'loai chung thu so') {
+        setField('f3', 'caCertType', val);
+      } else if (lbl === 'goi cuoc') {
+        setField('f3', 'packageName', val);
+      } else if (lbl === 'sdt lien he' || lbl === 'dien thoai lien he') {
+        setField('f3', 'contactPhone', val);
+      } else if (lbl === 'email lien he') {
+        setField('f3', 'contactEmail', val);
+      } else if (lbl === 'user name' || lbl === 'username') {
+        setField('f3', 'serviceAccount', val);
+      } else if (lbl === 'mst') {
+        setField('f3', 'taxId', val);
+      } else if (lbl.includes('phuong xa')) {
+        setField('f3', 'caWard', val);
+      } else if (lbl.includes('tinh thanh pho')) {
+        setField('f3', 'caProvince', val);
+      } else if (lbl.startsWith('ou ') || lbl === 'ou') {
+        setField('f3', 'caOrgUnit', val);
+      } else if (lbl.startsWith('o ') || lbl.includes('ten to chuc')) {
+        setField('f3', 'caOrgName', val);
+      } else if (lbl === 'ghi chu') {
+        setField(activeTab, 'note', val);
       }
     }
 
-    // Check closest named box/panel heading
-    let cur = el.parentElement;
-    for (let depth = 0; depth < 8 && cur && cur !== document.body; depth += 1) {
-      const heading = cur.querySelector(':scope > .legend-title, :scope > .box-title, :scope > .title, :scope > h3, :scope > h4, :scope > .header-title');
-      if (heading && heading.textContent) {
-        const ht = norm(heading.textContent);
-        if (ht.includes('thong tin thanh toan')) return 'payment';
-        if (ht.includes('thong tin khach hang')) return 'customer';
-      }
-      // Also check previous sibling header block
-      let prev = cur.previousElementSibling;
-      for (let p = 0; p < 3 && prev; p += 1) {
-        if (prev.textContent && prev.textContent.trim().length <= 45) {
-          const pt = norm(prev.textContent);
-          if (pt === 'thong tin thanh toan') return 'payment';
-          if (pt === 'thong tin khach hang') return 'customer';
-        }
-        prev = prev.previousElementSibling;
-      }
-      cur = cur.parentElement;
-    }
-
-    // Geometric fallback on Tab F2: compare Y position against "Thông tin thanh toán" heading
-    const rect = el.getBoundingClientRect();
-    const allNodes = document.querySelectorAll('div, span, p, h3, h4, h5, legend, label, b, strong');
-    for (const n of allNodes) {
-      if (n.children.length > 1) continue;
-      if (norm(n.textContent) === 'thong tin thanh toan') {
-        const hRect = n.getBoundingClientRect();
-        if (hRect.height > 0 && rect.top >= hRect.top) {
-          return 'payment';
-        }
-      }
-    }
-
-    return 'general';
+    return partial;
   }
 
-  /**
-   * Extracts the clean closest label text of an OneBSS input/select
-   * (handles .info-row .key, table <td> pairs, input-group with [...] buttons, bootstrap cols, ElementUI).
-   */
-  function getControlPrimaryLabel(el) {
-    const cleanText = (s) => norm(String(s || '').replace(/\\*/g, ' '));
-
-    // 1. Direct <label for="id">
-    if (el.id) {
-      try {
-        const lbl = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-        if (lbl && lbl.textContent && lbl.textContent.trim().length <= 65) {
-          return cleanText(lbl.textContent);
+  let recordDebounceTimer = null;
+  function schedulePassiveRecord(pushToApp) {
+    if (!isLikelyOneBssPage()) return;
+    if (recordDebounceTimer) clearTimeout(recordDebounceTimer);
+    recordDebounceTimer = setTimeout(() => {
+      const partial = scrapeOneBssScreenToDraft();
+      const count =
+        (partial.f2CapturedKeys ? partial.f2CapturedKeys.length : 0) +
+        (partial.f3CapturedKeys ? partial.f3CapturedKeys.length : 0);
+      if (count === 0) return;
+      if (pushToApp) partial.autoTriggeredBySave = true;
+      chrome.runtime.sendMessage(
+        { type: 'MERGE_RECORDED_DRAFT', partial, broadcastToApp: Boolean(pushToApp) },
+        (res) => {
+          updateFloatingBarCounter(res && res.draft);
+          if (pushToApp && res && res.draft) {
+            showFloatingToast(
+              '✓ Đã tự ghi nhớ hồ sơ OneBSS (F2+F3) & gửi sang VNPT App để tạo việc / xuất HĐ!',
+              false
+            );
+          }
         }
-      } catch {}
-    }
-
-    // 2. Table row (OneBSS F3 right-hand CA property grid: <td>Label *</td><td><input/select></td>)
-    const td = el.closest('td');
-    if (td && td.previousElementSibling && td.previousElementSibling.textContent) {
-      const prevTxt = td.previousElementSibling.textContent.trim();
-      if (prevTxt && prevTxt.length <= 65) {
-        return cleanText(prevTxt);
-      }
-    }
-
-    // 3. OneBSS Vue .info-row -> .key (very common in OneBSS!)
-    const infoRow = el.closest('.info-row, .form-group, .el-form-item, .ant-form-item, .box-form-item');
-    if (infoRow) {
-      const keyEl = infoRow.querySelector(':scope > .key, :scope > label, :scope > .label, :scope > .el-form-item__label, :scope > .control-label');
-      if (keyEl && !keyEl.contains(el) && keyEl.textContent) {
-        const txt = keyEl.textContent.trim();
-        if (txt && txt.length <= 65) return cleanText(txt);
-      }
-    }
-
-    // 4. Walk up up to 3 wrappers (e.g. .input-group with [...] button) and check previous sibling label/key
-    let box = el;
-    for (let depth = 0; depth < 4 && box && box.parentElement; depth += 1) {
-      let prev = box.previousElementSibling;
-      while (prev) {
-        const t = (prev.textContent || '').trim();
-        // Skip [...] ellipsis buttons or icons
-        if (t && t !== '...' && t !== '…' && t.length <= 65 && !prev.querySelector('input, select, textarea')) {
-          return cleanText(t);
-        }
-        prev = prev.previousElementSibling;
-      }
-      box = box.parentElement;
-    }
-
-    // 5. Fallback attributes
-    const fallback = [
-      el.getAttribute('aria-label'),
-      el.placeholder,
-      el.name,
-      el.id,
-      el.getAttribute('formcontrolname'),
-    ]
-      .filter(Boolean)
-      .join(' ');
-    return cleanText(fallback);
+      );
+    }, 450);
   }
 
-  function getControlFullDescriptor(el) {
-    const parts = [
-      getControlPrimaryLabel(el),
-      el.name,
-      el.id,
-      el.placeholder,
-      el.getAttribute('aria-label'),
-      el.getAttribute('formcontrolname'),
-    ].filter(Boolean);
-    return norm(parts.join(' '));
-  }
+  // Passive listeners: auto-record while user enters data on OneBSS F2 & F3!
+  document.addEventListener('change', () => schedulePassiveRecord(false), true);
+  document.addEventListener('blur', () => schedulePassiveRecord(false), true);
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (!isLikelyOneBssPage()) return;
+      const btn = e.target && e.target.closest ? e.target.closest('button, a, li, [role="tab"]') : null;
+      if (!btn) return;
+      const txt = norm(btn.textContent || '');
+      // Snapshot right before switching between F2 and F3 tabs
+      if (txt.includes('khach hang f2') || txt.includes('thue bao f3')) {
+        const partial = scrapeOneBssScreenToDraft();
+        const count = (partial.f2CapturedKeys || []).length + (partial.f3CapturedKeys || []).length;
+        if (count > 0) {
+          chrome.runtime.sendMessage({ type: 'MERGE_RECORDED_DRAFT', partial }, (res) => {
+            updateFloatingBarCounter(res && res.draft);
+          });
+        }
+      }
+      // Auto-capture & push after user clicks OneBSS "Ghi lại" button!
+      if (txt === 'ghi lai' || txt.includes('ghi lai')) {
+        schedulePassiveRecord(false);
+        setTimeout(() => {
+          schedulePassiveRecord(true);
+        }, 1350);
+      }
+    },
+    true
+  );
 
   function flashControl(el, color) {
     const prevOutline = el.style.outline;
@@ -1007,470 +1615,63 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
     return true;
   }
 
-  /**
-   * Exact OneBSS rules mapped directly from both F2 (Khách hàng & Thanh toán)
-   * and F3 (Thuê bao & VNPT CA) screens!
-   */
   const ONEBSS_RULES = [
-    // ======================== TAB F2: KHÁCH HÀNG & THANH TOÁN ========================
-    {
-      tab: 'f2',
-      key: 'contractNumber',
-      label: 'Mã hợp đồng',
-      exact: ['ma hop dong', 'so hop dong', 'so hd'],
-      contains: ['ma hop dong', 'so hop dong'],
-      negative: ['kieu hop dong', 'hoa don', 'ngay'],
-    },
-    {
-      tab: 'f2',
-      key: 'contractDate',
-      label: 'Ngày yêu cầu / Ngày lập HĐ',
-      exact: ['ngay yeu cau', 'ngay lap hd', 'ngay lap hop dong'],
-      contains: ['ngay yeu cau', 'ngay lap hd'],
-      negative: ['cap', 'sinh', 'het han'],
-      fillAll: true,
-    },
-    {
-      tab: 'f2',
-      key: 'onebssCustomerCode',
-      label: 'Mã khách hàng',
-      exact: ['ma khach hang', 'ma kh'],
-      contains: ['ma khach hang'],
-      negative: ['ten', 'loai', 'dia chi'],
-    },
-    {
-      tab: 'f2',
-      key: 'customerCategoryLabel',
-      label: 'Loại khách hàng',
-      exact: ['loai khach hang', 'loai kh'],
-      contains: ['loai khach hang'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f2',
-      key: 'customerName',
-      label: 'Tên khách hàng',
-      exact: ['ten khach hang', 'ten kh'],
-      contains: ['ten khach hang'],
-      negative: ['dai dien', 'thanh toan', 'thue bao'],
-    },
-    {
-      tab: 'f2',
-      key: 'customerAddress',
-      label: 'Địa chỉ KH / NĐD / Hộ khẩu',
-      exact: ['dia chi kh', 'dia chi khach hang', 'dia chi ndd', 'dia chi nguoi dai dien', 'ho khau'],
-      contains: ['dia chi kh', 'dia chi ndd'],
-      negative: ['email', 'tt', 'ct', 'bc', 'tb', 'ld'],
-      fillAll: true,
-    },
-    {
-      tab: 'f2',
-      key: 'docTypeLabel',
-      label: 'Loại giấy tờ',
-      exact: ['loai giay to'],
-      contains: ['loai giay to'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f2',
-      key: 'docNumber',
-      label: 'Số giấy tờ',
-      exact: ['so giay to', 'so cccd', 'cccd', 'cmnd'],
-      contains: ['so giay to', 'so cccd'],
-      negative: ['ngay', 'noi', 'loai'],
-    },
-    {
-      tab: 'f2',
-      key: 'representativeIdDate',
-      label: 'Ngày cấp',
-      exact: ['ngay cap'],
-      contains: ['ngay cap'],
-      negative: ['hk', 'ho khau', 'het han'],
-    },
-    {
-      tab: 'f2',
-      key: 'representativeIdPlace',
-      label: 'Nơi cấp',
-      exact: ['noi cap'],
-      contains: ['noi cap'],
-      negative: ['hk', 'ho khau'],
-    },
-    {
-      tab: 'f2',
-      key: 'birthOrFoundDate',
-      label: 'Ngày sinh/TL',
-      exact: ['ngay sinh tl', 'ngay sinh', 'ngay thanh lap'],
-      contains: ['ngay sinh tl'],
-      negative: ['cap'],
-    },
-    {
-      tab: 'f2',
-      key: 'representativeName',
-      label: 'Người đại diện',
-      exact: ['nguoi dai dien', 'dai dien phap luat'],
-      contains: ['nguoi dai dien'],
-      negative: ['dia chi', 'chuc vu', 'sdt', 'dien thoai'],
-    },
-    {
-      tab: 'f2',
-      key: 'representativeTitle',
-      label: 'Chức vụ',
-      exact: ['chuc vu', 'chuc danh'],
-      contains: ['chuc vu'],
-      negative: [],
-    },
-    {
-      tab: 'f2',
-      key: 'customerPhone',
-      label: 'Điện thoại (Khách hàng & Thanh toán)',
-      exact: ['dien thoai', 'so dien thoai', 'sdt'],
-      contains: ['dien thoai', 'so dien thoai'],
-      negative: ['fax', 'lien he'],
-      fillAll: true,
-    },
-    {
-      tab: 'f2',
-      key: 'customerEmail',
-      label: 'Email (Khách hàng & Thanh toán)',
-      exact: ['email', 'thu dien tu'],
-      contains: ['email'],
-      negative: ['lien he'],
-      fillAll: true,
-    },
-    {
-      tab: 'f2',
-      key: 'customerBankAccount',
-      label: 'Tài khoản ngân hàng',
-      exact: ['tai khoan', 'so tai khoan'],
-      contains: ['tai khoan'],
-      negative: ['chu tk', 'nguoi'],
-      fillAll: true,
-    },
-    {
-      tab: 'f2',
-      key: 'customerBankName',
-      label: 'Ngân hàng',
-      exact: ['ngan hang'],
-      contains: ['ngan hang'],
-      negative: ['tai khoan'],
-      controlType: 'select',
-      fillAll: true,
-    },
-    {
-      tab: 'f2',
-      key: 'taxId',
-      label: 'Mã số thuế (KH & Thanh toán)',
-      exact: ['ma so thue', 'mst'],
-      contains: ['ma so thue'],
-      negative: [],
-      fillAll: true,
-    },
-    {
-      tab: 'f2',
-      key: 'marketingChannel',
-      label: 'HT tiếp thị',
-      exact: ['ht tiep thi', 'hinh thuc tiep thi'],
-      contains: ['ht tiep thi'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f2',
-      key: 'nationality',
-      label: 'Quốc tịch',
-      exact: ['quoc tich'],
-      contains: ['quoc tich'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f2',
-      key: 'ethnicity',
-      label: 'Dân tộc',
-      exact: ['dan toc'],
-      contains: ['dan toc'],
-      negative: [],
-      controlType: 'select',
-    },
-    // F2 Thông tin thanh toán
-    {
-      tab: 'f2',
-      key: 'paymentCode',
-      label: 'Mã thanh toán',
-      exact: ['ma thanh toan', 'ma tt'],
-      contains: ['ma thanh toan'],
-      negative: ['hinh thuc', 'ten'],
-    },
-    {
-      tab: 'f2',
-      key: 'paymentName',
-      label: 'Tên thanh toán',
-      exact: ['ten thanh toan', 'ten tt'],
-      contains: ['ten thanh toan'],
-      negative: [],
-    },
-    {
-      tab: 'f2',
-      key: 'paymentAddress',
-      label: 'Địa chỉ TT / CT / BC',
-      exact: ['dia chi tt', 'dia chi ct', 'dia chi bc', 'dia chi thanh toan', 'dia chi chung tu'],
-      contains: ['dia chi tt', 'dia chi ct', 'dia chi bc'],
-      negative: ['email'],
-      fillAll: true,
-    },
-    {
-      tab: 'f2',
-      key: 'paymentAccountHolder',
-      label: 'Chủ TK',
-      exact: ['chu tk', 'chu tai khoan'],
-      contains: ['chu tk', 'chu tai khoan'],
-      negative: [],
-    },
-    {
-      tab: 'f2',
-      key: 'paymentMethod',
-      label: 'Hình thức TT',
-      exact: ['hinh thuc tt', 'hinh thuc thanh toan'],
-      contains: ['hinh thuc tt'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f2',
-      key: 'paymentCollectionType',
-      label: 'Hình thức TC',
-      exact: ['hinh thuc tc'],
-      contains: ['hinh thuc tc'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f2',
-      key: 'note',
-      label: 'Ghi chú',
-      exact: ['ghi chu'],
-      contains: ['ghi chu'],
-      negative: [],
-      fillAll: true,
-    },
+    // TAB F2
+    { tab: 'f2', key: 'contractNumber', label: 'Mã hợp đồng', exact: ['ma hop dong', 'so hop dong', 'so hd'], contains: ['ma hop dong', 'so hop dong'], negative: ['kieu hop dong', 'hoa don', 'ngay'] },
+    { tab: 'f2', key: 'contractDate', label: 'Ngày yêu cầu / Ngày lập HĐ', exact: ['ngay yeu cau', 'ngay lap hd', 'ngay lap hop dong'], contains: ['ngay yeu cau', 'ngay lap hd'], negative: ['cap', 'sinh', 'het han'], fillAll: true },
+    { tab: 'f2', key: 'onebssCustomerCode', label: 'Mã khách hàng', exact: ['ma khach hang', 'ma kh'], contains: ['ma khach hang'], negative: ['ten', 'loai', 'dia chi'] },
+    { tab: 'f2', key: 'customerCategoryLabel', label: 'Loại khách hàng', exact: ['loai khach hang', 'loai kh'], contains: ['loai khach hang'], negative: [], controlType: 'select' },
+    { tab: 'f2', key: 'customerName', label: 'Tên khách hàng', exact: ['ten khach hang', 'ten kh'], contains: ['ten khach hang'], negative: ['dai dien', 'thanh toan', 'thue bao'] },
+    { tab: 'f2', key: 'customerAddress', label: 'Địa chỉ KH / NĐD / Hộ khẩu', exact: ['dia chi kh', 'dia chi khach hang', 'dia chi ndd', 'dia chi nguoi dai dien', 'ho khau'], contains: ['dia chi kh', 'dia chi ndd'], negative: ['email', 'tt', 'ct', 'bc', 'tb', 'ld'], fillAll: true },
+    { tab: 'f2', key: 'docTypeLabel', label: 'Loại giấy tờ', exact: ['loai giay to'], contains: ['loai giay to'], negative: [], controlType: 'select' },
+    { tab: 'f2', key: 'docNumber', label: 'Số giấy tờ', exact: ['so giay to', 'so cccd', 'cccd', 'cmnd'], contains: ['so giay to', 'so cccd'], negative: ['ngay', 'noi', 'loai'] },
+    { tab: 'f2', key: 'representativeIdDate', label: 'Ngày cấp', exact: ['ngay cap'], contains: ['ngay cap'], negative: ['hk', 'ho khau', 'het han'] },
+    { tab: 'f2', key: 'representativeIdPlace', label: 'Nơi cấp', exact: ['noi cap'], contains: ['noi cap'], negative: ['hk', 'ho khau'] },
+    { tab: 'f2', key: 'birthOrFoundDate', label: 'Ngày sinh/TL', exact: ['ngay sinh tl', 'ngay sinh', 'ngay thanh lap'], contains: ['ngay sinh tl'], negative: ['cap'] },
+    { tab: 'f2', key: 'representativeName', label: 'Người đại diện', exact: ['nguoi dai dien', 'dai dien phap luat'], contains: ['nguoi dai dien'], negative: ['dia chi', 'chuc vu', 'sdt', 'dien thoai'] },
+    { tab: 'f2', key: 'representativeTitle', label: 'Chức vụ', exact: ['chuc vu', 'chuc danh'], contains: ['chuc vu'], negative: [] },
+    { tab: 'f2', key: 'customerPhone', label: 'Điện thoại (KH & TT)', exact: ['dien thoai', 'so dien thoai', 'sdt'], contains: ['dien thoai', 'so dien thoai'], negative: ['fax', 'lien he'], fillAll: true },
+    { tab: 'f2', key: 'customerEmail', label: 'Email (KH & TT)', exact: ['email', 'thu dien tu'], contains: ['email'], negative: ['lien he'], fillAll: true },
+    { tab: 'f2', key: 'customerBankAccount', label: 'Tài khoản ngân hàng', exact: ['tai khoan', 'so tai khoan'], contains: ['tai khoan'], negative: ['chu tk', 'nguoi'], fillAll: true },
+    { tab: 'f2', key: 'customerBankName', label: 'Ngân hàng', exact: ['ngan hang'], contains: ['ngan hang'], negative: ['tai khoan'], controlType: 'select', fillAll: true },
+    { tab: 'f2', key: 'taxId', label: 'Mã số thuế (KH & TT)', exact: ['ma so thue', 'mst'], contains: ['ma so thue'], negative: [], fillAll: true },
+    { tab: 'f2', key: 'marketingChannel', label: 'HT tiếp thị', exact: ['ht tiep thi', 'hinh thuc tiep thi'], contains: ['ht tiep thi'], negative: [], controlType: 'select' },
+    { tab: 'f2', key: 'nationality', label: 'Quốc tịch', exact: ['quoc tich'], contains: ['quoc tich'], negative: [], controlType: 'select' },
+    { tab: 'f2', key: 'ethnicity', label: 'Dân tộc', exact: ['dan toc'], contains: ['dan toc'], negative: [], controlType: 'select' },
+    { tab: 'f2', key: 'paymentCode', label: 'Mã thanh toán', exact: ['ma thanh toan', 'ma tt'], contains: ['ma thanh toan'], negative: ['hinh thuc', 'ten'] },
+    { tab: 'f2', key: 'paymentName', label: 'Tên thanh toán', exact: ['ten thanh toan', 'ten tt'], contains: ['ten thanh toan'], negative: [] },
+    { tab: 'f2', key: 'paymentAddress', label: 'Địa chỉ TT / CT / BC', exact: ['dia chi tt', 'dia chi ct', 'dia chi bc', 'dia chi thanh toan', 'dia chi chung tu'], contains: ['dia chi tt', 'dia chi ct', 'dia chi bc'], negative: ['email'], fillAll: true },
+    { tab: 'f2', key: 'paymentAccountHolder', label: 'Chủ TK', exact: ['chu tk', 'chu tai khoan'], contains: ['chu tk', 'chu tai khoan'], negative: [] },
+    { tab: 'f2', key: 'paymentMethod', label: 'Hình thức TT', exact: ['hinh thuc tt', 'hinh thuc thanh toan'], contains: ['hinh thuc tt'], negative: [], controlType: 'select' },
+    { tab: 'f2', key: 'paymentCollectionType', label: 'Hình thức TC', exact: ['hinh thuc tc'], contains: ['hinh thuc tc'], negative: [], controlType: 'select' },
+    { tab: 'f2', key: 'note', label: 'Ghi chú', exact: ['ghi chu'], contains: ['ghi chu'], negative: [], fillAll: true },
 
-    // ======================== TAB F3: THUÊ BAO & VNPT CA ========================
-    {
-      tab: 'f3',
-      key: 'onebssServiceGroup',
-      label: 'Dịch vụ',
-      exact: ['dich vu'],
-      contains: ['dich vu'],
-      negative: ['khac', 'loai'],
-      controlType: 'select',
-      delayAfterMs: 350,
-    },
-    {
-      tab: 'f3',
-      key: 'onebssServiceType',
-      label: 'Loại hình',
-      exact: ['loai hinh'],
-      contains: ['loai hinh'],
-      negative: [],
-      controlType: 'select',
-      delayAfterMs: 350,
-    },
-    {
-      tab: 'f3',
-      key: 'requestType',
-      label: 'Kiểu yêu cầu',
-      exact: ['kieu yeu cau'],
-      contains: ['kieu yeu cau'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f3',
-      key: 'cycleMonths',
-      label: 'Tháng CK / Số tháng',
-      exact: ['thang ck', 'so thang'],
-      contains: ['thang ck', 'so thang'],
-      negative: [],
-      fillAll: true,
-    },
-    {
-      tab: 'f3',
-      key: 'subscriberName',
-      label: 'Tên thuê bao',
-      exact: ['ten thue bao', 'ten tb'],
-      contains: ['ten thue bao'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'birthOrFoundDate',
-      label: 'Ngày sinh',
-      exact: ['ngay sinh'],
-      contains: ['ngay sinh'],
-      negative: ['cap'],
-    },
-    {
-      tab: 'f3',
-      key: 'subscriberAddress',
-      label: 'Địa chỉ TB / Địa chỉ LĐ',
-      exact: ['dia chi tb', 'dia chi ld', 'dia chi thue bao', 'dia chi lap dat'],
-      contains: ['dia chi tb', 'dia chi ld', 'dia chi lap dat'],
-      negative: ['email'],
-      fillAll: true,
-    },
-    // F3 Right-hand VNPT CA / DVCNTT Property Grid
-    {
-      tab: 'f3',
-      key: 'subscriberCode',
-      label: 'Mã thuê bao',
-      exact: ['ma thue bao', 'ma tb'],
-      contains: ['ma thue bao'],
-      negative: ['cu', 'old'],
-    },
-    {
-      tab: 'f3',
-      key: 'appendixCode',
-      label: 'Mã phụ lục',
-      exact: ['ma phu luc'],
-      contains: ['ma phu luc'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'contractDate',
-      label: 'Ngày ký HĐ / Ngày bắt đầu',
-      exact: ['ngay ky hd', 'ngay bat dau', 'ngay ky hop dong'],
-      contains: ['ngay ky hd', 'ngay bat dau'],
-      negative: ['ket thuc', 'het han'],
-      fillAll: true,
-    },
-    {
-      tab: 'f3',
-      key: 'serviceSerial',
-      label: 'Certificate Serial Number',
-      exact: ['certificate serial number', 'serial number', 'so serial'],
-      contains: ['certificate serial', 'serial'],
-      negative: ['hoa don'],
-    },
-    {
-      tab: 'f3',
-      key: 'caHostUnit',
-      label: 'Chủ quản',
-      exact: ['chu quan'],
-      contains: ['chu quan'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f3',
-      key: 'caCertType',
-      label: 'Loại chứng thư số',
-      exact: ['loai chung thu so'],
-      contains: ['loai chung thu so'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f3',
-      key: 'packageName',
-      label: 'Gói cước',
-      exact: ['goi cuoc'],
-      contains: ['goi cuoc'],
-      negative: ['ky thuat'],
-      controlType: 'select',
-    },
-    {
-      tab: 'f3',
-      key: 'contactPhone',
-      label: 'SĐT liên hệ',
-      exact: ['sdt lien he', 'so dien thoai lien he', 'dien thoai lien he'],
-      contains: ['sdt lien he', 'dien thoai lien he'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'contactEmail',
-      label: 'Email liên hệ',
-      exact: ['email lien he'],
-      contains: ['email lien he'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'serviceAccount',
-      label: 'User name',
-      exact: ['user name', 'username', 'ten dang nhap'],
-      contains: ['user name', 'username'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'budgetCode',
-      label: 'Mã ngân sách',
-      exact: ['ma ngan sach'],
-      contains: ['ma ngan sach'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'taxId',
-      label: 'MST',
-      exact: ['mst', 'ma so thue'],
-      contains: ['mst'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'caWard',
-      label: 'L (Phường/Xã)',
-      exact: ['l phuong xa', 'phuong xa'],
-      contains: ['l phuong xa', 'phuong xa'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'caProvince',
-      label: 'ST (Tỉnh/Thành phố)',
-      exact: ['st tinh thanh pho', 'tinh thanh pho'],
-      contains: ['st tinh thanh pho', 'tinh thanh pho'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f3',
-      key: 'caOrgUnit',
-      label: 'OU (Đơn vị/Phòng ban trực thuộc)',
-      exact: ['ou don vi phong ban truc thuoc', 'ou'],
-      contains: ['ou don vi', 'phong ban truc thuoc'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'caOrgName',
-      label: 'O (Tên tổ chức)',
-      exact: ['o ten to chuc'],
-      contains: ['o ten to chuc', 'ten to chuc'],
-      negative: [],
-    },
-    {
-      tab: 'f3',
-      key: 'caKeyGenMode',
-      label: 'Hình thức sinh cặp khóa',
-      exact: ['hinh thuc sinh cap khoa'],
-      contains: ['sinh cap khoa'],
-      negative: [],
-      controlType: 'select',
-    },
-    {
-      tab: 'f3',
-      key: 'note',
-      label: 'Ghi chú',
-      exact: ['ghi chu'],
-      contains: ['ghi chu'],
-      negative: [],
-    },
+    // TAB F3
+    { tab: 'f3', key: 'onebssServiceGroup', label: 'Dịch vụ', exact: ['dich vu'], contains: ['dich vu'], negative: ['khac', 'loai'], controlType: 'select', delayAfterMs: 350 },
+    { tab: 'f3', key: 'onebssServiceType', label: 'Loại hình', exact: ['loai hinh'], contains: ['loai hinh'], negative: [], controlType: 'select', delayAfterMs: 350 },
+    { tab: 'f3', key: 'requestType', label: 'Kiểu yêu cầu', exact: ['kieu yeu cau'], contains: ['kieu yeu cau'], negative: [], controlType: 'select' },
+    { tab: 'f3', key: 'cycleMonths', label: 'Tháng CK / Số tháng', exact: ['thang ck', 'so thang'], contains: ['thang ck', 'so thang'], negative: [], fillAll: true },
+    { tab: 'f3', key: 'subscriberName', label: 'Tên thuê bao', exact: ['ten thue bao', 'ten tb'], contains: ['ten thue bao'], negative: [] },
+    { tab: 'f3', key: 'birthOrFoundDate', label: 'Ngày sinh', exact: ['ngay sinh'], contains: ['ngay sinh'], negative: ['cap'] },
+    { tab: 'f3', key: 'subscriberAddress', label: 'Địa chỉ TB / Địa chỉ LĐ', exact: ['dia chi tb', 'dia chi ld', 'dia chi thue bao', 'dia chi lap dat'], contains: ['dia chi tb', 'dia chi ld', 'dia chi lap dat'], negative: ['email'], fillAll: true },
+    { tab: 'f3', key: 'subscriberCode', label: 'Mã thuê bao', exact: ['ma thue bao', 'ma tb'], contains: ['ma thue bao'], negative: ['cu', 'old'] },
+    { tab: 'f3', key: 'appendixCode', label: 'Mã phụ lục', exact: ['ma phu luc'], contains: ['ma phu luc'], negative: [] },
+    { tab: 'f3', key: 'contractDate', label: 'Ngày ký HĐ / Ngày bắt đầu', exact: ['ngay ky hd', 'ngay bat dau', 'ngay ky hop dong'], contains: ['ngay ky hd', 'ngay bat dau'], negative: ['ket thuc', 'het han'], fillAll: true },
+    { tab: 'f3', key: 'serviceSerial', label: 'Certificate Serial Number', exact: ['certificate serial number', 'serial number', 'so serial'], contains: ['certificate serial', 'serial'], negative: ['hoa don'] },
+    { tab: 'f3', key: 'caHostUnit', label: 'Chủ quản', exact: ['chu quan'], contains: ['chu quan'], negative: [], controlType: 'select' },
+    { tab: 'f3', key: 'caCertType', label: 'Loại chứng thư số', exact: ['loai chung thu so'], contains: ['loai chung thu so'], negative: [], controlType: 'select' },
+    { tab: 'f3', key: 'packageName', label: 'Gói cước', exact: ['goi cuoc'], contains: ['goi cuoc'], negative: ['ky thuat'], controlType: 'select' },
+    { tab: 'f3', key: 'contactPhone', label: 'SĐT liên hệ', exact: ['sdt lien he', 'so dien thoai lien he', 'dien thoai lien he'], contains: ['sdt lien he', 'dien thoai lien he'], negative: [] },
+    { tab: 'f3', key: 'contactEmail', label: 'Email liên hệ', exact: ['email lien he'], contains: ['email lien he'], negative: [] },
+    { tab: 'f3', key: 'serviceAccount', label: 'User name', exact: ['user name', 'username', 'ten dang nhap'], contains: ['user name', 'username'], negative: [] },
+    { tab: 'f3', key: 'budgetCode', label: 'Mã ngân sách', exact: ['ma ngan sach'], contains: ['ma ngan sach'], negative: [] },
+    { tab: 'f3', key: 'taxId', label: 'MST', exact: ['mst', 'ma so thue'], contains: ['mst'], negative: [] },
+    { tab: 'f3', key: 'caWard', label: 'L (Phường/Xã)', exact: ['l phuong xa', 'phuong xa'], contains: ['l phuong xa', 'phuong xa'], negative: [] },
+    { tab: 'f3', key: 'caProvince', label: 'ST (Tỉnh/Thành phố)', exact: ['st tinh thanh pho', 'tinh thanh pho'], contains: ['st tinh thanh pho', 'tinh thanh pho'], negative: [], controlType: 'select' },
+    { tab: 'f3', key: 'caOrgUnit', label: 'OU (Đơn vị trực thuộc)', exact: ['ou don vi phong ban truc thuoc', 'ou'], contains: ['ou don vi', 'phong ban truc thuoc'], negative: [] },
+    { tab: 'f3', key: 'caOrgName', label: 'O (Tên tổ chức)', exact: ['o ten to chuc'], contains: ['o ten to chuc', 'ten to chuc'], negative: [] },
+    { tab: 'f3', key: 'caKeyGenMode', label: 'Hình thức sinh cặp khóa', exact: ['hinh thuc sinh cap khoa'], contains: ['sinh cap khoa'], negative: [], controlType: 'select' },
+    { tab: 'f3', key: 'note', label: 'Ghi chú', exact: ['ghi chu'], contains: ['ghi chu'], negative: [] },
   ];
 
   function sleep(ms) {
@@ -1497,36 +1698,32 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
       fontWeight: '700',
       fontFamily: 'system-ui, -apple-system, sans-serif',
       boxShadow: '0 10px 25px rgba(15, 23, 42, 0.28)',
-      maxWidth: '400px',
+      maxWidth: '420px',
       lineHeight: '1.4',
     });
     document.body.appendChild(div);
     setTimeout(() => {
       div.remove();
-    }, 4000);
+    }, 4200);
   }
 
   async function runOneBssAutoFillAsync(payload, customMap, requestedMode) {
-    // Switch OneBSS tab automatically if user explicitly chose F2 or F3
     if (requestedMode === 'f2' || requestedMode === 'f3') {
       const current = detectActiveOneBssTab();
       if (current !== requestedMode) {
         const switched = clickOneBssTab(requestedMode);
-        if (switched) {
-          await sleep(380);
-        }
+        if (switched) await sleep(380);
       }
     }
 
-    const activeTab = requestedMode === 'f2' || requestedMode === 'f3'
-      ? requestedMode
-      : detectActiveOneBssTab();
+    const activeTab =
+      requestedMode === 'f2' || requestedMode === 'f3'
+        ? requestedMode
+        : detectActiveOneBssTab();
 
     const filledSummary = [];
-    const filledKeys = new Set();
     const usedEls = new Set();
 
-    // 1. Apply user-taught custom CSS selectors for this host first
     const hostMap = (customMap && customMap[window.location.hostname]) || {};
     for (const [fieldKey, selector] of Object.entries(hostMap)) {
       const val = String(payload[fieldKey] || '').trim();
@@ -1536,27 +1733,22 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
         if (el && isControlVisible(el, false) && !usedEls.has(el)) {
           if (setNativeInputValue(el, val)) {
             usedEls.add(el);
-            filledKeys.add(fieldKey);
             filledSummary.push(fieldKey);
           }
         }
       } catch {}
     }
 
-    // 2. Execute rules for the active tab (F2 or F3)
     const rulesToRun = ONEBSS_RULES.filter((r) => r.tab === activeTab);
-
     for (const rule of rulesToRun) {
       const val = String(payload[rule.key] || '').trim();
       if (!val) continue;
 
-      // Re-scan controls after cascading selects (like Dịch vụ -> Loại hình -> Gói cước)
       const controls = collectControls(document, false).map((el) => ({
         el,
         tag: (el.tagName || '').toUpperCase(),
         primary: getControlPrimaryLabel(el),
         full: getControlFullDescriptor(el),
-        section: detectControlSection(el),
       }));
 
       const scored = [];
@@ -1577,9 +1769,7 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
             else if (c.full.includes(ct)) score = Math.max(score, 70 + ct.length);
           }
         }
-        if (score > 0) {
-          scored.push({ el: c.el, score, primary: c.primary });
-        }
+        if (score > 0) scored.push({ el: c.el, score });
       }
 
       if (scored.length === 0) continue;
@@ -1587,46 +1777,31 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
 
       const targets = rule.fillAll ? scored : [scored[0]];
       let ruleFilledCount = 0;
-
       for (const t of targets) {
         if (usedEls.has(t.el)) continue;
-        const ok = setNativeInputValue(t.el, val);
-        if (ok) {
+        if (setNativeInputValue(t.el, val)) {
           usedEls.add(t.el);
           ruleFilledCount += 1;
         }
       }
 
       if (ruleFilledCount > 0) {
-        filledKeys.add(rule.key);
         filledSummary.push(rule.label + (ruleFilledCount > 1 ? ' (×' + ruleFilledCount + ')' : ''));
-        if (rule.delayAfterMs) {
-          await sleep(rule.delayAfterMs);
-        }
+        if (rule.delayAfterMs) await sleep(rule.delayAfterMs);
       }
     }
 
     const totalControlsFilled = usedEls.size;
     const tabLabel = activeTab === 'f3' ? 'Tab Thuê bao (F3)' : 'Tab Khách hàng (F2)';
 
-    if (totalControlsFilled > 0) {
-      showFloatingToast(
-        '✓ OneBSS ' + tabLabel + ': Đã tự điền ' + totalControlsFilled + ' ô (' + filledSummary.slice(0, 5).join(', ') + (filledSummary.length > 5 ? '...' : '') + ')',
-        false
-      );
-    } else {
-      showFloatingToast(
-        'Chưa khớp ô trống nào trên ' + tabLabel + '. Hãy kiểm tra đang ở đúng menu hoặc dùng 🎯 Học vị trí ô!',
-        true
-      );
-    }
+    showFloatingToast(
+      totalControlsFilled > 0
+        ? '✓ OneBSS ' + tabLabel + ': Đã tự điền ' + totalControlsFilled + ' ô (' + filledSummary.slice(0, 5).join(', ') + (filledSummary.length > 5 ? '...' : '') + ')'
+        : 'Chưa khớp ô trống nào trên ' + tabLabel + '. Hãy dùng 🎯 Học vị trí ô nếu cần!',
+      totalControlsFilled === 0
+    );
 
-    return {
-      ok: true,
-      activeTab,
-      filledCount: totalControlsFilled,
-      filledFields: filledSummary,
-    };
+    return { ok: true, activeTab, filledCount: totalControlsFilled, filledFields: filledSummary };
   }
 
   function captureOneBssCodesFromPage() {
@@ -1640,7 +1815,6 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
       capturedAt: new Date().toISOString(),
     };
 
-    // IMPORTANT: includeReadOnly = true because OneBSS MA_GD / MA_KH / MA_TT are readonly/disabled!
     const controls = collectControls(document, true);
     for (const el of controls) {
       if (el.tagName === 'SELECT') continue;
@@ -1662,24 +1836,6 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
       }
     }
 
-    const pageText = (document.body && document.body.innerText) || '';
-    const pickRegex = (regex) => {
-      const m = pageText.match(regex);
-      return m && m[1] ? m[1].trim() : '';
-    };
-    if (!codes.onebssTransactionCode) {
-      codes.onebssTransactionCode = pickRegex(/(?:M[ãa]\\s*(?:GD|giao\\s*d[ịi]ch)|MA_GD)\\s*[:\\-]\\s*([A-Z0-9/_\\-.]{5,32})/i);
-    }
-    if (!codes.onebssCustomerCode) {
-      codes.onebssCustomerCode = pickRegex(/(?:M[ãa]\\s*(?:KH|kh[áa]ch\\s*h[àa]ng)|MA_KH)\\s*[:\\-]\\s*([A-Z0-9/_\\-.]{4,32})/i);
-    }
-    if (!codes.paymentCode) {
-      codes.paymentCode = pickRegex(/(?:M[ãa]\\s*(?:TT|thanh\\s*to[áa]n)|MA_TT)\\s*[:\\-]\\s*([A-Z0-9/_\\-.]{4,32})/i);
-    }
-    if (!codes.subscriberCode) {
-      codes.subscriberCode = pickRegex(/(?:M[ãa]\\s*(?:TB|thu[êe]\\s*bao)|MA_TB)\\s*[:\\-]\\s*([A-Z0-9/_\\-.]{4,32})/i);
-    }
-
     const foundCount = [
       codes.onebssTransactionCode,
       codes.onebssCustomerCode,
@@ -1690,7 +1846,7 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
     showFloatingToast(
       foundCount > 0
         ? '✓ Đã thu thập ' + foundCount + ' mã OneBSS và đẩy ngược về VNPT App!'
-        : 'Chưa thấy MA_GD / MA_KH / MA_TT / MA_TB hiển thị trên màn hình này.',
+        : 'Chưa thấy MA_GD / MA_KH / MA_TT / MA_TB trên màn hình này.',
       foundCount === 0
     );
 
@@ -1715,9 +1871,7 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
       const parent = cur.parentElement;
       if (parent) {
         const siblings = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
-        if (siblings.length > 1) {
-          part += ':nth-of-type(' + (siblings.indexOf(cur) + 1) + ')';
-        }
+        if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(cur) + 1) + ')';
       }
       parts.unshift(part);
       cur = parent;
@@ -1768,10 +1922,7 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
         map[host][fieldKey] = selector;
         chrome.storage.local.set({ vnptOneBssCustomMap: map }, () => {
           cleanup();
-          showFloatingToast(
-            '✓ Đã lưu vị trí ô "' + fieldLabel + '" trên ' + host + '!',
-            false
-          );
+          showFloatingToast('✓ Đã lưu vị trí ô "' + fieldLabel + '" trên ' + host + '!', false);
         });
       });
     };
@@ -1781,7 +1932,36 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
     document.addEventListener('keydown', onKey, true);
   }
 
-  // 3. Floating Mini-Toolbar directly on OneBSS pages (so staff don't need to open popup for every tab!)
+  function snapshotAndPushDraftToApp() {
+    const partial = scrapeOneBssScreenToDraft();
+    chrome.runtime.sendMessage(
+      { type: 'MERGE_RECORDED_DRAFT', partial, broadcastToApp: true },
+      (res) => {
+        const draft = (res && res.draft) || partial;
+        updateFloatingBarCounter(draft);
+        try {
+          navigator.clipboard.writeText(DRAFT_CLIPBOARD_PREFIX + JSON.stringify(draft));
+        } catch {}
+        const f2c = (draft.f2CapturedKeys || []).length;
+        const f3c = (draft.f3CapturedKeys || []).length;
+        showFloatingToast(
+          '✓ Đã gửi hồ sơ "' + (draft.customerName || draft.taxId || 'OneBSS') + '" (F2: ' + f2c + ' ô · F3: ' + f3c + ' ô) sang VNPT App để tạo việc & xuất HĐ!',
+          false
+        );
+      }
+    );
+  }
+
+  function updateFloatingBarCounter(draft) {
+    const badge = document.getElementById('vnpt-onebss-rec-counter');
+    if (!badge) return;
+    const f2c = draft && Array.isArray(draft.f2CapturedKeys) ? draft.f2CapturedKeys.length : 0;
+    const f3c = draft && Array.isArray(draft.f3CapturedKeys) ? draft.f3CapturedKeys.length : 0;
+    const total = f2c + f3c;
+    badge.textContent = total > 0 ? '● Nhớ F2:' + f2c + ' F3:' + f3c : '● Tự ghi nhớ';
+    badge.style.color = total > 0 ? '#6ee7b7' : '#cbd5e1';
+  }
+
   function toggleOneBssFloatingBar(forceShow) {
     const existing = document.getElementById('vnpt-onebss-pro-bar');
     if (existing) {
@@ -1798,26 +1978,27 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
       zIndex: '2147483646',
       display: 'flex',
       alignItems: 'center',
-      gap: '6px',
+      gap: '5px',
       padding: '6px 9px',
       borderRadius: '12px',
-      background: 'rgba(15, 23, 42, 0.92)',
+      background: 'rgba(15, 23, 42, 0.93)',
       color: '#fff',
       fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '11.5px',
+      fontSize: '11px',
       fontWeight: '700',
-      boxShadow: '0 10px 28px rgba(15,23,42,0.35)',
+      boxShadow: '0 10px 28px rgba(15,23,42,0.36)',
       backdropFilter: 'blur(6px)',
     });
 
-    const mkBtn = (text, bg, onClick) => {
+    const mkBtn = (text, bg, onClick, title) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = text;
+      if (title) b.title = title;
       Object.assign(b.style, {
         border: 'none',
         borderRadius: '7px',
-        padding: '5px 9px',
+        padding: '5px 8px',
         background: bg,
         color: '#fff',
         fontWeight: '700',
@@ -1828,42 +2009,55 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
       return b;
     };
 
+    const counter = document.createElement('span');
+    counter.id = 'vnpt-onebss-rec-counter';
+    counter.textContent = '● Tự ghi nhớ';
+    counter.style.color = '#cbd5e1';
+    counter.style.marginRight = '3px';
+    counter.style.cursor = 'pointer';
+    counter.title = 'Tự động ghi nhớ thông tin khi bạn nhập mục F2 & F3. Bấm để quét ngay.';
+    counter.addEventListener('click', () => schedulePassiveRecord(false));
+    bar.appendChild(counter);
+
+    bar.appendChild(
+      mkBtn(
+        '📤 Gửi tạo việc & Xuất HĐ',
+        '#059669',
+        snapshotAndPushDraftToApp,
+        'Gửi toàn bộ thông tin F2 + F3 đã ghi nhớ về VNPT App để tạo công việc & xuất hợp đồng Word (Alt+Shift+S)'
+      )
+    );
+
     const runWithStored = (mode) => {
       chrome.runtime.sendMessage({ type: 'GET_CONTRACT' }, (res) => {
         if (!res || !res.payload) {
-          showFloatingToast('Chưa có hợp đồng nào được đẩy từ VNPT App!', true);
+          showFloatingToast('Chưa có hợp đồng đẩy từ VNPT App sang OneBSS.', true);
           return;
         }
         runOneBssAutoFillAsync(res.payload, res.customMap || {}, mode);
       });
     };
 
-    const title = document.createElement('span');
-    title.textContent = '1B Pro';
-    title.style.color = '#7dd3fc';
-    title.style.marginRight = '2px';
-    bar.appendChild(title);
-
-    bar.appendChild(mkBtn('⚡ Điền F2 (KH)', '#005aab', () => runWithStored('f2')));
-    bar.appendChild(mkBtn('⚡ Điền F3 (TB/CA)', '#0284c7', () => runWithStored('f3')));
-    bar.appendChild(
-      mkBtn('📥 Lấy 4 mã', '#059669', () => {
-        const codes = captureOneBssCodesFromPage();
-        const hasAny = codes.onebssTransactionCode || codes.onebssCustomerCode || codes.paymentCode || codes.subscriberCode;
-        if (hasAny) {
-          chrome.runtime.sendMessage({ type: 'PUSH_CAPTURED_TO_APP', codes });
-        }
-      })
-    );
-    bar.appendChild(mkBtn('✕', 'rgba(255,255,255,0.16)', () => bar.remove()));
+    bar.appendChild(mkBtn('⚡ F2', '#005aab', () => runWithStored('f2'), 'Điền Tab F2 từ App (Alt+Shift+1)'));
+    bar.appendChild(mkBtn('⚡ F3', '#0284c7', () => runWithStored('f3'), 'Điền Tab F3 từ App (Alt+Shift+2)'));
+    bar.appendChild(mkBtn('✕', 'rgba(255,255,255,0.16)', () => bar.remove(), 'Ẩn thanh nổi'));
 
     document.body.appendChild(bar);
+
+    chrome.runtime.sendMessage({ type: 'GET_RECORDED_DRAFT' }, (res) => {
+      if (res && res.draft) updateFloatingBarCounter(res.draft);
+    });
   }
 
-  // Keyboard shortcuts on OneBSS: Alt+Shift+1 (F2), Alt+Shift+2 (F3), Alt+Shift+C (Capture)
+  // Keyboard shortcuts on OneBSS:
+  // Alt+Shift+S: Snapshot & Push F2+F3 recorded draft to App (Create Job + Export Contract)
+  // Alt+Shift+1: Fill F2 from App | Alt+Shift+2: Fill F3 from App | Alt+Shift+C: Capture 4 codes
   window.addEventListener('keydown', (e) => {
     if (!e.altKey || !e.shiftKey) return;
-    if (e.key === '1' || e.key === '!') {
+    if (e.key === 'S' || e.key === 's') {
+      e.preventDefault();
+      snapshotAndPushDraftToApp();
+    } else if (e.key === '1' || e.key === '!') {
       e.preventDefault();
       chrome.runtime.sendMessage({ type: 'GET_CONTRACT' }, (res) => {
         if (res && res.payload) runOneBssAutoFillAsync(res.payload, res.customMap || {}, 'f2');
@@ -1882,31 +2076,38 @@ const BRIDGE_JS = `// VNPT OneBSS Auto-Fill Extension Pro v2 — App & OneBSS Co
     }
   });
 
-  // Auto-show compact floating bar on OneBSS pages when a contract is loaded
+  // Always auto-show floating recorder bar on OneBSS pages!
   setTimeout(() => {
     if (isLikelyOneBssPage()) {
-      chrome.runtime.sendMessage({ type: 'GET_CONTRACT' }, (res) => {
-        if (res && res.payload) {
-          toggleOneBssFloatingBar(true);
-        }
-      });
+      toggleOneBssFloatingBar(true);
+      schedulePassiveRecord(false);
     }
-  }, 1200);
+  }, 1100);
 })();
 `;
 
 const POPUP_CSS = `* { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-body { width: 390px; background: #f8fafc; color: #0f172a; font-size: 12px; }
+body { width: 400px; background: #f8fafc; color: #0f172a; font-size: 12px; }
 .header { background: linear-gradient(135deg, #005aab, #0284c7); color: #fff; padding: 11px 14px; }
 .header-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .title { font-size: 13.5px; font-weight: 800; }
 .ver { font-size: 10px; background: rgba(255,255,255,0.22); padding: 2px 7px; border-radius: 99px; font-weight: 700; }
 .sub { font-size: 11px; color: #e0f2fe; margin-top: 2px; }
-.body { padding: 11px; display: flex; flex-direction: column; gap: 9px; max-height: 540px; overflow-y: auto; }
+.mode-tabs { display: grid; grid-template-columns: 1fr 1fr; background: #e2e8f0; padding: 3px; gap: 3px; }
+.mode-tab { border: none; border-radius: 7px; padding: 7px 6px; font-size: 11.5px; font-weight: 800; color: #475569; background: transparent; cursor: pointer; }
+.mode-tab.active { background: #fff; color: #005aab; box-shadow: 0 1px 3px rgba(15,23,42,0.12); }
+.body { padding: 11px; display: flex; flex-direction: column; gap: 9px; max-height: 520px; overflow-y: auto; }
+.panel { display: none; flex-direction: column; gap: 9px; }
+.panel.active { display: flex; }
 .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px 10px; }
+.card-rec { background: #f0fdf4; border: 1px solid #86efac; border-radius: 10px; padding: 9px 10px; }
 .cust-name { font-size: 13px; font-weight: 800; color: #0f172a; }
 .cust-meta { font-size: 11px; color: #475569; margin-top: 2px; font-family: ui-monospace, monospace; }
-.empty { text-align: center; padding: 14px 10px; color: #64748b; font-size: 11.5px; line-height: 1.45; }
+.pill-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.pill { font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 99px; }
+.pill-f2 { background: #dbeafe; color: #1d4ed8; }
+.pill-f3 { background: #d1fae5; color: #065f46; }
+.empty { text-align: center; padding: 12px 8px; color: #64748b; font-size: 11.5px; line-height: 1.45; }
 .btn { width: 100%; border: none; border-radius: 9px; padding: 8.5px 10px; font-weight: 800; font-size: 11.5px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; transition: opacity 0.15s; }
 .btn:hover { opacity: 0.92; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -1924,72 +2125,99 @@ body { width: 390px; background: #f8fafc; color: #0f172a; font-size: 12px; }
 .tabs { display: inline-flex; background: #f1f5f9; border-radius: 7px; padding: 2px; gap: 2px; }
 .tab-btn { border: none; background: transparent; padding: 3px 8px; border-radius: 5px; font-size: 10.5px; font-weight: 700; color: #475569; cursor: pointer; }
 .tab-btn.active { background: #005aab; color: #fff; }
-.picker-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; max-height: 150px; overflow-y: auto; }
+.picker-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; max-height: 145px; overflow-y: auto; }
 .picker-btn { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 6px; font-size: 10.5px; font-weight: 600; color: #1e293b; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .picker-btn:hover { background: #e0f2fe; border-color: #38bdf8; color: #005aab; }
 .picker-btn.taught { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
-.fields-preview { max-height: 130px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; margin-top: 7px; }
-.field-line { display: flex; justify-content: space-between; gap: 8px; padding: 3.5px 6px; border-radius: 6px; background: #f8fafc; border: 1px solid #e2e8f0; cursor: pointer; }
+.fields-preview { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; margin-top: 7px; }
+.field-line { display: flex; justify-content: space-between; gap: 8px; padding: 3.5px 6px; border-radius: 6px; background: #fff; border: 1px solid #e2e8f0; cursor: pointer; }
 .field-line:hover { background: #eff6ff; border-color: #93c5fd; }
-.fl-k { font-size: 10px; font-weight: 700; color: #64748b; shrink: 0; }
-.fl-v { font-size: 10.5px; font-weight: 700; color: #0f172a; text-align: right; max-width: 225px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-k { font-size: 10px; font-weight: 700; color: #64748b; }
+.fl-v { font-size: 10.5px; font-weight: 700; color: #0f172a; text-align: right; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-reset { border: none; background: transparent; color: #dc2626; font-size: 10px; font-weight: 700; cursor: pointer; text-decoration: underline; }
-.shortcuts { font-size: 10px; color: #64748b; text-align: center; }
+.shortcuts { font-size: 10px; color: #64748b; }
 `;
 
 const POPUP_HTML = `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <title>VNPT OneBSS Auto-Fill Pro</title>
+  <title>VNPT OneBSS Pro</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <div class="header">
     <div class="header-top">
-      <div class="title">VNPT OneBSS Auto-Fill Pro</div>
+      <div class="title">VNPT OneBSS Pro (2 Chiều F2 &amp; F3)</div>
       <span class="ver">v${ONEBSS_EXTENSION_VERSION}</span>
     </div>
-    <div class="sub">Hỗ trợ đủ 2 menu: Khách hàng (F2) &amp; Thuê bao / VNPT CA (F3)</div>
+    <div class="sub">Tự ghi nhớ OneBSS → Tạo việc &amp; Xuất HĐ · Tự điền App → OneBSS</div>
   </div>
+
+  <div class="mode-tabs">
+    <button type="button" id="modeTabRecord" class="mode-tab active">📤 Ghi nhớ OneBSS → App</button>
+    <button type="button" id="modeTabFill" class="mode-tab">⚡ Điền App → OneBSS</button>
+  </div>
+
   <div class="body">
     <div id="statusBox" class="status"></div>
 
-    <div id="contractCard" class="card">
-      <div class="empty">Chưa có hợp đồng nào được gửi từ VNPT App.<br/>Bấm <b>Đẩy sang Extension</b> trong App hoặc <b>Dán từ Clipboard</b>.</div>
-    </div>
+    <!-- PANEL 1: RECORD ONEBSS F2+F3 -> CREATE JOB & EXPORT CONTRACT -->
+    <div id="panelRecord" class="panel active">
+      <div id="recordedCard" class="card-rec">
+        <div class="empty">Khi bạn nhập trên OneBSS mục <b>Khách hàng (F2)</b> và <b>Thuê bao (F3)</b>, Extension tự động ghi nhớ tại đây để tạo công việc &amp; xuất hợp đồng.</div>
+      </div>
 
-    <div class="row-2">
-      <button id="btnFillF2" class="btn btn-primary" disabled>
-        ⚡ Điền Tab F2 (KH &amp; TT)
+      <button id="btnPushDraftToApp" class="btn btn-emerald" disabled>
+        🚀 Gửi về App → Tạo công việc &amp; Xuất Hợp đồng
       </button>
-      <button id="btnFillF3" class="btn btn-sky" disabled>
-        ⚡ Điền Tab F3 (TB &amp; CA)
-      </button>
-    </div>
 
-    <button id="btnCaptureCodes" class="btn btn-emerald">
-      📥 Lấy MA_GD / MA_KH / MA_TT / MA_TB về App
-    </button>
+      <div class="row-3">
+        <button id="btnScrapeNow" class="btn btn-outline">📸 Quét trang này</button>
+        <button id="btnFloatingBar1" class="btn btn-outline">📌 Thanh nổi</button>
+        <button id="btnClearRecorded" class="btn btn-outline">🗑 Xóa nhớ</button>
+      </div>
 
-    <div class="row-3">
-      <button id="btnFloatingBar" class="btn btn-outline">📌 Thanh nổi</button>
-      <button id="btnPasteClipboard" class="btn btn-outline">📋 Dán HĐ</button>
-      <button id="btnClear" class="btn btn-outline">🗑 Xóa tạm</button>
-    </div>
-
-    <div class="card">
-      <div class="section-hdr">
-        <div class="section-title">🎯 Học vị trí ô (Input &amp; Dropdown)</div>
-        <div class="tabs">
-          <button type="button" id="tabPickerF2" class="tab-btn active">F2 KH/TT</button>
-          <button type="button" id="tabPickerF3" class="tab-btn">F3 TB/CA</button>
+      <div class="card">
+        <div class="shortcuts">
+          <b>Mẹo nhanh:</b> Bấm <b>Ghi lại</b> trên OneBSS hoặc nhấn <b>Alt+Shift+S</b> — toàn bộ thông tin F2 + F3 sẽ tự tổng hợp và đẩy thẳng về VNPT App (kèm copy sẵn dự phòng).
         </div>
       </div>
-      <div class="picker-grid" id="pickerGrid"></div>
-      <div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;">
-        <span class="shortcuts">Phím tắt: Alt+Shift+1 (F2) · Alt+Shift+2 (F3) · Alt+Shift+C (Lấy mã)</span>
-        <button type="button" id="btnResetMap" class="link-reset">Xóa ô học</button>
+    </div>
+
+    <!-- PANEL 2: AUTO-FILL FROM APP -> ONEBSS -->
+    <div id="panelFill" class="panel">
+      <div id="contractCard" class="card">
+        <div class="empty">Chưa có hợp đồng đẩy từ VNPT App.<br/>Mở Chi tiết HĐ → bấm <b>Auto-Fill OneBSS</b> → <b>Đẩy sang Extension</b>.</div>
+      </div>
+
+      <div class="row-2">
+        <button id="btnFillF2" class="btn btn-primary" disabled>⚡ Điền F2 (KH &amp; TT)</button>
+        <button id="btnFillF3" class="btn btn-sky" disabled>⚡ Điền F3 (TB &amp; CA)</button>
+      </div>
+
+      <button id="btnCaptureCodes" class="btn btn-emerald">
+        📥 Lấy MA_GD / MA_KH / MA_TT / MA_TB về App
+      </button>
+
+      <div class="row-2">
+        <button id="btnPasteClipboard" class="btn btn-outline">📋 Dán HĐ từ Clipboard</button>
+        <button id="btnClear" class="btn btn-outline">🗑 Xóa bộ nhớ tạm</button>
+      </div>
+
+      <div class="card">
+        <div class="section-hdr">
+          <div class="section-title">🎯 Học vị trí ô (Input &amp; Dropdown)</div>
+          <div class="tabs">
+            <button type="button" id="tabPickerF2" class="tab-btn active">F2 KH/TT</button>
+            <button type="button" id="tabPickerF3" class="tab-btn">F3 TB/CA</button>
+          </div>
+        </div>
+        <div class="picker-grid" id="pickerGrid"></div>
+        <div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;">
+          <span class="shortcuts">Alt+Shift+1 (F2) · Alt+Shift+2 (F3)</span>
+          <button type="button" id="btnResetMap" class="link-reset">Xóa ô học</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1998,8 +2226,9 @@ const POPUP_HTML = `<!DOCTYPE html>
 </html>
 `;
 
-const POPUP_JS = `// VNPT OneBSS Auto-Fill Pro v2 — Popup Controller
+const POPUP_JS = `// VNPT OneBSS Pro v3 — Popup Controller
 const CLIPBOARD_PREFIX = '${ONEBSS_CLIPBOARD_PREFIX}';
+const DRAFT_CLIPBOARD_PREFIX = '${ONEBSS_DRAFT_CLIPBOARD_PREFIX}';
 
 const PICKER_FIELDS_F2 = [
   ['contractNumber', 'Mã hợp đồng'],
@@ -2048,6 +2277,7 @@ const PICKER_FIELDS_F3 = [
 ];
 
 let activePayload = null;
+let recordedDraft = null;
 let currentCustomMap = {};
 let activeHost = '';
 let pickerTab = 'f2';
@@ -2056,6 +2286,62 @@ function setStatus(msg, isWarn) {
   const el = document.getElementById('statusBox');
   el.textContent = msg;
   el.className = 'status ' + (isWarn ? 'warn' : 'ok');
+}
+
+function renderRecordedDraft(draft) {
+  recordedDraft = draft;
+  const card = document.getElementById('recordedCard');
+  const btnPush = document.getElementById('btnPushDraftToApp');
+  const f2Count = draft && Array.isArray(draft.f2CapturedKeys) ? draft.f2CapturedKeys.length : 0;
+  const f3Count = draft && Array.isArray(draft.f3CapturedKeys) ? draft.f3CapturedKeys.length : 0;
+
+  if (!draft || (f2Count === 0 && f3Count === 0)) {
+    card.innerHTML =
+      '<div class="empty">Chưa có dữ liệu ghi nhớ.<br/>Hãy nhập thông tin ở mục <b>Khách hàng (F2)</b> và <b>Thuê bao (F3)</b> trên OneBSS — hoặc bấm <b>📸 Quét trang này</b>.</div>';
+    btnPush.disabled = true;
+    return;
+  }
+
+  btnPush.disabled = false;
+  card.innerHTML = '';
+
+  const nameEl = document.createElement('div');
+  nameEl.className = 'cust-name';
+  nameEl.textContent = draft.customerName || draft.subscriberName || draft.paymentName || 'Hồ sơ OneBSS đang nhập';
+  card.appendChild(nameEl);
+
+  const pills = document.createElement('div');
+  pills.className = 'pill-row';
+  pills.innerHTML =
+    '<span class="pill pill-f2">F2 Khách hàng/TT: ' + f2Count + ' ô</span>' +
+    '<span class="pill pill-f3">F3 Thuê bao/CA: ' + f3Count + ' ô</span>';
+  card.appendChild(pills);
+
+  const rows = [
+    ['MST / Số GT', [draft.taxId, draft.docNumber].filter(Boolean).join(' · ')],
+    ['Địa chỉ', draft.customerAddress || draft.subscriberAddress || draft.paymentAddress],
+    ['ĐDPL / Chức vụ', [draft.representativeName, draft.representativeTitle].filter(Boolean).join(' · ')],
+    ['SĐT / Email', [draft.customerPhone || draft.contactPhone, draft.customerEmail || draft.contactEmail].filter(Boolean).join(' · ')],
+    ['Loại hình / Gói', [draft.onebssServiceType, draft.packageName].filter(Boolean).join(' · ')],
+    ['Chu kỳ / CTS', [draft.cycleMonths ? draft.cycleMonths + ' tháng' : '', draft.caCertType].filter(Boolean).join(' · ')],
+    ['MA_GD / MA_KH', [draft.onebssTransactionCode, draft.onebssCustomerCode].filter(Boolean).join(' · ')],
+    ['MA_TT / MA_TB', [draft.paymentCode, draft.subscriberCode].filter(Boolean).join(' · ')],
+    ['Số HĐ / Phụ lục', draft.contractNumber || draft.appendixCode],
+  ].filter(([, v]) => Boolean(v));
+
+  if (rows.length > 0) {
+    const list = document.createElement('div');
+    list.className = 'fields-preview';
+    for (const [k, v] of rows) {
+      const row = document.createElement('div');
+      row.className = 'field-line';
+      row.innerHTML = '<span class="fl-k"></span><span class="fl-v"></span>';
+      row.querySelector('.fl-k').textContent = k;
+      row.querySelector('.fl-v').textContent = v;
+      list.appendChild(row);
+    }
+    card.appendChild(list);
+  }
 }
 
 function renderPickerGrid() {
@@ -2069,7 +2355,6 @@ function renderPickerGrid() {
     const isTaught = Boolean(hostMap[key]);
     btn.className = 'picker-btn' + (isTaught ? ' taught' : '');
     btn.textContent = (isTaught ? '✓ ' : '🎯 ') + label;
-    btn.title = isTaught ? 'Đã nhớ vị trí trên ' + activeHost + ' (bấm để học lại)' : 'Bấm để chọn vị trí ô "' + label + '" trên trang OneBSS';
     btn.addEventListener('click', async () => {
       const tab = await getActiveTab();
       if (!tab || !tab.id) return;
@@ -2092,7 +2377,7 @@ function renderContract(payload) {
 
   if (!payload) {
     card.innerHTML =
-      '<div class="empty">Chưa có hợp đồng nào được gửi từ VNPT App.<br/>Mở Chi tiết HĐ → bấm <b>Auto-Fill OneBSS</b> → <b>Đẩy sang Extension</b>.</div>';
+      '<div class="empty">Chưa có hợp đồng đẩy từ VNPT App.<br/>Mở Chi tiết HĐ → bấm <b>Auto-Fill OneBSS</b> → <b>Đẩy sang Extension</b>.</div>';
     btnF2.disabled = true;
     btnF3.disabled = true;
     return;
@@ -2100,18 +2385,6 @@ function renderContract(payload) {
 
   btnF2.disabled = false;
   btnF3.disabled = false;
-
-  const previewRows = [
-    ['MST / Số GT', payload.taxId || payload.docNumber],
-    ['Địa chỉ', payload.customerAddress],
-    ['ĐDPL', [payload.representativeName, payload.representativeTitle].filter(Boolean).join(' · ')],
-    ['SĐT / Email', [payload.customerPhone, payload.customerEmail].filter(Boolean).join(' · ')],
-    ['Loại hình (F3)', [payload.onebssServiceGroup, payload.onebssServiceType].filter(Boolean).join(' → ')],
-    ['Gói / Chu kỳ', [payload.packageName, payload.cycleMonths ? payload.cycleMonths + ' tháng' : ''].filter(Boolean).join(' · ')],
-    ['Chủ quản / CTS', [payload.caHostUnit, payload.caCertType].filter(Boolean).join(' · ')],
-    ['L / ST (CA)', [payload.caWard, payload.caProvince].filter(Boolean).join(' · ')],
-    ['Mã HĐ / TB', [payload.contractNumber, payload.subscriberCode].filter(Boolean).join(' · ')],
-  ].filter(([, v]) => Boolean(v));
 
   card.innerHTML = '';
   const nameEl = document.createElement('div');
@@ -2125,27 +2398,6 @@ function renderContract(payload) {
     .filter(Boolean)
     .join(' · ');
   card.appendChild(metaEl);
-
-  if (previewRows.length > 0) {
-    const list = document.createElement('div');
-    list.className = 'fields-preview';
-    for (const [k, v] of previewRows) {
-      const row = document.createElement('div');
-      row.className = 'field-line';
-      row.title = 'Bấm để copy nhanh ô này';
-      row.innerHTML = '<span class="fl-k"></span><span class="fl-v"></span>';
-      row.querySelector('.fl-k').textContent = k;
-      row.querySelector('.fl-v').textContent = v;
-      row.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(v);
-          setStatus('Đã copy ' + k + ': ' + v, false);
-        } catch {}
-      });
-      list.appendChild(row);
-    }
-    card.appendChild(list);
-  }
 }
 
 async function getActiveTab() {
@@ -2155,43 +2407,28 @@ async function getActiveTab() {
 
 async function ensureBridgeInjected(tabId) {
   try {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: ['bridge.js'],
-    });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['bridge.js'] });
   } catch {}
 }
 
 async function triggerFill(mode) {
   if (!activePayload) return;
   const tab = await getActiveTab();
-  if (!tab || !tab.id) {
-    setStatus('Không xác định được tab OneBSS đang mở.', true);
-    return;
-  }
+  if (!tab || !tab.id) return;
   await ensureBridgeInjected(tab.id);
   chrome.storage.local.get(['vnptOneBssCustomMap'], (store) => {
     chrome.tabs.sendMessage(
       tab.id,
-      {
-        type: 'RUN_ONEBSS_AUTOFILL',
-        mode,
-        payload: activePayload,
-        customMap: store.vnptOneBssCustomMap || {},
-      },
+      { type: 'RUN_ONEBSS_AUTOFILL', mode, payload: activePayload, customMap: store.vnptOneBssCustomMap || {} },
       (res) => {
         if (chrome.runtime.lastError) {
           setStatus('Hãy chuyển sang tab OneBSS trước khi bấm Tự điền!', true);
           return;
         }
         if (res && res.filledCount > 0) {
-          const tabLbl = res.activeTab === 'f3' ? 'Tab Thuê bao (F3)' : 'Tab Khách hàng (F2)';
-          setStatus(
-            '✓ ' + tabLbl + ': Đã điền ' + res.filledCount + ' ô (' + (res.filledFields || []).slice(0, 4).join(', ') + ')',
-            false
-          );
+          setStatus('✓ Đã tự điền ' + res.filledCount + ' ô vào OneBSS!', false);
         } else {
-          setStatus('Chưa khớp ô nào trên trang này. Hãy kiểm tra đúng menu hoặc bấm 🎯 Học ô bên dưới.', true);
+          setStatus('Chưa khớp ô nào trên trang này. Hãy dùng 🎯 Học vị trí ô.', true);
         }
       }
     );
@@ -2201,29 +2438,92 @@ async function triggerFill(mode) {
 document.addEventListener('DOMContentLoaded', async () => {
   const tab = await getActiveTab();
   if (tab && tab.url) {
-    try {
-      activeHost = new URL(tab.url).hostname;
-    } catch {}
+    try { activeHost = new URL(tab.url).hostname; } catch {}
   }
+
+  // Switch top mode tabs
+  const setMode = (m) => {
+    document.getElementById('modeTabRecord').classList.toggle('active', m === 'record');
+    document.getElementById('modeTabFill').classList.toggle('active', m === 'fill');
+    document.getElementById('panelRecord').classList.toggle('active', m === 'record');
+    document.getElementById('panelFill').classList.toggle('active', m === 'fill');
+  };
+  document.getElementById('modeTabRecord').addEventListener('click', () => setMode('record'));
+  document.getElementById('modeTabFill').addEventListener('click', () => setMode('fill'));
 
   chrome.runtime.sendMessage({ type: 'GET_CONTRACT' }, (res) => {
     currentCustomMap = (res && res.customMap) || {};
     renderContract((res && res.payload) || null);
+    renderRecordedDraft((res && res.recordedDraft) || null);
     renderPickerGrid();
   });
 
-  // Auto-detect which OneBSS tab (F2/F3) is open to highlight matching picker tab
+  // Auto-scrape current OneBSS tab right when popup opens so recorded card is always fresh!
   if (tab && tab.id) {
     await ensureBridgeInjected(tab.id);
-    chrome.tabs.sendMessage(tab.id, { type: 'DETECT_ONEBSS_TAB' }, (res) => {
-      if (!chrome.runtime.lastError && res && res.activeTab === 'f3') {
-        pickerTab = 'f3';
-        document.getElementById('tabPickerF2').classList.remove('active');
-        document.getElementById('tabPickerF3').classList.add('active');
-        renderPickerGrid();
+    chrome.tabs.sendMessage(tab.id, { type: 'SCRAPE_ONEBSS_DRAFT', pushToApp: false }, (res) => {
+      if (!chrome.runtime.lastError && res && res.draft) {
+        renderRecordedDraft(res.draft);
       }
     });
   }
+
+  document.getElementById('btnScrapeNow').addEventListener('click', async () => {
+    const t = await getActiveTab();
+    if (!t || !t.id) return;
+    await ensureBridgeInjected(t.id);
+    chrome.tabs.sendMessage(t.id, { type: 'SCRAPE_ONEBSS_DRAFT', pushToApp: false }, (res) => {
+      if (chrome.runtime.lastError || !res || !res.draft) {
+        setStatus('Hãy mở đúng tab OneBSS (F2 hoặc F3) rồi bấm Quét lại.', true);
+        return;
+      }
+      renderRecordedDraft(res.draft);
+      const f2c = (res.draft.f2CapturedKeys || []).length;
+      const f3c = (res.draft.f3CapturedKeys || []).length;
+      setStatus('✓ Đã quét & gộp dữ liệu (F2: ' + f2c + ' ô · F3: ' + f3c + ' ô)!', false);
+    });
+  });
+
+  document.getElementById('btnPushDraftToApp').addEventListener('click', async () => {
+    const t = await getActiveTab();
+    if (t && t.id) {
+      await ensureBridgeInjected(t.id);
+      chrome.tabs.sendMessage(t.id, { type: 'SCRAPE_ONEBSS_DRAFT', pushToApp: true }, async (res) => {
+        const finalDraft = (res && res.draft) || recordedDraft;
+        if (!finalDraft) return;
+        renderRecordedDraft(finalDraft);
+        chrome.runtime.sendMessage({ type: 'PUSH_RECORDED_DRAFT_TO_APP', draft: finalDraft }, async () => {
+          try {
+            await navigator.clipboard.writeText(DRAFT_CLIPBOARD_PREFIX + JSON.stringify(finalDraft));
+          } catch {}
+          setStatus('✓ Đã gửi hồ sơ F2+F3 sang VNPT App (và copy dự phòng)! Chuyển sang App để Tạo việc & Xuất HĐ.', false);
+        });
+      });
+    } else if (recordedDraft) {
+      chrome.runtime.sendMessage({ type: 'PUSH_RECORDED_DRAFT_TO_APP', draft: recordedDraft }, async () => {
+        try {
+          await navigator.clipboard.writeText(DRAFT_CLIPBOARD_PREFIX + JSON.stringify(recordedDraft));
+        } catch {}
+        setStatus('✓ Đã gửi hồ sơ F2+F3 sang VNPT App!', false);
+      });
+    }
+  });
+
+  document.getElementById('btnClearRecorded').addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'CLEAR_RECORDED_DRAFT' }, () => {
+      renderRecordedDraft(null);
+      setStatus('Đã xóa bản ghi nhớ OneBSS — sẵn sàng ghi nhớ khách hàng mới.', false);
+    });
+  });
+
+  document.getElementById('btnFloatingBar1').addEventListener('click', async () => {
+    const t = await getActiveTab();
+    if (!t || !t.id) return;
+    await ensureBridgeInjected(t.id);
+    chrome.tabs.sendMessage(t.id, { type: 'TOGGLE_FLOATING_BAR' }, () => {
+      setStatus('Đã bật thanh nổi [● Tự ghi nhớ | 📤 Gửi tạo việc] ở góc trái dưới OneBSS!', false);
+    });
+  });
 
   document.getElementById('tabPickerF2').addEventListener('click', () => {
     pickerTab = 'f2';
@@ -2241,15 +2541,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('btnFillF2').addEventListener('click', () => triggerFill('f2'));
   document.getElementById('btnFillF3').addEventListener('click', () => triggerFill('f3'));
-
-  document.getElementById('btnFloatingBar').addEventListener('click', async () => {
-    const t = await getActiveTab();
-    if (!t || !t.id) return;
-    await ensureBridgeInjected(t.id);
-    chrome.tabs.sendMessage(t.id, { type: 'TOGGLE_FLOATING_BAR' }, () => {
-      setStatus('Đã bật thanh điều khiển nổi [1B Pro] ở góc trái dưới màn hình OneBSS!', false);
-    });
-  });
 
   document.getElementById('btnCaptureCodes').addEventListener('click', async () => {
     const t = await getActiveTab();
@@ -2276,7 +2567,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const txt = await navigator.clipboard.readText();
       if (!txt || !txt.startsWith(CLIPBOARD_PREFIX)) {
-        setStatus('Clipboard chưa có gói dữ liệu từ VNPT App. Hãy bấm "Đẩy sang Extension" trong App trước.', true);
+        setStatus('Clipboard chưa có gói dữ liệu từ VNPT App.', true);
         return;
       }
       const parsed = JSON.parse(txt.slice(CLIPBOARD_PREFIX.length));
@@ -2285,14 +2576,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         setStatus('✓ Đã nạp hợp đồng "' + (parsed.customerName || '') + '" từ Clipboard!', false);
       });
     } catch {
-      setStatus('Không đọc được Clipboard. Hãy cấp quyền hoặc bấm Đẩy trực tiếp từ App.', true);
+      setStatus('Không đọc được Clipboard.', true);
     }
   });
 
   document.getElementById('btnClear').addEventListener('click', () => {
     chrome.runtime.sendMessage({ type: 'CLEAR_CONTRACT' }, () => {
       renderContract(null);
-      setStatus('Đã xóa hợp đồng đang chờ trong Extension.', false);
+      setStatus('Đã xóa hợp đồng chờ điền.', false);
     });
   });
 
@@ -2300,39 +2591,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     chrome.runtime.sendMessage({ type: 'CLEAR_CUSTOM_MAP', host: activeHost }, () => {
       if (activeHost) delete currentCustomMap[activeHost];
       renderPickerGrid();
-      setStatus('Đã xóa toàn bộ vị trí ô đã học trên ' + (activeHost || 'trang này') + '.', false);
+      setStatus('Đã xóa toàn bộ vị trí ô đã học.', false);
     });
   });
 });
 `;
 
 const README_TXT = `================================================================
-  VNPT ONEBSS AUTO-FILL ASSISTANT PRO v${ONEBSS_EXTENSION_VERSION} (CHROME / EDGE)
+  VNPT ONEBSS AUTO-FILL & RECORDER PRO v${ONEBSS_EXTENSION_VERSION} (CHROME / EDGE)
 ================================================================
 
-TINH NANG MOI TREN BAN v${ONEBSS_EXTENSION_VERSION}:
-- Ho tro day du 2 menu lap dat moi OneBSS:
-  1) Tab Khach hang (F2): Thong tin khach hang + Thong tin thanh toan
-     (Tu dong dien ca 2 khu vuc MST, Dien thoai, Email, Dia chi KH/NDD/TT/CT/BC,
-      So giay to, Ngay cap, Noi cap, Loai KH, Loai giay to, Chu TK, Ngan hang...)
-  2) Tab Thue bao (F3): Thong tin thue bao + Bang chi tiet VNPT CA / DVCNTT
-     (Dich vu, Loai hinh, Kieu yeu cau, Thang CK, Ten/Dia chi TB & LD, Ma TB,
-      Ma phu luc, Ngay ky/Bat dau, Chu quan, Loai chung thu so, Goi cuoc,
-      SDT/Email lien he, User name, MST, L (Phuong/Xa), ST (Tinh/TP), OU, O,
-      Hinh thuc sinh cap khoa, So thang...)
-- Tu dong chon Dropdown (<select>) thong minh theo tieng Viet co/khong dau.
-- Thanh dieu khien noi [1B Pro] ngay tren man hinh OneBSS + phim tat nhanh:
-    Alt + Shift + 1 : Tu dien Tab F2 (Khach hang & Thanh toan)
-    Alt + Shift + 2 : Tu dien Tab F3 (Thue bao & VNPT CA)
-    Alt + Shift + C : Lay nguoc MA_GD / MA_KH / MA_TT / MA_TB ve App
-- Doc duoc ca cac o ReadOnly/Disabled khi thu thap MA_GD / MA_KH / MA_TT / MA_TB.
+TINH NANG NOI BAT TREN BAN v${ONEBSS_EXTENSION_VERSION}:
+1. TU DONG GHI NHO KHI NHAP ONEBSS (MUC F2 & F3) -> TAO VIEC & XUAT HOP DONG:
+   - Khi ban nhap thong tin tren OneBSS (Khach hang/Thanh toan F2 -> Thue bao/VNPT CA F3),
+     Extension tu dong ghi nho va gop ca 2 tab vao bo nho tam (khong mat du lieu khi chuyen tab!).
+   - Bam "Ghi lai" tren OneBSS hoac bam nut "Gui tao viec & Xuat HD" tren thanh noi
+     (hoac phim tat Alt+Shift+S): Toan bo thong tin KH, MST, CCCD/GPKD, Dia chi,
+     Dich vu, Goi cuoc, Chu ky, MA_GD, MA_KH, MA_TT, MA_TB se day thang ve VNPT App!
+   - Tren VNPT App chi can 1 cham: "Tao cong viec (Mo form kiem tra)" hoac
+     "Tao viec & Xuat Hop dong Word (.docx) ngay"!
 
-HUONG DAN CAI DAT / CAP NHAT:
-1. Giai nen file .zip vao thu muc co dinh (neu dang dung ban v1.0.0, giai nen
-   de len thu muc cu hoac chon thu muc moi).
+2. TU DIEN NGUOC TU APP SANG ONEBSS (F2 & F3):
+   - Ho tro ca Input lan Dropdown (<select>), phim tat Alt+Shift+1 (F2), Alt+Shift+2 (F3).
+
+HUONG DAN CAP NHAT:
+1. Giai nen file .zip ra thu muc co dinh.
 2. Mo chrome://extensions (Chrome) hoac edge://extensions (Edge).
 3. Bat Developer mode -> bam Load unpacked -> chon thu muc chua manifest.json
-   (neu da cai truoc do, chi can bam nut Reload ↻ tren the Extension!).
+   (hoac bam Reload ↻ neu da giai nen de len thu muc cu).
 ================================================================
 `;
 
@@ -2340,7 +2626,7 @@ export function buildOneBssExtensionZipBlob(options?: {
   extraOneBssOrigin?: string;
 }): { blob: Blob; fileName: string } {
   const zip = new PizZip();
-  const rootFolder = 'VNPT_OneBSS_AutoFill_Pro_v2';
+  const rootFolder = 'VNPT_OneBSS_Pro_v3';
 
   zip.file(`${rootFolder}/manifest.json`, buildManifestJson(options?.extraOneBssOrigin));
   zip.file(`${rootFolder}/background.js`, BACKGROUND_JS);
@@ -2363,6 +2649,6 @@ export function buildOneBssExtensionZipBlob(options?: {
 
   return {
     blob,
-    fileName: `VNPT_OneBSS_AutoFill_Pro_v${ONEBSS_EXTENSION_VERSION}.zip`,
+    fileName: `VNPT_OneBSS_Pro_v${ONEBSS_EXTENSION_VERSION}.zip`,
   };
 }

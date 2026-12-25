@@ -1,16 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Briefcase,
   CheckCircle2,
   ClipboardCopy,
+  ClipboardPaste,
   Download,
+  FileText,
   PlugZap,
   Puzzle,
+  Radio,
   RefreshCw,
   Save,
   Send,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   X,
   Zap,
 } from 'lucide-react';
@@ -28,8 +33,10 @@ import {
   OneBssCapturedCodes,
   OneBssDefaultsConfig,
   OneBssExtensionContractPayload,
+  OneBssRecordedDraft,
   pingOneBssExtension,
   pushContractToOneBssExtension,
+  requestRecordedDraftFromOneBssExtension,
   serializeExtensionClipboardPacket,
 } from '../utils/onebssExtensionBuilder';
 
@@ -43,6 +50,7 @@ interface OneBssExtensionModalProps {
   extensionConnected: boolean;
   extensionVersion: string;
   capturedCodes: OneBssCapturedCodes | null;
+  recordedDraft?: OneBssRecordedDraft | null;
   resolveCustomerPhone?: (rec: ContractRecord) => string;
   resolveOneBssCustomerCode?: (rec: ContractRecord) => string;
   onSaveOneBssCodes?: (
@@ -55,6 +63,11 @@ interface OneBssExtensionModalProps {
     }
   ) => Promise<void> | void;
   onClearCapturedCodes?: () => void;
+  onPullRecordedDraft?: () => void;
+  onImportDraftFromClipboard?: () => Promise<void> | void;
+  onCreateJobFromRecordedDraft?: (draft: OneBssRecordedDraft) => void;
+  onCreateAndExportWordFromRecordedDraft?: (draft: OneBssRecordedDraft) => Promise<void> | void;
+  onClearRecordedDraft?: () => void;
   onClose: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
@@ -69,10 +82,16 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
   extensionConnected,
   extensionVersion,
   capturedCodes,
+  recordedDraft = null,
   resolveCustomerPhone,
   resolveOneBssCustomerCode,
   onSaveOneBssCodes,
   onClearCapturedCodes,
+  onPullRecordedDraft,
+  onImportDraftFromClipboard,
+  onCreateJobFromRecordedDraft,
+  onCreateAndExportWordFromRecordedDraft,
+  onClearRecordedDraft,
   onClose,
   showToast,
 }) => {
@@ -81,6 +100,7 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
   const [downloading, setDownloading] = useState(false);
   const [pushedRecordId, setPushedRecordId] = useState<string>('');
   const [savingCaptured, setSavingCaptured] = useState(false);
+  const [creatingWordFromDraft, setCreatingWordFromDraft] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('f2');
   const [overrides, setOverrides] = useState<Partial<OneBssExtensionContractPayload>>({});
 
@@ -110,6 +130,7 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
   useEffect(() => {
     if (!open) return;
     pingOneBssExtension();
+    requestRecordedDraftFromOneBssExtension();
     if (initialRecord) {
       setSelectedRecordId(initialRecord.id);
     } else if (!selectedRecordId && recentRecords.length > 0) {
@@ -261,10 +282,10 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold truncate">
-                Extension OneBSS Auto-Fill Pro v{ONEBSS_EXTENSION_VERSION} (Đủ 2 Menu F2 &amp; F3)
+                Extension OneBSS Pro v{ONEBSS_EXTENSION_VERSION} (Tự ghi nhớ F2+F3 &amp; Điền 2 chiều)
               </h3>
               <p className="text-[11px] text-blue-100 truncate">
-                Tự điền Khách hàng/Thanh toán (F2) + Thuê bao/VNPT CA (F3), tự chọn Dropdown &amp; lấy ngược 4 mã OneBSS
+                Tự ghi nhớ khi nhập F2 &amp; F3 trên OneBSS → Tạo công việc &amp; Xuất HĐ Word (.docx) 1 chạm · Hỗ trợ tự điền ngược
               </p>
             </div>
           </div>
@@ -307,14 +328,14 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
 
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
-          {/* Upgrade Notice if v1.0.0 is still installed */}
+          {/* Upgrade Notice if older version is still installed */}
           {isOutdatedVersion && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>
                   Trình duyệt đang cài bản cũ <strong>v{extensionVersion}</strong>. Hãy tải gói{' '}
-                  <strong>v{ONEBSS_EXTENSION_VERSION}</strong> mới để có đủ 2 menu F2/F3, tự chọn Dropdown và thanh nổi [1B Pro]!
+                  <strong>v{ONEBSS_EXTENSION_VERSION}</strong> mới để bật tính năng <strong>Tự ghi nhớ F2 + F3 khi nhập trên OneBSS → Tạo việc &amp; Xuất Hợp đồng</strong>!
                 </span>
               </div>
               <button
@@ -324,6 +345,236 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
               >
                 Tải bản v{ONEBSS_EXTENSION_VERSION}
               </button>
+            </div>
+          )}
+
+          {/* NEW v3.0.0: Auto-Recorded Draft from OneBSS (F2 + F3) -> Create Job & Export Word */}
+          {recordedDraft &&
+          (recordedDraft.customerName ||
+            recordedDraft.subscriberName ||
+            recordedDraft.taxId ||
+            recordedDraft.docNumber ||
+            recordedDraft.subscriberCode ||
+            recordedDraft.onebssTransactionCode ||
+            recordedDraft.packageName) ? (
+            <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-50 via-teal-50/70 to-white border-2 border-emerald-300 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white inline-flex items-center justify-center shrink-0">
+                    <Radio className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs sm:text-sm font-extrabold text-emerald-950">
+                        Hồ sơ tự ghi nhớ từ OneBSS (F2 + F3)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                        F2: {recordedDraft.f2CapturedKeys?.length || 0} ô
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold">
+                        F3: {recordedDraft.f3CapturedKeys?.length || 0} ô
+                      </span>
+                      {recordedDraft.autoTriggeredBySave && (
+                        <span className="px-2 py-0.5 rounded-full bg-blue-100 text-[#005aab] text-[10px] font-bold">
+                          Tự bắt khi bấm Ghi lại
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-emerald-800/80">
+                      Sẵn sàng tạo công việc mới hoặc xuất ngay Hợp đồng Word (.docx) từ dữ liệu bạn vừa nhập.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onPullRecordedDraft && (
+                    <button
+                      type="button"
+                      onClick={onPullRecordedDraft}
+                      className="h-7 px-2.5 rounded-lg bg-white hover:bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      title="Cập nhật lại dữ liệu mới nhất đang nhập trên OneBSS"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Cập nhật</span>
+                    </button>
+                  )}
+                  {onClearRecordedDraft && (
+                    <button
+                      type="button"
+                      onClick={onClearRecordedDraft}
+                      className="h-7 px-2 rounded-lg bg-white hover:bg-rose-50 border border-emerald-200 text-slate-600 hover:text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      title="Xóa bản ghi nhớ này"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Xóa</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11.5px] bg-white/90 rounded-lg p-3 border border-emerald-200/80">
+                <div className="sm:col-span-2">
+                  <span className="text-slate-500">Khách hàng: </span>
+                  <strong className="text-slate-900">
+                    {recordedDraft.customerName || recordedDraft.subscriberName || '—'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">MST: </span>
+                  <strong className="font-mono text-slate-900">{recordedDraft.taxId || '—'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">
+                    {recordedDraft.docTypeLabel || 'CCCD / GPKD'}:{' '}
+                  </span>
+                  <strong className="font-mono text-slate-900">{recordedDraft.docNumber || '—'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">SĐT: </span>
+                  <strong className="font-mono text-slate-900">
+                    {recordedDraft.customerPhone || recordedDraft.contactPhone || '—'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Email: </span>
+                  <strong className="text-slate-800 break-all">
+                    {recordedDraft.customerEmail || recordedDraft.contactEmail || '—'}
+                  </strong>
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <span className="text-slate-500">Địa chỉ: </span>
+                  <span className="font-medium text-slate-800">
+                    {recordedDraft.customerAddress ||
+                      recordedDraft.subscriberAddress ||
+                      recordedDraft.paymentAddress ||
+                      '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500">Dịch vụ / Loại hình: </span>
+                  <strong className="text-[#005aab]">
+                    {recordedDraft.onebssServiceType || recordedDraft.onebssServiceGroup || '—'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Gói cước: </span>
+                  <strong className="text-slate-900">{recordedDraft.packageName || '—'}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Chu kỳ / Đại diện: </span>
+                  <strong className="text-slate-900">
+                    {recordedDraft.cycleMonths ? `${recordedDraft.cycleMonths} tháng` : '—'}
+                    {recordedDraft.representativeName ? ` · ${recordedDraft.representativeName}` : ''}
+                  </strong>
+                </div>
+              </div>
+
+              {(recordedDraft.onebssTransactionCode ||
+                recordedDraft.onebssCustomerCode ||
+                recordedDraft.paymentCode ||
+                recordedDraft.subscriberCode ||
+                recordedDraft.contractNumber) && (
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                  {recordedDraft.onebssTransactionCode && (
+                    <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-slate-800">
+                      MA_GD: <strong>{recordedDraft.onebssTransactionCode}</strong>
+                    </span>
+                  )}
+                  {recordedDraft.onebssCustomerCode && (
+                    <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-slate-800">
+                      MA_KH: <strong>{recordedDraft.onebssCustomerCode}</strong>
+                    </span>
+                  )}
+                  {recordedDraft.paymentCode && (
+                    <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-slate-800">
+                      MA_TT: <strong>{recordedDraft.paymentCode}</strong>
+                    </span>
+                  )}
+                  {recordedDraft.subscriberCode && (
+                    <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-slate-800">
+                      MA_TB: <strong>{recordedDraft.subscriberCode}</strong>
+                    </span>
+                  )}
+                  {recordedDraft.contractNumber && (
+                    <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-slate-800">
+                      Số HĐ: <strong>{recordedDraft.contractNumber}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {onCreateJobFromRecordedDraft && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateJobFromRecordedDraft(recordedDraft)}
+                    className="h-9 px-3.5 rounded-lg bg-[#005aab] hover:bg-[#004687] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer transition"
+                  >
+                    <Briefcase className="w-3.5 h-3.5" />
+                    <span>Tạo công việc (Mở form kiểm tra)</span>
+                  </button>
+                )}
+                {onCreateAndExportWordFromRecordedDraft && (
+                  <button
+                    type="button"
+                    disabled={creatingWordFromDraft}
+                    onClick={async () => {
+                      if (creatingWordFromDraft) return;
+                      setCreatingWordFromDraft(true);
+                      try {
+                        await onCreateAndExportWordFromRecordedDraft(recordedDraft);
+                      } finally {
+                        setCreatingWordFromDraft(false);
+                      }
+                    }}
+                    className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-60 transition"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>
+                      {creatingWordFromDraft
+                        ? 'Đang tạo & mở xuất Word...'
+                        : 'Tạo việc & Xuất HĐ Word (.docx) ngay'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <Radio className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div className="text-[11.5px] text-emerald-950 min-w-0">
+                  <div className="font-extrabold">
+                    Tự ghi nhớ khi nhập OneBSS (Mục F2 &amp; F3) → Tạo việc &amp; Xuất Hợp đồng
+                  </div>
+                  <p className="text-emerald-800/85 mt-0.5">
+                    Cứ nhập bình thường ở tab <strong>Khách hàng (F2)</strong> và <strong>Thuê bao (F3)</strong> trên OneBSS, Extension sẽ tự gộp &amp; nhớ. Bấm <strong>Ghi lại</strong> hoặc{' '}
+                    <code className="font-mono font-bold">Alt+Shift+S</code> để gửi thẳng về đây.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {onPullRecordedDraft && (
+                  <button
+                    type="button"
+                    onClick={onPullRecordedDraft}
+                    className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Lấy dữ liệu đang nhớ</span>
+                  </button>
+                )}
+                {onImportDraftFromClipboard && (
+                  <button
+                    type="button"
+                    onClick={() => void onImportDraftFromClipboard()}
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <ClipboardPaste className="w-3 h-3" />
+                    <span>Dán từ Clipboard</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -734,10 +985,11 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
                   Cài đặt / Cập nhật Extension Pro v{ONEBSS_EXTENSION_VERSION} trên Chrome / Edge
                 </h4>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Tích hợp sẵn thanh nổi <strong>[1B Pro]</strong> ngay trên OneBSS, hỗ trợ phím tắt{' '}
+                  Tự ghi nhớ 2 tab F2 &amp; F3 ngay khi nhập trên OneBSS. Phím tắt:{' '}
+                  <code className="font-mono font-bold text-emerald-700">Alt+Shift+S</code> (Gửi F2+F3 về App tạo việc &amp; xuất HĐ),{' '}
                   <code className="font-mono font-bold text-slate-700">Alt+Shift+1</code> (Điền F2),{' '}
                   <code className="font-mono font-bold text-slate-700">Alt+Shift+2</code> (Điền F3),{' '}
-                  <code className="font-mono font-bold text-slate-700">Alt+Shift+C</code> (Lấy 4 mã về App).
+                  <code className="font-mono font-bold text-slate-700">Alt+Shift+C</code> (Lấy 4 mã).
                 </p>
               </div>
               <button
@@ -768,8 +1020,8 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
               <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                 <div className="font-extrabold text-[#005aab]">1. Giải nén file .ZIP mới</div>
                 <p className="text-slate-600 mt-0.5">
-                  Giải nén ra thư mục cố định (nếu đã cài bản v1, giải nén đè hoặc chọn thư mục mới{' '}
-                  <code className="font-mono text-[10.5px]">VNPT_OneBSS_AutoFill_Pro_v2</code>).
+                  Giải nén ra thư mục cố định (nếu đã cài bản cũ, giải nén đè rồi bấm Reload ↻ hoặc chọn thư mục mới{' '}
+                  <code className="font-mono text-[10.5px]">VNPT_OneBSS_Pro_v3</code>).
                 </p>
               </div>
               <div className="p-2.5 rounded-lg bg-white border border-slate-200">
