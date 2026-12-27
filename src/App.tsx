@@ -9683,6 +9683,8 @@ export default function App() {
         generatedContracts={generatedContracts}
         services={services}
         lockedPeriods={lockedPeriods}
+        profile={targetProfile}
+        username={targetUsername}
         onUpdateContractNumber={handleUpdateContractNumberRegistry}
         onOpenWordExportForRecord={(rec) => setWordExportRecord(rec)}
         onOpenExcelExport={() => setExcelExportModalOpen(true)}

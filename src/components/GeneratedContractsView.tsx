@@ -7,6 +7,7 @@ import {
   CloudOff,
   Download,
   ExternalLink,
+  Eye,
   FileSignature,
   FolderArchive,
   Loader2,
@@ -16,6 +17,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  ContractDocPreviewModal,
+  ContractPreviewTarget,
+} from './ContractDocPreviewModal';
 import { ContractRecord, ToastType } from '../types';
 import { IllustratedEmblem } from './VisualEmblems';
 import { formatDateVN, formatPeriodLabel, formatVND, getYearMonth } from '../utils/formatters';
@@ -98,6 +103,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<ContractPreviewTarget | null>(null);
 
   const recordsById = useMemo(() => {
     const map = new Map<string, ContractRecord>();
@@ -525,9 +531,28 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
                         </div>
                       ) : (
                         <div className="space-y-0.5">
-                          <div className="font-bold text-slate-900 break-words">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewTarget({
+                                title: item.displayName,
+                                customerName: item.customerName || item.displayName,
+                                taxId: item.taxId,
+                                contractNumber: item.contractNumber,
+                                contractDateISO: item.contractDateISO,
+                                serviceLabel: item.serviceName,
+                                packageName: item.packageName,
+                                feeAfterTax: item.feeAfterTax,
+                                record: linkedRecord,
+                                savedDocs: [item],
+                                initialDocId: item.id,
+                              })
+                            }
+                            title="Bấm để xem trước nội dung file Word trước khi tải về"
+                            className="font-bold text-slate-900 hover:text-[#005aab] text-left break-words cursor-pointer transition-colors"
+                          >
                             {item.displayName}
-                          </div>
+                          </button>
                           <div className="text-[11px] text-slate-500 tabular-nums">
                             <span>{DOC_KIND_LABELS[item.docKind]}</span>
                             {item.contractNumber && (
@@ -591,6 +616,30 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
 
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <div className="flex items-center justify-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewTarget({
+                              title: item.displayName,
+                              customerName: item.customerName || item.displayName,
+                              taxId: item.taxId,
+                              contractNumber: item.contractNumber,
+                              contractDateISO: item.contractDateISO,
+                              serviceLabel: item.serviceName,
+                              packageName: item.packageName,
+                              feeAfterTax: item.feeAfterTax,
+                              record: linkedRecord,
+                              savedDocs: [item],
+                              initialDocId: item.id,
+                            })
+                          }
+                          className="h-7 px-2 rounded-md bg-blue-50 hover:bg-blue-100 text-[#005aab] border border-blue-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          title={`Xem trước ${item.fileName} trước khi tải về`}
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>Xem</span>
+                        </button>
+
                         <button
                           type="button"
                           disabled={downloadingId === item.id}
@@ -722,6 +771,17 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
           </table>
         </div>
       )}
+
+      <ContractDocPreviewModal
+        open={Boolean(previewTarget)}
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+        onOpenWordExportForRecord={(rec) => {
+          setPreviewTarget(null);
+          onReExportRecord(rec);
+        }}
+        showToast={showToast}
+      />
     </section>
   );
 };
