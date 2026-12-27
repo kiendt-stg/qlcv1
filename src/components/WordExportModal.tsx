@@ -88,6 +88,7 @@ import {
   getDriveAutoSaveEnabled,
   hasDriveSyncConfigured,
   isDriveConnected,
+  resolveContractDriveDestination,
   uploadBlobToVnptDrive,
 } from '../services/googleDrive';
 import {
@@ -1384,19 +1385,27 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
       triggerBlobDownload(exportedBlob, exportedFileName);
 
-      // Song song đồng bộ lên Google Drive (thư mục "VNPT") nếu đang kết nối
+      // Song song đồng bộ lên Google Drive (đến hết 31/12/2026 lưu vào "VNPT"; từ 01/01/2027 lưu vào "VNPT 2027 / Tháng MM-YYYY / Loại dịch vụ")
       let driveFileId: string | undefined;
       let driveWebViewLink: string | undefined;
+      let driveFolderPath: string | undefined;
       if (hasDriveSyncConfigured() && getDriveAutoSaveEnabled() && !driveWarning) {
         try {
+          const driveDest = resolveContractDriveDestination({
+            contractDateISO: formValues.documentDateISO || activeRecord.contractDate,
+            services: services.length > 0 ? services : activeRecord.service,
+          });
           const driveRes = await uploadBlobToVnptDrive({
             blob: exportedBlob,
             fileName: exportedFileName,
+            rootFolderName: driveDest.rootFolderName,
+            subFolderPath: driveDest.subFolderPath,
             tokenOverride: preAuthorizedDriveToken,
             interactiveAuthFallback: !preAuthorizedDriveToken,
           });
           driveFileId = driveRes.fileId;
           driveWebViewLink = driveRes.webViewLink;
+          driveFolderPath = driveRes.folderPath;
         } catch (driveErr: unknown) {
           driveWarning =
             driveErr instanceof Error
@@ -1437,6 +1446,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           isPreSignDraft,
           driveFileId,
           driveWebViewLink,
+          driveFolderPath,
           draftSnapshot: {
             customerAddress: formValues.customerAddress,
             representativeName: formValues.representativeName,
@@ -1476,7 +1486,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         onContractGenerated?.(savedMeta);
         if (driveFileId) {
           showToast(
-            `Đã xuất, lưu vào "Hợp đồng đã tạo" & đồng bộ thư mục "VNPT" Google Drive: ${savedDisplayName}`,
+            `Đã xuất, lưu vào "Hợp đồng đã tạo" & đồng bộ Google Drive (${driveFolderPath || 'VNPT'}): ${savedDisplayName}`,
             'success'
           );
         } else {
@@ -1519,9 +1529,15 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
       if (hasDriveSyncConfigured() && getDriveAutoSaveEnabled() && isDriveConnected()) {
         try {
+          const zipDriveDest = resolveContractDriveDestination({
+            contractDateISO: formValues.documentDateISO || activeRecord.contractDate,
+            services: services.length > 0 ? services : activeRecord.service,
+          });
           await uploadBlobToVnptDrive({
             blob: result.blob,
             fileName: result.fileName,
+            rootFolderName: zipDriveDest.rootFolderName,
+            subFolderPath: zipDriveDest.subFolderPath,
             interactiveAuthFallback: false,
           });
         } catch {
@@ -1870,6 +1886,20 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
               </h3>
               <p className="text-[11px] text-slate-500 truncate">
                 Dịch vụ: <strong className="text-slate-700">{services.join(', ') || 'VNPT'}</strong>
+                {hasDriveSyncConfigured() && getDriveAutoSaveEnabled() && (
+                  <>
+                    {' · '}
+                    <span className="text-emerald-700 font-medium">
+                      Drive:{' '}
+                      {
+                        resolveContractDriveDestination({
+                          contractDateISO: formValues.documentDateISO || activeRecord.contractDate,
+                          services: services.length > 0 ? services : activeRecord.service,
+                        }).displayPath
+                      }
+                    </span>
+                  </>
+                )}
               </p>
             </div>
           </div>

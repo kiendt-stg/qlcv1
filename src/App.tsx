@@ -74,8 +74,11 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { runPreCloseAudit } from './utils/preCloseAudit';
 import {
   buildContractRecordFromOneBssDraft,
+  convertOneBssProofToAttachment,
   convertOneBssRecordedDraftToPrefill,
   OneBssCapturedCodes,
+  OneBssCapturedProof,
+  OneBssPaymentSyncPayload,
   OneBssRecordedDraft,
   parseOneBssDraftClipboardPacket,
   pingOneBssExtension,
@@ -960,6 +963,8 @@ export default function App() {
   const [oneBssExtVersion, setOneBssExtVersion] = useState('');
   const [capturedOneBssCodes, setCapturedOneBssCodes] = useState<OneBssCapturedCodes | null>(null);
   const [recordedOneBssDraft, setRecordedOneBssDraft] = useState<OneBssRecordedDraft | null>(null);
+  const [oneBssPaymentSync, setOneBssPaymentSync] = useState<OneBssPaymentSyncPayload | null>(null);
+  const [oneBssCapturedProof, setOneBssCapturedProof] = useState<OneBssCapturedProof | null>(null);
   const [preCloseAuditOpen, setPreCloseAuditOpen] = useState(false);
   const [backupSnapshotModalOpen, setBackupSnapshotModalOpen] = useState(false);
   const [authorModalOpen, setAuthorModalOpen] = useState(false);
@@ -1156,6 +1161,33 @@ export default function App() {
           open: true,
           recordId: prev.recordId,
         }));
+      },
+      onPaymentSync: (payment) => {
+        setOneBssPaymentSync(payment);
+        if (payment.proof?.dataUrl) {
+          setOneBssCapturedProof(payment.proof);
+        }
+        const amtLabel = payment.totalAmountNum
+          ? ` (${formatVND(payment.totalAmountNum)})`
+          : '';
+        showToast(
+          `Đã nhận đồng bộ Thanh toán từ OneBSS${amtLabel}! Kiểm tra và bấm Cập nhật vào hợp đồng.`,
+          'success'
+        );
+        setOneBssExtModalState((prev) => ({
+          open: true,
+          recordId: prev.recordId,
+        }));
+      },
+      onCapturedProof: (proof) => {
+        if (!proof?.dataUrl) return;
+        setOneBssCapturedProof(proof);
+        setRecordedOneBssDraft((prev) => (prev ? { ...prev, proof } : prev));
+        const kb = Math.max(1, Math.round((proof.sizeBytes || 0) / 1024));
+        showToast(
+          `Đã nhận ảnh bằng chứng OneBSS nén siêu nhẹ (${kb} KB) — sẵn sàng đính kèm vào chứng từ HĐ!`,
+          'success'
+        );
       },
     });
     pingOneBssExtension();
@@ -1364,6 +1396,8 @@ export default function App() {
     setOneBssExtModalState({ open: false, recordId: null });
     setCapturedOneBssCodes(null);
     setRecordedOneBssDraft(null);
+    setOneBssPaymentSync(null);
+    setOneBssCapturedProof(null);
     setPreCloseAuditOpen(false);
     setBackupSnapshotModalOpen(false);
     setPrefillCustomerForModal(null);
@@ -9674,6 +9708,7 @@ export default function App() {
       <PaymentQrModal
         open={Boolean(qrRecord)}
         record={qrRecord}
+        unitHeader={targetProfile.unitHeader}
         onClose={() => setQrRecord(null)}
         showToast={showToast}
       />
@@ -9897,6 +9932,8 @@ export default function App() {
           extensionVersion={oneBssExtVersion}
           capturedCodes={capturedOneBssCodes}
           recordedDraft={recordedOneBssDraft}
+          paymentSync={oneBssPaymentSync}
+          capturedProof={oneBssCapturedProof}
           resolveCustomerPhone={resolveCustomerPhone}
           resolveOneBssCustomerCode={(rec) => {
             if (rec.onebssCustomerCode) return rec.onebssCustomerCode;
@@ -9918,7 +9955,7 @@ export default function App() {
               const parsed = parseOneBssDraftClipboardPacket(txt);
               if (!parsed) {
                 showToast(
-                  'Clipboard chưa có gói ghi nhớ từ Extension OneBSS. Hãy bấm "Gửi tạo việc & Xuất HĐ" trên OneBSS trước!',
+                  'Clipboard chưa có gói ghi nhớ từ Extension OneBSS. Hãy bấm "Gửi tạo việc" trên OneBSS trước!',
                   'warning'
                 );
                 return;
@@ -9951,16 +9988,85 @@ export default function App() {
             );
           }}
           onCreateAndExportWordFromRecordedDraft={async (draft) => {
+            const draftWithProof: OneBssRecordedDraft =
+              !draft.proof && oneBssCapturedProof
+                ? { ...draft, proof: oneBssCapturedProof }
+                : draft;
             const newRecord = buildContractRecordFromOneBssDraft(
-              draft,
+              draftWithProof,
               services,
               docStatuses[0] || 'Đủ hồ sơ'
             );
             await handleSaveRecord(newRecord, false, { openWordExport: true });
             setOneBssExtModalState({ open: false, recordId: null });
             setRecordedOneBssDraft(null);
+            if (draftWithProof.proof) setOneBssCapturedProof(null);
           }}
           onClearRecordedDraft={() => setRecordedOneBssDraft(null)}
+          onApplyPaymentSync={async ({
+            recordId,
+            paymentDate,
+            invoiceNo,
+            feePreTax,
+            taxRatePct,
+            markDocComplete,
+            proof,
+          }) => {
+            const target = records.find((r) => r.id === recordId);
+            if (!target) return;
+            if (isRecordLocked(target, lockedPeriods)) {
+              showToast('Kỳ lương của hợp đồng này đã Chốt sổ, không thể cập nhật thanh toán.', 'warning');
+              return;
+            }
+            const nextAtts = Array.isArray(target.attachments) ? [...target.attachments] : [];
+            if (proof?.dataUrl) {
+              const proofAtt = convertOneBssProofToAttachment(proof);
+              if (nextAtts.length >= 4) nextAtts.shift();
+              nextAtts.push(proofAtt);
+            }
+            const updated: ContractRecord = {
+              ...target,
+              paymentDate: paymentDate || target.paymentDate,
+              ...(invoiceNo ? { invoiceNo, invoiceDate: target.invoiceDate || paymentDate } : {}),
+              ...(typeof feePreTax === 'number' && feePreTax > 0 ? { feePreTax } : {}),
+              ...(typeof taxRatePct === 'number' ? { taxRatePct } : {}),
+              ...(markDocComplete ? { docStatus: docStatuses[0] || 'Đủ hồ sơ' } : {}),
+              ...(nextAtts.length > 0 ? { attachments: nextAtts } : {}),
+              updatedAt: new Date().toISOString(),
+            };
+            const nextRecords = records
+              .map((r) => (r.id === recordId ? updated : r))
+              .sort(compareRecordsByContractDateAsc);
+            setRecords(nextRecords);
+            await executeCloudMutation({ type: 'upsertRecord', record: updated });
+            setOneBssPaymentSync(null);
+            if (proof?.dataUrl) setOneBssCapturedProof(null);
+            showToast(
+              `Đã cập nhật Thanh toán${proof?.dataUrl ? ' & đính kèm ảnh bằng chứng nén nhẹ' : ''} cho HĐ "${target.customerName}"!`,
+              'success'
+            );
+          }}
+          onClearPaymentSync={() => setOneBssPaymentSync(null)}
+          onAttachCapturedProof={async (recordId, proof) => {
+            const target = records.find((r) => r.id === recordId);
+            if (!target) return;
+            if (isRecordLocked(target, lockedPeriods)) {
+              showToast('Kỳ lương của hợp đồng này đã Chốt sổ, không thể đính kèm chứng từ.', 'warning');
+              return;
+            }
+            const nextAtts = Array.isArray(target.attachments) ? [...target.attachments] : [];
+            if (nextAtts.length >= 4) {
+              showToast(
+                'Hợp đồng đã đủ tối đa 4 chứng từ. Hãy xóa bớt 1 chứng từ cũ trước khi đính kèm thêm.',
+                'warning'
+              );
+              return;
+            }
+            nextAtts.push(convertOneBssProofToAttachment(proof));
+            await handleSaveAttachments(recordId, nextAtts);
+            setOneBssCapturedProof(null);
+          }}
+          onClearCapturedProof={() => setOneBssCapturedProof(null)}
           onClose={() => setOneBssExtModalState({ open: false, recordId: null })}
           showToast={showToast}
         />

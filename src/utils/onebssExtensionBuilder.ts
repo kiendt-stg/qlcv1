@@ -1,9 +1,9 @@
 import PizZip from 'pizzip';
-import { ContractRecord, UserProfile } from '../types';
+import { ContractAttachment, ContractRecord, UserProfile } from '../types';
 import { formatDateVN, getTodayISODate, parseRecordServices, parseVNDateInputToISO } from './formatters';
 import { isVnptCaServicesList } from './tokenInventory';
 
-export const ONEBSS_EXTENSION_VERSION = '3.0.0';
+export const ONEBSS_EXTENSION_VERSION = '4.0.0';
 export const ONEBSS_CLIPBOARD_PREFIX = 'VNPT_ONEBSS_JSON::';
 export const ONEBSS_DRAFT_CLIPBOARD_PREFIX = 'VNPT_ONEBSS_DRAFT_JSON::';
 
@@ -109,6 +109,39 @@ export interface OneBssCapturedCodes {
   capturedAt?: string;
 }
 
+export interface OneBssCapturedProof {
+  dataUrl: string;
+  sizeBytes: number;
+  width: number;
+  height: number;
+  fileName: string;
+  trigger: 'save' | 'payment' | 'manual';
+  capturedAt: string;
+  onebssTransactionCode?: string;
+  onebssCustomerCode?: string;
+  paymentCode?: string;
+  subscriberCode?: string;
+  taxId?: string;
+  customerName?: string;
+}
+
+export interface OneBssPaymentSyncPayload {
+  syncedAt: string;
+  sourceUrl?: string;
+  trigger: 'payment_click' | 'manual';
+  totalMoney?: string;
+  totalAmountNum?: number;
+  invoiceNo?: string;
+  paymentDate?: string; // dd/mm/yyyy or YYYY-MM-DD
+  onebssTransactionCode?: string;
+  onebssCustomerCode?: string;
+  paymentCode?: string;
+  subscriberCode?: string;
+  taxId?: string;
+  customerName?: string;
+  proof?: OneBssCapturedProof | null;
+}
+
 /**
  * Full F2 + F3 customer/subscriber/contract draft automatically recorded
  * by the Chrome/Edge Extension while the user enters data on OneBSS.
@@ -119,6 +152,7 @@ export interface OneBssRecordedDraft {
   f2CapturedKeys?: string[];
   f3CapturedKeys?: string[];
   autoTriggeredBySave?: boolean;
+  proof?: OneBssCapturedProof | null;
 
   // F2 Customer & Payment
   onebssTransactionCode?: string;
@@ -474,6 +508,8 @@ export function buildContractRecordFromOneBssDraft(
         ? [availableServices[0]]
         : ['VNPT-CA (Chữ ký số)'];
 
+  const proofAttachment = draft.proof ? convertOneBssProofToAttachment(draft.proof) : null;
+
   return {
     id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     contractDate: prefill.contractDate || getTodayISODate(),
@@ -516,8 +552,74 @@ export function buildContractRecordFromOneBssDraft(
     serviceAccount: prefill.serviceAccount || undefined,
     onebssTransactionCode: prefill.onebssTransactionCode || undefined,
     onebssCustomerCode: prefill.onebssCustomerCode || undefined,
+    ...(proofAttachment ? { attachments: [proofAttachment] } : {}),
     updatedAt: new Date().toISOString(),
   };
+}
+
+export function convertOneBssProofToAttachment(proof: OneBssCapturedProof): ContractAttachment {
+  return {
+    id: `att_onebss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    kind: 'image',
+    name: proof.fileName || `OneBSS_${proof.trigger === 'payment' ? 'ThanhToan' : 'BangChung'}.jpg`,
+    url: proof.dataUrl,
+    category: proof.trigger === 'payment' ? 'UNC' : 'Hồ sơ / ĐKKD',
+    sizeBytes: proof.sizeBytes,
+    addedAt: proof.capturedAt || new Date().toISOString(),
+  };
+}
+
+export function findBestMatchingRecordForOneBss(
+  records: ContractRecord[],
+  hints?: {
+    onebssTransactionCode?: string;
+    onebssCustomerCode?: string;
+    paymentCode?: string;
+    subscriberCode?: string;
+    taxId?: string;
+    customerName?: string;
+  } | null
+): ContractRecord | null {
+  if (!hints || records.length === 0) return null;
+  const normVal = (s?: string) => (s || '').trim().toLowerCase();
+  const gd = normVal(hints.onebssTransactionCode);
+  const tb = normVal(hints.subscriberCode);
+  const tt = normVal(hints.paymentCode);
+  const kh = normVal(hints.onebssCustomerCode);
+  const mst = normVal(hints.taxId).replace(/[^0-9-]/g, '');
+  const name = normVal(hints.customerName);
+
+  const sorted = [...records].sort((a, b) =>
+    (b.updatedAt || b.contractDate || '').localeCompare(a.updatedAt || a.contractDate || '')
+  );
+
+  if (gd) {
+    const hit = sorted.find((r) => normVal(r.onebssTransactionCode) === gd);
+    if (hit) return hit;
+  }
+  if (tb) {
+    const hit = sorted.find((r) => normVal(r.subscriberCode) === tb);
+    if (hit) return hit;
+  }
+  if (tt) {
+    const hit = sorted.find((r) => normVal(r.paymentCode) === tt);
+    if (hit) return hit;
+  }
+  if (kh) {
+    const hit = sorted.find((r) => normVal(r.onebssCustomerCode) === kh);
+    if (hit) return hit;
+  }
+  if (mst) {
+    const hit = sorted.find((r) => normVal(r.taxId).replace(/[^0-9-]/g, '') === mst);
+    if (hit) return hit;
+  }
+  if (name && name.length >= 4) {
+    const hit = sorted.find(
+      (r) => normVal(r.customerName) === name || normVal(r.customerName).includes(name)
+    );
+    if (hit) return hit;
+  }
+  return null;
 }
 
 export function parseOneBssDraftClipboardPacket(rawText: string): OneBssRecordedDraft | null {
@@ -723,11 +825,35 @@ export function requestRecordedDraftFromOneBssExtension(): void {
   );
 }
 
+export function requestPaymentSyncFromOneBssExtension(): void {
+  if (typeof window === 'undefined') return;
+  window.postMessage(
+    {
+      source: 'VNPT_APP_ONEBSS_BRIDGE',
+      type: 'PULL_PAYMENT_SYNC',
+    },
+    '*'
+  );
+}
+
+export function requestCapturedProofFromOneBssExtension(): void {
+  if (typeof window === 'undefined') return;
+  window.postMessage(
+    {
+      source: 'VNPT_APP_ONEBSS_BRIDGE',
+      type: 'PULL_CAPTURED_PROOF',
+    },
+    '*'
+  );
+}
+
 export function subscribeOneBssExtensionBridge(callbacks: {
   onPong?: (version: string) => void;
   onPushAck?: (recordId: string) => void;
   onCapturedCodes?: (codes: OneBssCapturedCodes) => void;
   onRecordedDraft?: (draft: OneBssRecordedDraft) => void;
+  onPaymentSync?: (payment: OneBssPaymentSyncPayload) => void;
+  onCapturedProof?: (proof: OneBssCapturedProof) => void;
 }): () => void {
   if (typeof window === 'undefined') return () => {};
   const handler = (event: MessageEvent) => {
@@ -743,6 +869,10 @@ export function subscribeOneBssExtensionBridge(callbacks: {
       callbacks.onCapturedCodes?.(data.codes as OneBssCapturedCodes);
     } else if (data.type === 'RECORDED_DRAFT' && data.draft && typeof data.draft === 'object') {
       callbacks.onRecordedDraft?.(data.draft as OneBssRecordedDraft);
+    } else if (data.type === 'PAYMENT_SYNC' && data.payment && typeof data.payment === 'object') {
+      callbacks.onPaymentSync?.(data.payment as OneBssPaymentSyncPayload);
+    } else if (data.type === 'CAPTURED_PROOF' && data.proof && typeof data.proof === 'object') {
+      callbacks.onCapturedProof?.(data.proof as OneBssCapturedProof);
     }
   };
   window.addEventListener('message', handler);
@@ -824,8 +954,8 @@ function buildManifestJson(extraDomainPattern?: string): string {
     short_name: 'OneBSS Pro',
     version: ONEBSS_EXTENSION_VERSION,
     description:
-      'Tự ghi nhớ dữ liệu khi bạn nhập trên OneBSS mục F2 & F3 để gửi về App tạo công việc & xuất hợp đồng 1 chạm, đồng thời hỗ trợ tự điền ngược từ App sang OneBSS.',
-    permissions: ['storage', 'activeTab', 'scripting', 'clipboardRead'],
+      'Tự ghi nhớ F2 & F3, đồng bộ Thanh toán/Tổng tiền (E4), chụp bằng chứng nén siêu nhẹ <=58KB (E12), tra nhanh MST doanh nghiệp ngay trên OneBSS (E19) và điền 2 chiều.',
+    permissions: ['storage', 'activeTab', 'tabs', 'scripting', 'clipboardRead'],
     host_permissions: [...hostPermissions, '<all_urls>'],
     icons: {
       '16': 'icons/icon16.png',
@@ -833,7 +963,7 @@ function buildManifestJson(extraDomainPattern?: string): string {
       '128': 'icons/icon128.png',
     },
     action: {
-      default_title: 'VNPT OneBSS Pro v3 (Tự ghi nhớ F2+F3 & Auto-Fill)',
+      default_title: 'VNPT OneBSS Pro v4 (F2+F3 · Thanh toán · Bằng chứng nén nhẹ · Tra MST)',
       default_popup: 'popup.html',
       default_icon: {
         '16': 'icons/icon16.png',
@@ -856,11 +986,17 @@ function buildManifestJson(extraDomainPattern?: string): string {
   return JSON.stringify(manifest, null, 2);
 }
 
-const BACKGROUND_JS = `// VNPT OneBSS Pro v3 — Background Service Worker (MV3)
+const BACKGROUND_JS = `// VNPT OneBSS Pro v4 — Background Service Worker (MV3)
 const STORAGE_KEY_CONTRACT = 'vnptOneBssActiveContract';
 const STORAGE_KEY_CAPTURED = 'vnptOneBssCapturedCodes';
 const STORAGE_KEY_CUSTOM_MAP = 'vnptOneBssCustomMap';
 const STORAGE_KEY_RECORDED_DRAFT = 'vnptOneBssRecordedDraft';
+const STORAGE_KEY_PAYMENT_SYNC = 'vnptOneBssLastPaymentSync';
+const STORAGE_KEY_PROOF = 'vnptOneBssLastProof';
+const STORAGE_KEY_APP_ORIGIN = 'vnptOneBssAppOrigin';
+
+const TARGET_PROOF_MAX_BYTES = 56 * 1024; // <= 56 KB to keep browser & Firestore super lightweight!
+const mstMemoryCache = new Map();
 
 function refreshBadge() {
   chrome.storage.local.get([STORAGE_KEY_CONTRACT, STORAGE_KEY_RECORDED_DRAFT], (res) => {
@@ -895,8 +1031,193 @@ function broadcastToTabs(message, done) {
   });
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+async function blobToDataUrl(blob) {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+  }
+  return 'data:' + (blob.type || 'image/jpeg') + ';base64,' + btoa(binary);
+}
+
+async function compressDataUrlToUltraLightProof(rawDataUrl) {
+  const resp = await fetch(rawDataUrl);
+  const srcBlob = await resp.blob();
+  const bitmap = await createImageBitmap(srcBlob);
+  try {
+    const maxDims = [1024, 860, 720, 600];
+    const mimeList = ['image/webp', 'image/jpeg'];
+    const qualities = [0.68, 0.54, 0.42];
+
+    let best = null;
+    for (const maxW of maxDims) {
+      const scale = Math.min(1, maxW / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(bitmap, 0, 0, w, h);
+
+      for (const mime of mimeList) {
+        for (const q of qualities) {
+          let outBlob = null;
+          try {
+            outBlob = await canvas.convertToBlob({ type: mime, quality: q });
+          } catch {
+            continue;
+          }
+          if (!outBlob) continue;
+          if (!best || outBlob.size < best.sizeBytes) {
+            best = { blob: outBlob, sizeBytes: outBlob.size, width: w, height: h };
+          }
+          if (outBlob.size <= TARGET_PROOF_MAX_BYTES) {
+            const dataUrl = await blobToDataUrl(outBlob);
+            return { dataUrl, sizeBytes: outBlob.size, width: w, height: h };
+          }
+        }
+      }
+    }
+
+    if (best) {
+      const dataUrl = await blobToDataUrl(best.blob);
+      return { dataUrl, sizeBytes: best.sizeBytes, width: best.width, height: best.height };
+    }
+    return { dataUrl: rawDataUrl, sizeBytes: srcBlob.size, width: bitmap.width, height: bitmap.height };
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function captureCompressedProofForWindow(windowId, trigger, meta) {
+  const rawDataUrl = await chrome.tabs.captureVisibleTab(windowId, {
+    format: 'jpeg',
+    quality: 80,
+  });
+  const compressed = await compressDataUrlToUltraLightProof(rawDataUrl);
+  const now = new Date();
+  const stamp =
+    now.getFullYear() +
+    String(now.getMonth() + 1).padStart(2, '0') +
+    String(now.getDate()).padStart(2, '0') +
+    '_' +
+    String(now.getHours()).padStart(2, '0') +
+    String(now.getMinutes()).padStart(2, '0');
+  const tag = trigger === 'payment' ? 'ThanhToan' : trigger === 'save' ? 'GhiLai' : 'OneBSS';
+  const codeSlug = String((meta && (meta.onebssTransactionCode || meta.taxId || meta.subscriberCode)) || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 20);
+  const ext = compressed.dataUrl.startsWith('data:image/webp') ? 'webp' : 'jpg';
+  return {
+    dataUrl: compressed.dataUrl,
+    sizeBytes: compressed.sizeBytes,
+    width: compressed.width,
+    height: compressed.height,
+    fileName: 'OneBSS_' + tag + (codeSlug ? '_' + codeSlug : '') + '_' + stamp + '.' + ext,
+    trigger: trigger || 'manual',
+    capturedAt: now.toISOString(),
+    onebssTransactionCode: (meta && meta.onebssTransactionCode) || '',
+    onebssCustomerCode: (meta && meta.onebssCustomerCode) || '',
+    paymentCode: (meta && meta.paymentCode) || '',
+    subscriberCode: (meta && meta.subscriberCode) || '',
+    taxId: (meta && meta.taxId) || '',
+    customerName: (meta && meta.customerName) || '',
+  };
+}
+
+async function lookupEnterpriseMst(rawTaxId) {
+  const clean = String(rawTaxId || '').trim().replace(/\\s+/g, '');
+  const normalized = /^\\d{13}$/.test(clean) ? clean.slice(0, 10) + '-' + clean.slice(10) : clean;
+  if (!/^\\d{10}(?:-\\d{3})?$/.test(normalized)) {
+    return {
+      ok: false,
+      error: 'MST doanh nghiệp cần đúng 10 chữ số (hoặc 13 số cho chi nhánh).',
+    };
+  }
+  if (mstMemoryCache.has(normalized)) {
+    return { ok: true, result: mstMemoryCache.get(normalized) };
+  }
+
+  // 1. Try VNPT App backend /api/tax-lookup first (includes representativeName & status)
+  const stored = await chrome.storage.local.get([STORAGE_KEY_APP_ORIGIN]);
+  const appOrigin = stored && stored[STORAGE_KEY_APP_ORIGIN];
+  if (appOrigin && /^https?:\\/\\//.test(appOrigin)) {
+    try {
+      const resp = await fetch(appOrigin.replace(/\\/+$/, '') + '/api/tax-lookup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taxId: normalized }),
+        signal: AbortSignal.timeout(4200),
+      });
+      if (resp.ok) {
+        const body = await resp.json().catch(() => null);
+        if (body && body.found && body.customerName) {
+          const result = {
+            taxId: body.taxId || normalized,
+            customerName: body.customerName || '',
+            shortName: body.shortName || '',
+            address: body.address || '',
+            representativeName: body.representativeName || '',
+            phone: body.phone || '',
+            status: body.status || 'Đang hoạt động',
+            source: body.source || 'VNPT App / Cổng Thuế',
+          };
+          mstMemoryCache.set(normalized, result);
+          return { ok: true, result };
+        }
+      }
+    } catch {
+      // fall back to VietQR direct
+    }
+  }
+
+  // 2. Direct VietQR Business API fallback (works even when App tab is closed!)
+  try {
+    const resp = await fetch('https://api.vietqr.io/v2/business/' + encodeURIComponent(normalized), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (resp.ok) {
+      const body = await resp.json().catch(() => null);
+      if (body && body.code === '00' && body.data && body.data.name) {
+        const result = {
+          taxId: body.data.id || normalized,
+          customerName: String(body.data.name || '').trim(),
+          shortName: String(body.data.shortName || '').trim(),
+          address: String(body.data.address || '').trim(),
+          representativeName: '',
+          phone: '',
+          status: String(body.data.status || 'Đang hoạt động').trim(),
+          source: 'Cổng thông tin ĐKDN / VietQR',
+        };
+        mstMemoryCache.set(normalized, result);
+        return { ok: true, result };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    ok: false,
+    error: 'Không tìm thấy doanh nghiệp mang MST ' + normalized + ' trên hệ thống thuế.',
+  };
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== 'object') return;
+
+  if (msg.type === 'REGISTER_APP_ORIGIN' && msg.origin) {
+    chrome.storage.local.set({ [STORAGE_KEY_APP_ORIGIN]: msg.origin }, () => {
+      sendResponse({ ok: true });
+    });
+    return true;
+  }
 
   if (msg.type === 'STORE_CONTRACT' && msg.payload) {
     chrome.storage.local.set({ [STORAGE_KEY_CONTRACT]: msg.payload }, () => {
@@ -908,7 +1229,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === 'GET_CONTRACT') {
     chrome.storage.local.get(
-      [STORAGE_KEY_CONTRACT, STORAGE_KEY_CAPTURED, STORAGE_KEY_CUSTOM_MAP, STORAGE_KEY_RECORDED_DRAFT],
+      [
+        STORAGE_KEY_CONTRACT,
+        STORAGE_KEY_CAPTURED,
+        STORAGE_KEY_CUSTOM_MAP,
+        STORAGE_KEY_RECORDED_DRAFT,
+        STORAGE_KEY_PAYMENT_SYNC,
+        STORAGE_KEY_PROOF,
+      ],
       (res) => {
         sendResponse({
           ok: true,
@@ -916,6 +1244,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           capturedCodes: res[STORAGE_KEY_CAPTURED] || null,
           customMap: res[STORAGE_KEY_CUSTOM_MAP] || {},
           recordedDraft: res[STORAGE_KEY_RECORDED_DRAFT] || null,
+          paymentSync: res[STORAGE_KEY_PAYMENT_SYNC] || null,
+          lastProof: res[STORAGE_KEY_PROOF] || null,
         });
       }
     );
@@ -936,13 +1266,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const partial = msg.partial || {};
       const merged = { ...prev };
 
-      // Merge all non-empty string values cleanly
       for (const [k, v] of Object.entries(partial)) {
         if (k === 'f2CapturedKeys' || k === 'f3CapturedKeys') continue;
         if (typeof v === 'string' && v.trim()) {
           merged[k] = v.trim();
         } else if (typeof v === 'boolean') {
           merged[k] = v;
+        } else if (k === 'proof' && v && typeof v === 'object') {
+          merged.proof = v;
         }
       }
 
@@ -986,11 +1317,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === 'PUSH_RECORDED_DRAFT_TO_APP') {
-    chrome.storage.local.get([STORAGE_KEY_RECORDED_DRAFT], (res) => {
+    chrome.storage.local.get([STORAGE_KEY_RECORDED_DRAFT, STORAGE_KEY_PROOF], (res) => {
       const draft = msg.draft || res[STORAGE_KEY_RECORDED_DRAFT] || null;
       if (!draft) {
         sendResponse({ ok: false });
         return;
+      }
+      if (!draft.proof && res[STORAGE_KEY_PROOF]) {
+        draft.proof = res[STORAGE_KEY_PROOF];
       }
       chrome.storage.local.set({ [STORAGE_KEY_RECORDED_DRAFT]: draft }, () => {
         broadcastToTabs({ type: 'FORWARD_RECORDED_DRAFT', draft }, () => {
@@ -998,6 +1332,102 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         });
       });
     });
+    return true;
+  }
+
+  // E12: Capture visible OneBSS tab & compress down to <= 56 KB
+  if (msg.type === 'CAPTURE_COMPRESSED_PROOF') {
+    (async () => {
+      try {
+        let winId = sender && sender.tab ? sender.tab.windowId : undefined;
+        if (winId === undefined) {
+          const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+          winId = tabs[0] && tabs[0].windowId;
+        }
+        const proof = await captureCompressedProofForWindow(winId, msg.trigger || 'manual', msg.meta || {});
+        const stored = await chrome.storage.local.get([STORAGE_KEY_RECORDED_DRAFT]);
+        const updates = { [STORAGE_KEY_PROOF]: proof };
+        if (stored && stored[STORAGE_KEY_RECORDED_DRAFT]) {
+          updates[STORAGE_KEY_RECORDED_DRAFT] = {
+            ...stored[STORAGE_KEY_RECORDED_DRAFT],
+            proof,
+          };
+        }
+        await chrome.storage.local.set(updates);
+        if (msg.broadcastToApp !== false) {
+          broadcastToTabs({ type: 'FORWARD_CAPTURED_PROOF', proof });
+        }
+        sendResponse({ ok: true, proof });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: (err && err.message) || 'Không chụp được màn hình tab hiện tại.',
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'GET_CAPTURED_PROOF') {
+    chrome.storage.local.get([STORAGE_KEY_PROOF], (res) => {
+      sendResponse({ ok: true, proof: res[STORAGE_KEY_PROOF] || null });
+    });
+    return true;
+  }
+
+  // E4: Sync Payment / Total Money / Invoice No + optional compressed proof to App
+  if (msg.type === 'SYNC_ONEBSS_PAYMENT' && msg.payment) {
+    (async () => {
+      try {
+        const stored = await chrome.storage.local.get([STORAGE_KEY_RECORDED_DRAFT]);
+        const draft = stored[STORAGE_KEY_RECORDED_DRAFT] || {};
+        const payment = {
+          ...msg.payment,
+          onebssTransactionCode: msg.payment.onebssTransactionCode || draft.onebssTransactionCode || '',
+          onebssCustomerCode: msg.payment.onebssCustomerCode || draft.onebssCustomerCode || '',
+          paymentCode: msg.payment.paymentCode || draft.paymentCode || '',
+          subscriberCode: msg.payment.subscriberCode || draft.subscriberCode || '',
+          taxId: msg.payment.taxId || draft.taxId || '',
+          customerName: msg.payment.customerName || draft.customerName || draft.subscriberName || '',
+          syncedAt: new Date().toISOString(),
+        };
+
+        if (msg.captureProof !== false) {
+          try {
+            let winId = sender && sender.tab ? sender.tab.windowId : undefined;
+            if (winId === undefined) {
+              const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+              winId = tabs[0] && tabs[0].windowId;
+            }
+            const proof = await captureCompressedProofForWindow(winId, 'payment', payment);
+            payment.proof = proof;
+            await chrome.storage.local.set({ [STORAGE_KEY_PROOF]: proof });
+          } catch {
+            // screenshot optional, proceed with payment sync
+          }
+        }
+
+        await chrome.storage.local.set({ [STORAGE_KEY_PAYMENT_SYNC]: payment });
+        broadcastToTabs({ type: 'FORWARD_PAYMENT_SYNC', payment }, () => {
+          sendResponse({ ok: true, payment });
+        });
+      } catch (err) {
+        sendResponse({ ok: false, error: (err && err.message) || 'Lỗi đồng bộ thanh toán.' });
+      }
+    })();
+    return true;
+  }
+
+  if (msg.type === 'GET_PAYMENT_SYNC') {
+    chrome.storage.local.get([STORAGE_KEY_PAYMENT_SYNC], (res) => {
+      sendResponse({ ok: true, payment: res[STORAGE_KEY_PAYMENT_SYNC] || null });
+    });
+    return true;
+  }
+
+  // E19: Fast MST Enterprise Lookup
+  if (msg.type === 'LOOKUP_MST') {
+    lookupEnterpriseMst(msg.taxId).then(sendResponse);
     return true;
   }
 
@@ -1024,10 +1454,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 `;
 
-const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fill Content Bridge
+const BRIDGE_JS = `// VNPT OneBSS Pro v4 — Live F2+F3 Recorder, Payment Sync (E4), Compressed Proof (E12) & MST Lookup (E19)
 (() => {
-  if (window.__VNPT_ONEBSS_BRIDGE_V3__) return;
-  window.__VNPT_ONEBSS_BRIDGE_V3__ = true;
+  if (window.__VNPT_ONEBSS_BRIDGE_V4__) return;
+  window.__VNPT_ONEBSS_BRIDGE_V4__ = true;
 
   const EXT_VERSION = '${ONEBSS_EXTENSION_VERSION}';
   const DRAFT_CLIPBOARD_PREFIX = '${ONEBSS_DRAFT_CLIPBOARD_PREFIX}';
@@ -1039,6 +1469,11 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
     if (!data || typeof data !== 'object' || data.source !== 'VNPT_APP_ONEBSS_BRIDGE') return;
 
     if (data.type === 'PING') {
+      try {
+        if (window.location && /^https?:/.test(window.location.origin)) {
+          chrome.runtime.sendMessage({ type: 'REGISTER_APP_ORIGIN', origin: window.location.origin });
+        }
+      } catch {}
       window.postMessage(
         { source: 'VNPT_EXT_ONEBSS_BRIDGE', type: 'PONG', version: EXT_VERSION },
         '*'
@@ -1054,6 +1489,38 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
               source: 'VNPT_EXT_ONEBSS_BRIDGE',
               type: 'RECORDED_DRAFT',
               draft: res.draft,
+            },
+            '*'
+          );
+        }
+      });
+      return;
+    }
+
+    if (data.type === 'PULL_PAYMENT_SYNC') {
+      chrome.runtime.sendMessage({ type: 'GET_PAYMENT_SYNC' }, (res) => {
+        if (res && res.payment) {
+          window.postMessage(
+            {
+              source: 'VNPT_EXT_ONEBSS_BRIDGE',
+              type: 'PAYMENT_SYNC',
+              payment: res.payment,
+            },
+            '*'
+          );
+        }
+      });
+      return;
+    }
+
+    if (data.type === 'PULL_CAPTURED_PROOF') {
+      chrome.runtime.sendMessage({ type: 'GET_CAPTURED_PROOF' }, (res) => {
+        if (res && res.proof) {
+          window.postMessage(
+            {
+              source: 'VNPT_EXT_ONEBSS_BRIDGE',
+              type: 'CAPTURED_PROOF',
+              proof: res.proof,
             },
             '*'
           );
@@ -1108,6 +1575,24 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
       return;
     }
 
+    if (msg.type === 'FORWARD_PAYMENT_SYNC' && msg.payment) {
+      window.postMessage(
+        { source: 'VNPT_EXT_ONEBSS_BRIDGE', type: 'PAYMENT_SYNC', payment: msg.payment },
+        '*'
+      );
+      sendResponse({ ok: true });
+      return;
+    }
+
+    if (msg.type === 'FORWARD_CAPTURED_PROOF' && msg.proof) {
+      window.postMessage(
+        { source: 'VNPT_EXT_ONEBSS_BRIDGE', type: 'CAPTURED_PROOF', proof: msg.proof },
+        '*'
+      );
+      sendResponse({ ok: true });
+      return;
+    }
+
     if (msg.type === 'RUN_ONEBSS_AUTOFILL' && msg.payload) {
       runOneBssAutoFillAsync(msg.payload, msg.customMap || {}, msg.mode || 'auto').then(sendResponse);
       return true;
@@ -1122,6 +1607,26 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
           sendResponse({ ok: true, partial, draft: (res && res.draft) || partial });
         }
       );
+      return true;
+    }
+
+    if (msg.type === 'SYNC_PAYMENT_NOW') {
+      syncOneBssPaymentNow(msg.trigger || 'manual').then(sendResponse);
+      return true;
+    }
+
+    if (msg.type === 'CAPTURE_PROOF_NOW') {
+      captureCompressedProofClean(msg.trigger || 'manual').then(sendResponse);
+      return true;
+    }
+
+    if (msg.type === 'GET_PAGE_MST') {
+      sendResponse({ ok: true, taxId: getTaxIdFromOneBssPage() });
+      return;
+    }
+
+    if (msg.type === 'FILL_FROM_MST_RESULT' && msg.result) {
+      fillOneBssFromMstResult(msg.result).then(sendResponse);
       return true;
     }
 
@@ -1520,12 +2025,25 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
           });
         }
       }
-      // Auto-capture & push after user clicks OneBSS "Ghi lại" button!
+      // Auto-capture & push + ultra-light proof screenshot after user clicks OneBSS "Ghi lại" button!
       if (txt === 'ghi lai' || txt.includes('ghi lai')) {
         schedulePassiveRecord(false);
         setTimeout(() => {
           schedulePassiveRecord(true);
+          captureCompressedProofClean('save', true);
         }, 1350);
+      }
+      // E4 + E12: Auto-sync Payment, Total Money & compressed proof when clicking "Thanh toán" / "Thu tiền"
+      if (
+        txt === 'thanh toan' ||
+        txt === 'thu tien' ||
+        txt.includes('xac nhan thanh toan') ||
+        txt.includes('thanh toan phieu') ||
+        txt.includes('lap phieu thu')
+      ) {
+        setTimeout(() => {
+          syncOneBssPaymentNow('payment_click');
+        }, 1250);
       }
     },
     true
@@ -1962,6 +2480,418 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
     badge.style.color = total > 0 ? '#6ee7b7' : '#cbd5e1';
   }
 
+  function parseMoneyDigits(raw) {
+    const cleaned = String(raw || '').replace(/[^0-9]/g, '');
+    const num = Number(cleaned);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }
+
+  function getTodayVN() {
+    const d = new Date();
+    return (
+      String(d.getDate()).padStart(2, '0') +
+      '/' +
+      String(d.getMonth() + 1).padStart(2, '0') +
+      '/' +
+      d.getFullYear()
+    );
+  }
+
+  function scrapeOneBssPaymentFromPage() {
+    const partial = scrapeOneBssScreenToDraft();
+    const controls = collectControls(document, true);
+    let totalMoney = partial.totalMoney || '';
+    let invoiceNo = '';
+    let paymentDate = '';
+
+    for (const el of controls) {
+      const val = getControlTextValue(el);
+      if (!val || val === '0') continue;
+      const lbl = getControlPrimaryLabel(el);
+      const desc = getControlFullDescriptor(el);
+
+      if (
+        !totalMoney &&
+        (lbl === 'tong tien' ||
+          lbl.includes('tong tien') ||
+          lbl.includes('so tien thu') ||
+          lbl.includes('tien thanh toan') ||
+          lbl.includes('phai thu') ||
+          desc.includes('tong tien'))
+      ) {
+        if (parseMoneyDigits(val) > 0) totalMoney = val;
+      } else if (
+        !invoiceNo &&
+        (lbl.includes('so hoa don') ||
+          lbl.includes('so hd') ||
+          lbl.includes('so bien lai') ||
+          lbl.includes('so phieu thu') ||
+          lbl.includes('seri hoa don'))
+      ) {
+        invoiceNo = val;
+      } else if (
+        !paymentDate &&
+        (lbl.includes('ngay thanh toan') || lbl.includes('ngay thu') || lbl.includes('ngay hoa don'))
+      ) {
+        paymentDate = val;
+      }
+    }
+
+    return {
+      sourceUrl: window.location.href,
+      totalMoney: totalMoney || '',
+      totalAmountNum: parseMoneyDigits(totalMoney),
+      invoiceNo: invoiceNo || '',
+      paymentDate: paymentDate || getTodayVN(),
+      onebssTransactionCode: partial.onebssTransactionCode || '',
+      onebssCustomerCode: partial.onebssCustomerCode || '',
+      paymentCode: partial.paymentCode || '',
+      subscriberCode: partial.subscriberCode || '',
+      taxId: partial.taxId || '',
+      customerName: partial.customerName || partial.subscriberName || partial.paymentName || '',
+    };
+  }
+
+  async function captureCompressedProofClean(trigger, silentOnSuccess) {
+    const bar = document.getElementById('vnpt-onebss-pro-bar');
+    const pop = document.getElementById('vnpt-onebss-mst-popover');
+    const prevBarDisplay = bar ? bar.style.display : '';
+    const prevPopDisplay = pop ? pop.style.display : '';
+    // Hide floating widgets briefly so screenshot is crisp & unobstructed
+    if (bar) bar.style.display = 'none';
+    if (pop) pop.style.display = 'none';
+    await sleep(90);
+
+    const partial = scrapeOneBssScreenToDraft();
+    const res = await new Promise((resolve) => {
+      chrome.runtime.sendMessage(
+        {
+          type: 'CAPTURE_COMPRESSED_PROOF',
+          trigger: trigger || 'manual',
+          broadcastToApp: true,
+          meta: {
+            onebssTransactionCode: partial.onebssTransactionCode || '',
+            onebssCustomerCode: partial.onebssCustomerCode || '',
+            paymentCode: partial.paymentCode || '',
+            subscriberCode: partial.subscriberCode || '',
+            taxId: partial.taxId || '',
+            customerName: partial.customerName || partial.subscriberName || '',
+          },
+        },
+        (r) => resolve(r || { ok: false })
+      );
+    });
+
+    if (bar) bar.style.display = prevBarDisplay || 'flex';
+    if (pop) pop.style.display = prevPopDisplay;
+
+    if (res && res.ok && res.proof) {
+      const kb = Math.max(1, Math.round((res.proof.sizeBytes || 0) / 1024));
+      if (!silentOnSuccess) {
+        showFloatingToast(
+          '📸 Đã chụp bằng chứng siêu nhẹ (' + kb + ' KB · ' + res.proof.width + '×' + res.proof.height + ') & đẩy về VNPT App!',
+          false
+        );
+      }
+    } else if (!silentOnSuccess) {
+      showFloatingToast((res && res.error) || 'Không chụp được bằng chứng màn hình.', true);
+    }
+    return res;
+  }
+
+  async function syncOneBssPaymentNow(trigger) {
+    const payment = scrapeOneBssPaymentFromPage();
+    payment.trigger = trigger || 'manual';
+
+    const bar = document.getElementById('vnpt-onebss-pro-bar');
+    const pop = document.getElementById('vnpt-onebss-mst-popover');
+    const prevBarDisplay = bar ? bar.style.display : '';
+    const prevPopDisplay = pop ? pop.style.display : '';
+    if (bar) bar.style.display = 'none';
+    if (pop) pop.style.display = 'none';
+    await sleep(90);
+
+    const res = await new Promise((resolve) => {
+      chrome.runtime.sendMessage(
+        { type: 'SYNC_ONEBSS_PAYMENT', payment, captureProof: true },
+        (r) => resolve(r || { ok: false })
+      );
+    });
+
+    if (bar) bar.style.display = prevBarDisplay || 'flex';
+    if (pop) pop.style.display = prevPopDisplay;
+
+    if (res && res.ok && res.payment) {
+      const amtText = res.payment.totalAmountNum
+        ? res.payment.totalAmountNum.toLocaleString('vi-VN') + 'đ'
+        : 'chưa có tổng tiền';
+      const proofKb =
+        res.payment.proof && res.payment.proof.sizeBytes
+          ? ' + ảnh ' + Math.max(1, Math.round(res.payment.proof.sizeBytes / 1024)) + ' KB'
+          : '';
+      showFloatingToast(
+        '💰 Đã đồng bộ Thanh toán (' + amtText + proofKb + ') về VNPT App!',
+        false
+      );
+    } else {
+      showFloatingToast((res && res.error) || 'Chưa đồng bộ được Thanh toán.', true);
+    }
+    return res;
+  }
+
+  function getTaxIdFromOneBssPage() {
+    const partial = scrapeOneBssScreenToDraft();
+    const candidates = [partial.taxId, partial.docNumber];
+    for (const c of candidates) {
+      const clean = String(c || '').trim().replace(/\\s+/g, '');
+      if (/^\\d{10}(?:-?\\d{3})?$/.test(clean)) return clean;
+    }
+    return '';
+  }
+
+  function splitAddressWardProvince(addr) {
+    const parts = String(addr || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let province = '';
+    let ward = '';
+    if (parts.length > 0) {
+      const last = parts[parts.length - 1];
+      province = last.replace(/^(tỉnh|tinh|thành phố|thanh pho|tp\\.?)/i, '').trim().toUpperCase();
+    }
+    for (const p of parts) {
+      if (/^(phường|phuong|xã|xa|thị trấn|thi tran|p\\.|x\\.)/i.test(p)) {
+        ward = p;
+        break;
+      }
+    }
+    return { ward, province };
+  }
+
+  async function fillOneBssFromMstResult(info) {
+    if (!info || !info.customerName) return { ok: false, filledCount: 0 };
+    const { ward, province } = splitAddressWardProvince(info.address || '');
+    const miniPayload = {
+      taxId: info.taxId || '',
+      docTypeLabel: 'Giấy phép kinh doanh',
+      docNumber: info.taxId || '',
+      customerCategoryLabel: /hộ\\s*kinh\\s*doanh|\\bhkd\\b/i.test(info.customerName)
+        ? 'Hộ kinh doanh'
+        : 'Doanh nghiệp tư nhân',
+      customerName: info.customerName,
+      paymentName: info.customerName,
+      subscriberName: info.customerName,
+      customerAddress: info.address || '',
+      paymentAddress: info.address || '',
+      representativeAddress: info.address || '',
+      subscriberAddress: info.address || '',
+      representativeName: info.representativeName || '',
+      customerPhone: info.phone || '',
+      paymentPhone: info.phone || '',
+      contactPhone: info.phone || '',
+      caOrgName: info.customerName,
+      caWard: ward,
+      caProvince: province,
+    };
+    const activeTab = detectActiveOneBssTab();
+    const res = await runOneBssAutoFillAsync(miniPayload, {}, activeTab);
+    schedulePassiveRecord(false);
+    return res;
+  }
+
+  function openQuickMstLookupPopover(initialTax) {
+    const existing = document.getElementById('vnpt-onebss-mst-popover');
+    if (existing) existing.remove();
+
+    const pop = document.createElement('div');
+    pop.id = 'vnpt-onebss-mst-popover';
+    Object.assign(pop.style, {
+      position: 'fixed',
+      bottom: '64px',
+      left: '16px',
+      zIndex: '2147483647',
+      width: '360px',
+      maxWidth: 'calc(100vw - 32px)',
+      background: '#0f172a',
+      color: '#f8fafc',
+      border: '1px solid rgba(56, 189, 248, 0.45)',
+      borderRadius: '14px',
+      padding: '12px',
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: '12px',
+      boxShadow: '0 18px 40px rgba(15, 23, 42, 0.48)',
+    });
+
+    const hdr = document.createElement('div');
+    Object.assign(hdr.style, {
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: '8px',
+      fontWeight: '800',
+      fontSize: '12.5px',
+      color: '#7dd3fc',
+    });
+    hdr.innerHTML = '<span>🔍 Tra nhanh MST doanh nghiệp (E19)</span>';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '✕';
+    Object.assign(closeBtn.style, {
+      border: 'none',
+      background: 'rgba(255,255,255,0.12)',
+      color: '#fff',
+      borderRadius: '6px',
+      padding: '2px 7px',
+      cursor: 'pointer',
+      fontWeight: '700',
+    });
+    closeBtn.addEventListener('click', () => pop.remove());
+    hdr.appendChild(closeBtn);
+    pop.appendChild(hdr);
+
+    const formRow = document.createElement('div');
+    Object.assign(formRow.style, { display: 'flex', gap: '6px', marginBottom: '8px' });
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = 'Nhập MST 10 hoặc 13 số...';
+    input.value = initialTax || getTaxIdFromOneBssPage() || '';
+    Object.assign(input.style, {
+      flex: '1',
+      height: '32px',
+      padding: '0 10px',
+      borderRadius: '8px',
+      border: '1px solid #334155',
+      background: '#1e293b',
+      color: '#fff',
+      fontFamily: 'ui-monospace, monospace',
+      fontSize: '12.5px',
+      fontWeight: '700',
+      outline: 'none',
+    });
+    const searchBtn = document.createElement('button');
+    searchBtn.type = 'button';
+    searchBtn.textContent = 'Tra cứu';
+    Object.assign(searchBtn.style, {
+      border: 'none',
+      borderRadius: '8px',
+      padding: '0 12px',
+      background: '#0284c7',
+      color: '#fff',
+      fontWeight: '800',
+      fontSize: '11.5px',
+      cursor: 'pointer',
+    });
+    formRow.appendChild(input);
+    formRow.appendChild(searchBtn);
+    pop.appendChild(formRow);
+
+    const resultBox = document.createElement('div');
+    Object.assign(resultBox.style, { fontSize: '11.5px', lineHeight: '1.45', color: '#cbd5e1' });
+    resultBox.textContent = 'Nhập MST (hoặc tự lấy từ ô Mã số thuế F2) rồi bấm Tra cứu.';
+    pop.appendChild(resultBox);
+
+    const runLookup = () => {
+      const mst = input.value.trim();
+      if (!mst) {
+        resultBox.style.color = '#fcd34d';
+        resultBox.textContent = 'Vui lòng nhập Mã số thuế doanh nghiệp (10 hoặc 13 số).';
+        return;
+      }
+      searchBtn.disabled = true;
+      searchBtn.textContent = 'Đang tra...';
+      resultBox.style.color = '#94a3b8';
+      resultBox.textContent = 'Đang kiểm tra thông tin doanh nghiệp trên cổng thuế...';
+
+      chrome.runtime.sendMessage({ type: 'LOOKUP_MST', taxId: mst }, (res) => {
+        searchBtn.disabled = false;
+        searchBtn.textContent = 'Tra cứu';
+        if (!res || !res.ok || !res.result) {
+          resultBox.style.color = '#fca5a5';
+          resultBox.textContent = (res && res.error) || 'Không tìm thấy doanh nghiệp mang MST này.';
+          return;
+        }
+        const r = res.result;
+        const statusLower = String(r.status || '').toLowerCase();
+        const isInactive = /ngừng|ngung|đóng|dong|giải thể|giai the|chấm dứt|cham dut|tạm|tam/.test(statusLower);
+
+        resultBox.innerHTML = '';
+        const box = document.createElement('div');
+        Object.assign(box.style, {
+          background: isInactive ? 'rgba(127, 29, 29, 0.5)' : 'rgba(6, 78, 59, 0.35)',
+          border: '1px solid ' + (isInactive ? '#f87171' : '#34d399'),
+          borderRadius: '10px',
+          padding: '9px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '4px',
+        });
+
+        const statusBadge = document.createElement('div');
+        statusBadge.textContent = (isInactive ? '⚠️ CẢNH BÁO: ' : '✓ ') + (r.status || 'Đang hoạt động');
+        Object.assign(statusBadge.style, {
+          fontSize: '10.5px',
+          fontWeight: '800',
+          color: isInactive ? '#fecaca' : '#6ee7b7',
+        });
+        box.appendChild(statusBadge);
+
+        const nameDiv = document.createElement('div');
+        nameDiv.textContent = r.customerName;
+        Object.assign(nameDiv.style, { fontWeight: '800', color: '#ffffff', fontSize: '12.5px' });
+        box.appendChild(nameDiv);
+
+        if (r.address) {
+          const addrDiv = document.createElement('div');
+          addrDiv.textContent = '📍 ' + r.address;
+          addrDiv.style.color = '#e2e8f0';
+          box.appendChild(addrDiv);
+        }
+        if (r.representativeName) {
+          const repDiv = document.createElement('div');
+          repDiv.textContent = '👤 ĐDPL: ' + r.representativeName;
+          repDiv.style.color = '#bae6fd';
+          box.appendChild(repDiv);
+        }
+
+        const btnFill = document.createElement('button');
+        btnFill.type = 'button';
+        btnFill.textContent = '⚡ Điền ngay vào OneBSS (F2 / F3)';
+        Object.assign(btnFill.style, {
+          marginTop: '6px',
+          border: 'none',
+          borderRadius: '8px',
+          padding: '7px 10px',
+          background: '#059669',
+          color: '#fff',
+          fontWeight: '800',
+          fontSize: '11.5px',
+          cursor: 'pointer',
+        });
+        btnFill.addEventListener('click', async () => {
+          await fillOneBssFromMstResult(r);
+          pop.remove();
+        });
+        box.appendChild(btnFill);
+        resultBox.appendChild(box);
+      });
+    };
+
+    searchBtn.addEventListener('click', runLookup);
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        runLookup();
+      }
+    });
+
+    document.body.appendChild(pop);
+    input.focus();
+    if (input.value.trim().length >= 10) {
+      runLookup();
+    }
+  }
+
   function toggleOneBssFloatingBar(forceShow) {
     const existing = document.getElementById('vnpt-onebss-pro-bar');
     if (existing) {
@@ -1977,16 +2907,17 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
       left: '16px',
       zIndex: '2147483646',
       display: 'flex',
+      flexWrap: 'wrap',
       alignItems: 'center',
       gap: '5px',
       padding: '6px 9px',
       borderRadius: '12px',
-      background: 'rgba(15, 23, 42, 0.93)',
+      background: 'rgba(15, 23, 42, 0.94)',
       color: '#fff',
       fontFamily: 'system-ui, -apple-system, sans-serif',
       fontSize: '11px',
       fontWeight: '700',
-      boxShadow: '0 10px 28px rgba(15,23,42,0.36)',
+      boxShadow: '0 10px 28px rgba(15,23,42,0.38)',
       backdropFilter: 'blur(6px)',
     });
 
@@ -2021,10 +2952,37 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
 
     bar.appendChild(
       mkBtn(
-        '📤 Gửi tạo việc & Xuất HĐ',
+        '📤 Gửi tạo việc',
         '#059669',
         snapshotAndPushDraftToApp,
-        'Gửi toàn bộ thông tin F2 + F3 đã ghi nhớ về VNPT App để tạo công việc & xuất hợp đồng Word (Alt+Shift+S)'
+        'Gửi toàn bộ thông tin F2 + F3 về VNPT App để tạo việc & xuất HĐ Word (Alt+Shift+S)'
+      )
+    );
+
+    bar.appendChild(
+      mkBtn(
+        '💰 Thanh toán',
+        '#d97706',
+        () => syncOneBssPaymentNow('manual'),
+        'Đồng bộ Tổng tiền, Ngày thanh toán, Số HĐ & chụp bằng chứng nén nhẹ về App (Alt+Shift+P)'
+      )
+    );
+
+    bar.appendChild(
+      mkBtn(
+        '📸 Chụp',
+        '#7c3aed',
+        () => captureCompressedProofClean('manual', false),
+        'Chụp màn hình bằng chứng & tự nén siêu nhẹ <= 56 KB đẩy về App (Alt+Shift+E)'
+      )
+    );
+
+    bar.appendChild(
+      mkBtn(
+        '🔍 Tra MST',
+        '#0891b2',
+        () => openQuickMstLookupPopover(),
+        'Tra nhanh thông tin & tình trạng hoạt động doanh nghiệp theo MST (Alt+Shift+T)'
       )
     );
 
@@ -2050,13 +3008,23 @@ const BRIDGE_JS = `// VNPT OneBSS Pro v3 — Live F2+F3 Auto-Recorder & Auto-Fil
   }
 
   // Keyboard shortcuts on OneBSS:
-  // Alt+Shift+S: Snapshot & Push F2+F3 recorded draft to App (Create Job + Export Contract)
-  // Alt+Shift+1: Fill F2 from App | Alt+Shift+2: Fill F3 from App | Alt+Shift+C: Capture 4 codes
+  // Alt+Shift+S: Push F2+F3 draft | Alt+Shift+P: Sync Payment (E4)
+  // Alt+Shift+E: Compressed Proof Screenshot (E12) | Alt+Shift+T: Quick MST Lookup (E19)
+  // Alt+Shift+1: Fill F2 | Alt+Shift+2: Fill F3 | Alt+Shift+C: Capture 4 codes
   window.addEventListener('keydown', (e) => {
     if (!e.altKey || !e.shiftKey) return;
     if (e.key === 'S' || e.key === 's') {
       e.preventDefault();
       snapshotAndPushDraftToApp();
+    } else if (e.key === 'P' || e.key === 'p') {
+      e.preventDefault();
+      syncOneBssPaymentNow('manual');
+    } else if (e.key === 'E' || e.key === 'e') {
+      e.preventDefault();
+      captureCompressedProofClean('manual', false);
+    } else if (e.key === 'T' || e.key === 't') {
+      e.preventDefault();
+      openQuickMstLookupPopover();
     } else if (e.key === '1' || e.key === '!') {
       e.preventDefault();
       chrome.runtime.sendMessage({ type: 'GET_CONTRACT' }, (res) => {
@@ -2114,9 +3082,18 @@ body { width: 400px; background: #f8fafc; color: #0f172a; font-size: 12px; }
 .btn-primary { background: #005aab; color: #fff; }
 .btn-sky { background: #0284c7; color: #fff; }
 .btn-emerald { background: #059669; color: #fff; }
+.btn-amber { background: #d97706; color: #fff; }
+.btn-violet { background: #7c3aed; color: #fff; }
 .btn-outline { background: #fff; color: #334155; border: 1px solid #cbd5e1; font-weight: 700; font-size: 11px; padding: 6.5px 8px; }
 .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+.mst-bar { display: flex; gap: 5px; }
+.mst-input { flex: 1; height: 30px; padding: 0 8px; border-radius: 7px; border: 1px solid #cbd5e1; font-size: 11.5px; font-family: ui-monospace, monospace; font-weight: 700; }
+.mst-result { margin-top: 6px; padding: 7px 8px; border-radius: 8px; font-size: 11px; line-height: 1.4; display: none; }
+.mst-result.ok { display: block; background: #ecfdf5; border: 1px solid #86efac; color: #064e3b; }
+.mst-result.danger { display: block; background: #fef2f2; border: 1px solid #fca5a5; color: #7f1d1d; }
+.proof-mini { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: #f5f3ff; border: 1px solid #ddd6fe; font-size: 10.5px; color: #4c1d95; }
+.proof-thumb { width: 54px; height: 34px; object-fit: cover; border-radius: 5px; border: 1px solid #c4b5fd; }
 .status { font-size: 11px; font-weight: 600; padding: 7px 9px; border-radius: 8px; display: none; line-height: 1.4; }
 .status.ok { display: block; background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
 .status.warn { display: block; background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
@@ -2129,7 +3106,7 @@ body { width: 400px; background: #f8fafc; color: #0f172a; font-size: 12px; }
 .picker-btn { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 5px 6px; font-size: 10.5px; font-weight: 600; color: #1e293b; cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .picker-btn:hover { background: #e0f2fe; border-color: #38bdf8; color: #005aab; }
 .picker-btn.taught { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
-.fields-preview { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; margin-top: 7px; }
+.fields-preview { max-height: 140px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; margin-top: 7px; }
 .field-line { display: flex; justify-content: space-between; gap: 8px; padding: 3.5px 6px; border-radius: 6px; background: #fff; border: 1px solid #e2e8f0; cursor: pointer; }
 .field-line:hover { background: #eff6ff; border-color: #93c5fd; }
 .fl-k { font-size: 10px; font-weight: 700; color: #64748b; }
@@ -2148,22 +3125,34 @@ const POPUP_HTML = `<!DOCTYPE html>
 <body>
   <div class="header">
     <div class="header-top">
-      <div class="title">VNPT OneBSS Pro (2 Chiều F2 &amp; F3)</div>
+      <div class="title">VNPT OneBSS Pro (v4 Toàn diện)</div>
       <span class="ver">v${ONEBSS_EXTENSION_VERSION}</span>
     </div>
-    <div class="sub">Tự ghi nhớ OneBSS → Tạo việc &amp; Xuất HĐ · Tự điền App → OneBSS</div>
+    <div class="sub">F2+F3 → Tạo việc · Đồng bộ Thanh toán · Chụp nén nhẹ · Tra MST</div>
   </div>
 
   <div class="mode-tabs">
-    <button type="button" id="modeTabRecord" class="mode-tab active">📤 Ghi nhớ OneBSS → App</button>
+    <button type="button" id="modeTabRecord" class="mode-tab active">📤 Ghi nhớ · TT · Tra MST</button>
     <button type="button" id="modeTabFill" class="mode-tab">⚡ Điền App → OneBSS</button>
   </div>
 
   <div class="body">
     <div id="statusBox" class="status"></div>
 
-    <!-- PANEL 1: RECORD ONEBSS F2+F3 -> CREATE JOB & EXPORT CONTRACT -->
+    <!-- PANEL 1: RECORD F2+F3 + E4 PAYMENT + E12 PROOF + E19 MST LOOKUP -->
     <div id="panelRecord" class="panel active">
+      <!-- E19: Quick MST Enterprise Lookup -->
+      <div class="card">
+        <div class="section-hdr" style="margin-bottom:4px;">
+          <div class="section-title">🔍 Tra nhanh MST doanh nghiệp (E19)</div>
+        </div>
+        <div class="mst-bar">
+          <input id="mstLookupInput" class="mst-input" placeholder="Nhập MST 10 hoặc 13 số..." />
+          <button id="btnLookupMst" class="btn btn-sky" style="width:auto;padding:0 11px;height:30px;">Tra MST</button>
+        </div>
+        <div id="mstResultBox" class="mst-result"></div>
+      </div>
+
       <div id="recordedCard" class="card-rec">
         <div class="empty">Khi bạn nhập trên OneBSS mục <b>Khách hàng (F2)</b> và <b>Thuê bao (F3)</b>, Extension tự động ghi nhớ tại đây để tạo công việc &amp; xuất hợp đồng.</div>
       </div>
@@ -2172,15 +3161,26 @@ const POPUP_HTML = `<!DOCTYPE html>
         🚀 Gửi về App → Tạo công việc &amp; Xuất Hợp đồng
       </button>
 
+      <!-- E4 + E12 Quick Actions -->
+      <div class="row-2">
+        <button id="btnSyncPayment" class="btn btn-amber">💰 Đồng bộ Thanh toán</button>
+        <button id="btnCaptureProof" class="btn btn-violet">📸 Chụp nén nhẹ</button>
+      </div>
+
+      <div id="proofPreviewRow" class="proof-mini" style="display:none;">
+        <img id="proofThumb" class="proof-thumb" alt="Bằng chứng OneBSS" />
+        <div id="proofMeta" style="flex:1;min-width:0;"></div>
+      </div>
+
       <div class="row-3">
-        <button id="btnScrapeNow" class="btn btn-outline">📸 Quét trang này</button>
+        <button id="btnScrapeNow" class="btn btn-outline">🔄 Quét F2/F3</button>
         <button id="btnFloatingBar1" class="btn btn-outline">📌 Thanh nổi</button>
         <button id="btnClearRecorded" class="btn btn-outline">🗑 Xóa nhớ</button>
       </div>
 
       <div class="card">
         <div class="shortcuts">
-          <b>Mẹo nhanh:</b> Bấm <b>Ghi lại</b> trên OneBSS hoặc nhấn <b>Alt+Shift+S</b> — toàn bộ thông tin F2 + F3 sẽ tự tổng hợp và đẩy thẳng về VNPT App (kèm copy sẵn dự phòng).
+          <b>Phím tắt:</b> <b>Alt+Shift+S</b> (Gửi tạo việc) · <b>Alt+Shift+P</b> (Đồng bộ TT) · <b>Alt+Shift+E</b> (Chụp nén &le;56KB) · <b>Alt+Shift+T</b> (Tra MST).
         </div>
       </div>
     </div>
@@ -2451,22 +3451,154 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('modeTabRecord').addEventListener('click', () => setMode('record'));
   document.getElementById('modeTabFill').addEventListener('click', () => setMode('fill'));
 
+  function renderProofMini(proof) {
+    const row = document.getElementById('proofPreviewRow');
+    const thumb = document.getElementById('proofThumb');
+    const meta = document.getElementById('proofMeta');
+    if (!proof || !proof.dataUrl) {
+      row.style.display = 'none';
+      return;
+    }
+    row.style.display = 'flex';
+    thumb.src = proof.dataUrl;
+    const kb = Math.max(1, Math.round((proof.sizeBytes || 0) / 1024));
+    meta.innerHTML =
+      '<b>✓ Ảnh bằng chứng nén nhẹ (' + kb + ' KB)</b><br/>' +
+      '<span>' + (proof.width || '') + '×' + (proof.height || '') + ' · ' + (proof.fileName || '') + '</span>';
+  }
+
   chrome.runtime.sendMessage({ type: 'GET_CONTRACT' }, (res) => {
     currentCustomMap = (res && res.customMap) || {};
     renderContract((res && res.payload) || null);
     renderRecordedDraft((res && res.recordedDraft) || null);
+    renderProofMini((res && res.lastProof) || null);
     renderPickerGrid();
   });
 
-  // Auto-scrape current OneBSS tab right when popup opens so recorded card is always fresh!
+  // Auto-scrape current OneBSS tab + prefill MST right when popup opens!
   if (tab && tab.id) {
     await ensureBridgeInjected(tab.id);
     chrome.tabs.sendMessage(tab.id, { type: 'SCRAPE_ONEBSS_DRAFT', pushToApp: false }, (res) => {
       if (!chrome.runtime.lastError && res && res.draft) {
         renderRecordedDraft(res.draft);
+        const mstInput = document.getElementById('mstLookupInput');
+        if (mstInput && !mstInput.value && res.draft.taxId) {
+          mstInput.value = res.draft.taxId;
+        }
       }
     });
   }
+
+  // E19: Quick MST lookup inside Popup
+  const runPopupMstLookup = () => {
+    const mstInput = document.getElementById('mstLookupInput');
+    const box = document.getElementById('mstResultBox');
+    const btn = document.getElementById('btnLookupMst');
+    const mst = (mstInput && mstInput.value || '').trim();
+    if (!mst) {
+      setStatus('Nhập Mã số thuế doanh nghiệp (10 hoặc 13 số) để tra cứu.', true);
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = '...';
+    chrome.runtime.sendMessage({ type: 'LOOKUP_MST', taxId: mst }, (res) => {
+      btn.disabled = false;
+      btn.textContent = 'Tra MST';
+      if (!res || !res.ok || !res.result) {
+        box.style.display = 'none';
+        setStatus((res && res.error) || 'Không tìm thấy doanh nghiệp mang MST này.', true);
+        return;
+      }
+      const r = res.result;
+      const isInactive = /ngừng|ngung|đóng|dong|giải thể|giai the|chấm dứt|cham dut|tạm|tam/i.test(r.status || '');
+      box.className = 'mst-result ' + (isInactive ? 'danger' : 'ok');
+      box.innerHTML = '';
+
+      const st = document.createElement('div');
+      st.style.fontWeight = '800';
+      st.textContent = (isInactive ? '⚠️ ' : '✓ ') + (r.status || 'Đang hoạt động');
+      box.appendChild(st);
+
+      const nm = document.createElement('div');
+      nm.style.fontWeight = '800';
+      nm.style.marginTop = '2px';
+      nm.textContent = r.customerName;
+      box.appendChild(nm);
+
+      if (r.address) {
+        const ad = document.createElement('div');
+        ad.style.marginTop = '2px';
+        ad.textContent = '📍 ' + r.address;
+        box.appendChild(ad);
+      }
+      if (r.representativeName) {
+        const rp = document.createElement('div');
+        rp.textContent = '👤 ĐDPL: ' + r.representativeName;
+        box.appendChild(rp);
+      }
+
+      const fillBtn = document.createElement('button');
+      fillBtn.type = 'button';
+      fillBtn.className = 'btn btn-emerald';
+      fillBtn.style.marginTop = '6px';
+      fillBtn.style.padding = '6px 8px';
+      fillBtn.textContent = '⚡ Điền ngay vào OneBSS (F2 / F3)';
+      fillBtn.addEventListener('click', async () => {
+        const t = await getActiveTab();
+        if (!t || !t.id) return;
+        await ensureBridgeInjected(t.id);
+        chrome.tabs.sendMessage(t.id, { type: 'FILL_FROM_MST_RESULT', result: r }, (fRes) => {
+          if (!chrome.runtime.lastError && fRes && fRes.filledCount > 0) {
+            setStatus('✓ Đã điền ' + fRes.filledCount + ' ô từ MST ' + r.taxId + ' vào OneBSS!', false);
+          } else {
+            setStatus('Hãy mở đúng tab OneBSS (F2 hoặc F3) để điền thông tin MST.', true);
+          }
+        });
+      });
+      box.appendChild(fillBtn);
+    });
+  };
+  document.getElementById('btnLookupMst').addEventListener('click', runPopupMstLookup);
+  document.getElementById('mstLookupInput').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      runPopupMstLookup();
+    }
+  });
+
+  // E4: Sync Payment from Popup
+  document.getElementById('btnSyncPayment').addEventListener('click', async () => {
+    const t = await getActiveTab();
+    if (!t || !t.id) return;
+    await ensureBridgeInjected(t.id);
+    chrome.tabs.sendMessage(t.id, { type: 'SYNC_PAYMENT_NOW', trigger: 'manual' }, (res) => {
+      if (chrome.runtime.lastError || !res || !res.ok || !res.payment) {
+        setStatus('Hãy mở tab OneBSS đang có Tổng tiền / Thanh toán rồi thử lại.', true);
+        return;
+      }
+      if (res.payment.proof) renderProofMini(res.payment.proof);
+      const amt = res.payment.totalAmountNum
+        ? res.payment.totalAmountNum.toLocaleString('vi-VN') + 'đ'
+        : 'đã ghi nhận ngày thanh toán';
+      setStatus('✓ Đã đồng bộ Thanh toán (' + amt + ') + ảnh nén nhẹ về VNPT App!', false);
+    });
+  });
+
+  // E12: Capture ultra-light compressed proof screenshot from Popup
+  document.getElementById('btnCaptureProof').addEventListener('click', async () => {
+    const t = await getActiveTab();
+    if (!t || !t.id) return;
+    await ensureBridgeInjected(t.id);
+    chrome.tabs.sendMessage(t.id, { type: 'CAPTURE_PROOF_NOW', trigger: 'manual' }, (res) => {
+      if (chrome.runtime.lastError || !res || !res.ok || !res.proof) {
+        setStatus((res && res.error) || 'Không chụp được ảnh màn hình tab hiện tại.', true);
+        return;
+      }
+      renderProofMini(res.proof);
+      const kb = Math.max(1, Math.round((res.proof.sizeBytes || 0) / 1024));
+      setStatus('✓ Đã chụp & nén ảnh bằng chứng còn ' + kb + ' KB và gửi về VNPT App!', false);
+    });
+  });
 
   document.getElementById('btnScrapeNow').addEventListener('click', async () => {
     const t = await getActiveTab();
@@ -2598,21 +3730,25 @@ document.addEventListener('DOMContentLoaded', async () => {
 `;
 
 const README_TXT = `================================================================
-  VNPT ONEBSS AUTO-FILL & RECORDER PRO v${ONEBSS_EXTENSION_VERSION} (CHROME / EDGE)
+  VNPT ONEBSS PRO v${ONEBSS_EXTENSION_VERSION} (CHROME / EDGE)
 ================================================================
 
 TINH NANG NOI BAT TREN BAN v${ONEBSS_EXTENSION_VERSION}:
-1. TU DONG GHI NHO KHI NHAP ONEBSS (MUC F2 & F3) -> TAO VIEC & XUAT HOP DONG:
-   - Khi ban nhap thong tin tren OneBSS (Khach hang/Thanh toan F2 -> Thue bao/VNPT CA F3),
-     Extension tu dong ghi nho va gop ca 2 tab vao bo nho tam (khong mat du lieu khi chuyen tab!).
-   - Bam "Ghi lai" tren OneBSS hoac bam nut "Gui tao viec & Xuat HD" tren thanh noi
-     (hoac phim tat Alt+Shift+S): Toan bo thong tin KH, MST, CCCD/GPKD, Dia chi,
-     Dich vu, Goi cuoc, Chu ky, MA_GD, MA_KH, MA_TT, MA_TB se day thang ve VNPT App!
-   - Tren VNPT App chi can 1 cham: "Tao cong viec (Mo form kiem tra)" hoac
-     "Tao viec & Xuat Hop dong Word (.docx) ngay"!
+1. TU DONG GHI NHO F2 & F3 -> TAO CONG VIEC & XUAT HOP DONG WORD:
+   - Nhap Khach hang/Thanh toan (F2) -> Thue bao/VNPT CA (F3), Extension tu gop du lieu.
+   - Bam "Ghi lai" hoac phim tat Alt+Shift+S de gui thang ve VNPT App.
 
-2. TU DIEN NGUOC TU APP SANG ONEBSS (F2 & F3):
-   - Ho tro ca Input lan Dropdown (<select>), phim tat Alt+Shift+1 (F2), Alt+Shift+2 (F3).
+2. [E4] TU DONG BO THANH TOAN, TONG TIEN & SO HOA DON VE APP:
+   - Khi bam "Thanh toan" tren OneBSS (hoac bam nut "Thanh toan" tren thanh noi / Alt+Shift+P),
+     Extension tu lay Tong tien, Ngay thanh toan, So hoa don va day ve cap nhat dung Hop dong trong App.
+
+3. [E12] CHUP ANH BANG CHUNG TU DONG NEN SIEU NHE (<= 56 KB):
+   - Tu dong chup man hinh khi bam "Ghi lai" / "Thanh toan" (hoac Alt+Shift+E),
+     tu thu nho kich thuoc va nen WebP/JPEG xuong chi ~35-56 KB de tiet kiem bo nho & luu dam may.
+
+4. [E19] TRA NHANH MST DOANH NGHIEP NGAY TREN ONEBSS:
+   - Bam "Tra MST" tren thanh noi (hoac Alt+Shift+T): xem ngay Ten cong ty chuan,
+     Dia chi DKKD, Nguoi dai dien, Tinh trang hoat dong & bam 1 nut dien thang vao F2/F3.
 
 HUONG DAN CAP NHAT:
 1. Giai nen file .zip ra thu muc co dinh.
@@ -2626,7 +3762,7 @@ export function buildOneBssExtensionZipBlob(options?: {
   extraOneBssOrigin?: string;
 }): { blob: Blob; fileName: string } {
   const zip = new PizZip();
-  const rootFolder = 'VNPT_OneBSS_Pro_v3';
+  const rootFolder = 'VNPT_OneBSS_Pro_v4';
 
   zip.file(`${rootFolder}/manifest.json`, buildManifestJson(options?.extraOneBssOrigin));
   zip.file(`${rootFolder}/background.js`, BACKGROUND_JS);

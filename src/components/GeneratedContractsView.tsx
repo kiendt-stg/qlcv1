@@ -30,6 +30,7 @@ import { CustomWordDocKind } from '../utils/wordTemplateStore';
 import {
   ensureDriveAccessToken,
   hasDriveSyncConfigured,
+  resolveContractDriveDestination,
   uploadBlobToVnptDrive,
 } from '../services/googleDrive';
 
@@ -222,19 +223,32 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
       const blob = new Blob([stored.binary], {
         type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       });
+      const driveDest = resolveContractDriveDestination({
+        contractDateISO: item.contractDateISO,
+        services: item.serviceName,
+      });
       const res = await uploadBlobToVnptDrive({
         blob,
         fileName: stored.meta.fileName || `${stored.meta.displayName}.docx`,
+        rootFolderName: driveDest.rootFolderName,
+        subFolderPath: driveDest.subFolderPath,
         tokenOverride: token || undefined,
         interactiveAuthFallback: !token,
       });
       await updateGeneratedContractDriveInfo(
         item.id,
-        { driveFileId: res.fileId, driveWebViewLink: res.webViewLink },
+        {
+          driveFileId: res.fileId,
+          driveWebViewLink: res.webViewLink,
+          driveFolderPath: res.folderPath,
+        },
         item.ownerUsername
       );
       await onRefresh();
-      showToast(`Đã lưu lên thư mục "VNPT" Google Drive: ${stored.meta.fileName}`, 'success');
+      showToast(
+        `Đã lưu lên Google Drive (${res.folderPath}): ${stored.meta.fileName}`,
+        'success'
+      );
     } catch (err: unknown) {
       showToast(
         err instanceof Error ? err.message : 'Không thể lưu hợp đồng lên Google Drive.',
@@ -533,6 +547,14 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
                               </>
                             )}
                           </div>
+                          {item.driveFolderPath && (
+                            <div
+                              className="text-[10.5px] text-emerald-700 font-medium truncate max-w-[320px]"
+                              title={`Đã lưu trên Google Drive: ${item.driveFolderPath}`}
+                            >
+                              Drive: {item.driveFolderPath}
+                            </div>
+                          )}
                         </div>
                       )}
                     </td>
@@ -585,7 +607,7 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
                             href={item.driveWebViewLink}
                             target="_blank"
                             rel="noopener noreferrer"
-                            title="Mở file trên Google Drive (thư mục VNPT)"
+                            title={`Mở file trên Google Drive (${item.driveFolderPath || 'VNPT'})`}
                             className="h-7 px-2 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                           >
                             <Cloud className="w-3 h-3" />
@@ -597,7 +619,12 @@ export const GeneratedContractsView: React.FC<GeneratedContractsViewProps> = ({
                             type="button"
                             disabled={syncingDriveId === item.id}
                             onClick={() => void handleUploadToDrive(item)}
-                            title='Lưu file .docx vào thư mục "VNPT" trên Google Drive'
+                            title={`Lưu vào Google Drive: ${
+                              resolveContractDriveDestination({
+                                contractDateISO: item.contractDateISO,
+                                services: item.serviceName,
+                              }).displayPath
+                            }`}
                             className="h-7 px-2 rounded-md bg-white hover:bg-blue-50 text-slate-700 hover:text-[#005aab] border border-slate-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                           >
                             {syncingDriveId === item.id ? (

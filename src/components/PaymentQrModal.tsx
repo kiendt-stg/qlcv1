@@ -6,14 +6,23 @@ import {
   Download,
   Image as ImageIcon,
   Landmark,
+  Maximize2,
   MessageSquareShare,
+  Minimize2,
   QrCode,
   Share2,
+  ShieldCheck,
+  Sun,
   X,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { ContractRecord, ToastType } from '../types';
-import { computeRecordMetrics, formatDateVN, formatVND } from '../utils/formatters';
+import {
+  computeRecordMetrics,
+  formatDateVN,
+  formatVND,
+  parseRecordServices,
+} from '../utils/formatters';
 import { copyTextValue } from '../utils/ocr';
 import {
   buildVietQrPayload,
@@ -24,6 +33,7 @@ import {
 interface PaymentQrModalProps {
   open: boolean;
   record: ContractRecord | null;
+  unitHeader?: string;
   onClose: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
@@ -46,6 +56,7 @@ function dataUrlToPngBlob(dataUrl: string): Blob | null {
 export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
   open,
   record,
+  unitHeader,
   onClose,
   showToast,
 }) => {
@@ -55,6 +66,8 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
   const [cardDataUrl, setCardDataUrl] = useState('');
   const [cardBlob, setCardBlob] = useState<Blob | null>(null);
   const [showManualSaveView, setShowManualSaveView] = useState(false);
+  const [kioskMode, setKioskMode] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
   const [copiedField, setCopiedField] = useState<'acc' | 'note' | 'zalo' | null>(null);
 
   const metrics = useMemo(
@@ -72,7 +85,53 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
     setNoteInput(defaultNote);
     setCopiedField(null);
     setShowManualSaveView(false);
+    setKioskMode(false);
   }, [open, record, metrics]);
+
+  // M3: Keep phone screen awake while showing Customer QR Kiosk Mode
+  useEffect(() => {
+    if (!open || !kioskMode) {
+      setWakeLockActive(false);
+      return;
+    }
+
+    let released = false;
+    let sentinel: { release?: () => Promise<void> } | null = null;
+
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
+    };
+
+    if (nav.wakeLock && typeof nav.wakeLock.request === 'function') {
+      nav.wakeLock
+        .request('screen')
+        .then((s) => {
+          if (released) {
+            void s?.release?.();
+          } else {
+            sentinel = s;
+            setWakeLockActive(true);
+          }
+        })
+        .catch(() => {
+          setWakeLockActive(false);
+        });
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setKioskMode(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      released = true;
+      window.removeEventListener('keydown', onKeyDown);
+      if (sentinel && typeof sentinel.release === 'function') {
+        void sentinel.release().catch(() => {});
+      }
+      setWakeLockActive(false);
+    };
+  }, [open, kioskMode]);
 
   const numericAmount = useMemo(() => {
     const val = Math.round(Number(amountInput) || 0);
@@ -350,6 +409,189 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
   ].join('\n');
 
   const preTaxTotal = metrics.feePreTax + metrics.equipFeePreTax;
+  const serviceSummary = parseRecordServices(record).join(' · ');
+
+  // M3: Fullscreen Private Customer QR Kiosk Mode (hides all internal staff data, ultra-bright pure white)
+  if (kioskMode) {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Màn hình đưa khách quét mã VietQR"
+        className="fixed inset-0 z-[150] qr-kiosk-surface flex flex-col justify-between overflow-y-auto"
+      >
+        {/* Branded VNPT Customer-Facing Header */}
+        <div className="shrink-0 bg-gradient-to-r from-[#004b93] via-[#005aab] to-[#0284c7] text-white px-4 py-3 flex items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+              <QrCode className="w-5 h-5 text-white" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold tracking-tight truncate">
+                {unitHeader?.trim() || 'VNPT · THANH TOÁN DỊCH VỤ'}
+              </div>
+              <div className="text-[11px] text-sky-100 inline-flex items-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-300" />
+                <span>Quét mã VietQR 24/7 bằng ứng dụng Ngân hàng</span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setKioskMode(false)}
+            aria-label="Thoát chế độ khách quét"
+            className="h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            <span>Thoát</span>
+          </button>
+        </div>
+
+        {/* Center High-Contrast Scannable Presentation */}
+        <div className="flex-1 flex flex-col items-center justify-center px-4 py-5 sm:py-6 max-w-md w-full mx-auto text-center space-y-4">
+          {/* Customer & Service Summary */}
+          <div className="space-y-1 w-full">
+            <div className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug break-words">
+              {record.customerName}
+            </div>
+            {(serviceSummary || record.packageName) && (
+              <div className="text-xs font-semibold text-[#005aab]">
+                {[serviceSummary, record.packageName].filter(Boolean).join(' · ')}
+              </div>
+            )}
+            <div className="text-[11.5px] text-slate-500 font-mono">
+              {[
+                record.taxId ? `MST: ${record.taxId}` : '',
+                record.paymentCode ? `Mã TT: ${record.paymentCode}` : '',
+                record.invoiceNo ? `Số HĐ: ${record.invoiceNo}` : '',
+              ]
+                .filter(Boolean)
+                .join('  •  ')}
+            </div>
+          </div>
+
+          {/* Large Payable Amount */}
+          <div className="w-full py-2.5 px-4 rounded-2xl bg-emerald-50 border border-emerald-200/90">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+              Số tiền cần thanh toán
+            </div>
+            <div className="text-3xl sm:text-4xl font-black text-emerald-700 tabular-nums tracking-tight mt-0.5">
+              {numericAmount > 0 ? formatVND(numericAmount) : 'Khách tự nhập số tiền'}
+            </div>
+          </div>
+
+          {/* Oversized Crystal-Clear QR Frame */}
+          <div className="relative p-3.5 rounded-3xl bg-white border-2 border-blue-200 shadow-lg flex flex-col items-center">
+            {/* Corner scan guides */}
+            <span aria-hidden="true" className="absolute top-2 left-2 w-4 h-4 border-t-[3px] border-l-[3px] border-[#005aab] rounded-tl-lg" />
+            <span aria-hidden="true" className="absolute top-2 right-2 w-4 h-4 border-t-[3px] border-r-[3px] border-[#005aab] rounded-tr-lg" />
+            <span aria-hidden="true" className="absolute bottom-2 left-2 w-4 h-4 border-b-[3px] border-l-[3px] border-[#005aab] rounded-bl-lg" />
+            <span aria-hidden="true" className="absolute bottom-2 right-2 w-4 h-4 border-b-[3px] border-r-[3px] border-[#005aab] rounded-br-lg" />
+
+            <div className="flex items-center justify-between w-full px-1 pb-2 text-[11px] font-extrabold">
+              <span className="inline-flex items-center gap-1 text-orange-600">
+                <Landmark className="w-3.5 h-3.5" />
+                <span>{SHB_BANK_QR_CONFIG.bankCode} · NAPAS 24/7</span>
+              </span>
+              <span className="text-[#005aab]">VietQR</span>
+            </div>
+
+            <div className="w-[min(72vw,290px)] h-[min(72vw,290px)] bg-white flex items-center justify-center">
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt={`Mã QR thanh toán ${record.customerName}`}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <span className="text-xs text-slate-400">Đang tạo mã QR...</span>
+              )}
+            </div>
+          </div>
+
+          {/* Bank Details & Transfer Content */}
+          <div className="w-full rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-1.5 text-xs">
+            <div className="font-extrabold text-slate-900 tracking-wide">
+              {SHB_BANK_QR_CONFIG.accountName}
+            </div>
+            <div className="flex items-center justify-center gap-2">
+              <span className="text-slate-600 font-semibold">
+                {SHB_BANK_QR_CONFIG.bankCode} · STK:
+              </span>
+              <span className="font-mono font-black text-sm text-[#005aab]">
+                {SHB_BANK_QR_CONFIG.accountNo}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  copyText(
+                    SHB_BANK_QR_CONFIG.accountNo,
+                    'acc',
+                    `Đã sao chép STK ${SHB_BANK_QR_CONFIG.accountNo}`
+                  )
+                }
+                aria-label="Sao chép số tài khoản"
+                className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 cursor-pointer"
+              >
+                {copiedField === 'acc' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+            {noteInput && (
+              <div className="flex items-center justify-center gap-1.5 text-[11.5px] text-slate-600">
+                <span>Nội dung CK:</span>
+                <strong className="font-mono text-slate-900">{noteInput}</strong>
+                <button
+                  type="button"
+                  onClick={() => copyText(noteInput, 'note', 'Đã sao chép nội dung chuyển khoản.')}
+                  aria-label="Sao chép nội dung chuyển khoản"
+                  className="p-1 rounded-md bg-white border border-slate-200 text-slate-700 cursor-pointer"
+                >
+                  {copiedField === 'note' ? (
+                    <Check className="w-3 h-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Subtle Bottom Controls (Safe Area) */}
+        <div className="shrink-0 px-4 py-3 pb-safe border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+            <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>
+              {wakeLockActive ? 'Đang giữ sáng màn hình' : 'Chế độ riêng tư — ẩn dữ liệu nội bộ'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={isMobileDevice ? handleShareOrSaveMobile : handleDownloadQrCard}
+              className="h-9 px-3 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#005aab]" />
+              <span>Gửi ảnh QR</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setKioskMode(false)}
+              className="h-9 px-3.5 rounded-xl bg-[#005aab] hover:bg-[#004687] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Quay lại</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -439,6 +681,17 @@ export const PaymentQrModal: React.FC<PaymentQrModalProps> = ({
           </div>
         ) : (
           <>
+            {/* M3 Quick Launch: Private Customer-Facing Fullscreen QR Kiosk */}
+            <button
+              type="button"
+              disabled={!qrDataUrl}
+              onClick={() => setKioskMode(true)}
+              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#005aab] to-[#0284c7] hover:from-[#00488a] hover:to-[#0369a1] text-white text-xs font-extrabold shadow-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <Maximize2 className="w-4 h-4 shrink-0" />
+              <span>Đưa khách quét (Toàn màn hình riêng tư)</span>
+            </button>
+
             {/* Scannable QR Card (Always crisp pure white for camera reliability) */}
             <div className="qr-light-frame rounded-2xl border border-slate-200 p-4 flex flex-col items-center text-center shadow-sm">
               <div className="flex items-center justify-between w-full mb-2 text-[11px] font-bold">

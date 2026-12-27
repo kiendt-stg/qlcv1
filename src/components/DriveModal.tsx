@@ -12,19 +12,23 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DRIVE_VNPT_2027_FOLDER_NAME,
   DRIVE_VNPT_FOLDER_NAME,
   DriveFolderInfo,
   ensureDriveAccessToken,
+  ensureNamedRootDriveFolder,
   ensureVnptDriveFolder,
   getCachedVnptFolder,
   getCurrentDriveUser,
   getDriveAutoBackupOnLogin,
   getDriveAutoSaveEnabled,
+  getDriveOrganizeByMonthAndService,
   getLinkedDriveEmail,
   hasDriveSyncConfigured,
   isDriveConnected,
   setDriveAutoBackupOnLogin,
   setDriveAutoSaveEnabled,
+  setDriveOrganizeByMonthAndService,
   signInToGoogleDrive,
   signOutGoogleDrive,
   uploadBlobToVnptDrive,
@@ -60,9 +64,14 @@ export const DriveModal: React.FC<DriveModalProps> = ({
   const [autoBackupOnLogin, setAutoBackupOnLogin] = useState<boolean>(() =>
     getDriveAutoBackupOnLogin()
   );
+  const [organizeByMonthService, setOrganizeByMonthService] = useState<boolean>(() =>
+    getDriveOrganizeByMonthAndService()
+  );
   const [vnptFolder, setVnptFolder] = useState<DriveFolderInfo | null>(() =>
     getCachedVnptFolder()
   );
+  const [vnpt2027Folder, setVnpt2027Folder] = useState<DriveFolderInfo | null>(null);
+  const [creating2027Folder, setCreating2027Folder] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   useEffect(() => {
@@ -70,6 +79,7 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     setConfirmDisconnect(false);
     setAutoSaveContracts(getDriveAutoSaveEnabled());
     setAutoBackupOnLogin(getDriveAutoBackupOnLogin());
+    setOrganizeByMonthService(getDriveOrganizeByMonthAndService());
     if (isDriveConnected()) {
       void ensureVnptDriveFolder()
         .then((folder) => setVnptFolder(folder))
@@ -137,11 +147,40 @@ export const DriveModal: React.FC<DriveModalProps> = ({
     try {
       await signOutGoogleDrive();
       setVnptFolder(null);
+      setVnpt2027Folder(null);
       setConfirmDisconnect(false);
       onDriveStateChange?.();
       showToast('Đã ngắt kết nối Google Drive trên tất cả tài khoản.', 'info');
     } catch {
       showToast('Không thể ngắt kết nối lúc này.', 'error');
+    }
+  };
+
+  const handleEnsureVnpt2027Folder = async () => {
+    if (!isLinkedConfigured) {
+      showToast('Vui lòng đăng nhập Google Drive trước.', 'warning');
+      return;
+    }
+    setCreating2027Folder(true);
+    try {
+      const folder = await ensureNamedRootDriveFolder(
+        DRIVE_VNPT_2027_FOLDER_NAME,
+        undefined,
+        true
+      );
+      setVnpt2027Folder(folder);
+      onDriveStateChange?.();
+      showToast(
+        `Đã sẵn sàng thư mục "${folder.name}" trên Google Drive (áp dụng tự động từ 01/01/2027).`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : `Không thể tạo thư mục "${DRIVE_VNPT_2027_FOLDER_NAME}".`,
+        'error'
+      );
+    } finally {
+      setCreating2027Folder(false);
     }
   };
 
@@ -196,6 +235,17 @@ export const DriveModal: React.FC<DriveModalProps> = ({
       checked
         ? `Đã bật tự động sao lưu dữ liệu (JSON) vào thư mục "${DRIVE_VNPT_FOLDER_NAME}" khi đăng nhập.`
         : 'Đã tắt tự động sao lưu JSON khi đăng nhập.',
+      'info'
+    );
+  };
+
+  const handleToggleOrganizeByMonthService = (checked: boolean) => {
+    setOrganizeByMonthService(checked);
+    setDriveOrganizeByMonthAndService(checked);
+    showToast(
+      checked
+        ? `Đã bật tự động tạo thư mục theo Tháng & Loại dịch vụ trong "${DRIVE_VNPT_2027_FOLDER_NAME}" (từ 01/01/2027).`
+        : `Đã tắt chia thư mục con — từ 01/01/2027 hợp đồng sẽ lưu trực tiếp vào "${DRIVE_VNPT_2027_FOLDER_NAME}".`,
       'info'
     );
   };
@@ -342,6 +392,85 @@ export const DriveModal: React.FC<DriveModalProps> = ({
                     <strong>{DRIVE_VNPT_FOLDER_NAME}</strong> ngay khi tạo &amp; lưu hợp đồng (áp dụng mọi tài khoản &amp; trình duyệt).
                   </span>
                 </label>
+
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={organizeByMonthService}
+                    onChange={(e) => handleToggleOrganizeByMonthService(e.target.checked)}
+                    className="mt-0.5 rounded border-emerald-400 text-emerald-600"
+                  />
+                  <span className="text-xs text-slate-800 leading-snug">
+                    Từ <strong>01/01/2027</strong>: tự động chuyển sang thư mục{' '}
+                    <strong>{DRIVE_VNPT_2027_FOLDER_NAME}</strong> và chia theo{' '}
+                    <strong>Tháng</strong> &amp; <strong>Loại dịch vụ</strong> (đến hết 31/12/2026 vẫn lưu vào{' '}
+                    <strong>{DRIVE_VNPT_FOLDER_NAME}</strong> như cũ).
+                  </span>
+                </label>
+
+                <div className="ml-6 px-2.5 py-2 rounded-lg bg-white/90 border border-emerald-200/80 text-[11px] text-slate-700 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-emerald-800">
+                      Lộ trình lưu Google Drive:
+                    </span>
+                    {vnpt2027Folder?.webViewLink ? (
+                      <a
+                        href={vnpt2027Folder.webViewLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10.5px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <FolderOpen className="w-3 h-3" />
+                        <span>Mở {DRIVE_VNPT_2027_FOLDER_NAME}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={creating2027Folder}
+                        onClick={() => void handleEnsureVnpt2027Folder()}
+                        className="px-2 py-0.5 rounded-md bg-[#005aab] hover:bg-[#004687] disabled:opacity-60 text-white text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {creating2027Folder ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <FolderOpen className="w-3 h-3" />
+                        )}
+                        <span>
+                          {creating2027Folder
+                            ? 'Đang tạo...'
+                            : `Tạo sẵn "${DRIVE_VNPT_2027_FOLDER_NAME}"`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="font-mono text-[10.5px] text-slate-600 leading-relaxed space-y-0.5">
+                    <div>
+                      • Đến 31/12/2026: <strong className="text-slate-800">{DRIVE_VNPT_FOLDER_NAME}</strong> (giữ nguyên như cũ)
+                    </div>
+                    {organizeByMonthService ? (
+                      <>
+                        <div>
+                          • Từ 01/01/2027:{' '}
+                          <strong className="text-emerald-800">
+                            {DRIVE_VNPT_2027_FOLDER_NAME} / Tháng 01-2027 / CA
+                          </strong>
+                        </div>
+                        <div className="pl-3 text-slate-500">
+                          {DRIVE_VNPT_2027_FOLDER_NAME} / Tháng 01-2027 / HDDT · BHXH · SmartCA …
+                        </div>
+                        <div className="pl-3 text-slate-500">
+                          {DRIVE_VNPT_2027_FOLDER_NAME} / Tháng 02-2027 / … (tự tạo khi qua tháng mới)
+                        </div>
+                      </>
+                    ) : (
+                      <div>
+                        • Từ 01/01/2027:{' '}
+                        <strong className="text-emerald-800">{DRIVE_VNPT_2027_FOLDER_NAME}</strong> (lưu trực tiếp)
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 <label className="flex items-start gap-2 cursor-pointer">
                   <input

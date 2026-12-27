@@ -1882,6 +1882,7 @@ export interface CloudDriveSettings {
   linkedEmail: string;
   autoSaveEnabled: boolean;
   autoBackupOnLogin: boolean;
+  organizeByMonthAndService?: boolean;
   folderId?: string;
   folderName?: string;
   folderWebViewLink?: string;
@@ -1900,6 +1901,7 @@ export async function getCloudDriveSettings(): Promise<CloudDriveSettings | null
       linkedEmail: String(data.linkedEmail || '').trim(),
       autoSaveEnabled: data.autoSaveEnabled !== false,
       autoBackupOnLogin: data.autoBackupOnLogin !== false,
+      organizeByMonthAndService: data.organizeByMonthAndService !== false,
       ...(data.folderId ? { folderId: String(data.folderId) } : {}),
       ...(data.folderName ? { folderName: String(data.folderName) } : {}),
       ...(data.folderWebViewLink ? { folderWebViewLink: String(data.folderWebViewLink) } : {}),

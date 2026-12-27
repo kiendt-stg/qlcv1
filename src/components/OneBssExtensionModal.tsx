@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Banknote,
   Briefcase,
+  Camera,
   CheckCircle2,
   ClipboardCopy,
   ClipboardPaste,
   Download,
   FileText,
+  Paperclip,
   PlugZap,
   Puzzle,
   Radio,
@@ -21,21 +24,31 @@ import {
 } from 'lucide-react';
 import { ContractRecord, ToastType, UserProfile } from '../types';
 import { safeStorage } from '../services/storage';
-import { parseRecordServices } from '../utils/formatters';
+import {
+  formatVND,
+  getTodayISODate,
+  parseRecordServices,
+  parseVNDateInputToISO,
+} from '../utils/formatters';
 import { copyTextValue } from '../utils/ocr';
 import { triggerBlobDownload } from '../utils/pdfTools';
 import {
   buildExtensionPayloadFromRecord,
   buildOneBssExtensionZipBlob,
   DEFAULT_ONEBSS_CONFIG,
+  findBestMatchingRecordForOneBss,
   inferCaHostUnitFromProfile,
   ONEBSS_EXTENSION_VERSION,
   OneBssCapturedCodes,
+  OneBssCapturedProof,
   OneBssDefaultsConfig,
   OneBssExtensionContractPayload,
+  OneBssPaymentSyncPayload,
   OneBssRecordedDraft,
   pingOneBssExtension,
   pushContractToOneBssExtension,
+  requestCapturedProofFromOneBssExtension,
+  requestPaymentSyncFromOneBssExtension,
   requestRecordedDraftFromOneBssExtension,
   serializeExtensionClipboardPacket,
 } from '../utils/onebssExtensionBuilder';
@@ -51,6 +64,8 @@ interface OneBssExtensionModalProps {
   extensionVersion: string;
   capturedCodes: OneBssCapturedCodes | null;
   recordedDraft?: OneBssRecordedDraft | null;
+  paymentSync?: OneBssPaymentSyncPayload | null;
+  capturedProof?: OneBssCapturedProof | null;
   resolveCustomerPhone?: (rec: ContractRecord) => string;
   resolveOneBssCustomerCode?: (rec: ContractRecord) => string;
   onSaveOneBssCodes?: (
@@ -68,6 +83,18 @@ interface OneBssExtensionModalProps {
   onCreateJobFromRecordedDraft?: (draft: OneBssRecordedDraft) => void;
   onCreateAndExportWordFromRecordedDraft?: (draft: OneBssRecordedDraft) => Promise<void> | void;
   onClearRecordedDraft?: () => void;
+  onApplyPaymentSync?: (params: {
+    recordId: string;
+    paymentDate: string;
+    invoiceNo?: string;
+    feePreTax?: number;
+    taxRatePct?: number;
+    markDocComplete?: boolean;
+    proof?: OneBssCapturedProof | null;
+  }) => Promise<void> | void;
+  onClearPaymentSync?: () => void;
+  onAttachCapturedProof?: (recordId: string, proof: OneBssCapturedProof) => Promise<void> | void;
+  onClearCapturedProof?: () => void;
   onClose: () => void;
   showToast: (msg: string, type?: ToastType) => void;
 }
@@ -83,6 +110,8 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
   extensionVersion,
   capturedCodes,
   recordedDraft = null,
+  paymentSync = null,
+  capturedProof = null,
   resolveCustomerPhone,
   resolveOneBssCustomerCode,
   onSaveOneBssCodes,
@@ -92,6 +121,10 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
   onCreateJobFromRecordedDraft,
   onCreateAndExportWordFromRecordedDraft,
   onClearRecordedDraft,
+  onApplyPaymentSync,
+  onClearPaymentSync,
+  onAttachCapturedProof,
+  onClearCapturedProof,
   onClose,
   showToast,
 }) => {
@@ -101,6 +134,16 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
   const [pushedRecordId, setPushedRecordId] = useState<string>('');
   const [savingCaptured, setSavingCaptured] = useState(false);
   const [creatingWordFromDraft, setCreatingWordFromDraft] = useState(false);
+  const [applyingPayment, setApplyingPayment] = useState(false);
+  const [attachingProof, setAttachingProof] = useState(false);
+  const [paymentTargetId, setPaymentTargetId] = useState('');
+  const [paymentDateInput, setPaymentDateInput] = useState(getTodayISODate());
+  const [paymentInvoiceInput, setPaymentInvoiceInput] = useState('');
+  const [paymentVatRate, setPaymentVatRate] = useState<number>(8);
+  const [paymentUpdateFee, setPaymentUpdateFee] = useState(true);
+  const [paymentMarkDocOk, setPaymentMarkDocOk] = useState(true);
+  const [paymentAttachProof, setPaymentAttachProof] = useState(true);
+  const [proofTargetId, setProofTargetId] = useState('');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('f2');
   const [overrides, setOverrides] = useState<Partial<OneBssExtensionContractPayload>>({});
 
@@ -131,6 +174,8 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
     if (!open) return;
     pingOneBssExtension();
     requestRecordedDraftFromOneBssExtension();
+    requestPaymentSyncFromOneBssExtension();
+    requestCapturedProofFromOneBssExtension();
     if (initialRecord) {
       setSelectedRecordId(initialRecord.id);
     } else if (!selectedRecordId && recentRecords.length > 0) {
@@ -139,6 +184,28 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
     setPushedRecordId('');
     setOverrides({});
   }, [open, initialRecord, recentRecords]);
+
+  useEffect(() => {
+    if (!paymentSync) return;
+    const matched = findBestMatchingRecordForOneBss(records, paymentSync);
+    setPaymentTargetId(matched?.id || selectedRecordId || recentRecords[0]?.id || '');
+    const parsedDate =
+      (paymentSync.paymentDate &&
+        (/^\d{4}-\d{2}-\d{2}$/.test(paymentSync.paymentDate)
+          ? paymentSync.paymentDate
+          : parseVNDateInputToISO(paymentSync.paymentDate))) ||
+      getTodayISODate();
+    setPaymentDateInput(parsedDate);
+    setPaymentInvoiceInput(paymentSync.invoiceNo || '');
+    setPaymentUpdateFee(Boolean(paymentSync.totalAmountNum && paymentSync.totalAmountNum > 0));
+    setPaymentAttachProof(Boolean(paymentSync.proof?.dataUrl));
+  }, [paymentSync, records, selectedRecordId, recentRecords]);
+
+  useEffect(() => {
+    if (!capturedProof) return;
+    const matched = findBestMatchingRecordForOneBss(records, capturedProof);
+    setProofTargetId(matched?.id || selectedRecordId || recentRecords[0]?.id || '');
+  }, [capturedProof, records, selectedRecordId, recentRecords]);
 
   const selectedRecord = useMemo(
     () => records.find((r) => r.id === selectedRecordId) || initialRecord || null,
@@ -282,10 +349,10 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold truncate">
-                Extension OneBSS Pro v{ONEBSS_EXTENSION_VERSION} (Tự ghi nhớ F2+F3 &amp; Điền 2 chiều)
+                Extension OneBSS Pro v{ONEBSS_EXTENSION_VERSION} (F2+F3 · Thanh toán · Bằng chứng nén nhẹ · Tra MST)
               </h3>
               <p className="text-[11px] text-blue-100 truncate">
-                Tự ghi nhớ khi nhập F2 &amp; F3 trên OneBSS → Tạo công việc &amp; Xuất HĐ Word (.docx) 1 chạm · Hỗ trợ tự điền ngược
+                Tự ghi nhớ F2/F3 → Tạo việc &amp; Xuất Word · Đồng bộ Thanh toán (E4) · Ảnh nén &le;56KB (E12) · Tra MST (E19)
               </p>
             </div>
           </div>
@@ -335,7 +402,8 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>
                   Trình duyệt đang cài bản cũ <strong>v{extensionVersion}</strong>. Hãy tải gói{' '}
-                  <strong>v{ONEBSS_EXTENSION_VERSION}</strong> mới để bật tính năng <strong>Tự ghi nhớ F2 + F3 khi nhập trên OneBSS → Tạo việc &amp; Xuất Hợp đồng</strong>!
+                  <strong>v{ONEBSS_EXTENSION_VERSION}</strong> mới để bật thêm <strong>Đồng bộ Thanh toán (E4)</strong>,{' '}
+                  <strong>Chụp bằng chứng nén siêu nhẹ &le;56KB (E12)</strong> và <strong>Tra nhanh MST trên OneBSS (E19)</strong>!
                 </span>
               </div>
               <button
@@ -347,6 +415,281 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
               </button>
             </div>
           )}
+
+          {/* NEW v4.0.0 [E4]: Live Payment & Total Money Sync Card */}
+          {paymentSync && (
+            <div className="p-4 rounded-xl bg-gradient-to-br from-amber-50 via-orange-50/50 to-white border-2 border-amber-300 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-7 h-7 rounded-lg bg-amber-600 text-white inline-flex items-center justify-center shrink-0">
+                    <Banknote className="w-4 h-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs sm:text-sm font-extrabold text-amber-950">
+                        Đồng bộ Thanh toán từ OneBSS (E4)
+                      </span>
+                      {paymentSync.totalAmountNum ? (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10.5px] font-extrabold font-mono">
+                          Tổng tiền: {formatVND(paymentSync.totalAmountNum)}
+                        </span>
+                      ) : null}
+                      {paymentSync.proof && (
+                        <span className="px-2 py-0.5 rounded-full bg-violet-100 text-violet-800 text-[10px] font-bold">
+                          Ảnh nén {Math.max(1, Math.round((paymentSync.proof.sizeBytes || 0) / 1024))} KB
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-amber-900/80 truncate">
+                      {paymentSync.customerName || paymentSync.taxId || paymentSync.onebssTransactionCode || 'Giao dịch OneBSS'}
+                      {paymentSync.onebssTransactionCode ? ` · MA_GD: ${paymentSync.onebssTransactionCode}` : ''}
+                    </p>
+                  </div>
+                </div>
+                {onClearPaymentSync && (
+                  <button
+                    type="button"
+                    onClick={onClearPaymentSync}
+                    className="h-7 px-2 rounded-lg bg-white hover:bg-rose-50 border border-amber-200 text-slate-600 hover:text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Ẩn</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end bg-white/90 rounded-lg p-3 border border-amber-200/80 text-[11px]">
+                <label className="sm:col-span-6 space-y-0.5">
+                  <span className="font-bold text-slate-600">Hợp đồng cần cập nhật thanh toán</span>
+                  <select
+                    value={paymentTargetId}
+                    onChange={(e) => setPaymentTargetId(e.target.value)}
+                    className="w-full h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                  >
+                    <option value="">-- Chọn hợp đồng trong App --</option>
+                    {recentRecords.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.customerName} {r.taxId ? `(${r.taxId})` : ''} · {r.contractDate}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="sm:col-span-3 space-y-0.5">
+                  <span className="font-bold text-slate-600">Ngày thanh toán</span>
+                  <input
+                    type="date"
+                    value={paymentDateInput}
+                    onChange={(e) => setPaymentDateInput(e.target.value)}
+                    className="w-full h-8 px-2 rounded-lg border border-slate-300 text-xs font-mono"
+                  />
+                </label>
+
+                <label className="sm:col-span-3 space-y-0.5">
+                  <span className="font-bold text-slate-600">Số hóa đơn / Biên lai</span>
+                  <input
+                    type="text"
+                    value={paymentInvoiceInput}
+                    onChange={(e) => setPaymentInvoiceInput(e.target.value)}
+                    placeholder="VD: 0012345"
+                    className="w-full h-8 px-2 rounded-lg border border-slate-300 text-xs font-mono"
+                  />
+                </label>
+
+                {paymentSync.totalAmountNum ? (
+                  <div className="sm:col-span-12 flex flex-wrap items-center gap-3 pt-1 border-t border-slate-100">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={paymentUpdateFee}
+                        onChange={(e) => setPaymentUpdateFee(e.target.checked)}
+                        className="rounded border-slate-300 text-[#005aab]"
+                      />
+                      <span>Cập nhật Phí trước thuế từ Tổng tiền</span>
+                    </label>
+                    {paymentUpdateFee && (
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="text-slate-500">VAT:</span>
+                        <select
+                          value={paymentVatRate}
+                          onChange={(e) => setPaymentVatRate(Number(e.target.value))}
+                          className="h-7 px-2 rounded border border-slate-300 bg-white text-xs font-bold"
+                        >
+                          <option value={8}>8%</option>
+                          <option value={10}>10%</option>
+                          <option value={0}>0% (KCT)</option>
+                        </select>
+                        <span className="font-mono font-extrabold text-emerald-700">
+                          → {formatVND(Math.round(paymentSync.totalAmountNum / (1 + paymentVatRate / 100)))}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                <div className="sm:col-span-12 flex flex-wrap items-center gap-4 pt-1">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={paymentMarkDocOk}
+                      onChange={(e) => setPaymentMarkDocOk(e.target.checked)}
+                      className="rounded border-slate-300 text-emerald-600"
+                    />
+                    <span>Chuyển trạng thái sang Đủ hồ sơ</span>
+                  </label>
+                  {paymentSync.proof?.dataUrl && (
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-violet-800">
+                      <input
+                        type="checkbox"
+                        checked={paymentAttachProof}
+                        onChange={(e) => setPaymentAttachProof(e.target.checked)}
+                        className="rounded border-slate-300 text-violet-600"
+                      />
+                      <span>
+                        Đính kèm ảnh bằng chứng ({Math.max(1, Math.round(paymentSync.proof.sizeBytes / 1024))} KB)
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                {paymentSync.proof?.dataUrl && (
+                  <div className="sm:col-span-12 flex items-center gap-3 p-2 rounded-lg bg-violet-50/70 border border-violet-200">
+                    <img
+                      src={paymentSync.proof.dataUrl}
+                      alt="Ảnh bằng chứng thanh toán OneBSS"
+                      className="w-24 h-14 object-cover rounded-md border border-violet-300 shrink-0"
+                    />
+                    <div className="text-[11px] text-violet-950 min-w-0">
+                      <div className="font-bold truncate">{paymentSync.proof.fileName}</div>
+                      <div className="text-violet-700">
+                        Đã tự nén siêu nhẹ còn <strong>{Math.max(1, Math.round(paymentSync.proof.sizeBytes / 1024))} KB</strong>{' '}
+                        ({paymentSync.proof.width}×{paymentSync.proof.height}px) — tiết kiệm bộ nhớ Cloud.
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {onApplyPaymentSync && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!paymentTargetId || applyingPayment}
+                    onClick={async () => {
+                      if (!paymentTargetId || applyingPayment) return;
+                      setApplyingPayment(true);
+                      try {
+                        const computedFeePreTax =
+                          paymentUpdateFee && paymentSync.totalAmountNum
+                            ? Math.round(paymentSync.totalAmountNum / (1 + paymentVatRate / 100))
+                            : undefined;
+                        await onApplyPaymentSync({
+                          recordId: paymentTargetId,
+                          paymentDate: paymentDateInput || getTodayISODate(),
+                          invoiceNo: paymentInvoiceInput.trim() || undefined,
+                          feePreTax: computedFeePreTax,
+                          taxRatePct: paymentUpdateFee ? paymentVatRate : undefined,
+                          markDocComplete: paymentMarkDocOk,
+                          proof: paymentAttachProof ? paymentSync.proof || null : null,
+                        });
+                      } finally {
+                        setApplyingPayment(false);
+                      }
+                    }}
+                    className="h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50 transition"
+                  >
+                    <Banknote className="w-3.5 h-3.5" />
+                    <span>
+                      {applyingPayment
+                        ? 'Đang cập nhật...'
+                        : 'Cập nhật Thanh toán & Chứng từ vào HĐ ngay'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* NEW v4.0.0 [E12]: Standalone Ultra-Light Compressed Proof Screenshot Card */}
+          {capturedProof &&
+            capturedProof.dataUrl &&
+            capturedProof.capturedAt !== paymentSync?.proof?.capturedAt && (
+              <div className="p-3.5 rounded-xl bg-violet-50/80 border border-violet-300 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-6 h-6 rounded-lg bg-violet-600 text-white inline-flex items-center justify-center shrink-0">
+                      <Camera className="w-3.5 h-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-extrabold text-violet-950">
+                          Ảnh bằng chứng OneBSS đã tự nén siêu nhẹ (E12)
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-violet-200/80 text-violet-900 text-[10px] font-extrabold font-mono">
+                          {Math.max(1, Math.round((capturedProof.sizeBytes || 0) / 1024))} KB · {capturedProof.width}×{capturedProof.height}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  {onClearCapturedProof && (
+                    <button
+                      type="button"
+                      onClick={onClearCapturedProof}
+                      className="h-6 px-2 rounded-md bg-white border border-violet-200 text-violet-800 text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      Ẩn
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 bg-white rounded-lg p-2.5 border border-violet-200">
+                  <img
+                    src={capturedProof.dataUrl}
+                    alt="Bằng chứng OneBSS"
+                    className="w-full sm:w-28 h-16 object-cover rounded-md border border-violet-200 shrink-0"
+                  />
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-slate-700 truncate">
+                      {capturedProof.fileName}
+                      {capturedProof.customerName ? ` · ${capturedProof.customerName}` : ''}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        value={proofTargetId}
+                        onChange={(e) => setProofTargetId(e.target.value)}
+                        className="flex-1 min-w-[180px] h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                      >
+                        <option value="">-- Chọn hợp đồng để đính kèm --</option>
+                        {recentRecords.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.customerName} {r.taxId ? `(${r.taxId})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      {onAttachCapturedProof && (
+                        <button
+                          type="button"
+                          disabled={!proofTargetId || attachingProof}
+                          onClick={async () => {
+                            if (!proofTargetId || attachingProof) return;
+                            setAttachingProof(true);
+                            try {
+                              await onAttachCapturedProof(proofTargetId, capturedProof);
+                            } finally {
+                              setAttachingProof(false);
+                            }
+                          }}
+                          className="h-8 px-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          <Paperclip className="w-3 h-3" />
+                          <span>{attachingProof ? 'Đang lưu...' : 'Đính kèm vào HĐ'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
           {/* NEW v3.0.0: Auto-Recorded Draft from OneBSS (F2 + F3) -> Create Job & Export Word */}
           {recordedDraft &&
@@ -985,11 +1328,12 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
                   Cài đặt / Cập nhật Extension Pro v{ONEBSS_EXTENSION_VERSION} trên Chrome / Edge
                 </h4>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Tự ghi nhớ 2 tab F2 &amp; F3 ngay khi nhập trên OneBSS. Phím tắt:{' '}
-                  <code className="font-mono font-bold text-emerald-700">Alt+Shift+S</code> (Gửi F2+F3 về App tạo việc &amp; xuất HĐ),{' '}
-                  <code className="font-mono font-bold text-slate-700">Alt+Shift+1</code> (Điền F2),{' '}
-                  <code className="font-mono font-bold text-slate-700">Alt+Shift+2</code> (Điền F3),{' '}
-                  <code className="font-mono font-bold text-slate-700">Alt+Shift+C</code> (Lấy 4 mã).
+                  Phím tắt ngay trên OneBSS:{' '}
+                  <code className="font-mono font-bold text-emerald-700">Alt+Shift+S</code> (Gửi F2+F3 tạo việc),{' '}
+                  <code className="font-mono font-bold text-amber-700">Alt+Shift+P</code> (Đồng bộ Thanh toán E4),{' '}
+                  <code className="font-mono font-bold text-violet-700">Alt+Shift+E</code> (Chụp bằng chứng &le;56KB E12),{' '}
+                  <code className="font-mono font-bold text-cyan-700">Alt+Shift+T</code> (Tra nhanh MST E19),{' '}
+                  <code className="font-mono font-bold text-slate-700">Alt+Shift+1/2</code> (Điền F2/F3).
                 </p>
               </div>
               <button
@@ -1021,7 +1365,7 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
                 <div className="font-extrabold text-[#005aab]">1. Giải nén file .ZIP mới</div>
                 <p className="text-slate-600 mt-0.5">
                   Giải nén ra thư mục cố định (nếu đã cài bản cũ, giải nén đè rồi bấm Reload ↻ hoặc chọn thư mục mới{' '}
-                  <code className="font-mono text-[10.5px]">VNPT_OneBSS_Pro_v3</code>).
+                  <code className="font-mono text-[10.5px]">VNPT_OneBSS_Pro_v4</code>).
                 </p>
               </div>
               <div className="p-2.5 rounded-lg bg-white border border-slate-200">

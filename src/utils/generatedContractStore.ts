@@ -64,6 +64,7 @@ export interface GeneratedContractMeta {
   draftSnapshot?: DraftContractSnapshot;
   driveFileId?: string;
   driveWebViewLink?: string;
+  driveFolderPath?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -373,6 +374,7 @@ export async function saveGeneratedContract(input: {
   draftSnapshot?: DraftContractSnapshot;
   driveFileId?: string;
   driveWebViewLink?: string;
+  driveFolderPath?: string;
   binary: ArrayBuffer;
 }): Promise<GeneratedContractMeta> {
   if (input.sizeBytes > MAX_GENERATED_CONTRACT_BYTES) {
@@ -405,6 +407,8 @@ export async function saveGeneratedContract(input: {
   const resolvedDriveFileId = input.driveFileId || existingForSameRecord?.driveFileId;
   const resolvedDriveWebViewLink =
     input.driveWebViewLink || existingForSameRecord?.driveWebViewLink;
+  const resolvedDriveFolderPath =
+    input.driveFolderPath || existingForSameRecord?.driveFolderPath;
 
   const meta: GeneratedContractMeta = {
     id:
@@ -432,6 +436,7 @@ export async function saveGeneratedContract(input: {
     ...(input.draftSnapshot ? { draftSnapshot: input.draftSnapshot } : {}),
     ...(resolvedDriveFileId ? { driveFileId: resolvedDriveFileId } : {}),
     ...(resolvedDriveWebViewLink ? { driveWebViewLink: resolvedDriveWebViewLink } : {}),
+    ...(resolvedDriveFolderPath ? { driveFolderPath: resolvedDriveFolderPath } : {}),
     createdAt: existingForSameRecord?.createdAt || now,
     updatedAt: now,
   };
@@ -587,7 +592,7 @@ export async function markGeneratedContractConverted(
 
 export async function updateGeneratedContractDriveInfo(
   id: string,
-  driveInfo: { driveFileId: string; driveWebViewLink: string },
+  driveInfo: { driveFileId: string; driveWebViewLink: string; driveFolderPath?: string },
   ownerUsername?: string
 ): Promise<GeneratedContractMeta | null> {
   if (!id || !driveInfo.driveFileId) return null;
@@ -601,6 +606,7 @@ export async function updateGeneratedContractDriveInfo(
     ...targetMeta,
     driveFileId: driveInfo.driveFileId,
     driveWebViewLink: driveInfo.driveWebViewLink,
+    ...(driveInfo.driveFolderPath ? { driveFolderPath: driveInfo.driveFolderPath } : {}),
     updatedAt: new Date().toISOString(),
   };
 
