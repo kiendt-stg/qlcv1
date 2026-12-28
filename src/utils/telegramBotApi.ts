@@ -272,7 +272,7 @@ export async function pushTelegramCatalogContext(params: {
     .slice(0, 80);
 
   const compactRecords = Array.isArray(params.records)
-    ? params.records.slice(0, 1000).map((r) => ({
+    ? params.records.slice(0, 3000).map((r) => ({
         id: r.id,
         contractDate: r.contractDate || '',
         docStatus: r.docStatus || '',
@@ -285,7 +285,14 @@ export async function pushTelegramCatalogContext(params: {
         ...(r.customerPhone ? { customerPhone: r.customerPhone } : {}),
         packageName: r.packageName || '',
         cycleMonths: r.cycleMonths || 0,
+        serviceQty: r.serviceQty ?? 1,
         feePreTax: r.feePreTax || 0,
+        ...(r.taxRatePct !== undefined && r.taxRatePct !== null
+          ? { taxRatePct: r.taxRatePct }
+          : {}),
+        ...(r.serviceTaxOverride !== undefined && r.serviceTaxOverride !== null
+          ? { serviceTaxOverride: r.serviceTaxOverride }
+          : {}),
         equipmentFee: r.equipmentFee || 0,
         equipmentQty: r.equipmentQty || 0,
         invoiceDate: r.invoiceDate || '',

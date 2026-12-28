@@ -63,6 +63,7 @@ import {
   generateRandomNumericPassword,
   getTodayISODate,
   getYearMonth,
+  isRecordVisibleInPeriod,
   isValidPhoneVN,
   normalizePhoneVN,
   parseRecordServices,
@@ -398,15 +399,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [activeSubAccounts]);
 
   const { teamLeaderboard, teamTotals, teamServiceBreakdown, teamDetailRows } = useMemo(() => {
-    const filterByPeriod = (rec: ContractRecord) => {
-      if (teamPeriod === 'ALL') return true;
-      const m = computeRecordMetrics(rec, teamPeriod);
-      return (
-        m.contractMonth === teamPeriod ||
-        (m.hasInvoiceDate && m.invoiceMonth === teamPeriod) ||
-        (m.isPaid && m.paymentMonth === teamPeriod)
-      );
-    };
+    const filterByPeriod = (rec: ContractRecord) => isRecordVisibleInPeriod(rec, teamPeriod);
 
     const serviceAggMap = new Map<string, { service: string; count: number; revenuePreTax: number }>();
     const detailRows: Array<{
@@ -432,13 +425,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       periodRecords.forEach((rec) => {
         const m = computeRecordMetrics(rec, teamPeriod);
         const svcs = parseRecordServices(rec);
+        const isRevenueInPeriod =
+          teamPeriod === 'ALL' || m.periodRole === 'CURRENT_MONTH_CONTRACT';
 
         if (m.hasInvoiceDate) {
-          feePreTax += m.feePreTax;
-          equipFeePreTax += m.equipFeePreTax;
-          feeAfterTax += m.feeAfterTax;
-          if (m.isPaid) paidAmount += m.feeAfterTax;
-          else unpaidAmount += m.feeAfterTax;
+          if (isRevenueInPeriod) {
+            feePreTax += m.feePreTax;
+            equipFeePreTax += m.equipFeePreTax;
+            feeAfterTax += m.feeAfterTax;
+          }
+
+          if (teamPeriod === 'ALL') {
+            if (m.isPaid) paidAmount += m.feeAfterTax;
+            else unpaidAmount += m.feeAfterTax;
+          } else {
+            if (m.isPaid && m.paymentMonth === teamPeriod) {
+              paidAmount += m.feeAfterTax;
+            } else if (!m.isPaid || (m.paymentMonth && m.paymentMonth > teamPeriod)) {
+              unpaidAmount += m.feeAfterTax;
+            }
+          }
         } else {
           unbilledCount += 1;
         }
@@ -448,13 +454,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         detailRows.push({ member, rec, metrics: m, services: svcs });
 
-        const splitShare = m.hasInvoiceDate && svcs.length > 0 ? m.feePreTax / svcs.length : 0;
+        const splitShare =
+          m.hasInvoiceDate && isRevenueInPeriod && svcs.length > 0 ? m.feePreTax / svcs.length : 0;
         svcs.forEach((svc) => {
-          memberServiceCounts.set(svc, (memberServiceCounts.get(svc) || 0) + 1);
-          const prev = serviceAggMap.get(svc) || { service: svc, count: 0, revenuePreTax: 0 };
-          prev.count += 1;
-          prev.revenuePreTax += splitShare;
-          serviceAggMap.set(svc, prev);
+          if (isRevenueInPeriod) {
+            memberServiceCounts.set(svc, (memberServiceCounts.get(svc) || 0) + 1);
+          }
+          if (m.hasInvoiceDate && isRevenueInPeriod) {
+            const prev = serviceAggMap.get(svc) || { service: svc, count: 0, revenuePreTax: 0 };
+            prev.count += 1;
+            prev.revenuePreTax += splitShare;
+            serviceAggMap.set(svc, prev);
+          }
         });
       });
 
@@ -463,7 +474,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         .slice(0, 3)
         .map(([name, count]) => ({ name, count }));
 
-      const collectionRatePct = feeAfterTax > 0 ? Math.round((paidAmount / feeAfterTax) * 100) : 0;
+      const billedTotalForCollection = paidAmount + unpaidAmount;
+      const collectionRatePct =
+        billedTotalForCollection > 0
+          ? Math.round((paidAmount / billedTotalForCollection) * 100)
+          : 0;
 
       return {
         member,

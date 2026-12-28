@@ -204,12 +204,22 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
     filteredRecords.forEach((rec) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
       if (m.hasInvoiceDate) {
-        if (m.isPaid) {
-          paidAmt += m.feeAfterTax;
-          paidCount += 1;
+        if (selectedPeriod === 'ALL') {
+          if (m.isPaid) {
+            paidAmt += m.feeAfterTax;
+            paidCount += 1;
+          } else {
+            billedUnpaidAmt += m.feeAfterTax;
+            billedUnpaidCount += 1;
+          }
         } else {
-          billedUnpaidAmt += m.feeAfterTax;
-          billedUnpaidCount += 1;
+          if (m.isPaid && m.paymentMonth === selectedPeriod) {
+            paidAmt += m.feeAfterTax;
+            paidCount += 1;
+          } else if (!m.isPaid || (m.paymentMonth && m.paymentMonth > selectedPeriod)) {
+            billedUnpaidAmt += m.feeAfterTax;
+            billedUnpaidCount += 1;
+          }
         }
       } else {
         unbilledAmt += m.feeAfterTax;
@@ -243,7 +253,9 @@ export const WorkspaceDashboardCharts: React.FC<WorkspaceDashboardChartsProps> =
 
     filteredRecords.forEach((rec) => {
       const m = computeRecordMetrics(rec, selectedPeriod);
-      if (!m.hasInvoiceDate) return;
+      const isRevenueInPeriod =
+        selectedPeriod === 'ALL' || m.periodRole === 'CURRENT_MONTH_CONTRACT';
+      if (!m.hasInvoiceDate || !isRevenueInPeriod) return;
       totalPreTax += m.feePreTax;
       const svcs = parseRecordServices(rec);
       const list = svcs.length > 0 ? svcs : ['Chưa phân loại dịch vụ'];

@@ -20,8 +20,12 @@ import {
   type CompactContractRecord,
   type ProjectWorkspaceData,
   buildTelegramMenuKeyboard,
+  computeRecordMetricsServer,
+  computeRenewalInfoServer,
   getVietnamNowInfo,
   invalidateProjectCache,
+  sanitizeCompactRecord,
+  summarizePeriodServer,
 } from "./serverTelegramProjectQa.ts";
 
 const FIRESTORE_PROJECT_ID = "congviec-f0f8c";
@@ -486,9 +490,11 @@ export async function updateRecordBillingOrPaymentInFirestore(params: {
     const target = { ...records[idx] };
     const nowIso = new Date().toISOString();
     const customerName = String(target.customerName || target.taxId || "Khách hàng");
-    const feePreTax = Math.max(0, Number(target.feePreTax) || 0);
-    const equipPreTax = Math.max(0, Number(target.equipmentFee) || 0);
-    const amountAfterTax = Math.round(feePreTax * 1.08) + Math.round(equipPreTax * 1.08);
+    const targetMetrics = computeRecordMetricsServer(
+      sanitizeCompactRecord(target) || (target as Partial<CompactContractRecord>),
+      "ALL"
+    );
+    const amountAfterTax = targetMetrics.feeAfterTax;
 
     if (mode === "PAY") {
       target.paymentDate = dateISO;
@@ -1888,10 +1894,9 @@ export function matchReceiptToProjectRecords(
   const normPayCode = normalizeTextLoose(extracted.paymentCode);
 
   const scored = pool.map((r) => {
-    const afterTax =
-      Math.round((Number(r.feePreTax) || 0) * 1.08) +
-      Math.round((Number(r.equipmentFee) || 0) * 1.08);
-    const preTax = (Number(r.feePreTax) || 0) + (Number(r.equipmentFee) || 0);
+    const recMetrics = computeRecordMetricsServer(r, "ALL");
+    const afterTax = recMetrics.feeAfterTax;
+    const preTax = recMetrics.feePreTax + recMetrics.equipFeePreTax;
     let score = 0;
     const reasons: string[] = [];
 
@@ -1994,9 +1999,7 @@ export function buildCustomerReminderMessage(params: {
   const { record, kind } = params;
   const cust = record.customerName || record.taxId || "Quý khách hàng";
   const svc = record.services.join(", ") || record.service || "dịch vụ VNPT";
-  const afterTax =
-    Math.round((Number(record.feePreTax) || 0) * 1.08) +
-    Math.round((Number(record.equipmentFee) || 0) * 1.08);
+  const afterTax = computeRecordMetricsServer(record, "ALL").feeAfterTax;
   const ref = sanitizeVietQrTextServer(
     `${record.paymentCode || record.customerName || "VNPT"}${
       record.invoiceNo ? ` HD ${record.invoiceNo}` : ""
@@ -2049,48 +2052,23 @@ export function buildMorningDigestReply(
   const currentMonth = nowInfo.currentMonth;
   const target = projectData.monthlyTarget || 30_000_000;
 
-  let monthPreTax = 0;
-  let monthCount = 0;
-  for (const r of projectData.records) {
-    const cYm = (r.contractDate || "").slice(0, 7);
-    const iYm = (r.invoiceDate || "").slice(0, 7);
-    const pYm = (r.paymentDate || "").slice(0, 7);
-    if (cYm === currentMonth || iYm === currentMonth || pYm === currentMonth) {
-      monthCount += 1;
-      monthPreTax += Math.max(0, Number(r.feePreTax) || 0);
-    }
-  }
+  const monthSum = summarizePeriodServer(projectData.records, currentMonth);
+  const allSum = summarizePeriodServer(projectData.records, "ALL");
+  const monthPreTax = monthSum.totalFeePreTax;
+  const monthBilledCount = monthSum.billedCount;
   const kpiPct = target > 0 ? Math.round((monthPreTax / target) * 1000) / 10 : 0;
 
   const unpaid = projectData.records
     .filter((r) => Boolean(r.invoiceDate?.trim()) && !r.paymentDate?.trim())
     .sort((a, b) => (a.invoiceDate || "").localeCompare(b.invoiceDate || ""));
-  const unpaidTotal = unpaid.reduce(
-    (s, r) =>
-      s +
-      Math.round((Number(r.feePreTax) || 0) * 1.08) +
-      Math.round((Number(r.equipmentFee) || 0) * 1.08),
-    0
-  );
-
-  const todayMs = Date.UTC(
-    Number(nowInfo.todayISO.slice(0, 4)),
-    Number(nowInfo.todayISO.slice(5, 7)) - 1,
-    Number(nowInfo.todayISO.slice(8, 10))
-  );
+  const unpaidTotal = allSum.unpaidBilledAfterTax;
 
   const expiring = projectData.records
-    .filter((r) => r.contractDate && (Number(r.cycleMonths) || 0) > 0)
-    .map((r) => {
-      const [y, m, d] = r.contractDate.split("-").map(Number);
-      const exp = new Date(Date.UTC(y, m - 1 + Number(r.cycleMonths), d));
-      const daysLeft = Math.round((exp.getTime() - todayMs) / 86_400_000);
-      return { r, daysLeft, expVn: `${String(exp.getUTCDate()).padStart(2, "0")}/${String(exp.getUTCMonth() + 1).padStart(2, "0")}/${exp.getUTCFullYear()}` };
-    })
-    .filter((x) => x.daysLeft <= 45)
-    .sort((a, b) => a.daysLeft - b.daysLeft);
+    .map((r) => ({ r, ren: computeRenewalInfoServer(r, nowInfo.todayISO) }))
+    .filter((x) => x.ren.status === "EXPIRED" || x.ren.status === "EXPIRING_60")
+    .sort((a, b) => (a.ren.daysLeft ?? 9999) - (b.ren.daysLeft ?? 9999));
 
-  const unbilledCount = projectData.records.filter((r) => !String(r.invoiceDate || "").trim()).length;
+  const unbilledCount = allSum.unbilledCount;
 
   const expLines =
     expiring.length > 0
@@ -2099,20 +2077,20 @@ export function buildMorningDigestReply(
           .map(
             (x, i) =>
               `   ${i + 1}. <b>${escapeHtmlServer(x.r.customerName || x.r.taxId)}</b> — ${
-                x.daysLeft < 0 ? `🔴 quá hạn ${Math.abs(x.daysLeft)}n` : `🟠 còn ${x.daysLeft}n (${x.expVn})`
+                x.ren.status === "EXPIRED"
+                  ? `🔴 quá hạn ${Math.abs(x.ren.daysLeft || 0)}n`
+                  : `🟠 còn ${x.ren.daysLeft}n (${x.ren.expiryVN})`
               }`
           )
           .join("\n")
-      : "   ✅ Không có HĐ hết hạn gấp trong 45 ngày tới.";
+      : "   ✅ Không có HĐ hết hạn gấp trong 60 ngày tới.";
 
   const debtLines =
     unpaid.length > 0
       ? unpaid
           .slice(0, 3)
           .map((r, i) => {
-            const amt =
-              Math.round((Number(r.feePreTax) || 0) * 1.08) +
-              Math.round((Number(r.equipmentFee) || 0) * 1.08);
+            const amt = computeRecordMetricsServer(r, "ALL").feeAfterTax;
             return `   ${i + 1}. <b>${escapeHtmlServer(r.customerName || r.taxId)}</b> — <b>${formatVnd(
               amt
             )}</b> (HĐ ${formatDateVn(r.invoiceDate)})`;
@@ -2126,8 +2104,8 @@ export function buildMorningDigestReply(
       projectData.ownerUsername
     )}</code>) • KPI tháng: <b>${kpiPct}%</b> (${formatVnd(
       monthPreTax
-    )} / ${formatVnd(target)} • ${monthCount} HĐ)\n\n` +
-    `⏰ <b>Ưu tiên gọi gia hạn (${expiring.length} HS):</b>\n${expLines}\n\n` +
+    )} / ${formatVnd(target)} • ${monthBilledCount} HĐ đã XHĐ)\n\n` +
+    `⏰ <b>Ưu tiên gọi gia hạn ≤60 ngày (${expiring.length} HS):</b>\n${expLines}\n\n` +
     `⏳ <b>Công nợ lâu nhất (${unpaid.length} HS • ${formatVnd(unpaidTotal)}):</b>\n${debtLines}\n\n` +
     `🧾 Chưa xuất hóa đơn: <b>${unbilledCount}</b> hồ sơ\n` +
     `<i>Dùng /congno hoặc /hethan để lấy QR thu tiền, soạn tin nhắc hoặc gạch nợ 1 chạm.\n` +

@@ -20,12 +20,16 @@ import {
   buildMenuIntroReply,
   buildTelegramMenuKeyboard,
   classifyTelegramTextIntent,
+  computeRecordMetricsServer,
+  computeRenewalInfoServer,
   fetchUserProjectFromFirestore,
   findPairedOwnerFromFirestore,
   formatPresetTelegramReply,
   getVietnamNowInfo,
   invalidateProjectCache,
+  normalizeDateIsoServer,
   sanitizeCompactRecord,
+  summarizePeriodServer,
 } from "./serverTelegramProjectQa.ts";
 import {
   type TelegramContractDraftInput,
@@ -8305,9 +8309,7 @@ async function startServer() {
         }
         const rec = pending.record;
         const ownerUname = pending.ownerUsername || ownerForChat;
-        const afterTax =
-          Math.round((Number(rec.feePreTax) || 0) * 1.08) +
-          Math.round((Number(rec.equipmentFee) || 0) * 1.08);
+        const afterTax = computeRecordMetricsServer(rec, "ALL").feeAfterTax;
         const custLabel = rec.customerName || rec.taxId || "Khách hàng";
         const todayInfo = getVietnamNowInfo();
 
@@ -8808,42 +8810,17 @@ async function startServer() {
       const nowInfo = getVietnamNowInfo();
       const recordsList = projectData?.records || [];
       const currentMonth = nowInfo.currentMonth;
-      let monthPreTax = 0;
-      let monthCount = 0;
-      let unpaidCount = 0;
-      let unpaidTotal = 0;
-      let unbilledCount = 0;
-      let expiringCount = 0;
-      const todayMs = Date.UTC(
-        Number(nowInfo.todayISO.slice(0, 4)),
-        Number(nowInfo.todayISO.slice(5, 7)) - 1,
-        Number(nowInfo.todayISO.slice(8, 10))
-      );
-
-      for (const r of recordsList) {
-        const cYm = (r.contractDate || "").slice(0, 7);
-        const iYm = (r.invoiceDate || "").slice(0, 7);
-        const pYm = (r.paymentDate || "").slice(0, 7);
-        if (cYm === currentMonth || iYm === currentMonth || pYm === currentMonth) {
-          monthCount += 1;
-          monthPreTax += Math.max(0, Number(r.feePreTax) || 0);
-        }
-        if (String(r.invoiceDate || "").trim() && !String(r.paymentDate || "").trim()) {
-          unpaidCount += 1;
-          unpaidTotal +=
-            Math.round((Number(r.feePreTax) || 0) * 1.08) +
-            Math.round((Number(r.equipmentFee) || 0) * 1.08);
-        }
-        if (!String(r.invoiceDate || "").trim()) {
-          unbilledCount += 1;
-        }
-        if (r.contractDate && (Number(r.cycleMonths) || 0) > 0) {
-          const [y, m, d] = r.contractDate.split("-").map(Number);
-          const exp = new Date(Date.UTC(y, m - 1 + Number(r.cycleMonths), d));
-          const daysLeft = Math.round((exp.getTime() - todayMs) / 86_400_000);
-          if (daysLeft <= 45) expiringCount += 1;
-        }
-      }
+      const monthSum = summarizePeriodServer(recordsList, currentMonth);
+      const allSum = summarizePeriodServer(recordsList, "ALL");
+      const monthPreTax = monthSum.totalFeePreTax;
+      const monthCount = monthSum.billedCount;
+      const unpaidCount = allSum.unpaidBilledCount;
+      const unpaidTotal = allSum.unpaidBilledAfterTax;
+      const unbilledCount = allSum.unbilledCount;
+      const expiringCount = recordsList.filter((r) => {
+        const ren = computeRenewalInfoServer(r, nowInfo.todayISO);
+        return ren.status === "EXPIRED" || ren.status === "EXPIRING_60";
+      }).length;
 
       const target = projectData?.monthlyTarget || 30_000_000;
       const kpiPct = target > 0 ? Math.round((monthPreTax / target) * 1000) / 10 : 0;
@@ -9084,9 +9061,7 @@ async function startServer() {
       }
 
       if (matchedRec) {
-        const afterTax =
-          Math.round((Number(matchedRec.feePreTax) || 0) * 1.08) +
-          Math.round((Number(matchedRec.equipmentFee) || 0) * 1.08);
+        const afterTax = computeRecordMetricsServer(matchedRec, "ALL").feeAfterTax;
         const qr = await generateTelegramVietQrPhoto({
           customerName: matchedRec.customerName || matchedRec.taxId || "Khách hàng",
           amountAfterTax: afterTax,
@@ -10615,46 +10590,33 @@ async function startServer() {
     }
 
     const memberStats = members.map((m) => {
-      let monthRevPreTax = 0;
-      let monthContracts = 0;
-      let unpaidCount = 0;
-      let unpaidAmount = 0;
-      let unbilledCount = 0;
+      const cleanRecs: CompactContractRecord[] = (m.records || [])
+        .map((raw) => sanitizeCompactRecord(raw))
+        .filter((r): r is CompactContractRecord => Boolean(r));
+
+      const monthSum = summarizePeriodServer(cleanRecs, currentYm);
+      const allSum = summarizePeriodServer(cleanRecs, "ALL");
+
+      const monthRevPreTax = monthSum.totalFeePreTax;
+      const monthContracts = monthSum.billedCount;
+      const unpaidCount = allSum.unpaidBilledCount;
+      const unpaidAmount = allSum.unpaidBilledAfterTax;
+      const unbilledCount = allSum.unbilledCount;
       let weekRevPreTax = 0;
       let weekContracts = 0;
 
-      // Compute 7-day rolling window ISO string in VN
+      // Compute 7-day rolling window ISO string in VN (billed revenue matching App rules)
       const todayDate = new Date(`${nowInfo.todayISO}T00:00:00Z`);
       const sevenDaysAgo = new Date(todayDate.getTime() - 6 * 86400_000)
         .toISOString()
         .slice(0, 10);
 
-      for (const raw of m.records) {
-        const cDate = String(raw?.contractDate || "").slice(0, 10);
-        const iDate = String(raw?.invoiceDate || "").slice(0, 10);
-        const pDate = String(raw?.paymentDate || "").slice(0, 10);
-        const qty = Math.max(1, Number(raw?.serviceQty) || 1);
-        const unitPre = Number(raw?.feePreTax) || 0;
-        const preTax = unitPre * qty;
-        const equip = (Number(raw?.equipmentFee) || 0) * Math.max(1, Number(raw?.equipmentQty) || 1);
-        const taxRate = Number(raw?.taxRatePct ?? 10);
-        const afterTax =
-          Number(raw?.feeAfterTax) || Math.round((preTax + equip) * (1 + (Number.isFinite(taxRate) ? taxRate : 10) / 100));
-
-        const ym = (iDate || cDate).slice(0, 7);
-        if (ym === currentYm) {
-          monthRevPreTax += preTax;
-          monthContracts += 1;
-        }
-        if ((iDate || cDate) >= sevenDaysAgo && (iDate || cDate) <= nowInfo.todayISO) {
-          weekRevPreTax += preTax;
+      for (const rec of cleanRecs) {
+        const metrics = computeRecordMetricsServer(rec, "ALL");
+        const invIso = normalizeDateIsoServer(rec.invoiceDate);
+        if (metrics.hasInvoiceDate && invIso && invIso >= sevenDaysAgo && invIso <= nowInfo.todayISO) {
+          weekRevPreTax += metrics.feePreTax;
           weekContracts += 1;
-        }
-        if (!iDate) {
-          unbilledCount += 1;
-        } else if (!pDate) {
-          unpaidCount += 1;
-          unpaidAmount += afterTax;
         }
       }
 
@@ -10664,7 +10626,8 @@ async function startServer() {
         rejected: 0,
         latestPending: [],
       };
-      const kpiPct = m.monthlyTarget > 0 ? Math.round((monthRevPreTax / m.monthlyTarget) * 100) : 0;
+      const kpiPct =
+        m.monthlyTarget > 0 ? Math.round((monthRevPreTax / m.monthlyTarget) * 1000) / 10 : 0;
 
       return {
         username: m.username,
@@ -10778,14 +10741,18 @@ async function startServer() {
 
     const lines = [
       titleMap[mode],
-      mode === "weekly"
-        ? `• Doanh thu 7 ngày qua: <b>${escapeTelegramHtml(fmtMoney(totalWeekRev))}</b>`
-        : `• Doanh thu tháng ${escapeTelegramHtml(currentYm)}: <b>${escapeTelegramHtml(
-            fmtMoney(totalMonthRev)
-          )}</b>`,
-      `• Lũy kế tháng ${escapeTelegramHtml(currentYm)}: <b>${escapeTelegramHtml(
-        fmtMoney(totalMonthRev)
-      )}</b>`,
+      ...(mode === "weekly"
+        ? [
+            `• Doanh thu 7 ngày qua (đã XHĐ): <b>${escapeTelegramHtml(fmtMoney(totalWeekRev))}</b>`,
+            `• Lũy kế tháng ${escapeTelegramHtml(currentYm)} (đã XHĐ): <b>${escapeTelegramHtml(
+              fmtMoney(totalMonthRev)
+            )}</b>`,
+          ]
+        : [
+            `• Doanh thu tháng ${escapeTelegramHtml(currentYm)} (đã XHĐ): <b>${escapeTelegramHtml(
+              fmtMoney(totalMonthRev)
+            )}</b>`,
+          ]),
       `• Công nợ chưa thu: <b>${escapeTelegramHtml(fmtMoney(totalUnpaidAmt))}</b> (${totalUnpaidCnt} HĐ) • Chưa XHĐ: <b>${totalUnbilledCnt}</b>`,
       `• Hợp đồng từ ChatBot chờ xử lý: <b>${totalCbPending} yêu cầu</b>`,
       "",
@@ -11010,7 +10977,7 @@ async function startServer() {
       }
       if (Array.isArray(records)) {
         const sanitizedRecords: CompactContractRecord[] = records
-          .slice(0, 1000)
+          .slice(0, 3000)
           .map((r) => sanitizeCompactRecord(r))
           .filter((r): r is CompactContractRecord => Boolean(r));
         const snapshot: ProjectWorkspaceData = {
@@ -11318,39 +11285,17 @@ async function startServer() {
 
       const nowInfo = getVietnamNowInfo();
       const recs = projectData?.records || [];
-      let monthPreTax = 0;
-      let monthCount = 0;
-      let unpaidCount = 0;
-      let unpaidTotal = 0;
-      let unbilledCount = 0;
-      let expiringCount = 0;
-      const todayMs = Date.UTC(
-        Number(nowInfo.todayISO.slice(0, 4)),
-        Number(nowInfo.todayISO.slice(5, 7)) - 1,
-        Number(nowInfo.todayISO.slice(8, 10))
-      );
-      for (const r of recs) {
-        if (
-          (r.contractDate || "").slice(0, 7) === nowInfo.currentMonth ||
-          (r.invoiceDate || "").slice(0, 7) === nowInfo.currentMonth ||
-          (r.paymentDate || "").slice(0, 7) === nowInfo.currentMonth
-        ) {
-          monthCount += 1;
-          monthPreTax += Math.max(0, Number(r.feePreTax) || 0);
-        }
-        if (String(r.invoiceDate || "").trim() && !String(r.paymentDate || "").trim()) {
-          unpaidCount += 1;
-          unpaidTotal +=
-            Math.round((Number(r.feePreTax) || 0) * 1.08) +
-            Math.round((Number(r.equipmentFee) || 0) * 1.08);
-        }
-        if (!String(r.invoiceDate || "").trim()) unbilledCount += 1;
-        if (r.contractDate && (Number(r.cycleMonths) || 0) > 0) {
-          const [y, m, d] = r.contractDate.split("-").map(Number);
-          const exp = new Date(Date.UTC(y, m - 1 + Number(r.cycleMonths), d));
-          if (Math.round((exp.getTime() - todayMs) / 86_400_000) <= 45) expiringCount += 1;
-        }
-      }
+      const monthSum = summarizePeriodServer(recs, nowInfo.currentMonth);
+      const allSum = summarizePeriodServer(recs, "ALL");
+      const monthPreTax = monthSum.totalFeePreTax;
+      const monthCount = monthSum.billedCount;
+      const unpaidCount = allSum.unpaidBilledCount;
+      const unpaidTotal = allSum.unpaidBilledAfterTax;
+      const unbilledCount = allSum.unbilledCount;
+      const expiringCount = recs.filter((r) => {
+        const ren = computeRenewalInfoServer(r, nowInfo.todayISO);
+        return ren.status === "EXPIRED" || ren.status === "EXPIRING_60";
+      }).length;
       const target = projectData?.monthlyTarget || 30_000_000;
       const kpiPct = target > 0 ? Math.round((monthPreTax / target) * 1000) / 10 : 0;
 

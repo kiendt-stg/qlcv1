@@ -13,7 +13,10 @@ export interface CompactContractRecord {
   customerPhone?: string;
   packageName: string;
   cycleMonths: number;
+  serviceQty?: number;
   feePreTax: number;
+  taxRatePct?: number;
+  serviceTaxOverride?: number;
   equipmentFee: number;
   equipmentQty: number;
   invoiceDate: string;
@@ -255,6 +258,42 @@ function decodeFirestoreFields(
   return out;
 }
 
+function parseVnIntegerServer(
+  rawVal: unknown,
+  fallback = 1,
+  min = 1
+): number {
+  if (typeof rawVal === "number") {
+    return Number.isFinite(rawVal) ? Math.max(min, Math.round(rawVal)) : fallback;
+  }
+  const str = String(rawVal ?? "").trim();
+  if (!str) return fallback;
+  const digitsOnly = str.replace(/[\s.,_]/g, "");
+  if (!/^-?\d+$/.test(digitsOnly)) return fallback;
+  const parsed = Number(digitsOnly);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.round(parsed));
+}
+
+export const DEFAULT_TAX_RATE_PCT_SERVER = 8;
+
+export function resolveTaxRatePctServer(
+  raw: unknown,
+  fallback = DEFAULT_TAX_RATE_PCT_SERVER
+): number {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === "string") {
+    const cleaned = raw.trim().replace("%", "").replace(",", ".");
+    if (!cleaned) return fallback;
+    const parsed = Number(cleaned);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.round(Math.min(100, Math.max(0, parsed)) * 100) / 100;
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(Math.min(100, Math.max(0, num)) * 100) / 100;
+}
+
 export function sanitizeCompactRecord(raw: unknown): CompactContractRecord | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -272,6 +311,25 @@ export function sanitizeCompactRecord(raw: unknown): CompactContractRecord | nul
           .map((s) => s.trim())
           .filter(Boolean);
 
+  const serviceQty = parseVnIntegerServer(r.serviceQty, 1, 1);
+  const hasCustomTaxRate =
+    r.taxRatePct !== undefined &&
+    r.taxRatePct !== null &&
+    String(r.taxRatePct).trim() !== "" &&
+    Number.isFinite(Number(String(r.taxRatePct).trim().replace("%", "").replace(",", ".")));
+  const taxRatePct = hasCustomTaxRate
+    ? resolveTaxRatePctServer(r.taxRatePct, DEFAULT_TAX_RATE_PCT_SERVER)
+    : undefined;
+  const hasManualTaxOverride =
+    r.serviceTaxOverride !== undefined &&
+    r.serviceTaxOverride !== null &&
+    String(r.serviceTaxOverride).trim() !== "" &&
+    Number.isFinite(Number(r.serviceTaxOverride)) &&
+    Number(r.serviceTaxOverride) >= 0;
+  const serviceTaxOverride = hasManualTaxOverride
+    ? Math.max(0, Math.round(Number(r.serviceTaxOverride)))
+    : undefined;
+
   return {
     id,
     contractDate: String(r.contractDate || "").trim(),
@@ -285,7 +343,10 @@ export function sanitizeCompactRecord(raw: unknown): CompactContractRecord | nul
     ...(r.customerPhone ? { customerPhone: String(r.customerPhone).trim() } : {}),
     packageName: String(r.packageName || "").trim(),
     cycleMonths: Math.max(0, Math.round(Number(r.cycleMonths) || 0)),
+    serviceQty,
     feePreTax: Math.max(0, Math.round(Number(r.feePreTax) || 0)),
+    ...(taxRatePct !== undefined ? { taxRatePct } : {}),
+    ...(serviceTaxOverride !== undefined ? { serviceTaxOverride } : {}),
     equipmentFee: Math.max(0, Math.round(Number(r.equipmentFee) || 0)),
     equipmentQty: Math.max(0, Math.round(Number(r.equipmentQty) || 0)),
     invoiceDate: String(r.invoiceDate || "").trim(),
@@ -501,7 +562,23 @@ function formatDateVn(iso?: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+export function normalizeDateIsoServer(raw?: string | null): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${String(isoMatch[2]).padStart(2, "0")}-${String(isoMatch[3]).padStart(2, "0")}`;
+  }
+  const vnMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (vnMatch) {
+    return `${vnMatch[3]}-${String(vnMatch[2]).padStart(2, "0")}-${String(vnMatch[1]).padStart(2, "0")}`;
+  }
+  return "";
+}
+
 function getYearMonth(iso?: string): string {
+  const normalized = normalizeDateIsoServer(iso);
+  if (normalized.length >= 7) return normalized.slice(0, 7);
   const s = String(iso || "").trim();
   return /^\d{4}-\d{2}/.test(s) ? s.slice(0, 7) : "";
 }
@@ -562,9 +639,15 @@ export function getVietnamNowInfo(): {
   };
 }
 
-interface ComputedMetricsServer {
+export interface ComputedMetricsServer {
+  unitFeePreTax: number;
+  serviceQty: number;
   feePreTax: number;
+  taxRatePct: number;
+  serviceTaxAmount: number;
+  isManualTaxAmount: boolean;
   equipFeePreTax: number;
+  equipQty: number;
   serviceAfterTax: number;
   equipAfterTax: number;
   feeAfterTax: number;
@@ -576,20 +659,42 @@ interface ComputedMetricsServer {
   unitSalaryAmount: number;
   commissionAmount: number;
   netIncomeAmount: number;
+  periodRole:
+    | "ALL"
+    | "CURRENT_MONTH_CONTRACT"
+    | "PRIOR_MONTH_PAID_NOW"
+    | "PRIOR_MONTH_UNPAID"
+    | "OUTSIDE";
 }
 
-function computeRecordMetricsServer(
-  rec: CompactContractRecord,
-  selectedPeriod: string
+export function computeRecordMetricsServer(
+  rec: Partial<CompactContractRecord>,
+  selectedPeriod = "ALL"
 ): ComputedMetricsServer {
-  const feePreTax = Math.max(0, Number(rec.feePreTax) || 0);
+  const unitFeePreTax = Math.max(0, Number(rec.feePreTax) || 0);
+  const serviceQty = parseVnIntegerServer(rec.serviceQty, 1, 1);
+  const feePreTax = Math.round(unitFeePreTax * serviceQty);
+  const taxRatePct = resolveTaxRatePctServer(rec.taxRatePct, DEFAULT_TAX_RATE_PCT_SERVER);
+  const taxMultiplier = 1 + taxRatePct / 100;
   const equipFeePreTax = Math.max(0, Number(rec.equipmentFee) || 0);
-  const serviceAfterTax = Math.round(feePreTax * 1.08);
-  const equipAfterTax = Math.round(equipFeePreTax * 1.08);
+  const equipQty = Math.max(0, Number(rec.equipmentQty) || 0);
+
+  const isManualTaxAmount =
+    rec.serviceTaxOverride !== undefined &&
+    rec.serviceTaxOverride !== null &&
+    String(rec.serviceTaxOverride).trim() !== "" &&
+    Number.isFinite(Number(rec.serviceTaxOverride)) &&
+    Number(rec.serviceTaxOverride) >= 0;
+  const rawServiceAfterTax = Math.round(feePreTax * taxMultiplier);
+  const serviceTaxAmount = isManualTaxAmount
+    ? Math.max(0, Math.round(Number(rec.serviceTaxOverride)))
+    : rawServiceAfterTax - feePreTax;
+  const serviceAfterTax = feePreTax + serviceTaxAmount;
+  const equipAfterTax = Math.round(equipFeePreTax * taxMultiplier);
   const feeAfterTax = serviceAfterTax + equipAfterTax;
 
-  const hasInvoiceDate = Boolean(rec.invoiceDate && rec.invoiceDate.trim());
-  const isPaid = Boolean(rec.paymentDate && rec.paymentDate.trim());
+  const hasInvoiceDate = Boolean(rec.invoiceDate && String(rec.invoiceDate).trim());
+  const isPaid = Boolean(rec.paymentDate && String(rec.paymentDate).trim());
 
   const contractMonth = getYearMonth(rec.contractDate);
   const invoiceMonth = getYearMonth(rec.invoiceDate);
@@ -603,23 +708,48 @@ function computeRecordMetricsServer(
 
   let unitSalaryAmount = rawUnitSalary;
   let commissionAmount = rawCommission;
+  let periodRole: ComputedMetricsServer["periodRole"] = "ALL";
 
   if (selectedPeriod && selectedPeriod !== "ALL") {
+    const originMonth =
+      contractMonth && invoiceMonth
+        ? contractMonth < invoiceMonth
+          ? contractMonth
+          : invoiceMonth
+        : contractMonth || invoiceMonth;
+
     if (hasInvoiceDate && invoiceMonth === selectedPeriod) {
       unitSalaryAmount = rawUnitSalary;
       commissionAmount = isPaid && paymentMonth === selectedPeriod ? rawCommission : 0;
+      periodRole = "CURRENT_MONTH_CONTRACT";
     } else if (isPaid && paymentMonth === selectedPeriod) {
       unitSalaryAmount = 0;
       commissionAmount = rawCommission;
+      periodRole = "PRIOR_MONTH_PAID_NOW";
+    } else if (
+      originMonth &&
+      originMonth < selectedPeriod &&
+      (!isPaid || (paymentMonth && paymentMonth > selectedPeriod) || !hasInvoiceDate)
+    ) {
+      unitSalaryAmount = 0;
+      commissionAmount = 0;
+      periodRole = "PRIOR_MONTH_UNPAID";
     } else {
       unitSalaryAmount = 0;
       commissionAmount = 0;
+      periodRole = "OUTSIDE";
     }
   }
 
   return {
+    unitFeePreTax,
+    serviceQty,
     feePreTax,
+    taxRatePct,
+    serviceTaxAmount,
+    isManualTaxAmount,
     equipFeePreTax,
+    equipQty,
     serviceAfterTax,
     equipAfterTax,
     feeAfterTax,
@@ -631,11 +761,42 @@ function computeRecordMetricsServer(
     unitSalaryAmount,
     commissionAmount,
     netIncomeAmount: unitSalaryAmount + commissionAmount,
+    periodRole,
   };
 }
 
-function computeRenewalInfoServer(
-  rec: CompactContractRecord,
+export function isRecordVisibleInPeriodServer(
+  rec: Partial<CompactContractRecord>,
+  selectedPeriod: string
+): boolean {
+  if (!selectedPeriod || selectedPeriod === "ALL") return true;
+  const cMonth = getYearMonth(rec.contractDate);
+  const hasInvoiceDate = Boolean(rec.invoiceDate && String(rec.invoiceDate).trim());
+  const iMonth = hasInvoiceDate ? getYearMonth(rec.invoiceDate) : "";
+  const isPaid = Boolean(rec.paymentDate && String(rec.paymentDate).trim());
+  const pMonth = isPaid ? getYearMonth(rec.paymentDate) : "";
+
+  if (cMonth === selectedPeriod || (hasInvoiceDate && iMonth === selectedPeriod)) {
+    return true;
+  }
+  if (isPaid && pMonth === selectedPeriod) {
+    return true;
+  }
+  const originMonth = cMonth && iMonth ? (cMonth < iMonth ? cMonth : iMonth) : cMonth || iMonth;
+  if (originMonth && originMonth < selectedPeriod) {
+    if (!isPaid) return true;
+    if (pMonth && pMonth > selectedPeriod) return true;
+    if (!hasInvoiceDate) return true;
+    return false;
+  }
+  if (!originMonth && !isPaid) {
+    return true;
+  }
+  return false;
+}
+
+export function computeRenewalInfoServer(
+  rec: Partial<CompactContractRecord>,
   todayISO: string
 ): {
   hasCycle: boolean;
@@ -645,7 +806,8 @@ function computeRenewalInfoServer(
   status: "NONE" | "ACTIVE" | "EXPIRING_60" | "EXPIRED";
 } {
   const cycle = Number(rec.cycleMonths) || 0;
-  if (!rec.contractDate || cycle <= 0) {
+  const contractIso = normalizeDateIsoServer(rec.contractDate);
+  if (!contractIso || cycle <= 0) {
     return {
       hasCycle: false,
       expiryISO: "",
@@ -654,7 +816,7 @@ function computeRenewalInfoServer(
       status: "NONE",
     };
   }
-  const parts = String(rec.contractDate).split("-").map(Number);
+  const parts = contractIso.split("-").map(Number);
   if (parts.length !== 3 || parts.some(Number.isNaN)) {
     return {
       hasCycle: false,
@@ -689,7 +851,7 @@ function computeRenewalInfoServer(
   };
 }
 
-interface PeriodSummary {
+export interface PeriodSummary {
   period: string;
   recordCount: number;
   billedCount: number;
@@ -697,10 +859,13 @@ interface PeriodSummary {
   paidCount: number;
   unpaidBilledCount: number;
   totalFeePreTax: number;
+  totalServiceTax: number;
+  totalServiceAfterTax: number;
   totalEquipPreTax: number;
   totalFeeAfterTax: number;
   paidAfterTax: number;
   unpaidBilledAfterTax: number;
+  unbilledPreTax: number;
   unbilledAfterTax: number;
   unitSalaryAmount: number;
   commissionAmount: number;
@@ -709,38 +874,35 @@ interface PeriodSummary {
   paidPreTax: number;
 }
 
-function filterRecordsForPeriod(
+export function filterRecordsForPeriod(
   records: CompactContractRecord[],
   period: string
 ): CompactContractRecord[] {
   if (!period || period === "ALL") return records;
-  return records.filter((rec) => {
-    const m = computeRecordMetricsServer(rec, period);
-    return (
-      m.contractMonth === period ||
-      (m.hasInvoiceDate && m.invoiceMonth === period) ||
-      (m.isPaid && m.paymentMonth === period)
-    );
-  });
+  return records.filter((rec) => isRecordVisibleInPeriodServer(rec, period));
 }
 
-function summarizePeriodServer(
+export function summarizePeriodServer(
   records: CompactContractRecord[],
   period: string
 ): PeriodSummary {
   const scoped = filterRecordsForPeriod(records, period);
+  const isAll = !period || period === "ALL";
   const out: PeriodSummary = {
-    period,
+    period: isAll ? "ALL" : period,
     recordCount: scoped.length,
     billedCount: 0,
     unbilledCount: 0,
     paidCount: 0,
     unpaidBilledCount: 0,
     totalFeePreTax: 0,
+    totalServiceTax: 0,
+    totalServiceAfterTax: 0,
     totalEquipPreTax: 0,
     totalFeeAfterTax: 0,
     paidAfterTax: 0,
     unpaidBilledAfterTax: 0,
+    unbilledPreTax: 0,
     unbilledAfterTax: 0,
     unitSalaryAmount: 0,
     commissionAmount: 0,
@@ -750,31 +912,49 @@ function summarizePeriodServer(
   };
 
   for (const rec of scoped) {
-    const m = computeRecordMetricsServer(rec, period);
-    out.totalFeePreTax += m.feePreTax;
-    out.totalEquipPreTax += m.equipFeePreTax;
-    out.totalFeeAfterTax += m.feeAfterTax;
-    out.unitSalaryAmount += m.unitSalaryAmount;
-    out.commissionAmount += m.commissionAmount;
-    out.netIncomeAmount += m.netIncomeAmount;
+    const m = computeRecordMetricsServer(rec, isAll ? "ALL" : period);
+    const isRevenueInPeriod = isAll || m.periodRole === "CURRENT_MONTH_CONTRACT";
 
+    // Matching App.tsx canonical rules: only contracts with invoiceDate in period count toward revenue
     if (m.hasInvoiceDate) {
-      out.billedCount += 1;
-      out.billedPreTax += m.feePreTax;
-      if (!m.isPaid) {
-        out.unpaidBilledCount += 1;
-        out.unpaidBilledAfterTax += m.feeAfterTax;
+      if (isRevenueInPeriod) {
+        out.billedCount += 1;
+        out.billedPreTax += m.feePreTax;
+        out.totalFeePreTax += m.feePreTax;
+        out.totalServiceTax += m.serviceTaxAmount;
+        out.totalServiceAfterTax += m.serviceAfterTax;
+        out.totalEquipPreTax += m.equipFeePreTax;
+        out.totalFeeAfterTax += m.feeAfterTax;
+      }
+
+      if (isAll) {
+        if (m.isPaid) {
+          out.paidCount += 1;
+          out.paidAfterTax += m.feeAfterTax;
+          out.paidPreTax += m.feePreTax;
+        } else {
+          out.unpaidBilledCount += 1;
+          out.unpaidBilledAfterTax += m.feeAfterTax;
+        }
+      } else {
+        if (m.isPaid && m.paymentMonth === period) {
+          out.paidCount += 1;
+          out.paidAfterTax += m.feeAfterTax;
+          out.paidPreTax += m.feePreTax;
+        } else if (!m.isPaid || (m.paymentMonth && m.paymentMonth > period)) {
+          out.unpaidBilledCount += 1;
+          out.unpaidBilledAfterTax += m.feeAfterTax;
+        }
       }
     } else {
       out.unbilledCount += 1;
+      out.unbilledPreTax += m.feePreTax;
       out.unbilledAfterTax += m.feeAfterTax;
     }
 
-    if (m.isPaid) {
-      out.paidCount += 1;
-      out.paidAfterTax += m.feeAfterTax;
-      out.paidPreTax += m.feePreTax;
-    }
+    out.unitSalaryAmount += m.unitSalaryAmount;
+    out.commissionAmount += m.commissionAmount;
+    out.netIncomeAmount += m.netIncomeAmount;
   }
 
   return out;
@@ -925,24 +1105,32 @@ export function formatPresetTelegramReply(
       const html =
         `💰 <b>BÁO CÁO DOANH THU HIỆN TẠI (${escapeHtml(formatPeriodVn(activePeriod))})</b>\n` +
         `👤 ${escapeHtml(projectData.displayName)} • Cập nhật lúc ${nowInfo.timeVN} (${nowInfo.todayVN})\n\n` +
-        `<b>1️⃣ Trong ${escapeHtml(formatPeriodVn(activePeriod))}:</b>\n` +
-        `• Doanh thu DV trước thuế: <b>${formatVnd(activeSum.totalFeePreTax)}</b>\n` +
+        `<b>1️⃣ Trong ${escapeHtml(formatPeriodVn(activePeriod))} (đồng bộ theo App):</b>\n` +
+        `• Doanh thu DV trước thuế (đã XHĐ kỳ này): <b>${formatVnd(activeSum.totalFeePreTax)}</b>\n` +
         (activeSum.totalEquipPreTax > 0
           ? `• Thiết bị/Token trước thuế: <b>${formatVnd(activeSum.totalEquipPreTax)}</b>\n`
           : "") +
-        `• Tổng giá trị sau thuế (8%): <b>${formatVnd(activeSum.totalFeeAfterTax)}</b>\n` +
-        `• Số hợp đồng phát sinh: <b>${activeSum.recordCount}</b> (Đã xuất HĐ: ${activeSum.billedCount}, Đã thu: ${activeSum.paidCount})\n` +
-        `• Thực thu đã thanh toán: <b>${formatVnd(activeSum.paidAfterTax)}</b>\n` +
+        `• Doanh thu DV sau thuế: <b>${formatVnd(activeSum.totalServiceAfterTax)}</b>` +
+        (activeSum.totalEquipPreTax > 0
+          ? ` (Tổng gồm TB: <b>${formatVnd(activeSum.totalFeeAfterTax)}</b>)`
+          : "") +
+        `\n` +
+        `• Số hồ sơ trong kỳ: <b>${activeSum.recordCount}</b> (Đã xuất HĐ kỳ này: ${activeSum.billedCount}, Đã thu trong kỳ: ${activeSum.paidCount})\n` +
+        `• Thực thu đã thanh toán trong kỳ: <b>${formatVnd(activeSum.paidAfterTax)}</b>\n` +
         `• Công nợ đã xuất HĐ chưa thu: <b>${formatVnd(activeSum.unpaidBilledAfterTax)}</b> (${activeSum.unpaidBilledCount} HS)\n` +
+        (activeSum.unbilledCount > 0
+          ? `• Chưa xuất hóa đơn (chờ ghi nhận): <b>${formatVnd(activeSum.unbilledAfterTax)}</b> (${activeSum.unbilledCount} HS)\n`
+          : "") +
         `• Tiến độ KPI tháng: <b>${kpiPct}%</b> (${formatCompactMoneyServer(
           activeSum.totalFeePreTax
         )} / ${formatCompactMoneyServer(target)})` +
         (gap > 0
           ? ` — còn thiếu <b>${formatVnd(gap)}</b>`
           : ` — 🎉 <b>Đã vượt chỉ tiêu!</b>`) +
-        `\n\n<b>2️⃣ Tổng lũy kế toàn dự án (${allSum.recordCount} HĐ):</b>\n` +
+        `\n\n<b>2️⃣ Tổng lũy kế toàn dự án (${allSum.recordCount} HĐ • ${allSum.billedCount} đã XHĐ):</b>\n` +
         `• Tổng doanh thu DV trước thuế: <b>${formatVnd(allSum.totalFeePreTax)}</b>\n` +
-        `• Tổng giá trị sau thuế: <b>${formatVnd(allSum.totalFeeAfterTax)}</b>\n` +
+        `• Tổng doanh thu DV sau thuế: <b>${formatVnd(allSum.totalServiceAfterTax)}</b>\n` +
+        `• Tổng thực thu đã TT: <b>${formatVnd(allSum.paidAfterTax)}</b>\n` +
         `• Tổng công nợ chưa thu: <b>${formatVnd(allSum.unpaidBilledAfterTax)}</b> (${allSum.unpaidBilledCount} HS) • Chưa xuất HĐ: <b>${allSum.unbilledCount} HS</b>`;
       return { html, replyMarkup: followUp };
     }
@@ -963,7 +1151,7 @@ export function formatPresetTelegramReply(
         `🎯 <b>TIẾN ĐỘ KPI ${escapeHtml(formatPeriodVn(activePeriod).toUpperCase())}</b>\n` +
         `${bar} <b>${kpiPct}%</b>\n\n` +
         `• Chỉ tiêu tháng: <b>${formatVnd(target)}</b>\n` +
-        `• Đã đạt (DV trước thuế): <b>${formatVnd(activeSum.totalFeePreTax)}</b> (${activeSum.recordCount} HĐ)\n` +
+        `• Đã đạt (DV trước thuế đã XHĐ): <b>${formatVnd(activeSum.totalFeePreTax)}</b> (${activeSum.billedCount} HĐ đã XHĐ)\n` +
         (diff > 0
           ? `• Còn thiếu để đạt 100%: <b>${formatVnd(diff)}</b>\n`
           : `• Đã vượt chỉ tiêu: <b>+${formatVnd(Math.abs(diff))}</b> 🎉\n`) +
@@ -979,12 +1167,24 @@ export function formatPresetTelegramReply(
 
     case "today": {
       const today = nowInfo.todayISO;
-      const signedToday = projectData.records.filter((r) => r.contractDate === today);
-      const invoicedToday = projectData.records.filter((r) => r.invoiceDate === today);
-      const paidToday = projectData.records.filter((r) => r.paymentDate === today);
+      const signedToday = projectData.records.filter(
+        (r) => normalizeDateIsoServer(r.contractDate) === today
+      );
+      const invoicedToday = projectData.records.filter(
+        (r) => normalizeDateIsoServer(r.invoiceDate) === today
+      );
+      const paidToday = projectData.records.filter(
+        (r) => normalizeDateIsoServer(r.paymentDate) === today
+      );
 
-      const signedSum = signedToday.reduce((s, r) => s + (r.feePreTax || 0), 0);
-      const invoicedSum = invoicedToday.reduce((s, r) => s + (r.feePreTax || 0), 0);
+      const signedSum = signedToday.reduce(
+        (s, r) => s + computeRecordMetricsServer(r, "ALL").feePreTax,
+        0
+      );
+      const invoicedSum = invoicedToday.reduce(
+        (s, r) => s + computeRecordMetricsServer(r, "ALL").feePreTax,
+        0
+      );
       const paidSum = paidToday.reduce(
         (s, r) => s + computeRecordMetricsServer(r, "ALL").feeAfterTax,
         0
@@ -993,10 +1193,11 @@ export function formatPresetTelegramReply(
       const detailLines: string[] = [];
       for (const r of signedToday.slice(0, 5)) {
         const svc = r.services.join(", ") || r.service || "DV VNPT";
+        const m = computeRecordMetricsServer(r, "ALL");
         detailLines.push(
           `  + Ký mới: <b>${escapeHtml(r.customerName || r.taxId)}</b> — ${escapeHtml(
             svc
-          )} (${formatVnd(r.feePreTax)})`
+          )} (${formatVnd(m.feePreTax)})`
         );
       }
       for (const r of paidToday.slice(0, 5)) {
@@ -1017,9 +1218,9 @@ export function formatPresetTelegramReply(
         (detailLines.length > 0
           ? `\n<b>Chi tiết hôm nay:</b>\n${detailLines.join("\n")}`
           : `\n<i>Hôm nay chưa ghi nhận hợp đồng hoặc thu tiền mới trên hệ thống.</i>`) +
-        `\n\n📌 Lũy kế ${escapeHtml(formatPeriodVn(nowInfo.currentMonth))}: <b>${formatVnd(
+        `\n\n📌 Doanh thu đã XHĐ ${escapeHtml(formatPeriodVn(nowInfo.currentMonth))}: <b>${formatVnd(
           monthSum.totalFeePreTax
-        )}</b> (${monthSum.recordCount} HĐ)`;
+        )}</b> (${monthSum.billedCount} HĐ)`;
       return { html, replyMarkup: followUp };
     }
 
@@ -1037,11 +1238,11 @@ export function formatPresetTelegramReply(
           formatPeriodVn(nowInfo.prevMonth).toUpperCase()
         )}</b>\n\n` +
         `<b>${escapeHtml(formatPeriodVn(nowInfo.currentMonth))}:</b>\n` +
-        `• Doanh thu DV trước thuế: <b>${formatVnd(monthSum.totalFeePreTax)}</b> (${monthSum.recordCount} HĐ)\n` +
-        `• Thực thu sau thuế: <b>${formatVnd(monthSum.paidAfterTax)}</b>\n\n` +
+        `• Doanh thu DV trước thuế (đã XHĐ): <b>${formatVnd(monthSum.totalFeePreTax)}</b> (${monthSum.billedCount} HĐ)\n` +
+        `• Thực thu sau thuế trong kỳ: <b>${formatVnd(monthSum.paidAfterTax)}</b>\n\n` +
         `<b>${escapeHtml(formatPeriodVn(nowInfo.prevMonth))}:</b>\n` +
-        `• Doanh thu DV trước thuế: <b>${formatVnd(prevSum.totalFeePreTax)}</b> (${prevSum.recordCount} HĐ)\n` +
-        `• Thực thu sau thuế: <b>${formatVnd(prevSum.paidAfterTax)}</b>\n\n` +
+        `• Doanh thu DV trước thuế (đã XHĐ): <b>${formatVnd(prevSum.totalFeePreTax)}</b> (${prevSum.billedCount} HĐ)\n` +
+        `• Thực thu sau thuế trong kỳ: <b>${formatVnd(prevSum.paidAfterTax)}</b>\n\n` +
         `${trendIcon} <b>Chênh lệch doanh thu:</b> <b>${sign}${formatVnd(revDelta)}</b>` +
         (pctChange !== null ? ` (${sign}${pctChange}%)` : "");
       return { html, replyMarkup: followUp };
@@ -1115,7 +1316,10 @@ export function formatPresetTelegramReply(
         .filter((r) => !r.invoiceDate || !r.invoiceDate.trim())
         .sort((a, b) => (b.contractDate || "").localeCompare(a.contractDate || ""));
 
-      const totalPreTax = unbilledList.reduce((s, r) => s + (r.feePreTax || 0), 0);
+      const totalPreTax = unbilledList.reduce(
+        (s, r) => s + computeRecordMetricsServer(r, "ALL").feePreTax,
+        0
+      );
       const totalAfterTax = unbilledList.reduce(
         (s, r) => s + computeRecordMetricsServer(r, "ALL").feeAfterTax,
         0
@@ -1187,13 +1391,14 @@ export function formatPresetTelegramReply(
 
       const lines = renewalRows.slice(0, 10).map(({ rec, ren }, idx) => {
         const svc = rec.services.join(", ") || rec.service || "DV VNPT";
+        const m = computeRecordMetricsServer(rec, "ALL");
         const badge =
           ren.status === "EXPIRED"
             ? `🔴 Quá hạn ${Math.abs(ren.daysLeft || 0)} ngày`
             : `🟠 Còn ${ren.daysLeft} ngày`;
         return (
           `${idx + 1}. <b>${escapeHtml(rec.customerName || rec.taxId)}</b>\n` +
-          `   • ${escapeHtml(svc)} (${formatVnd(rec.feePreTax)}) — Hết hạn: <b>${
+          `   • ${escapeHtml(svc)} (${formatVnd(m.feePreTax)}) — Hết hạn: <b>${
             ren.expiryVN
           }</b> • ${badge}`
         );
@@ -1236,6 +1441,8 @@ export function formatPresetTelegramReply(
         { name: string; taxId: string; count: number; preTax: number; afterTax: number }
       >();
       for (const r of projectData.records) {
+        const m = computeRecordMetricsServer(r, "ALL");
+        if (!m.hasInvoiceDate) continue;
         const key = (r.taxId || r.customerName || r.id).trim().toLowerCase();
         const cur = map.get(key) || {
           name: r.customerName || r.taxId || "Khách hàng",
@@ -1244,7 +1451,6 @@ export function formatPresetTelegramReply(
           preTax: 0,
           afterTax: 0,
         };
-        const m = computeRecordMetricsServer(r, "ALL");
         cur.count += 1;
         cur.preTax += m.feePreTax;
         cur.afterTax += m.feeAfterTax;
@@ -1258,7 +1464,7 @@ export function formatPresetTelegramReply(
 
       if (ranked.length === 0) {
         return {
-          html: "📭 Chưa có dữ liệu khách hàng trong dự án.",
+          html: "📭 Chưa có dữ liệu khách hàng đã xuất hóa đơn trong dự án.",
           replyMarkup: followUp,
         };
       }
@@ -1267,14 +1473,14 @@ export function formatPresetTelegramReply(
         (c, idx) =>
           `${idx + 1}. <b>${escapeHtml(c.name)}</b>` +
           (c.taxId ? ` (<code>${escapeHtml(c.taxId)}</code>)` : "") +
-          `\n   • <b>${c.count} HĐ</b> — ${formatVnd(c.preTax)} trước thuế (${formatVnd(
+          `\n   • <b>${c.count} HĐ đã XHĐ</b> — ${formatVnd(c.preTax)} trước thuế (${formatVnd(
             c.afterTax
           )} sau thuế)`
       );
 
       const html =
-        `🏆 <b>TOP KHÁCH HÀNG DOANH THU CAO NHẤT</b>\n` +
-        `Tổng số khách hàng: <b>${map.size}</b>\n\n` +
+        `🏆 <b>TOP KHÁCH HÀNG DOANH THU CAO NHẤT (ĐÃ XHĐ)</b>\n` +
+        `Tổng số khách hàng đã xuất HĐ: <b>${map.size}</b>\n\n` +
         lines.join("\n");
       return { html, replyMarkup: followUp };
     }
@@ -1299,18 +1505,17 @@ export function formatPresetTelegramReply(
         { name: string; count: number; preTax: number; unpaid: number }
       >();
       for (const r of projectData.records) {
+        const m = computeRecordMetricsServer(r, "ALL");
+        if (!m.hasInvoiceDate) continue;
         const list =
           r.services && r.services.length > 0
             ? r.services
             : r.service
               ? [r.service]
               : ["Dịch vụ khác"];
-        const sharePreTax = Math.round((r.feePreTax || 0) / Math.max(1, list.length));
-        const m = computeRecordMetricsServer(r, "ALL");
-        const isUnpaidBilled = m.hasInvoiceDate && !m.isPaid;
-        const shareUnpaid = isUnpaidBilled
-          ? Math.round(m.feeAfterTax / Math.max(1, list.length))
-          : 0;
+        const sharePreTax = m.feePreTax / Math.max(1, list.length);
+        const isUnpaidBilled = !m.isPaid;
+        const shareUnpaid = isUnpaidBilled ? m.feeAfterTax / Math.max(1, list.length) : 0;
 
         for (const sName of list) {
           const cur = svcMap.get(sName) || { name: sName, count: 0, preTax: 0, unpaid: 0 };
@@ -1321,10 +1526,16 @@ export function formatPresetTelegramReply(
         }
       }
 
-      const sorted = Array.from(svcMap.values()).sort((a, b) => b.preTax - a.preTax);
+      const sorted = Array.from(svcMap.values())
+        .map((item) => ({
+          ...item,
+          preTax: Math.round(item.preTax),
+          unpaid: Math.round(item.unpaid),
+        }))
+        .sort((a, b) => b.preTax - a.preTax);
       if (sorted.length === 0) {
         return {
-          html: "📭 Chưa có dữ liệu doanh thu theo dịch vụ.",
+          html: "📭 Chưa có dữ liệu doanh thu đã xuất hóa đơn theo dịch vụ.",
           replyMarkup: followUp,
         };
       }
@@ -1338,8 +1549,8 @@ export function formatPresetTelegramReply(
       );
 
       const html =
-        `📊 <b>DOANH THU THEO DỊCH VỤ VNPT (LŨY KẾ)</b>\n` +
-        `Tổng ${allSum.recordCount} hợp đồng • <b>${formatVnd(allSum.totalFeePreTax)}</b> trước thuế\n\n` +
+        `📊 <b>DOANH THU THEO DỊCH VỤ VNPT (ĐÃ XHĐ — LŨY KẾ)</b>\n` +
+        `Tổng ${allSum.billedCount} HĐ đã xuất hóa đơn • <b>${formatVnd(allSum.totalFeePreTax)}</b> trước thuế\n\n` +
         lines.join("\n");
       return { html, replyMarkup: followUp };
     }
@@ -1947,6 +2158,7 @@ export async function answerTelegramProjectQuestion(params: {
     const promptText =
       `Bạn là trợ lý số liệu VNPT trả lời tin nhắn trên Telegram. Hãy dựa DUY NHẤT vào JSON dữ liệu dự án dưới đây để trả lời chính xác câu hỏi của người dùng bằng tiếng Việt ngắn gọn, rõ ràng, trình bày đẹp (dùng bullet •, không bịa số).\n` +
       `Quy tắc bắt buộc:\n` +
+      `- Doanh thu kỳ (totalFeePreTax, totalServiceAfterTax) chỉ tính các hợp đồng ĐÃ XUẤT HÓA ĐƠN trong kỳ đó (đồng bộ 100% với báo cáo trên App); hợp đồng chưa xuất hóa đơn nằm ở unbilledCount/unbilledAfterTax.\n` +
       `- Nếu người dùng hỏi về một khách hàng / công ty cụ thể mà "hopDongKhopTuKhoa" rỗng, hãy trả lời rõ là hiện chưa tìm thấy hợp đồng nào của khách hàng đó trong dự án (${projectData.records.length} hồ sơ).\n` +
       `- Nếu hỏi số lượng/doanh thu theo tháng, hãy kiểm tra "tongHopThangHienTai", "tongHopKyDuocHoi" và "thongKeTheoTungThang".\n` +
       `- Định dạng số tiền kiểu Việt Nam (VD: 15.200.000đ).\n` +
