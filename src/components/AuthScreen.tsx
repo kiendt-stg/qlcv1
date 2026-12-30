@@ -169,8 +169,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setTab(next);
   };
 
+  const isCoarsePointer =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loginLoading) return;
     setErrorMsg('');
     onClearIdleLogoutMessage?.();
     const uname = loginUsername.trim().toLowerCase();
@@ -922,14 +928,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           id="auth-login-username"
                           type="text"
                           required
-                          autoFocus={!loginUsername}
+                          autoFocus={!isCoarsePointer && !loginUsername}
                           autoComplete="username"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          enterKeyHint="next"
                           value={loginUsername}
                           onChange={(e) => {
                             if (errorMsg) setErrorMsg('');
                             setLoginUsername(e.target.value);
                           }}
-                          onBlur={() => setLoginUsername((v) => v.trim())}
+                          onBlur={() =>
+                            setLoginUsername((v) => {
+                              const trimmed = v.trim();
+                              return trimmed === v ? v : trimmed;
+                            })
+                          }
                           placeholder="VD: nguyenvana"
                           className={inputClass}
                         />
@@ -958,16 +973,30 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                             id="auth-login-password"
                             type={showLoginPassword ? 'text' : 'password'}
                             required
-                            autoFocus={Boolean(loginUsername)}
+                            autoFocus={!isCoarsePointer && Boolean(loginUsername)}
                             autoComplete="current-password"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            enterKeyHint="go"
                             value={loginPassword}
                             onChange={(e) => {
                               if (errorMsg) setErrorMsg('');
                               setLoginPassword(e.target.value);
                             }}
-                            onKeyDown={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
-                            onKeyUp={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
-                            onBlur={() => setCapsLockOn(false)}
+                            onKeyDown={(e) => {
+                              if (!isCoarsePointer && typeof e.getModifierState === 'function') {
+                                setCapsLockOn(e.getModifierState('CapsLock'));
+                              }
+                            }}
+                            onKeyUp={(e) => {
+                              if (!isCoarsePointer && typeof e.getModifierState === 'function') {
+                                setCapsLockOn(e.getModifierState('CapsLock'));
+                              }
+                            }}
+                            onBlur={() => {
+                              if (!isCoarsePointer) setCapsLockOn(false);
+                            }}
                             placeholder="Nhập mật khẩu của bạn"
                             className={`${inputClass} pr-10`}
                           />
@@ -989,7 +1018,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                             )}
                           </button>
                         </div>
-                        {capsLockOn && (
+                        {!isCoarsePointer && capsLockOn && (
                           <p className="mt-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
                             Đang bật Caps Lock — kiểm tra chữ hoa/thường trước khi đăng nhập.
                           </p>
@@ -1017,7 +1046,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <button
                         type="submit"
                         disabled={loginLoading}
-                        className="w-full h-10 rounded-lg accent-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                        className="w-full h-10 rounded-lg accent-btn-primary text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer touch-manipulation"
                       >
                         <span>{loginLoading ? 'Đang xác thực...' : 'Đăng nhập hệ thống'}</span>
                         {!loginLoading && <ArrowRight className="w-4 h-4" />}

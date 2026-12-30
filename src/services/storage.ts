@@ -1258,27 +1258,36 @@ export async function fetchUserByUsername(username: string): Promise<UserAccount
   let userData: UserAccountData | null = null;
 
   if (db) {
-    try {
-      await ensureAuthSignedIn();
-      if (hasPendingWorkspaceMutations(uname)) {
-        const flushed = await flushPendingWorkspaceMutations(uname);
-        if (flushed.cloudSynced && flushed.data) {
-          return flushed.data;
+    for (let attempt = 0; attempt < 2 && !userData; attempt += 1) {
+      try {
+        await ensureAuthSignedIn();
+        if (hasPendingWorkspaceMutations(uname)) {
+          const flushed = await flushPendingWorkspaceMutations(uname);
+          if (flushed.cloudSynced && flushed.data) {
+            return flushed.data;
+          }
         }
+        const snap = await getDocFresh(getUserDocRef(uname));
+        if (snap.exists()) {
+          userData = snap.data() as UserAccountData;
+          const store = getLocalUsersStore();
+          store[uname] = {
+            ...(store[uname] || {}),
+            ...userData,
+            username: uname,
+          };
+          setLocalUsersStore(store);
+          break;
+        }
+        // Document genuinely does not exist in Firestore; no need to retry
+        break;
+      } catch (err) {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+        console.warn('Firestore login lookup fallback:', err);
       }
-      const snap = await getDocFresh(getUserDocRef(uname));
-      if (snap.exists()) {
-        userData = snap.data() as UserAccountData;
-        const store = getLocalUsersStore();
-        store[uname] = {
-          ...(store[uname] || {}),
-          ...userData,
-          username: uname,
-        };
-        setLocalUsersStore(store);
-      }
-    } catch (err) {
-      console.warn('Firestore login lookup fallback:', err);
     }
   }
 

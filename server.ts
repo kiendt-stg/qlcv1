@@ -32,6 +32,7 @@ import {
   summarizePeriodServer,
 } from "./serverTelegramProjectQa.ts";
 import {
+  MORNING_DIGEST_WINDOW_MINUTES,
   type TelegramContractDraftInput,
   buildCustomerReminderMessage,
   buildMorningDigestReply,
@@ -41,6 +42,7 @@ import {
   fetchCustomPresetsFromFirestore,
   fetchFullUserDocFromFirestore,
   fetchMorningDigestConfigFromFirestore,
+  fetchPairedTelegramChatsFromFirestore,
   fetchTelegramPollOffsetFromFirestore,
   formatTelegramQuoteReply,
   generateTelegramContractDocx,
@@ -49,12 +51,15 @@ import {
   matchReceiptToProjectRecords,
   parseCustomerCardWithGemini,
   parsePaymentOrInvoiceReceiptWithGemini,
+  releaseMorningDigestSlotInFirestore,
   saveCustomPresetsToFirestore,
   saveMorningDigestConfigToFirestore,
+  savePairedTelegramChatsToFirestore,
   transcribeTelegramVoiceWithGemini,
   updateRecordBillingOrPaymentInFirestore,
   upsertSavedCustomerInFirestore,
 } from "./serverTelegramFeatures.ts";
+import { buildCleanRawSourceZip } from "./serverSourceExporter.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -6661,6 +6666,7 @@ async function startServer() {
       authFailuresByKey.delete(rateKey);
       const isAdmin = uname === "admin" || String(doc.data.role || "").toLowerCase() === "admin";
       const issued = signAppSessionToken(uname, isAdmin);
+      maybeTriggerScheduledTelegramDigests(resolveAppPublicBaseUrl(req));
       res.json({
         ok: true,
         username: uname,
@@ -7052,6 +7058,55 @@ async function startServer() {
   const processedTelegramMsgKeys = new Set<string>();
   const linkFailuresByChat = new Map<string, number[]>();
   let customPresetsSyncedFromCloud = false;
+  let lastPairedChatsHydrateAt = 0;
+  let pairedChatsHydratePromise: Promise<void> | null = null;
+  let lastScheduledDigestWakeAt = 0;
+
+  async function ensurePairedChatsHydratedFromFirestore(force = false): Promise<void> {
+    const now = Date.now();
+    const needsFetch =
+      force ||
+      telegramState.pairedChats.length === 0 ||
+      now - lastPairedChatsHydrateAt > 3 * 60_000;
+    if (!needsFetch) return;
+    if (pairedChatsHydratePromise) {
+      await pairedChatsHydratePromise;
+      return;
+    }
+    pairedChatsHydratePromise = (async () => {
+      try {
+        const remoteChats = await fetchPairedTelegramChatsFromFirestore([
+          MORNING_DIGEST_DEFAULT_OWNER,
+          telegramState.activeOwnerUsername || "",
+        ]).catch(() => []);
+        lastPairedChatsHydrateAt = Date.now();
+        if (!remoteChats.length) return;
+        let changed = false;
+        for (const item of remoteChats) {
+          const existing = telegramState.pairedChats.find((c) => c.chatId === item.chatId);
+          if (!existing) {
+            telegramState.pairedChats.push({
+              chatId: item.chatId,
+              title: item.title,
+              username: item.username || "",
+              pairedAt: item.pairedAt,
+              ...(item.ownerUsername ? { ownerUsername: item.ownerUsername } : {}),
+            });
+            changed = true;
+          } else if (item.ownerUsername && !existing.ownerUsername) {
+            existing.ownerUsername = item.ownerUsername;
+            changed = true;
+          }
+        }
+        if (changed) {
+          saveTelegramState();
+        }
+      } finally {
+        pairedChatsHydratePromise = null;
+      }
+    })();
+    await pairedChatsHydratePromise;
+  }
 
   async function ensureCustomPresetsSyncedFromFirestore(): Promise<TelegramCustomPreset[]> {
     if (!customPresetsSyncedFromCloud) {
@@ -8160,6 +8215,9 @@ async function startServer() {
       await callTelegramApi(botToken, "answerCallbackQuery", {
         callback_query_id: cq.id,
       }).catch(() => undefined);
+      if (cqChatId && !isTelegramChatAuthorized(cqChatId)) {
+        await ensurePairedChatsHydratedFromFirestore(true);
+      }
       if (!cqChatId || !isTelegramChatAuthorized(cqChatId)) {
         return null;
       }
@@ -8490,6 +8548,9 @@ async function startServer() {
     const appBaseUrl = appBaseUrlHint || resolveAppPublicBaseUrl();
 
     if (cleanCmd === "/start" || cleanCmd === "/help") {
+      if (!isTelegramChatAuthorized(chatId)) {
+        await ensurePairedChatsHydratedFromFirestore(true);
+      }
       const authorized = isTelegramChatAuthorized(chatId);
       const helpMsg =
         `<b>Xin chào ${escapeTelegramHtml(senderName)}!</b>\n` +
@@ -8571,6 +8632,9 @@ async function startServer() {
         telegramState.pairedChats.push(pairedRecord);
       }
       saveTelegramState();
+      void savePairedTelegramChatsToFirestore(telegramState.pairedChats, "admin").catch(
+        () => undefined
+      );
 
       const openUrl = appBaseUrl ? `${appBaseUrl}/?tab=ai&aiTab=telegram` : "";
       await sendTelegramMessage(
@@ -8589,6 +8653,9 @@ async function startServer() {
       return null;
     }
 
+    if (!isTelegramChatAuthorized(chatId)) {
+      await ensurePairedChatsHydratedFromFirestore(true);
+    }
     if (!isTelegramChatAuthorized(chatId)) {
       if (!isGroupChat || cleanCmd.startsWith("/")) {
         await sendTelegramMessage(
@@ -10315,6 +10382,7 @@ async function startServer() {
         telegramState.activeOwnerUsername ||
         String(process.env.TELEGRAM_PROJECT_USER || "").trim().toLowerCase() ||
         MORNING_DIGEST_DEFAULT_OWNER;
+      await ensurePairedChatsHydratedFromFirestore();
       const cachedProject = activeOwner ? telegramState.workspaceCache?.[activeOwner] : undefined;
       const remoteDigest = await fetchMorningDigestConfigFromFirestore(
         MORNING_DIGEST_DEFAULT_OWNER
@@ -10323,6 +10391,7 @@ async function startServer() {
         telegramState.morningDigest = sanitizeMorningDigestConfig(remoteDigest);
       }
       const syncedCustomPresets = await ensureCustomPresetsSyncedFromFirestore();
+      maybeTriggerScheduledTelegramDigests(appBaseUrl);
 
       res.json({
         configured: true,
@@ -10381,8 +10450,9 @@ async function startServer() {
     const [hStr, mStr] = nowInfo.timeVN.split(":");
     const nowMinutes = (Number(hStr) || 0) * 60 + (Number(mStr) || 0);
     const targetMinutes = digestCfg.hourVN * 60 + digestCfg.minuteVN;
-    // Chỉ gửi trong cửa sổ 15 phút kể từ giờ hẹn (tránh khởi động container trễ giờ lại gửi bù)
-    return nowMinutes >= targetMinutes && nowMinutes < targetMinutes + 15;
+    const windowEndMinutes = Math.min(24 * 60, targetMinutes + MORNING_DIGEST_WINDOW_MINUTES);
+    // Cửa sổ 4 giờ kể từ giờ hẹn (đã chống trùng 1 lần/ngày/chat trên Firestore) để không bị lỡ khi server ngủ đông
+    return nowMinutes >= targetMinutes && nowMinutes < windowEndMinutes;
   }
 
   async function dispatchMorningDigestToChats(params: {
@@ -10425,6 +10495,9 @@ async function startServer() {
         return 0;
       }
 
+      // Auto-hydrate paired chats from Firestore so container restarts never drop recipients
+      await ensurePairedChatsHydratedFromFirestore(forceTestNow);
+
       const chatIds = new Set<string>();
       for (const pc of telegramState.pairedChats) {
         const pairedOwner = String(pc.ownerUsername || "").trim().toLowerCase();
@@ -10434,7 +10507,11 @@ async function startServer() {
       }
       for (const envId of getTelegramAllowedEnvChatIds()) chatIds.add(envId);
 
-      // Morning 8:00 AM daily briefing ONLY reports data for MORNING_DIGEST_DEFAULT_OWNER (kiendt.stg).
+      if (chatIds.size === 0) {
+        return 0;
+      }
+
+      // Morning daily briefing reports data for MORNING_DIGEST_DEFAULT_OWNER (kiendt.stg).
       // Other accounts are queried on-demand by Admin when explicitly called.
       const digestProjectData = await resolveProjectDataForTelegramChat("", digestTargetOwner);
       if (!digestProjectData) return 0;
@@ -10450,6 +10527,7 @@ async function startServer() {
           }
         }
 
+        let claimedInCloud = false;
         if (!forceTestNow) {
           const claimRes = await claimMorningDigestSlotInFirestore({
             username: digestTargetOwner,
@@ -10474,16 +10552,39 @@ async function startServer() {
             }
             continue;
           }
+          claimedInCloud = true;
           morningDigestSentMemory.add(memKey);
-          digestCfg.lastSentByChat[cid] = nowInfo.todayISO;
-          saveTelegramState();
         }
 
-        const digestReply = buildMorningDigestReply(digestProjectData, appBaseUrl);
-        await sendTelegramMessage(botToken, cid, digestReply.html, {
-          replyMarkup: digestReply.replyMarkup,
-        });
-        sentCount += 1;
+        try {
+          const digestReply = buildMorningDigestReply(digestProjectData, appBaseUrl);
+          await sendTelegramMessage(botToken, cid, digestReply.html, {
+            replyMarkup: digestReply.replyMarkup,
+          });
+          if (!forceTestNow) {
+            digestCfg.lastSentByChat[cid] = nowInfo.todayISO;
+            saveTelegramState();
+          }
+          sentCount += 1;
+        } catch (sendErr) {
+          console.warn(`[Telegram Morning Digest] Failed to send to chat ${cid}:`, sendErr);
+          if (!forceTestNow) {
+            morningDigestSentMemory.delete(memKey);
+            delete digestCfg.lastSentByChat[cid];
+            if (claimedInCloud) {
+              await releaseMorningDigestSlotInFirestore({
+                username: digestTargetOwner,
+                chatId: cid,
+                todayISO: nowInfo.todayISO,
+              }).catch(() => undefined);
+            }
+          }
+        }
+      }
+      if (sentCount > 0) {
+        console.log(
+          `[Telegram Morning Digest] Dispatched daily briefing to ${sentCount} chat(s) at ${nowInfo.timeVN} VN (${nowInfo.todayISO}).`
+        );
       }
       return sentCount;
     } finally {
@@ -10801,9 +10902,10 @@ async function startServer() {
       const isFriday = nowInfo.dayOfWeek === 5;
 
       const modesToSend: Array<"weekly" | "monthly" | "debt" | "chatbot"> = [];
+      const periodicWindowEnd = Math.min(24 * 60, targetMins + 180);
       if (forceType) {
         modesToSend.push(forceType);
-      } else if (nowMins >= targetMins && nowMins < targetMins + 30) {
+      } else if (nowMins >= targetMins && nowMins < periodicWindowEnd) {
         if (cfg.weeklyEnabled && isFriday && cfg.lastWeeklySentKey !== nowInfo.todayISO) {
           modesToSend.push("weekly");
         }
@@ -10813,6 +10915,8 @@ async function startServer() {
       }
 
       if (modesToSend.length === 0) return { sentCount: 0, previewText: "" };
+
+      await ensurePairedChatsHydratedFromFirestore(Boolean(forceType));
 
       const chatIds = new Set<string>();
       for (const pc of telegramState.pairedChats) {
@@ -10861,6 +10965,26 @@ async function startServer() {
     } finally {
       if (!forceType) isDispatchingPeriodicReport = false;
     }
+  }
+
+  function maybeTriggerScheduledTelegramDigests(appBaseUrlHint?: string) {
+    const botToken = getTelegramBotToken();
+    if (!botToken) return;
+    const now = Date.now();
+    if (now - lastScheduledDigestWakeAt < 45_000) return;
+    lastScheduledDigestWakeAt = now;
+    void (async () => {
+      try {
+        await dispatchMorningDigestToChats({
+          botToken,
+          appBaseUrl: appBaseUrlHint,
+          forceTestNow: false,
+        });
+        await dispatchPeriodicReportsToChats({ botToken });
+      } catch {
+        // Non-fatal; retried on next tick/request
+      }
+    })();
   }
 
   app.post("/api/telegram/periodic-report-config", async (req, res) => {
@@ -11421,6 +11545,9 @@ async function startServer() {
     const chatId = String(req.params.chatId || "").trim();
     telegramState.pairedChats = telegramState.pairedChats.filter((c) => c.chatId !== chatId);
     saveTelegramState();
+    void savePairedTelegramChatsToFirestore(telegramState.pairedChats, "admin").catch(
+      () => undefined
+    );
     res.json({ pairedChats: telegramState.pairedChats });
   });
 
@@ -11789,9 +11916,32 @@ async function startServer() {
 
     res.status(200).json({ ok: true });
     const update = req.body as TelegramUpdate;
-    void processTelegramUpdate(botToken, update, resolveAppPublicBaseUrl(req)).catch((err) => {
+    const webhookAppBaseUrl = resolveAppPublicBaseUrl(req);
+    maybeTriggerScheduledTelegramDigests(webhookAppBaseUrl);
+    void processTelegramUpdate(botToken, update, webhookAppBaseUrl).catch((err) => {
       console.warn("[Telegram] Webhook async processing error:", err);
     });
+  });
+
+  app.post("/api/export-clean-source", (req, res) => {
+    const session = requireAppSession(req, res);
+    if (!session) return;
+    try {
+      const { keepAuthorCredit } = (req.body || {}) as { keepAuthorCredit?: boolean };
+      const result = buildCleanRawSourceZip(__dirname, {
+        keepAuthorCredit: Boolean(keepAuthorCredit),
+      });
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="${result.fileName}"`);
+      res.setHeader("X-Export-File-Count", String(result.fileCount));
+      res.setHeader("X-Export-Sanitized", "true");
+      res.setHeader("Cache-Control", "no-store");
+      res.status(200).send(result.zipBuffer);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : "Không thể đóng gói mã nguồn thô để chia sẻ.";
+      res.status(500).json({ error: msg });
+    }
   });
 
   const distDir = path.resolve(__dirname, "dist");
@@ -11996,16 +12146,23 @@ async function startServer() {
     }, 5000);
   };
 
+  const runScheduledTelegramDigestOnce = async () => {
+    try {
+      const botToken = getTelegramBotToken();
+      if (botToken) {
+        await ensurePairedChatsHydratedFromFirestore();
+        await dispatchMorningDigestToChats({ botToken, forceTestNow: false });
+        await dispatchPeriodicReportsToChats({ botToken });
+      }
+    } catch {
+      // Non-fatal; retry next minute
+    }
+  };
+
   const scheduleMorningDigestCheck = () => {
     setTimeout(async () => {
       try {
-        const botToken = getTelegramBotToken();
-        if (botToken) {
-          await dispatchMorningDigestToChats({ botToken, forceTestNow: false });
-          await dispatchPeriodicReportsToChats({ botToken });
-        }
-      } catch {
-        // Non-fatal; retry next minute
+        await runScheduledTelegramDigestOnce();
       } finally {
         scheduleMorningDigestCheck();
       }
@@ -12019,8 +12176,10 @@ async function startServer() {
         scheduleTelegramPoll();
       }, 2500);
       setTimeout(() => {
-        scheduleMorningDigestCheck();
-      }, 10_000);
+        void runScheduledTelegramDigestOnce().finally(() => {
+          scheduleMorningDigestCheck();
+        });
+      }, 3000);
     }
   });
 }

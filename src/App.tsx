@@ -1003,6 +1003,7 @@ export default function App() {
   const missedRemoteSnapshotRef = useRef(false);
   const lastAutoSyncAtRef = useRef(0);
   const lastActivityAtRef = useRef(Date.now());
+  const manualLoginStartedRef = useRef(false);
   const lastSttTapRef = useRef<{ id: string; time: number } | null>(null);
   const lastContractDateHeaderTapRef = useRef(0);
   const tableScrollRef = useRef<HTMLDivElement>(null);
@@ -1432,6 +1433,7 @@ export default function App() {
     setMustChangePassword(false);
     setForcePasswordReason('');
     setCurrentSessionStartedAt(null);
+    lastActivityAtRef.current = 0;
     safeStorage.removeItem(SESSION_STORAGE_KEY);
     safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
     if (notice) {
@@ -1825,6 +1827,20 @@ export default function App() {
       const uname = userData.username.trim().toLowerCase();
       const adminFlag = uname === 'admin' || userData.role === 'admin';
       const nowIso = new Date().toISOString();
+
+      // Stamp fresh activity & session BEFORE setActiveUsername so the idle-logout effect
+      // never reads a stale timestamp (>1h old on mobile sleep/resume) and kicks the user out on 1st login.
+      manualLoginStartedRef.current = true;
+      const activityNowMs = Date.now();
+      lastActivityAtRef.current = activityNowMs;
+      safeStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(activityNowMs));
+      safeStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify({ username: uname, displayName: userData.displayName || uname })
+      );
+      setIsRestoringSession(false);
+      setIdleLogoutNotice('');
+
       const prof = createDefaultProfile({
         displayName: userData.displayName || uname,
         employeeCode: userData.employeeCode || '',
@@ -1905,9 +1921,9 @@ export default function App() {
       setSelectedPeriod('ALL');
       setIdleLogoutNotice('');
 
-      const activityNowMs = Date.now();
-      lastActivityAtRef.current = activityNowMs;
-      safeStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(activityNowMs));
+      const refreshedNowMs = Date.now();
+      lastActivityAtRef.current = refreshedNowMs;
+      safeStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(refreshedNowMs));
       safeStorage.setItem(
         SESSION_STORAGE_KEY,
         JSON.stringify({ username: uname, displayName: userData.displayName || uname })
@@ -1951,13 +1967,22 @@ export default function App() {
       try {
         await ensureDefaultAdminAccount();
         await ensureAuthSignedIn();
+        if (manualLoginStartedRef.current) return;
+
         const rawSession = safeStorage.getItem(SESSION_STORAGE_KEY);
-        if (!rawSession) return;
+        if (!rawSession) {
+          // Clear any leftover stale activity timestamp so a subsequent manual login never triggers idle logout
+          lastActivityAtRef.current = 0;
+          safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+          return;
+        }
 
         const rawLastAct = safeStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
         if (rawLastAct) {
           const lastActMs = Number(rawLastAct);
           if (Number.isFinite(lastActMs) && Date.now() - lastActMs >= IDLE_LOGOUT_TIMEOUT_MS) {
+            if (manualLoginStartedRef.current) return;
+            lastActivityAtRef.current = 0;
             safeStorage.removeItem(SESSION_STORAGE_KEY);
             safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
             setIdleLogoutNotice(
@@ -1974,6 +1999,8 @@ export default function App() {
             .toLowerCase();
           if (!uname) return;
           const userData = await fetchUserByUsername(uname);
+          if (manualLoginStartedRef.current) return;
+
           const adminCooldownExpired =
             uname === 'admin' &&
             Boolean(userData?.isLocked) &&
@@ -1983,6 +2010,8 @@ export default function App() {
           if (userData && !userData.deletedAt && (!userData.isLocked || adminCooldownExpired)) {
             await enterWorkspace(userData);
           } else {
+            if (manualLoginStartedRef.current) return;
+            lastActivityAtRef.current = 0;
             safeStorage.removeItem(SESSION_STORAGE_KEY);
             safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
             if (userData?.isLocked && !adminCooldownExpired) {
@@ -1992,6 +2021,8 @@ export default function App() {
             }
           }
         } catch {
+          if (manualLoginStartedRef.current) return;
+          lastActivityAtRef.current = 0;
           safeStorage.removeItem(SESSION_STORAGE_KEY);
           safeStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
         }

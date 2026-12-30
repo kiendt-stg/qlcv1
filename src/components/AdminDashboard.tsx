@@ -4,6 +4,7 @@ import {
   BarChart3,
   Check,
   Clock,
+  Code2,
   Copy,
   DatabaseBackup,
   Download,
@@ -11,6 +12,7 @@ import {
   FileSpreadsheet,
   History,
   KeyRound,
+  Loader2,
   Lock,
   MessageSquare,
   Pencil,
@@ -70,6 +72,7 @@ import {
 } from '../utils/formatters';
 import { AdminPortalTab } from './LeftSidebarDrawer';
 import { AiTelegramBotPanel } from './AiTelegramBotPanel';
+import { downloadCleanSourceCodeZip } from '../utils/telegramBotApi';
 
 const AUDIT_CATEGORY_META: Record<
   AuditActionCategory,
@@ -1005,6 +1008,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     showToast(`Đã xuất sao lưu JSON toàn hệ thống (${members.length} tài khoản).`, 'success');
   };
 
+  const [exportingCleanSource, setExportingCleanSource] = useState(false);
+  const handleExportCleanSourceZip = async () => {
+    setExportingCleanSource(true);
+    try {
+      const res = await downloadCleanSourceCodeZip({ keepAuthorCredit: false });
+      showToast(
+        `Đã tải mã nguồn thô sạch: ${res.fileName} (${res.fileCount} tệp · ${res.sizeKb} KB — đã xóa sạch dữ liệu & cấu hình cá nhân).`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể xuất mã nguồn thô.',
+        'error'
+      );
+    } finally {
+      setExportingCleanSource(false);
+    }
+  };
+
   const handleExportTeamAlertsExcel = () => {
     if (teamAlertsData.currentRows.length === 0) {
       showToast('Không có dữ liệu cảnh báo nào để xuất Excel.', 'warning');
@@ -1314,7 +1336,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={exportingCleanSource}
+              onClick={() => void handleExportCleanSourceZip()}
+              className="h-8 px-3 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer interactive-tile disabled:opacity-60"
+            >
+              {exportingCleanSource ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Code2 className="w-3.5 h-3.5" />
+              )}
+              <span>{exportingCleanSource ? 'Đang đóng gói...' : 'Xuất mã nguồn thô (.ZIP)'}</span>
+            </button>
             <button
               type="button"
               onClick={handleExportAllBackupJson}

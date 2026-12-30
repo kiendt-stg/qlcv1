@@ -716,3 +716,41 @@ export async function updateTelegramPeriodicReportConfig(params: {
     previewText: String(data.previewText || ''),
   };
 }
+
+export async function downloadCleanSourceCodeZip(options?: {
+  keepAuthorCredit?: boolean;
+}): Promise<{ fileName: string; fileCount: number; sizeKb: number }> {
+  const resp = await fetch('/api/export-clean-source', {
+    method: 'POST',
+    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      keepAuthorCredit: Boolean(options?.keepAuthorCredit),
+    }),
+  });
+  if (!resp.ok) {
+    const errData = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(
+      errData.error || 'Không thể tải gói mã nguồn thô. Vui lòng đăng nhập lại và thử lại.'
+    );
+  }
+  const blob = await resp.blob();
+  const disposition = resp.headers.get('Content-Disposition') || '';
+  const nameMatch = disposition.match(/filename="?([^"]+)"?/i);
+  const fileName =
+    nameMatch?.[1] || `VNPT_RawSource_Clean_${new Date().toISOString().slice(0, 10)}.zip`;
+  const fileCount = Number(resp.headers.get('X-Export-File-Count') || 0);
+  const sizeKb = Math.max(1, Math.round(blob.size / 1024));
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 15_000);
+
+  return { fileName, fileCount, sizeKb };
+}
+

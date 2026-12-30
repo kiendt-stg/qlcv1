@@ -4,16 +4,19 @@ import {
   ArchiveRestore,
   CheckCircle2,
   Clock,
+  Code2,
   DatabaseBackup,
   Download,
   Loader2,
   Plus,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { safeStorage } from '../services/storage';
 import { ContractRecord, SavedCustomerEntry, ToastType } from '../types';
+import { downloadCleanSourceCodeZip } from '../utils/telegramBotApi';
 
 export interface WorkspaceBackupPayload {
   version: number;
@@ -173,6 +176,8 @@ export const BackupSnapshotModal: React.FC<BackupSnapshotModalProps> = ({
   } | null>(null);
   const [restoreMode, setRestoreMode] = useState<BackupRestoreMode>('merge');
   const [isRestoring, setIsRestoring] = useState(false);
+  const [isExportingSource, setIsExportingSource] = useState(false);
+  const [keepAuthorCredit, setKeepAuthorCredit] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -256,6 +261,24 @@ export const BackupSnapshotModal: React.FC<BackupSnapshotModalProps> = ({
     document.body.removeChild(a);
     window.setTimeout(() => URL.revokeObjectURL(url), 15000);
     showToast(`Đã tải file sao lưu an toàn: ${fileName}`, 'success');
+  };
+
+  const handleExportCleanSourceCode = async () => {
+    setIsExportingSource(true);
+    try {
+      const res = await downloadCleanSourceCodeZip({ keepAuthorCredit });
+      showToast(
+        `Đã xuất mã nguồn thô sạch: ${res.fileName} (${res.fileCount} tệp · ${res.sizeKb} KB, không kèm dữ liệu đã nhập).`,
+        'success'
+      );
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error ? err.message : 'Không thể xuất gói mã nguồn thô.',
+        'error'
+      );
+    } finally {
+      setIsExportingSource(false);
+    }
   };
 
   const handleDeleteSnapshot = (id: string) => {
@@ -387,6 +410,44 @@ export const BackupSnapshotModal: React.FC<BackupSnapshotModalProps> = ({
                 className="hidden"
               />
             </div>
+          </div>
+
+          {/* Export Sanitized Raw Source Code (Idea Sharing) */}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="space-y-0.5">
+                <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                  <Code2 className="w-4 h-4 text-emerald-700" />
+                  <span>Xuất mã nguồn thô (.ZIP) để chia sẻ ý tưởng</span>
+                </div>
+                <p className="text-[11px] text-emerald-900/80 leading-relaxed">
+                  Tự động gỡ bỏ 100% dữ liệu hợp đồng/khách hàng, cấu hình Firebase thật, số tài khoản ngân hàng, SĐT, khóa API và chuyển sang chế độ Demo cục bộ.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isExportingSource}
+                onClick={() => void handleExportCleanSourceCode()}
+                className="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                {isExportingSource ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>{isExportingSource ? 'Đang đóng gói...' : 'Tải mã nguồn thô (.ZIP)'}</span>
+              </button>
+            </div>
+            <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={keepAuthorCredit}
+                onChange={(e) => setKeepAuthorCredit(e.target.checked)}
+                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>Giữ tên tác giả trong phần Giới thiệu (vẫn ẩn toàn bộ dữ liệu, DB, STK &amp; SĐT)</span>
+            </label>
           </div>
 
           {/* Pending Restore Confirmation Box */}

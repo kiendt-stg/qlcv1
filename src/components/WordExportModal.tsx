@@ -24,6 +24,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Stamp,
   Star,
   Trash2,
   X,
@@ -112,6 +113,7 @@ import {
   isPdfBinary,
 } from '../utils/pdfOverlayTemplate';
 import { PdfOverlayCanvas } from './PdfOverlayCanvas';
+import { sendDocxBlobToScanSign } from '../utils/scanSignBridge';
 
 const TEMPLATE_LABELS: Record<
   WordTemplateKind,
@@ -320,6 +322,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   );
   const [exporting, setExporting] = useState(false);
   const [exportingZip, setExportingZip] = useState(false);
+  const [sendingScanSign, setSendingScanSign] = useState(false);
   const [savingLegal, setSavingLegal] = useState(false);
   const [taxLookingUp, setTaxLookingUp] = useState(false);
 
@@ -1302,6 +1305,103 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     }
   };
 
+  const buildCurrentContractDocxArtifact = async (): Promise<{
+    blob: Blob;
+    fileName: string;
+    templateLabel: string;
+  }> => {
+    if (selectedCustomTemplate) {
+      const stored = await getWordTemplateBinary(selectedCustomTemplate.id, targetUsername);
+      if (!stored) {
+        throw new Error(
+          'Không tìm thấy dữ liệu file mẫu đã tải lên. Vui lòng chọn lại hoặc tải lại file mẫu.'
+        );
+      }
+      if (
+        selectedCustomTemplate.templateFormat === 'PDF_OVERLAY' ||
+        isPdfBinary(stored.binary)
+      ) {
+        const extracted = await extractPdfOverlayDocument(stored.binary.slice(0));
+        const mergeData = buildWordMergeData(
+          activeRecord,
+          targetProfile,
+          targetUsername,
+          formValues,
+          customMergeVars
+        );
+        const { blob } = await exportDocxFromPdfOverlay(
+          extracted.pages,
+          selectedCustomTemplate.pdfOverlayFields || [],
+          mergeData
+        );
+        return {
+          blob,
+          fileName: buildGeneratedDocxFileName(
+            formValues.documentDateISO || activeRecord.contractDate,
+            formValues.customerName || activeRecord.customerName,
+            formValues.templateKind
+          ),
+          templateLabel: selectedCustomTemplate.name,
+        };
+      }
+      const { mergeCustomDocxTemplate } = await import('../utils/customDocxMerge');
+      const { blob, fileName } = await mergeCustomDocxTemplate(
+        stored.binary,
+        activeRecord,
+        targetProfile,
+        targetUsername,
+        formValues,
+        selectedCustomTemplate.name,
+        customMergeVars
+      );
+      return {
+        blob,
+        fileName,
+        templateLabel: selectedCustomTemplate.name,
+      };
+    }
+
+    const { generateVnptWordBlob } = await import('../utils/docxExport');
+    const { blob, fileName } = await generateVnptWordBlob(
+      activeRecord,
+      targetProfile,
+      targetUsername,
+      formValues
+    );
+    return {
+      blob,
+      fileName,
+      templateLabel: 'Mẫu hệ thống VNPT',
+    };
+  };
+
+  const handleSendToScanSign = async () => {
+    if (sendingScanSign || exporting) return;
+    setSendingScanSign(true);
+    try {
+      const artifact = await buildCurrentContractDocxArtifact();
+      const result = await sendDocxBlobToScanSign({
+        blob: artifact.blob,
+        sourceFileName: artifact.fileName,
+        autoPreset: 'color-ink-bw-doc',
+      });
+      if (result.ok) {
+        showToast(result.message, 'success');
+      } else {
+        showToast(result.message, 'error');
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Không thể chuyển hợp đồng sang ScanSign PDF Studio. Vui lòng mở app ScanSign PDF Studio (start-app.bat).',
+        'error'
+      );
+    } finally {
+      setSendingScanSign(false);
+    }
+  };
+
   const handleDownloadDocx = async () => {
     if (exporting) return;
     setExporting(true);
@@ -1938,7 +2038,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={exporting || exportingZip}
+                  disabled={exporting || exportingZip || sendingScanSign}
                   onClick={() => void handleDownloadDocx()}
                   className="h-8 px-3 rounded-md btn-primary-vnpt text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
@@ -1948,6 +2048,20 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                     <Download className="w-3.5 h-3.5" />
                   )}
                   <span>Xuất &amp; Lưu .DOCX</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={sendingScanSign || exporting || exportingZip}
+                  onClick={() => void handleSendToScanSign()}
+                  title="Chuyển nội dung hợp đồng trực tiếp sang ứng dụng ScanSign PDF Studio (start-app.bat) để scan & đóng dấu"
+                  className="h-8 px-2.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition"
+                >
+                  {sendingScanSign ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Stamp className="w-3.5 h-3.5" />
+                  )}
+                  <span>{sendingScanSign ? 'Đang chuyển...' : 'Chuyển sang Scan & Đóng dấu'}</span>
                 </button>
               </>
             )}
@@ -2562,12 +2676,26 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                           <>
                             <button
                               type="button"
-                              disabled={exporting}
+                              disabled={exporting || sendingScanSign}
                               onClick={() => void handleDownloadDocx()}
                               className="h-6 px-2.5 rounded-md bg-[#005aab] hover:bg-[#004687] text-white text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60 transition"
                             >
                               <Download className="w-3 h-3" />
                               <span>Xuất Word ngay</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={sendingScanSign || exporting}
+                              onClick={() => void handleSendToScanSign()}
+                              title="Chuyển hợp đồng sang ScanSign PDF Studio (start-app.bat)"
+                              className="h-6 px-2.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60 transition"
+                            >
+                              {sendingScanSign ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Stamp className="w-3 h-3" />
+                              )}
+                              <span>{sendingScanSign ? 'Đang chuyển...' : 'Chuyển sang Scan & Đóng dấu'}</span>
                             </button>
                             <button
                               type="button"

@@ -9,6 +9,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Stamp,
   X,
   ZoomIn,
   ZoomOut,
@@ -21,6 +22,7 @@ import {
 } from '../utils/generatedContractStore';
 import { CustomWordDocKind } from '../utils/wordTemplateStore';
 import { WordExportFormValues, WordTemplateKind } from '../utils/docxExport';
+import { sendDocxBlobToScanSign } from '../utils/scanSignBridge';
 
 export interface ContractPreviewTarget {
   title: string;
@@ -131,6 +133,7 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
   const [currentBlob, setCurrentBlob] = useState<Blob | null>(null);
   const [currentFileName, setCurrentFileName] = useState('');
   const [sourceBadge, setSourceBadge] = useState<'SAVED' | 'LIVE'>('SAVED');
+  const [sendingScanSign, setSendingScanSign] = useState(false);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -309,6 +312,36 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
     showToast(`Đã tải xuống: ${name}`, 'success');
   };
 
+  const handleSendToScanSign = async () => {
+    if (!currentBlob) {
+      showToast('Tài liệu đang tải, vui lòng chờ trong giây lát.', 'info');
+      return;
+    }
+    if (sendingScanSign) return;
+    setSendingScanSign(true);
+    try {
+      const result = await sendDocxBlobToScanSign({
+        blob: currentBlob,
+        sourceFileName: currentFileName || `${target.title || 'HopDong'}.pdf`,
+        autoPreset: 'color-ink-bw-doc',
+      });
+      if (result.ok) {
+        showToast(result.message, 'success');
+      } else {
+        showToast(result.message, 'error');
+      }
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Không thể chuyển hợp đồng sang ScanSign PDF Studio. Vui lòng mở app ScanSign PDF Studio (start-app.bat).',
+        'error'
+      );
+    } finally {
+      setSendingScanSign(false);
+    }
+  };
+
   const displayService =
     target.serviceLabel ||
     (target.record ? parseRecordServices(target.record).join(', ') : '') ||
@@ -411,6 +444,21 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
             >
               <Download className="w-3.5 h-3.5" />
               <span>Tải về .DOCX</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={loading || !currentBlob || sendingScanSign}
+              onClick={() => void handleSendToScanSign()}
+              title="Chuyển hợp đồng trực tiếp sang ứng dụng ScanSign PDF Studio (start-app.bat) để scan & đóng dấu"
+              className="h-8 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-xs transition"
+            >
+              {sendingScanSign ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Stamp className="w-3.5 h-3.5" />
+              )}
+              <span>{sendingScanSign ? 'Đang chuyển...' : 'Chuyển sang Scan & Đóng dấu'}</span>
             </button>
 
             <button

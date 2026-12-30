@@ -730,6 +730,88 @@ export async function saveMorningDigestConfigToFirestore(
   return null;
 }
 
+export interface TelegramPairedChatCloudEntry {
+  chatId: string;
+  title: string;
+  username?: string;
+  pairedAt: string;
+  ownerUsername?: string;
+}
+
+function sanitizePairedTelegramChatsList(raw: unknown): TelegramPairedChatCloudEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const byId = new Map<string, TelegramPairedChatCloudEntry>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const chatId = String(rec.chatId || "").trim();
+    if (!/^-?\d{3,24}$/.test(chatId)) continue;
+    const ownerRaw = String(rec.ownerUsername || "").trim().toLowerCase();
+    const ownerUsername = /^[a-z0-9._-]{1,64}$/.test(ownerRaw) ? ownerRaw : "";
+    byId.set(chatId, {
+      chatId,
+      title: String(rec.title || `Chat ${chatId}`).trim().slice(0, 120),
+      ...(String(rec.username || "").trim()
+        ? { username: String(rec.username || "").trim().slice(0, 80) }
+        : {}),
+      pairedAt: String(rec.pairedAt || new Date().toISOString()).trim(),
+      ...(ownerUsername ? { ownerUsername } : {}),
+    });
+  }
+  return Array.from(byId.values()).slice(0, 50);
+}
+
+export async function fetchPairedTelegramChatsFromFirestore(
+  extraUsernames: string[] = []
+): Promise<TelegramPairedChatCloudEntry[]> {
+  const targets = Array.from(
+    new Set(
+      ["admin", ...extraUsernames]
+        .map((u) => String(u || "").trim().toLowerCase())
+        .filter((u) => /^[a-z0-9._-]{1,64}$/.test(u))
+    )
+  );
+  const merged = new Map<string, TelegramPairedChatCloudEntry>();
+  for (const uname of targets) {
+    const loaded = await fetchFullUserDocFromFirestore(uname).catch(() => null);
+    if (!loaded) continue;
+    const list = sanitizePairedTelegramChatsList(loaded.data.pairedTelegramChats);
+    for (const chat of list) {
+      if (!merged.has(chat.chatId)) {
+        merged.set(chat.chatId, chat);
+      } else {
+        const existing = merged.get(chat.chatId)!;
+        if (!existing.ownerUsername && chat.ownerUsername) {
+          merged.set(chat.chatId, { ...existing, ownerUsername: chat.ownerUsername });
+        }
+      }
+    }
+  }
+  return Array.from(merged.values()).slice(0, 50);
+}
+
+export async function savePairedTelegramChatsToFirestore(
+  chats: TelegramPairedChatCloudEntry[],
+  username = "admin"
+): Promise<boolean> {
+  const cleanUser = String(username || "admin").trim().toLowerCase();
+  const normalized = sanitizePairedTelegramChatsList(chats);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const loaded = await fetchFullUserDocFromFirestore(cleanUser).catch(() => null);
+    if (!loaded) return false;
+    const res = await patchUserFieldsToFirestore(
+      cleanUser,
+      { pairedTelegramChats: normalized },
+      loaded.updateTime
+    );
+    if (res.conflict) continue;
+    return res.ok;
+  }
+  return false;
+}
+
+export const MORNING_DIGEST_WINDOW_MINUTES = 240;
+
 export async function claimMorningDigestSlotInFirestore(params: {
   username: string;
   chatId: string;
@@ -745,7 +827,7 @@ export async function claimMorningDigestSlotInFirestore(params: {
   const { username, chatId, todayISO, dayOfWeek, timeVN, fallbackConfig } = params;
   const fallback = sanitizeMorningDigestCloudConfig(fallbackConfig);
 
-  // Strict Monday - Friday (1..5) check
+  // Chỉ chạy Thứ 2 đến Thứ 6 (dayOfWeek: 1..5; nghỉ Thứ 7 = 6 và Chủ nhật = 0)
   if (dayOfWeek < 1 || dayOfWeek > 5) {
     return { claimed: false, config: fallback, reason: "weekend_skipped" };
   }
@@ -769,7 +851,8 @@ export async function claimMorningDigestSlotInFirestore(params: {
     const [hStr, mStr] = timeVN.split(":");
     const nowMinutes = (Number(hStr) || 0) * 60 + (Number(mStr) || 0);
     const targetMinutes = remoteCfg.hourVN * 60 + remoteCfg.minuteVN;
-    if (nowMinutes < targetMinutes || nowMinutes >= targetMinutes + 15) {
+    const windowEndMinutes = Math.min(24 * 60, targetMinutes + MORNING_DIGEST_WINDOW_MINUTES);
+    if (nowMinutes < targetMinutes || nowMinutes >= windowEndMinutes) {
       return { claimed: false, config: remoteCfg, reason: "outside_window" };
     }
 
@@ -800,6 +883,38 @@ export async function claimMorningDigestSlotInFirestore(params: {
   }
 
   return { claimed: false, config: fallback, reason: "conflict_lost" };
+}
+
+export async function releaseMorningDigestSlotInFirestore(params: {
+  username: string;
+  chatId: string;
+  todayISO: string;
+}): Promise<boolean> {
+  const { username, chatId, todayISO } = params;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const loaded = await fetchFullUserDocFromFirestore(username).catch(() => null);
+    if (!loaded) return false;
+    const remoteRaw =
+      loaded.data.telegramMorningDigest && typeof loaded.data.telegramMorningDigest === "object"
+        ? (loaded.data.telegramMorningDigest as Partial<TelegramMorningDigestCloudConfig>)
+        : {};
+    const remoteCfg = sanitizeMorningDigestCloudConfig(remoteRaw);
+    if (remoteCfg.lastSentByChat[chatId] !== todayISO) return true;
+    const nextLastSent = { ...remoteCfg.lastSentByChat };
+    delete nextLastSent[chatId];
+    const nextCfg = sanitizeMorningDigestCloudConfig({
+      ...remoteCfg,
+      lastSentByChat: nextLastSent,
+    });
+    const res = await patchUserFieldsToFirestore(
+      username,
+      { telegramMorningDigest: nextCfg },
+      loaded.updateTime
+    );
+    if (res.conflict) continue;
+    return res.ok;
+  }
+  return false;
 }
 
 export interface TelegramPollLockState {

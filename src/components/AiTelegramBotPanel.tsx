@@ -1844,10 +1844,10 @@ export const AiTelegramBotPanel: React.FC<AiTelegramBotPanelProps> = ({
               </div>
               <div>
                 <h4 className="text-xs font-bold text-slate-900">
-                  Bản tin nhắc việc tự động buổi sáng (08:00 · tài khoản @kiendt.stg)
+                  Bản tin nhắc việc tự động buổi sáng (08:00 Thứ 2 – Thứ 6 · tài khoản @kiendt.stg)
                 </h4>
                 <p className="text-[11px] text-slate-500">
-                  Chỉ tự động thông báo dữ liệu của tài khoản <strong>@kiendt.stg</strong> lúc 08:00 mỗi ngày. Các tài khoản khác Admin gọi trực tiếp khi cần tra cứu.
+                  Chỉ tự động thông báo dữ liệu của tài khoản <strong>@kiendt.stg</strong> lúc 08:00 từ Thứ 2 đến Thứ 6 (không gửi Thứ 7, Chủ nhật). Các tài khoản khác Admin gọi trực tiếp khi cần tra cứu.
                 </p>
               </div>
             </div>
