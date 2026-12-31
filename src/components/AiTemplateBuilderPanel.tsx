@@ -41,6 +41,8 @@ import {
 import {
   DocxApprovedAutoTag,
   DocxExtractedSlot,
+  DocxPaperSizeMode,
+  applyDocxA4PageSetup,
   applyDocxAutoTags,
   applyDocxFontOverride,
   extractDocxTaggableSlots,
@@ -48,6 +50,7 @@ import {
   getSampleWordMergePreviewMap,
   inspectDocxTemplate,
   prepareDocxForInteractivePreview,
+  sanitizeRenderedDocxLayout,
 } from '../utils/customDocxMerge';
 import {
   CustomWordDocKind,
@@ -66,6 +69,14 @@ import {
   isPdfBinary,
 } from '../utils/pdfOverlayTemplate';
 import { PdfOverlayCanvas } from './PdfOverlayCanvas';
+import {
+  computeRemainingOriginalPageIndices,
+  removePagesFromDocxBlob,
+} from '../utils/docxPageRemover';
+import {
+  ContractPageActionMenu,
+  ContractPageContextMenuState,
+} from './ContractPageActionMenu';
 
 const ACCEPTED_TEMPLATE_FILES =
   '.docx,.doc,.pdf,.txt,.md,.html,.htm,.rtf,.xlsx,.xls,.csv,image/*,.jpg,.jpeg,.png,.webp,.heic,.heif';
@@ -380,6 +391,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [wordPreviewRendering, setWordPreviewRendering] = useState(false);
   const [wordPreviewError, setWordPreviewError] = useState('');
   const [renderedPageCount, setRenderedPageCount] = useState(0);
+  const [originalRenderedPageCount, setOriginalRenderedPageCount] = useState(0);
+  const [excludedPageIndices, setExcludedPageIndices] = useState<number[]>([]);
+  const [pageContextMenu, setPageContextMenu] =
+    useState<ContractPageContextMenuState | null>(null);
   const [activePageNumber, setActivePageNumber] = useState(1);
   const [pageTagCounts, setPageTagCounts] = useState<Record<number, number>>({});
   const [slotPageMap, setSlotPageMap] = useState<Record<string, number>>({});
@@ -388,10 +403,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const [inlineFullscreen, setInlineFullscreen] = useState(false);
   const isEffectiveFullscreen = controlledFullscreen ?? inlineFullscreen;
   const [showMetaDetails, setShowMetaDetails] = useState(!isModal);
-  const [wordZoomMode, setWordZoomMode] = useState<'FIT' | '0.9' | '1' | '1.15'>('FIT');
+  const [wordZoomMode, setWordZoomMode] = useState<'FIT' | '0.75' | '0.9' | '1' | '1.15'>('FIT');
   const [autoFitZoom, setAutoFitZoom] = useState(1);
   const [docFontFamily, setDocFontFamily] = useState<string>('ORIGINAL');
   const [docFontSizePt, setDocFontSizePt] = useState<number>(0);
+  const [docPaperSize, setDocPaperSize] = useState<DocxPaperSizeMode>('A4_PORTRAIT');
 
   const [floatingPicker, setFloatingPicker] = useState<WordFloatingPickerState | null>(null);
   const [pickerSearch, setPickerSearch] = useState('');
@@ -534,6 +550,10 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     setPdfFields([]);
     setSelectedPdfFieldId(null);
     setWordPreviewError('');
+    setExcludedPageIndices([]);
+    setOriginalRenderedPageCount(0);
+    setPageContextMenu(null);
+    setDocPaperSize('A4_PORTRAIT');
     setActivePageNumber(1);
     setPageTagCounts({});
     setSlotPageMap({});
@@ -1112,9 +1132,21 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const deletedSlotIdSet = useMemo(() => new Set(deletedSlotIds), [deletedSlotIds]);
   const selectedRows = useMemo(() => rows.filter((r) => r.selected), [rows]);
   const manualEditCount = Object.keys(manualLineEdits).length;
+  const visiblePdfPages = useMemo(
+    () => pdfPages.filter((p) => !excludedPageIndices.includes(p.pageIndex)),
+    [pdfPages, excludedPageIndices]
+  );
   const totalChangesCount = isPdfOverlayMode
-    ? pdfFields.length
-    : selectedRows.length + manualEditCount + deletedSlotIds.length;
+    ? pdfFields.length + excludedPageIndices.length
+    : selectedRows.length + manualEditCount + deletedSlotIds.length + excludedPageIndices.length;
+
+  useEffect(() => {
+    if (!isPdfOverlayMode || pdfPages.length === 0) return;
+    setOriginalRenderedPageCount(pdfPages.length);
+    const nextCount = Math.max(1, visiblePdfPages.length);
+    setRenderedPageCount(nextCount);
+    setActivePageNumber((cur) => Math.min(Math.max(1, cur), nextCount));
+  }, [isPdfOverlayMode, pdfPages.length, visiblePdfPages.length]);
 
   const candidateManualSlots = useMemo(() => {
     return slots.filter(
@@ -1425,9 +1457,16 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         // Ignore font override error if malformed styles
       }
     }
+    if (docPaperSize !== 'ORIGINAL') {
+      try {
+        workingBuffer = applyDocxA4PageSetup(workingBuffer, docPaperSize);
+      } catch {
+        // Ignore paper setup error if malformed XML
+      }
+    }
     return workingBuffer;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, rows, manualLineEdits, showSamplePreview, slotMap, docFontFamily, docFontSizePt]);
+  }, [source, rows, manualLineEdits, showSamplePreview, slotMap, docFontFamily, docFontSizePt, docPaperSize]);
 
   const pickerSuggestions = useMemo(() => {
     if (!floatingPicker) {
@@ -1568,14 +1607,26 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           });
         }
 
+        let renderBuffer = previewBuffer;
+        let appliedXmlPrune = true;
+        if (excludedPageIndices.length > 0) {
+          const pruned = await removePagesFromDocxBlob(
+            new Blob([previewBuffer]),
+            excludedPageIndices
+          );
+          renderBuffer = await pruned.blob.arrayBuffer();
+          appliedXmlPrune = pruned.appliedXmlPrune;
+        }
+        if (cancelled) return;
+
         const { renderAsync } = await import('docx-preview');
         if (cancelled) return;
-        await renderAsync(previewBuffer, hostEl, undefined, {
+        await renderAsync(renderBuffer, hostEl, undefined, {
           inWrapper: true,
           ignoreWidth: false,
           ignoreHeight: false,
           breakPages: true,
-          experimental: true,
+          experimental: false,
           useBase64URL: true,
           renderHeaders: true,
           renderFooters: true,
@@ -1583,7 +1634,18 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         });
         if (cancelled) return;
 
-        const sections = Array.from(hostEl.querySelectorAll('section.docx')) as HTMLElement[];
+        sanitizeRenderedDocxLayout(hostEl);
+
+        let sections = Array.from(hostEl.querySelectorAll('section.docx')) as HTMLElement[];
+        if (excludedPageIndices.length === 0) {
+          setOriginalRenderedPageCount(sections.length || 1);
+        } else if (!appliedXmlPrune) {
+          const excludedSet = new Set(excludedPageIndices);
+          sections.forEach((sec, idx) => {
+            if (excludedSet.has(idx)) sec.remove();
+          });
+          sections = Array.from(hostEl.querySelectorAll('section.docx')) as HTMLElement[];
+        }
         const totalPages = sections.length || 1;
         setRenderedPageCount(totalPages);
         setActivePageNumber((cur) => Math.min(Math.max(1, cur), totalPages));
@@ -1671,10 +1733,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         const nextPageTagCounts: Record<number, number> = {};
         let lastDocCursor = 0;
 
+        const paperBadge =
+          docPaperSize === 'A4_PORTRAIT'
+            ? 'A4 (210×297mm)'
+            : docPaperSize === 'A4_COMPACT'
+            ? 'A4 lề hẹp'
+            : 'Khổ gốc';
+
         sections.forEach((secEl, secIdx) => {
           const pageNum = secIdx + 1;
           secEl.setAttribute('data-page-number', String(pageNum));
-          secEl.setAttribute('data-page-label', `Trang ${pageNum} / ${totalPages}`);
+          secEl.setAttribute('data-page-label', `Trang ${pageNum} / ${totalPages} · ${paperBadge}`);
+          if (docPaperSize !== 'ORIGINAL' && secEl.scrollHeight > 1138) {
+            secEl.classList.add('vnpt-a4-tall-section');
+          } else {
+            secEl.classList.remove('vnpt-a4-tall-section');
+          }
           let pageVarCount = 0;
 
           const allParagraphsInPage = Array.from(secEl.querySelectorAll('p'));
@@ -1864,7 +1938,15 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editorMode, scanning, livePatchedBuffer, showSamplePreview, searchQuery, source]);
+  }, [
+    editorMode,
+    scanning,
+    livePatchedBuffer,
+    showSamplePreview,
+    searchQuery,
+    source,
+    excludedPageIndices,
+  ]);
 
   // Toggle contentEditable & deleted visibility instantly on already-rendered Word pages with ZERO flicker
   useEffect(() => {
@@ -1901,6 +1983,9 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       let pageWidth = 794;
       if (isPdfOverlayMode && pdfPages.length > 0) {
         pageWidth = Math.round((pdfPages[0].widthPt || 595) * 1.3333);
+      } else if (docPaperSize !== 'ORIGINAL') {
+        // Standard ISO A4 width at 96dpi (210mm = 793.7px)
+        pageWidth = 794;
       } else if (wordHostRef.current) {
         const firstPage = wordHostRef.current.querySelector('section.docx') as HTMLElement | null;
         pageWidth = firstPage?.offsetWidth || 794;
@@ -1916,7 +2001,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     const ro = new ResizeObserver(() => recalcFit());
     ro.observe(scrollEl);
     return () => ro.disconnect();
-  }, [editorMode, renderedPageCount, isEffectiveFullscreen, wordPreviewRendering, isPdfOverlayMode, pdfPages]);
+  }, [editorMode, renderedPageCount, isEffectiveFullscreen, wordPreviewRendering, isPdfOverlayMode, pdfPages, docPaperSize]);
 
   const effectiveWordZoom =
     wordZoomMode === 'FIT' ? autoFitZoom : Number(wordZoomMode) || 1;
@@ -2500,15 +2585,102 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     // save, download, variable insert, sample preview, or view mode switch.
   };
 
-  const handleWordSurfaceDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (editorMode !== 'WORD_PAGE' || !wordHostRef.current) return;
-    if (showSamplePreview) {
-      showToast('Hãy tắt "Xem thử dữ liệu mẫu" trước khi bấm đúp đặt biến.', 'warning');
+  const resolveOriginalPageIndexFromDisplay = (
+    displayIndex: number,
+    visibleCount: number
+  ): number => {
+    if (isPdfOverlayMode) {
+      return visiblePdfPages[displayIndex]?.pageIndex ?? displayIndex;
+    }
+    const totalOriginal = Math.max(
+      originalRenderedPageCount,
+      visibleCount + excludedPageIndices.length
+    );
+    const keptOriginals = computeRemainingOriginalPageIndices(
+      totalOriginal,
+      excludedPageIndices
+    );
+    return keptOriginals[displayIndex] ?? displayIndex;
+  };
+
+  const handleDeleteTemplatePage = (originalPageIndex: number, displayIndex: number) => {
+    const visibleTotal = isPdfOverlayMode ? visiblePdfPages.length : renderedPageCount;
+    if (visibleTotal <= 1) {
+      showToast('Hợp đồng mẫu phải còn tối thiểu 1 trang.', 'warning');
       return;
     }
+    flushPendingInlineDrafts();
+    setSelectionChip(null);
+    setFloatingPicker(null);
+    setPageContextMenu(null);
+    setExcludedPageIndices((prev) =>
+      prev.includes(originalPageIndex)
+        ? prev
+        : [...prev, originalPageIndex].sort((a, b) => a - b)
+    );
+    showToast(
+      `Đã xóa toàn bộ trang ${displayIndex + 1}. Bấm "Lưu mẫu" để áp dụng vĩnh viễn.`,
+      'info'
+    );
+  };
+
+  const handleDeleteActivePage = () => {
+    const visibleTotal = isPdfOverlayMode ? visiblePdfPages.length : renderedPageCount;
+    if (visibleTotal <= 1) {
+      showToast('Hợp đồng mẫu phải còn tối thiểu 1 trang.', 'warning');
+      return;
+    }
+    const displayIndex = Math.min(Math.max(0, activePageNumber - 1), visibleTotal - 1);
+    const originalPageIndex = resolveOriginalPageIndexFromDisplay(displayIndex, visibleTotal);
+    handleDeleteTemplatePage(originalPageIndex, displayIndex);
+  };
+
+  const handleRestoreAllTemplatePages = () => {
+    setExcludedPageIndices([]);
+    setPageContextMenu(null);
+    showToast('Đã khôi phục toàn bộ trang gốc của hợp đồng mẫu.', 'success');
+  };
+
+  const openPageContextMenuForSection = (
+    pageSection: HTMLElement,
+    clientX: number,
+    clientY: number
+  ) => {
+    if (!wordHostRef.current) return;
+    const sections = Array.from(wordHostRef.current.querySelectorAll('section.docx'));
+    const displayIndex = sections.indexOf(pageSection);
+    if (displayIndex < 0) return;
+    const originalPageIndex = resolveOriginalPageIndexFromDisplay(displayIndex, sections.length);
+    setSelectionChip(null);
+    setFloatingPicker(null);
+    window.getSelection()?.removeAllRanges();
+    setPageContextMenu({
+      displayIndex,
+      originalPageIndex,
+      totalVisiblePages: sections.length,
+      x: clientX,
+      y: clientY,
+    });
+  };
+
+  const handleWordSurfaceDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (editorMode !== 'WORD_PAGE' || !wordHostRef.current) return;
 
     const target = e.target as HTMLElement | null;
     if (!target) return;
+
+    const pageSection = target.closest('section.docx') as HTMLElement | null;
+
+    // In sample preview mode, double-clicking any page opens the delete-page menu immediately
+    if (showSamplePreview) {
+      if (pageSection) {
+        e.preventDefault();
+        openPageContextMenuForSection(pageSection, e.clientX, e.clientY);
+        return;
+      }
+      showToast('Hãy tắt "Xem thử dữ liệu mẫu" trước khi bấm đúp đặt biến.', 'warning');
+      return;
+    }
 
     // 1. Direct double-click on an existing highlighted {tag} pill ALWAYS opens variable switcher
     const pillEl = target.closest('[data-vnpt-tag]') as HTMLElement | null;
@@ -2526,6 +2698,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
         );
         const rect = resolveSafeAnchorRect(pillEl.getBoundingClientRect(), e.clientX, e.clientY);
         setSelectionChip(null);
+        setPageContextMenu(null);
         openPickerAtRect({
           slot,
           mode: 'EDIT_TAG',
@@ -2539,7 +2712,8 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       }
     }
 
-    // In DIRECT_EDIT mode, let double-clicking normal words behave like Microsoft Word (native word select so user can type or press Backspace/Delete immediately!)
+    // In DIRECT_EDIT mode: double-clicking word selects & shows chip (with "Xóa trang");
+    // double-clicking empty space / margin / blank page opens the dedicated delete-page menu!
     if (wordInteractionMode === 'DIRECT_EDIT') {
       const sel = window.getSelection();
       const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
@@ -2553,6 +2727,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           range && pEl.contains(range.startContainer)
             ? getParagraphElementTextAndOffset(pEl, range.startContainer, range.startOffset)
             : { fullText: normalizeWordDomText(pEl.textContent || ''), offset: 0 };
+        setPageContextMenu(null);
         setSelectionChip({
           slot,
           selectedText,
@@ -2563,16 +2738,33 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           beforeText: fullText.slice(0, offset + selectedText.length),
           rect: resolveSafeAnchorRect(range?.getBoundingClientRect(), e.clientX, e.clientY),
         });
+        return;
+      }
+      if (pageSection) {
+        e.preventDefault();
+        openPageContextMenuForSection(pageSection, e.clientX, e.clientY);
       }
       return;
     }
 
     // 2. Find enclosing paragraph/cell slot on ANY page (TAG_MODE)
     const slotEl = target.closest('[data-slot-id]') as HTMLElement | null;
-    if (!slotEl) return;
+    if (!slotEl) {
+      if (pageSection) {
+        e.preventDefault();
+        openPageContextMenuForSection(pageSection, e.clientX, e.clientY);
+      }
+      return;
+    }
     const slotId = slotEl.getAttribute('data-slot-id') || '';
     const slot = slotMap.get(slotId);
-    if (!slot) return;
+    if (!slot) {
+      if (pageSection) {
+        e.preventDefault();
+        openPageContextMenuForSection(pageSection, e.clientX, e.clientY);
+      }
+      return;
+    }
 
     const pEl = (target.closest('p[data-slot-id]') ||
       slotEl.querySelector('p[data-slot-id]') ||
@@ -2807,11 +2999,11 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
   const handleDownloadPatchedDocx = async () => {
     if (!source) return;
     if (isPdfOverlayMode) {
-      if (pdfPages.length === 0) return;
+      if (visiblePdfPages.length === 0) return;
       setApplying(true);
       try {
         const { blob } = await exportDocxFromPdfOverlay(
-          pdfPages,
+          visiblePdfPages,
           pdfFields,
           showSamplePreview ? samplePreviewMap : {}
         );
@@ -2820,7 +3012,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           .trim();
         triggerBlobDownload(blob, `${baseName}_NguyenBan.docx`);
         showToast(
-          `Đã xuất file Word giữ nguyên hình ảnh/bố cục bản PDF gốc (${pdfPages.length} trang).`,
+          `Đã xuất file Word giữ nguyên hình ảnh/bố cục bản PDF gốc (${visiblePdfPages.length} trang).`,
           'success'
         );
       } catch (err: unknown) {
@@ -2850,6 +3042,16 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       let finalBuffer = result.patchedBuffer;
       if (docFontFamily !== 'ORIGINAL' || docFontSizePt > 0) {
         finalBuffer = applyDocxFontOverride(finalBuffer, docFontFamily, docFontSizePt);
+      }
+      if (docPaperSize !== 'ORIGINAL') {
+        finalBuffer = applyDocxA4PageSetup(finalBuffer, docPaperSize);
+      }
+      if (excludedPageIndices.length > 0) {
+        const pruned = await removePagesFromDocxBlob(
+          new Blob([finalBuffer]),
+          excludedPageIndices
+        );
+        finalBuffer = await pruned.blob.arrayBuffer();
       }
 
       const blob = new Blob([finalBuffer], {
@@ -2883,8 +3085,44 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
     if (isPdfOverlayMode) {
       setApplying(true);
       try {
+        let finalPdfBinary = source.binary.slice(0);
+        let finalPdfFields = pdfFields;
+
+        if (excludedPageIndices.length > 0) {
+          const { PDFDocument } = await import('pdf-lib');
+          const pdfDoc = await PDFDocument.load(finalPdfBinary);
+          const totalPagesBefore = pdfDoc.getPageCount();
+          const validExcluded = Array.from(
+            new Set(excludedPageIndices.filter((idx) => idx >= 0 && idx < totalPagesBefore))
+          ).sort((a, b) => b - a);
+
+          if (validExcluded.length > 0 && validExcluded.length < totalPagesBefore) {
+            for (const idx of validExcluded) {
+              pdfDoc.removePage(idx);
+            }
+            const savedBytes = await pdfDoc.save();
+            finalPdfBinary = savedBytes.buffer.slice(
+              savedBytes.byteOffset,
+              savedBytes.byteOffset + savedBytes.byteLength
+            ) as ArrayBuffer;
+
+            const excludedSet = new Set(validExcluded);
+            const oldToNewIndex = new Map<number, number>();
+            let nextIdx = 0;
+            for (let oldIdx = 0; oldIdx < totalPagesBefore; oldIdx += 1) {
+              if (!excludedSet.has(oldIdx)) {
+                oldToNewIndex.set(oldIdx, nextIdx);
+                nextIdx += 1;
+              }
+            }
+            finalPdfFields = pdfFields
+              .filter((f) => oldToNewIndex.has(f.pageIndex))
+              .map((f) => ({ ...f, pageIndex: oldToNewIndex.get(f.pageIndex)! }));
+          }
+        }
+
         const tagSet = new Set<string>();
-        pdfFields.forEach((f) => {
+        finalPdfFields.forEach((f) => {
           const matches = (f.tag || '').matchAll(/\{([a-zA-Z0-9_.-]+)\}/g);
           for (const m of matches) {
             if (m[1]) tagSet.add(m[1]);
@@ -2906,17 +3144,17 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
           originalMimeType: source.originalMimeType || 'application/pdf',
           defaultFontFamily: source.defaultFontFamily,
           templateFormat: 'PDF_OVERLAY',
-          pdfOverlayFields: pdfFields,
-          sizeBytes: source.binary.byteLength,
+          pdfOverlayFields: finalPdfFields,
+          sizeBytes: finalPdfBinary.byteLength,
           detectedTags,
           delimiterMode: detectedTags.length > 0 ? 'single' : 'none',
           isDefault: metaIsDefault,
-          binary: source.binary.slice(0),
+          binary: finalPdfBinary,
           originalBinary: (source.originalBinary || source.binary).slice(0),
         });
 
         setSavedSuccessMeta(saved);
-        await onSavedTemplate(saved, pdfFields.length);
+        await onSavedTemplate(saved, finalPdfFields.length);
       } catch (err: unknown) {
         showToast(
           err instanceof Error ? err.message : 'Không thể lưu mẫu PDF.',
@@ -2945,7 +3183,12 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               delimiterMode: existingCheck.delimiterMode,
             };
 
-      if (approved.length > 0 && result.appliedCount === 0 && existingCheck.detectedTags.length === 0) {
+      if (
+        approved.length > 0 &&
+        result.appliedCount === 0 &&
+        existingCheck.detectedTags.length === 0 &&
+        excludedPageIndices.length === 0
+      ) {
         showToast(
           'Không có vị trí nào khớp để chèn biến vào file Word. Bạn có thể chuyển sang tab "Theo từng dòng" để gõ/chèn biến ngay trên dòng đó.',
           'warning'
@@ -2956,6 +3199,16 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
       let finalBuffer = result.patchedBuffer;
       if (docFontFamily !== 'ORIGINAL' || docFontSizePt > 0) {
         finalBuffer = applyDocxFontOverride(finalBuffer, docFontFamily, docFontSizePt);
+      }
+      if (docPaperSize !== 'ORIGINAL') {
+        finalBuffer = applyDocxA4PageSetup(finalBuffer, docPaperSize);
+      }
+      if (excludedPageIndices.length > 0) {
+        const pruned = await removePagesFromDocxBlob(
+          new Blob([finalBuffer]),
+          excludedPageIndices
+        );
+        finalBuffer = await pruned.blob.arrayBuffer();
       }
 
       const finalName = saveAsNewCopy
@@ -3624,17 +3877,32 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                         </div>
                       )}
 
+                      {!isPdfOverlayMode && (
+                        <select
+                          aria-label="Chọn khổ giấy chỉnh sửa"
+                          value={docPaperSize}
+                          onChange={(e) => setDocPaperSize(e.target.value as DocxPaperSizeMode)}
+                          className="h-8 px-2 rounded-md border border-emerald-300 bg-emerald-50/70 text-xs font-semibold text-emerald-800 cursor-pointer"
+                          title="Chuẩn hóa khổ giấy Word để sửa và in đúng chuẩn A4 (210×297mm)"
+                        >
+                          <option value="A4_PORTRAIT">Khổ A4 chuẩn (210×297mm)</option>
+                          <option value="A4_COMPACT">Khổ A4 lề hẹp (gọn trang)</option>
+                          <option value="ORIGINAL">Khổ giấy gốc của file</option>
+                        </select>
+                      )}
+
                       <select
                         aria-label="Tỉ lệ hiển thị trang"
                         value={wordZoomMode}
                         onChange={(e) =>
-                          setWordZoomMode(e.target.value as 'FIT' | '0.9' | '1' | '1.15')
+                          setWordZoomMode(e.target.value as 'FIT' | '0.75' | '0.9' | '1' | '1.15')
                         }
                         className="h-8 px-2 rounded-md border border-slate-300 bg-white text-xs font-semibold text-[#005aab] cursor-pointer"
                       >
                         <option value="FIT">Vừa khung ({Math.round(autoFitZoom * 100)}%)</option>
+                        <option value="0.75">Thu gọn 75%</option>
                         <option value="0.9">Thu gọn 90%</option>
-                        <option value="1">Chuẩn 100%</option>
+                        <option value="1">Đúng tỉ lệ 100% (A4)</option>
                         <option value="1.15">Phóng to 115%</option>
                       </select>
                     </div>
@@ -3850,6 +4118,31 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 isolation: isolate;
                 user-select: text;
                 -webkit-user-select: text;
+                background: #ffffff !important;
+                box-sizing: border-box !important;
+              }
+              .vnpt-docx-preview-host.vnpt-a4-paper-sheet section.docx {
+                width: 210mm !important;
+                min-width: 210mm !important;
+                max-width: 210mm !important;
+                min-height: 297mm !important;
+                overflow-x: hidden !important;
+              }
+              .vnpt-docx-preview-host.vnpt-a4-paper-sheet section.docx.vnpt-a4-tall-section {
+                background-image: repeating-linear-gradient(
+                  to bottom,
+                  transparent 0,
+                  transparent calc(297mm - 1.5px),
+                  rgba(0, 90, 171, 0.34) calc(297mm - 1.5px),
+                  rgba(0, 90, 171, 0.34) 297mm
+                ) !important;
+              }
+              .vnpt-docx-preview-host.vnpt-a4-paper-sheet section.docx table {
+                max-width: 100% !important;
+              }
+              .vnpt-docx-preview-host.vnpt-a4-paper-sheet section.docx img,
+              .vnpt-docx-preview-host.vnpt-a4-paper-sheet section.docx svg {
+                max-width: 100% !important;
               }
               .vnpt-docx-preview-host section.docx[data-page-label]::before {
                 content: attr(data-page-label);
@@ -3868,9 +4161,20 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                 pointer-events: none;
                 z-index: 4;
               }
+              .vnpt-docx-preview-host section.docx > header,
+              .vnpt-docx-preview-host section.docx > footer,
               .vnpt-docx-preview-host section.docx > article {
                 position: relative;
                 z-index: 2;
+                width: 100% !important;
+                max-width: 100% !important;
+                min-width: 0 !important;
+                box-sizing: border-box !important;
+              }
+              .vnpt-docx-preview-host section.docx p {
+                max-width: 100% !important;
+                box-sizing: border-box !important;
+                overflow-wrap: break-word;
               }
               .vnpt-docx-preview-host section.docx svg,
               .vnpt-docx-preview-host section.docx img {
@@ -4033,6 +4337,30 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                         <span>Đang cập nhật...</span>
                       </span>
                     )}
+                    {excludedPageIndices.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleRestoreAllTemplatePages}
+                        className="h-7 px-2 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        title="Khôi phục lại tất cả các trang đã xóa"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Khôi phục {excludedPageIndices.length} trang</span>
+                      </button>
+                    )}
+
+                    {renderedPageCount > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleDeleteActivePage}
+                        className="h-7 px-2 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        title={`Xóa toàn bộ trang ${activePageNumber} khỏi hợp đồng mẫu (hoặc bấm đúp vào trang)`}
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Xóa trang {activePageNumber}</span>
+                      </button>
+                    )}
+
                     {renderedPageCount > 0 && (
                       <div className="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-md px-1 py-0.5 shadow-2xs">
                         {renderedPageCount > 1 && (
@@ -4119,7 +4447,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
               {isPdfOverlayMode ? (
                 <div className="p-3 flex flex-col items-center">
                   <PdfOverlayCanvas
-                    pages={pdfPages}
+                    pages={visiblePdfPages}
                     spans={pdfSpans}
                     fields={pdfFields}
                     dataMap={samplePreviewMap}
@@ -4139,6 +4467,15 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                       setPdfFields((prev) => prev.filter((x) => x.id !== id));
                       if (selectedPdfFieldId === id) setSelectedPdfFieldId(null);
                     }}
+                    onPageDoubleClick={(origIdx, dispIdx, clientX, clientY) => {
+                      setPageContextMenu({
+                        displayIndex: dispIdx,
+                        originalPageIndex: origIdx,
+                        totalVisiblePages: visiblePdfPages.length,
+                        x: clientX,
+                        y: clientY,
+                      });
+                    }}
                   />
                 </div>
               ) : (
@@ -4154,7 +4491,9 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                   onMouseMove={handleWordSurfaceMouseMove}
                   onMouseLeave={handleWordSurfaceMouseLeave}
                   style={{ zoom: effectiveWordZoom }}
-                  className="vnpt-docx-preview-host w-full min-h-[420px] outline-none"
+                  className={`vnpt-docx-preview-host w-full min-h-[420px] outline-none ${
+                    docPaperSize !== 'ORIGINAL' ? 'vnpt-a4-paper-sheet' : ''
+                  }`}
                 />
               )}
             </div>
@@ -4626,6 +4965,22 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                       >
                         <span>Xóa cả dòng</span>
                       </button>
+                      {renderedPageCount > 1 && (() => {
+                        const pageNum = slotPageMap[selectionChip.slot.slotId] || activePageNumber;
+                        const dispIdx = Math.min(Math.max(0, pageNum - 1), renderedPageCount - 1);
+                        const origIdx = resolveOriginalPageIndexFromDisplay(dispIdx, renderedPageCount);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTemplatePage(origIdx, dispIdx)}
+                            className="h-6 px-2 rounded bg-rose-700 hover:bg-rose-600 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                            title={`Xóa toàn bộ trang ${pageNum} khỏi hợp đồng mẫu`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Xóa trang {pageNum}</span>
+                          </button>
+                        );
+                      })()}
                     </>
                   )}
                   <button
@@ -4824,7 +5179,7 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setPickerInlineEditOpen((v) => !v)}
@@ -4834,21 +5189,48 @@ export const AiTemplateBuilderPanel: React.FC<AiTemplateBuilderPanelProps> = ({
                       <span>{pickerInlineEditOpen ? 'Ẩn sửa cả dòng' : 'Sửa chữ cả dòng này'}</span>
                     </button>
 
-                    {floatingPicker.mode === 'EDIT_TAG' && (
-                      <button
-                        type="button"
-                        onClick={handleRemoveTagFromPicker}
-                        className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Gỡ biến</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2.5">
+                      {renderedPageCount > 1 && (() => {
+                        const pageNum = slotPageMap[floatingPicker.slot.slotId] || activePageNumber;
+                        const dispIdx = Math.min(Math.max(0, pageNum - 1), renderedPageCount - 1);
+                        const origIdx = resolveOriginalPageIndexFromDisplay(dispIdx, renderedPageCount);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTemplatePage(origIdx, dispIdx)}
+                            className="text-[11px] font-semibold text-rose-700 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer"
+                            title={`Xóa toàn bộ trang ${pageNum} khỏi hợp đồng mẫu`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Xóa trang {pageNum}</span>
+                          </button>
+                        );
+                      })()}
+
+                      {floatingPicker.mode === 'EDIT_TAG' && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveTagFromPicker}
+                          className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Gỡ biến</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
               );
             })()}
+
+            <ContractPageActionMenu
+              menu={pageContextMenu}
+              deletedCount={excludedPageIndices.length}
+              onDeletePage={handleDeleteTemplatePage}
+              onRestoreAllPages={handleRestoreAllTemplatePages}
+              onClose={() => setPageContextMenu(null)}
+            />
           </div>
         ) : editorMode === 'DOC_FRAME' || (editorMode === 'WORD_PAGE' && wordPreviewError) ? (
           <div className="divide-y divide-slate-200">

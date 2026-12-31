@@ -27,6 +27,7 @@ import { safeStorage } from '../services/storage';
 import {
   formatVND,
   getTodayISODate,
+  getDefaultTaxRatePct,
   parseRecordServices,
   parseVNDateInputToISO,
 } from '../utils/formatters';
@@ -139,7 +140,7 @@ export const OneBssExtensionModal: React.FC<OneBssExtensionModalProps> = ({
   const [paymentTargetId, setPaymentTargetId] = useState('');
   const [paymentDateInput, setPaymentDateInput] = useState(getTodayISODate());
   const [paymentInvoiceInput, setPaymentInvoiceInput] = useState('');
-  const [paymentVatRate, setPaymentVatRate] = useState<number>(8);
+  const [paymentVatRate, setPaymentVatRate] = useState<number>(() => getDefaultTaxRatePct());
   const [paymentUpdateFee, setPaymentUpdateFee] = useState(true);
   const [paymentMarkDocOk, setPaymentMarkDocOk] = useState(true);
   const [paymentAttachProof, setPaymentAttachProof] = useState(true);

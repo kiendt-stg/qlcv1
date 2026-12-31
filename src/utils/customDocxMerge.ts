@@ -21,6 +21,7 @@ import {
   formatDateVN,
   formatQtyVN,
   formatVND,
+  getDefaultTaxRatePct,
   normalizeUnitHeader,
   numberToVietnameseCurrencyWords,
   parseRecordServices,
@@ -2034,13 +2035,13 @@ export async function generateQuoteProposalDocx(params: {
             { text: 'Phương án & Gói cước', isHeader: true },
             { text: 'Dịch vụ & Chu kỳ', isHeader: true },
             { text: 'Trước VAT', isHeader: true },
-            { text: 'Sau VAT (8%)', isHeader: true },
+            { text: `Sau VAT (${getDefaultTaxRatePct()}%)`, isHeader: true },
             { text: 'Ghi chú', isHeader: true },
           ],
         },
         ...result.plans.map((plan, idx) => {
           const preTax = plan.feePreTax + plan.equipmentFee;
-          const afterVat = Math.round(preTax * 1.08);
+          const afterVat = Math.round(preTax * (1 + getDefaultTaxRatePct() / 100));
           return {
             cells: [
               { text: String(idx + 1), isHeader: false },
@@ -2172,6 +2173,294 @@ export function applyDocxFontOverride(
 
   const out = zip.generate({ type: 'uint8array' });
   return new Uint8Array(out).buffer;
+}
+
+export type DocxPaperSizeMode = 'A4_PORTRAIT' | 'A4_COMPACT' | 'ORIGINAL';
+
+const A4_WIDTH_TWIPS = 11906; // 210mm
+const A4_HEIGHT_TWIPS = 16838; // 297mm
+
+/**
+ * Normalizes every section (<w:sectPr>) in a .docx file to ISO A4 Portrait (210mm x 297mm),
+ * applies clean Vietnamese administrative margins when needed, and scales down oversized
+ * tables so they never overflow outside the A4 printable area during editing or printing.
+ */
+export function applyDocxA4PageSetup(
+  arrayBuffer: ArrayBuffer,
+  mode: DocxPaperSizeMode
+): ArrayBuffer {
+  if (mode === 'ORIGINAL') return arrayBuffer;
+
+  const zip = new PizZip(arrayBuffer);
+  const docXmlStr = zip.file('word/document.xml')?.asText();
+  if (!docXmlStr) return arrayBuffer;
+
+  const parser = new DOMParser();
+  const serializer = new XMLSerializer();
+  const doc = parser.parseFromString(docXmlStr, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length > 0) return arrayBuffer;
+
+  const bodyEl = doc.getElementsByTagNameNS('*', 'body')[0];
+  if (!bodyEl) return arrayBuffer;
+
+  const getChildByLocal = (parent: Element, local: string): Element | undefined =>
+    Array.from(parent.childNodes).find(
+      (n) => n.nodeType === 1 && getLocalTagName(n) === local
+    ) as Element | undefined;
+
+  const getAttrInt = (el: Element | undefined, localAttr: string): number => {
+    if (!el) return 0;
+    const raw =
+      el.getAttributeNS(W_NS, localAttr) ||
+      el.getAttribute(`w:${localAttr}`) ||
+      el.getAttribute(localAttr) ||
+      '';
+    const parsed = parseInt(raw, 10);
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
+  // Ensure body has a trailing <w:sectPr>
+  let sectPrList = Array.from(doc.getElementsByTagNameNS('*', 'sectPr'));
+  const bodyDirectSectPr = getChildByLocal(bodyEl, 'sectPr');
+  if (!bodyDirectSectPr) {
+    const newSectPr = doc.createElementNS(W_NS, 'w:sectPr');
+    bodyEl.appendChild(newSectPr);
+    sectPrList = [...sectPrList, newSectPr];
+  }
+
+  // Standard VNPT / ND30 A4 margins vs Compact A4 margins (in twips: 1mm ≈ 56.7 twips)
+  const targetMargins =
+    mode === 'A4_COMPACT'
+      ? { top: 850, bottom: 850, left: 964, right: 850, header: 567, footer: 567 }
+      : { top: 1134, bottom: 1134, left: 1418, right: 1134, header: 720, footer: 720 };
+
+  let minPrintableWidthTwips = A4_WIDTH_TWIPS - targetMargins.left - targetMargins.right;
+
+  for (const sectPr of sectPrList) {
+    let pgSz = getChildByLocal(sectPr, 'pgSz');
+    let pgMar = getChildByLocal(sectPr, 'pgMar');
+
+    if (!pgSz) {
+      pgSz = doc.createElementNS(W_NS, 'w:pgSz');
+      if (pgMar) {
+        sectPr.insertBefore(pgSz, pgMar);
+      } else {
+        sectPr.appendChild(pgSz);
+      }
+    }
+    pgSz.setAttributeNS(W_NS, 'w:w', String(A4_WIDTH_TWIPS));
+    pgSz.setAttributeNS(W_NS, 'w:h', String(A4_HEIGHT_TWIPS));
+    pgSz.removeAttributeNS(W_NS, 'orient');
+    pgSz.removeAttribute('w:orient');
+    pgSz.removeAttribute('orient');
+
+    if (!pgMar) {
+      pgMar = doc.createElementNS(W_NS, 'w:pgMar');
+      if (pgSz.nextSibling) {
+        sectPr.insertBefore(pgMar, pgSz.nextSibling);
+      } else {
+        sectPr.appendChild(pgMar);
+      }
+    }
+
+    const curTop = getAttrInt(pgMar, 'top');
+    const curBottom = getAttrInt(pgMar, 'bottom');
+    const curLeft = getAttrInt(pgMar, 'left');
+    const curRight = getAttrInt(pgMar, 'right');
+
+    // Faithfully preserve the uploaded file's original margins whenever they are valid for A4
+    const hasValidOriginalMargins =
+      curTop >= 200 &&
+      curTop <= 3400 &&
+      curBottom >= 200 &&
+      curBottom <= 3400 &&
+      curLeft >= 200 &&
+      curLeft <= 3400 &&
+      curRight >= 200 &&
+      curRight <= 3400 &&
+      curLeft + curRight <= 5500;
+
+    const finalMar =
+      mode === 'A4_PORTRAIT' && hasValidOriginalMargins
+        ? {
+            top: curTop,
+            bottom: curBottom,
+            left: curLeft,
+            right: curRight,
+            header: getAttrInt(pgMar, 'header') || targetMargins.header,
+            footer: getAttrInt(pgMar, 'footer') || targetMargins.footer,
+          }
+        : targetMargins;
+
+    pgMar.setAttributeNS(W_NS, 'w:top', String(finalMar.top));
+    pgMar.setAttributeNS(W_NS, 'w:right', String(finalMar.right));
+    pgMar.setAttributeNS(W_NS, 'w:bottom', String(finalMar.bottom));
+    pgMar.setAttributeNS(W_NS, 'w:left', String(finalMar.left));
+    pgMar.setAttributeNS(W_NS, 'w:header', String(finalMar.header));
+    pgMar.setAttributeNS(W_NS, 'w:footer', String(finalMar.footer));
+    pgMar.setAttributeNS(W_NS, 'w:gutter', '0');
+
+    const printableW = A4_WIDTH_TWIPS - finalMar.left - finalMar.right;
+    if (printableW > 4000 && printableW < minPrintableWidthTwips) {
+      minPrintableWidthTwips = printableW;
+    }
+  }
+
+  // Prevent negative right indents (<w:ind w:right="-...">) from pulling text past the A4 right edge
+  const indElements = Array.from(doc.getElementsByTagNameNS('*', 'ind'));
+  for (const indEl of indElements) {
+    const rightVal = getAttrInt(indEl, 'right');
+    if (rightVal < -120) {
+      indEl.setAttributeNS(W_NS, 'w:right', '0');
+    }
+    const endVal = getAttrInt(indEl, 'end');
+    if (endVal < -120) {
+      indEl.setAttributeNS(W_NS, 'w:end', '0');
+    }
+  }
+
+  // Clamp any oversized tables (including inside SDT content controls) so they fit cleanly within A4 printable width
+  const allTables = Array.from(doc.getElementsByTagNameNS('*', 'tbl'));
+
+  for (const tbl of allTables) {
+    const tblPr = getChildByLocal(tbl, 'tblPr');
+    const tblW = tblPr ? getChildByLocal(tblPr, 'tblW') : undefined;
+    const tblWType =
+      tblW?.getAttributeNS(W_NS, 'type') ||
+      tblW?.getAttribute('w:type') ||
+      tblW?.getAttribute('type') ||
+      '';
+    const tblWVal = tblWType === 'dxa' || !tblWType ? getAttrInt(tblW, 'w') : 0;
+
+    const tblGrid = getChildByLocal(tbl, 'tblGrid');
+    const gridCols = tblGrid
+      ? (Array.from(tblGrid.childNodes).filter(
+          (n) => n.nodeType === 1 && getLocalTagName(n) === 'gridCol'
+        ) as Element[])
+      : [];
+    const gridSum = gridCols.reduce((sum, col) => sum + getAttrInt(col, 'w'), 0);
+
+    const maxTblWidth = Math.max(tblWVal, gridSum);
+    if (maxTblWidth > minPrintableWidthTwips + 60) {
+      const ratio = minPrintableWidthTwips / maxTblWidth;
+      if (tblW && (tblWType === 'dxa' || !tblWType) && tblWVal > 0) {
+        tblW.setAttributeNS(W_NS, 'w:w', String(Math.floor(tblWVal * ratio)));
+      }
+      for (const col of gridCols) {
+        const w = getAttrInt(col, 'w');
+        if (w > 0) {
+          col.setAttributeNS(W_NS, 'w:w', String(Math.max(180, Math.floor(w * ratio))));
+        }
+      }
+      // Scale direct row cells (not nested tables)
+      const rows = Array.from(tbl.childNodes).filter(
+        (n) => n.nodeType === 1 && getLocalTagName(n) === 'tr'
+      ) as Element[];
+      for (const tr of rows) {
+        const cells = Array.from(tr.childNodes).filter(
+          (n) => n.nodeType === 1 && getLocalTagName(n) === 'tc'
+        ) as Element[];
+        for (const tc of cells) {
+          const tcPr = getChildByLocal(tc, 'tcPr');
+          const tcW = tcPr ? getChildByLocal(tcPr, 'tcW') : undefined;
+          const tcType =
+            tcW?.getAttributeNS(W_NS, 'type') ||
+            tcW?.getAttribute('w:type') ||
+            tcW?.getAttribute('type') ||
+            '';
+          if (tcW && (tcType === 'dxa' || !tcType)) {
+            const w = getAttrInt(tcW, 'w');
+            if (w > 0) {
+              tcW.setAttributeNS(W_NS, 'w:w', String(Math.max(180, Math.floor(w * ratio))));
+            }
+          }
+        }
+      }
+    }
+  }
+
+  zip.file('word/document.xml', serializer.serializeToString(doc));
+  const out = zip.generate({ type: 'uint8array' });
+  return new Uint8Array(out).buffer;
+}
+
+/**
+ * Post-processes docx-preview's rendered DOM so flexbox children (<article>, <header>, <footer>),
+ * negative right paragraph margins, unbreakable white-space:pre dot runs, or oversized tables
+ * can NEVER stretch wider than the A4 page and get clipped on the right edge.
+ */
+export function sanitizeRenderedDocxLayout(hostEl: HTMLElement | null): void {
+  if (!hostEl) return;
+  const sections = Array.from(hostEl.querySelectorAll('section.docx')) as HTMLElement[];
+
+  for (const secEl of sections) {
+    // 1. Lock direct structural flex children inside section.docx to 100% width
+    const structuralChildren = Array.from(secEl.children) as HTMLElement[];
+    for (const child of structuralChildren) {
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'article' || tag === 'header' || tag === 'footer') {
+        child.style.width = '100%';
+        child.style.maxWidth = '100%';
+        child.style.minWidth = '0';
+        child.style.boxSizing = 'border-box';
+      }
+    }
+
+    const secStyle = window.getComputedStyle(secEl);
+    const padLeft = parseFloat(secStyle.paddingLeft) || 0;
+    const padRight = parseFloat(secStyle.paddingRight) || 0;
+    const contentMaxWidth = Math.max(320, secEl.clientWidth - padLeft - padRight);
+
+    // 2. Clamp negative right indents & runaway widths on paragraphs
+    const paragraphs = Array.from(secEl.querySelectorAll('p')) as HTMLElement[];
+    for (const pEl of paragraphs) {
+      const pcs = window.getComputedStyle(pEl);
+      const mRight = parseFloat(pcs.marginRight) || 0;
+      if (mRight < -2) {
+        pEl.style.marginRight = '0px';
+        pEl.style.marginInlineEnd = '0px';
+      }
+      const mLeft = parseFloat(pcs.marginLeft) || 0;
+      if (mLeft < -24) {
+        pEl.style.marginLeft = '0px';
+        pEl.style.marginInlineStart = '0px';
+      } else if (mLeft > contentMaxWidth * 0.72) {
+        pEl.style.marginLeft = `${Math.round(contentMaxWidth * 0.45)}px`;
+        pEl.style.marginInlineStart = `${Math.round(contentMaxWidth * 0.45)}px`;
+      }
+    }
+
+    // 3. Convert white-space: pre spans (e.g. long dotted lines) to pre-wrap so they wrap inside margins
+    const spans = Array.from(secEl.querySelectorAll('span')) as HTMLElement[];
+    for (const spEl of spans) {
+      if (spEl.style.whiteSpace === 'pre') {
+        spEl.style.whiteSpace = 'pre-wrap';
+      }
+    }
+
+    // 4. Only touch tables that actually overflow past the page printable width
+    const tables = Array.from(secEl.querySelectorAll('table')) as HTMLTableElement[];
+    for (const tbl of tables) {
+      if (tbl.offsetWidth > contentMaxWidth + 4) {
+        tbl.style.width = '100%';
+        tbl.style.maxWidth = '100%';
+        tbl.style.marginLeft = '0px';
+        tbl.style.marginRight = '0px';
+        const cols = Array.from(tbl.querySelectorAll(':scope > colgroup > col')) as HTMLElement[];
+        if (cols.length > 0) {
+          const widths = cols.map((c) => parseFloat(window.getComputedStyle(c).width) || 0);
+          const total = widths.reduce((a, b) => a + b, 0);
+          if (total > 0) {
+            cols.forEach((c, idx) => {
+              const pct = ((widths[idx] / total) * 100).toFixed(2);
+              c.style.width = `${pct}%`;
+            });
+            tbl.style.tableLayout = 'fixed';
+          }
+        }
+      }
+    }
+  }
 }
 
 

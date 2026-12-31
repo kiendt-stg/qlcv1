@@ -39,6 +39,7 @@ import {
   formatDateVN,
   formatVND,
   normalizeUnitHeader,
+  getDefaultTaxRatePct,
   numberToVietnameseCurrencyWords,
   parseRecordServices,
 } from '../utils/formatters';
@@ -238,7 +239,7 @@ export const DraftInvoiceView: React.FC<DraftInvoiceViewProps> = ({
   const [paymentMethod, setPaymentMethod] = useState('TM/CK');
   const [currencyCode, setCurrencyCode] = useState('VND');
   const [exchangeRate, setExchangeRate] = useState('1');
-  const [vatRatePct, setVatRatePct] = useState<number>(8);
+  const [vatRatePct, setVatRatePct] = useState<number>(() => getDefaultTaxRatePct(initDate));
   const [lookupCode, setLookupCode] = useState(
     () => initRecord?.paymentCode || initRecord?.subscriberCode || 'BAN_NHAP'
   );
@@ -287,7 +288,7 @@ export const DraftInvoiceView: React.FC<DraftInvoiceViewProps> = ({
             unit: 'Gói',
             qty: 1,
             unitPricePreTax: 1_500_000,
-            taxRatePct: 8,
+            taxRatePct: getDefaultTaxRatePct(initDate),
           },
         ]
   );
@@ -785,13 +786,17 @@ export const DraftInvoiceView: React.FC<DraftInvoiceViewProps> = ({
           ignoreWidth: false,
           ignoreHeight: false,
           breakPages: true,
-          experimental: true,
+          experimental: false,
           useBase64URL: true,
           renderHeaders: true,
           renderFooters: true,
           ignoreLastRenderedPageBreak: false,
         });
         if (!cancelled && wordPreviewHostRef.current) {
+          const { sanitizeRenderedDocxLayout } = await import('../utils/customDocxMerge');
+          if (!cancelled && wordPreviewHostRef.current) {
+            sanitizeRenderedDocxLayout(wordPreviewHostRef.current);
+          }
           setWordPreviewPageCount(
             wordPreviewHostRef.current.querySelectorAll('section.docx').length || 1
           );

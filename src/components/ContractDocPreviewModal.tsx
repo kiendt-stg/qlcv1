@@ -9,6 +9,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  RotateCcw,
   Stamp,
   X,
   ZoomIn,
@@ -23,6 +24,14 @@ import {
 import { CustomWordDocKind } from '../utils/wordTemplateStore';
 import { WordExportFormValues, WordTemplateKind } from '../utils/docxExport';
 import { sendDocxBlobToScanSign } from '../utils/scanSignBridge';
+import {
+  computeRemainingOriginalPageIndices,
+  removePagesFromDocxBlob,
+} from '../utils/docxPageRemover';
+import {
+  ContractPageActionMenu,
+  ContractPageContextMenuState,
+} from './ContractPageActionMenu';
 
 export interface ContractPreviewTarget {
   title: string;
@@ -128,6 +137,11 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [pageCount, setPageCount] = useState(0);
+  const [originalPageCount, setOriginalPageCount] = useState(0);
+  const [excludedPageIndices, setExcludedPageIndices] = useState<number[]>([]);
+  const [appliedXmlPrune, setAppliedXmlPrune] = useState(true);
+  const [pageContextMenu, setPageContextMenu] =
+    useState<ContractPageContextMenuState | null>(null);
   const [zoom, setZoom] = useState(0.88);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentBlob, setCurrentBlob] = useState<Blob | null>(null);
@@ -151,7 +165,14 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
     }
     setZoom(window.innerWidth < 640 ? 0.46 : 0.85);
     setErrorMsg('');
+    setExcludedPageIndices([]);
+    setPageContextMenu(null);
   }, [open, target, savedDocs]);
+
+  useEffect(() => {
+    setExcludedPageIndices([]);
+    setPageContextMenu(null);
+  }, [activeDocId, liveDocKind]);
 
   useEffect(() => {
     if (!open) return;
@@ -254,7 +275,18 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
           return;
         }
 
-        setCurrentBlob(resolvedBlob);
+        let effectiveBlob = resolvedBlob;
+        let didXmlPrune = true;
+        if (excludedPageIndices.length > 0) {
+          const pruned = await removePagesFromDocxBlob(resolvedBlob, excludedPageIndices);
+          effectiveBlob = pruned.blob;
+          didXmlPrune = pruned.appliedXmlPrune;
+          buffer = await effectiveBlob.arrayBuffer();
+        }
+        if (cancelled) return;
+
+        setCurrentBlob(effectiveBlob);
+        setAppliedXmlPrune(didXmlPrune);
         setCurrentFileName(resolvedName);
         setSourceBadge(badge);
 
@@ -269,7 +301,7 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
           ignoreWidth: false,
           ignoreHeight: false,
           breakPages: true,
-          experimental: true,
+          experimental: false,
           useBase64URL: true,
           renderHeaders: true,
           renderFooters: true,
@@ -277,8 +309,26 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
         });
 
         if (!cancelled && hostRef.current) {
-          const pages = hostRef.current.querySelectorAll('section.docx').length;
-          setPageCount(pages || 1);
+          const { sanitizeRenderedDocxLayout } = await import('../utils/customDocxMerge');
+          if (!cancelled && hostRef.current) {
+            sanitizeRenderedDocxLayout(hostRef.current);
+          }
+          let sections = Array.from(hostRef.current.querySelectorAll('section.docx'));
+          if (excludedPageIndices.length === 0) {
+            setOriginalPageCount(sections.length || 1);
+          } else if (!didXmlPrune) {
+            const excludedSet = new Set(excludedPageIndices);
+            sections.forEach((sec, idx) => {
+              if (excludedSet.has(idx)) sec.remove();
+            });
+            sections = Array.from(hostRef.current.querySelectorAll('section.docx'));
+          }
+          sections.forEach((sec, idx) => {
+            (sec as HTMLElement).dataset.previewPageIndex = String(idx);
+            (sec as HTMLElement).title =
+              'Nhấp đúp vào trang để mở menu xóa trang dư thừa';
+          });
+          setPageCount(sections.length || 1);
           window.requestAnimationFrame(() => {
             if (!cancelled) recalcFitZoom();
           });
@@ -298,7 +348,16 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
     return () => {
       cancelled = true;
     };
-  }, [open, target, activeSavedDoc, liveDocKind, profile, username, recalcFitZoom]);
+  }, [
+    open,
+    target,
+    activeSavedDoc,
+    liveDocKind,
+    profile,
+    username,
+    recalcFitZoom,
+    excludedPageIndices,
+  ]);
 
   if (!open || !target) return null;
 
@@ -310,6 +369,54 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
     const name = currentFileName || `${target.title || 'HopDong_VNPT'}.docx`;
     triggerBlobDownload(currentBlob, name);
     showToast(`Đã tải xuống: ${name}`, 'success');
+  };
+
+  const handlePageDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const hostEl = hostRef.current;
+    if (!hostEl) return;
+    const targetSection = (e.target as HTMLElement | null)?.closest('section.docx') as HTMLElement | null;
+    if (!targetSection) return;
+    const sections = Array.from(hostEl.querySelectorAll('section.docx'));
+    const displayIndex = sections.indexOf(targetSection);
+    if (displayIndex < 0) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    window.getSelection()?.removeAllRanges();
+
+    const totalOriginal = Math.max(
+      originalPageCount,
+      sections.length + excludedPageIndices.length
+    );
+    const keptOriginals = computeRemainingOriginalPageIndices(totalOriginal, excludedPageIndices);
+    const originalPageIndex = keptOriginals[displayIndex] ?? displayIndex;
+
+    setPageContextMenu({
+      displayIndex,
+      originalPageIndex,
+      totalVisiblePages: sections.length,
+      x: e.clientX,
+      y: e.clientY,
+    });
+  };
+
+  const handleDeletePage = (originalPageIndex: number, displayIndex: number) => {
+    if (pageCount <= 1) {
+      showToast('Hợp đồng phải còn tối thiểu 1 trang.', 'warning');
+      return;
+    }
+    setExcludedPageIndices((prev) =>
+      prev.includes(originalPageIndex)
+        ? prev
+        : [...prev, originalPageIndex].sort((a, b) => a - b)
+    );
+    showToast(`Đã xóa trang ${displayIndex + 1} khỏi hợp đồng.`, 'info');
+  };
+
+  const handleRestoreAllPages = () => {
+    setExcludedPageIndices([]);
+    setPageContextMenu(null);
+    showToast('Đã khôi phục toàn bộ các trang gốc của hợp đồng.', 'success');
   };
 
   const handleSendToScanSign = async () => {
@@ -324,6 +431,8 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
         blob: currentBlob,
         sourceFileName: currentFileName || `${target.title || 'HopDong'}.pdf`,
         autoPreset: 'color-ink-bw-doc',
+        excludedVisualPageIndices:
+          excludedPageIndices.length > 0 && !appliedXmlPrune ? excludedPageIndices : [],
       });
       if (result.ok) {
         showToast(result.message, 'success');
@@ -532,6 +641,21 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {excludedPageIndices.length > 0 ? (
+              <button
+                type="button"
+                onClick={handleRestoreAllPages}
+                className="h-7 px-2 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition"
+                title="Khôi phục lại tất cả các trang đã xóa"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Đã xóa {excludedPageIndices.length} trang · Khôi phục</span>
+              </button>
+            ) : (
+              <span className="hidden md:inline text-[11px] text-slate-400">
+                Nhấp đúp vào trang để xóa trang thừa
+              </span>
+            )}
             {pageCount > 0 && (
               <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-1 rounded-md tabular-nums">
                 {pageCount} trang
@@ -588,6 +712,11 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
               box-shadow: 0 8px 28px rgba(15, 23, 42, 0.16) !important;
               border: 1px solid #cbd5e1 !important;
               margin: 0 !important;
+              cursor: pointer !important;
+              transition: outline-color 0.15s ease;
+            }
+            .vnpt-registry-preview-host section.docx:hover {
+              outline: 2px solid rgba(0, 90, 171, 0.35);
             }
             .vnpt-registry-preview-host section.docx * {
               color: inherit;
@@ -631,11 +760,23 @@ export const ContractDocPreviewModal: React.FC<ContractDocPreviewModalProps> = (
                 transformOrigin: 'top center',
               }}
             >
-              <div ref={hostRef} className="vnpt-registry-preview-host qr-light-frame" />
+              <div
+                ref={hostRef}
+                onDoubleClick={handlePageDoubleClick}
+                className="vnpt-registry-preview-host qr-light-frame"
+              />
             </div>
           )}
         </div>
       </div>
+
+      <ContractPageActionMenu
+        menu={pageContextMenu}
+        deletedCount={excludedPageIndices.length}
+        onDeletePage={handleDeletePage}
+        onRestoreAllPages={handleRestoreAllPages}
+        onClose={() => setPageContextMenu(null)}
+      />
     </div>
   );
 };

@@ -3591,7 +3591,12 @@ async function startServer() {
             "   - equipmentFee: phí thiết bị / USB Token trước thuế (0 nếu không có)\n" +
             "   - equipmentQty: số lượng thiết bị\n" +
             "   - priceSourceNote: ghi rõ giá lấy theo bảng giá đã tải lên hay giá tham khảo cần rà lại.\n" +
-            "3. zaloQuoteMessage: Tin nhắn báo giá chuyên nghiệp, trình bày đẹp bằng text thuần sẵn sàng copy gửi Zalo cho khách (gồm bảng kê phương án, đơn giá trước thuế, VAT 8%, tổng thanh toán, hồ sơ cần chuẩn bị).",
+            `3. zaloQuoteMessage: Tin nhắn báo giá chuyên nghiệp, trình bày đẹp bằng text thuần sẵn sàng copy gửi Zalo cho khách (gồm bảng kê phương án, đơn giá trước thuế, VAT ${
+              new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()) >=
+              '2027-01-01'
+                ? '10'
+                : '8'
+            }%, tổng thanh toán, hồ sơ cần chuẩn bị).`,
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,

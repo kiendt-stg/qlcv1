@@ -21,6 +21,7 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  RotateCcw,
   Save,
   Search,
   Sparkles,
@@ -45,6 +46,7 @@ import {
   formatDateVN,
   formatQtyVN,
   formatVND,
+  getDefaultTaxRatePct,
   getTodayISODate,
   normalizeUnitHeader,
   numberToVietnameseCurrencyWords,
@@ -114,6 +116,14 @@ import {
 } from '../utils/pdfOverlayTemplate';
 import { PdfOverlayCanvas } from './PdfOverlayCanvas';
 import { sendDocxBlobToScanSign } from '../utils/scanSignBridge';
+import {
+  computeRemainingOriginalPageIndices,
+  removePagesFromDocxBlob,
+} from '../utils/docxPageRemover';
+import {
+  ContractPageActionMenu,
+  ContractPageContextMenuState,
+} from './ContractPageActionMenu';
 
 const TEMPLATE_LABELS: Record<
   WordTemplateKind,
@@ -296,7 +306,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [pinnedMissingKeys, setPinnedMissingKeys] = useState<string[]>([]);
   const [showDraftPricing, setShowDraftPricing] = useState(false);
   const [serviceQty, setServiceQty] = useState('1');
-  const [taxRatePct, setTaxRatePct] = useState('8');
+  const [taxRatePct, setTaxRatePct] = useState(() => String(getDefaultTaxRatePct()));
   const [serviceTaxOverride, setServiceTaxOverride] = useState('');
   const [draftServices, setDraftServices] = useState<string[]>(['VNPT-CA']);
   const [draftPackageName, setDraftPackageName] = useState('');
@@ -344,6 +354,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
   const [wordPreviewLoading, setWordPreviewLoading] = useState(false);
   const [wordPreviewError, setWordPreviewError] = useState('');
   const [wordPreviewPageCount, setWordPreviewPageCount] = useState(0);
+  const [originalPreviewPageCount, setOriginalPreviewPageCount] = useState(0);
+  const [excludedPageIndices, setExcludedPageIndices] = useState<number[]>([]);
+  const [pageContextMenu, setPageContextMenu] =
+    useState<ContractPageContextMenuState | null>(null);
   const [wordPreviewAutoZoom, setWordPreviewAutoZoom] = useState(0.56);
   const [activePdfOverlayDoc, setActivePdfOverlayDoc] = useState<{
     templateId: string;
@@ -377,7 +391,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
 
   const effectiveRecord = useMemo<ContractRecord | null>(() => {
     if (!record) return null;
-    const resolvedTaxPct = resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT);
+    const resolvedTaxPct = resolveTaxRatePct(
+      taxRatePct,
+      getDefaultTaxRatePct(record?.contractDate || record?.invoiceDate || getTodayISODate())
+    );
     const parsedQty = parseVnIntegerInput(serviceQty, 1, 1);
     const parsedTaxOvr =
       serviceTaxOverride.trim() !== ''
@@ -549,7 +566,14 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       )
     );
     setServiceQty(formatQtyVN(parseVnIntegerInput(record.serviceQty, 1, 1)));
-    setTaxRatePct(String(resolveTaxRatePct(record.taxRatePct, DEFAULT_TAX_RATE_PCT)));
+    setTaxRatePct(
+      String(
+        resolveTaxRatePct(
+          record.taxRatePct,
+          getDefaultTaxRatePct(record.contractDate || record.invoiceDate || '2026-12-31')
+        )
+      )
+    );
     setServiceTaxOverride(
       record.serviceTaxOverride !== undefined &&
         record.serviceTaxOverride !== null &&
@@ -1023,7 +1047,12 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       if (activePdfOverlayDoc?.templateId === selectedCustomTemplate.id) {
         setWordPreviewError('');
         setWordPreviewLoading(false);
-        setWordPreviewPageCount(activePdfOverlayDoc.extracted.pageCount || 1);
+        const totalPdf = activePdfOverlayDoc.extracted.pages.length || 1;
+        const visiblePdfCount = activePdfOverlayDoc.extracted.pages.filter(
+          (p) => !excludedPageIndices.includes(p.pageIndex)
+        ).length;
+        setOriginalPreviewPageCount(totalPdf);
+        setWordPreviewPageCount(Math.max(1, visiblePdfCount));
         return;
       }
 
@@ -1040,7 +1069,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
             templateId: selectedCustomTemplate.id,
             extracted,
           });
-          setWordPreviewPageCount(extracted.pageCount || 1);
+          setOriginalPreviewPageCount(extracted.pages.length || 1);
+          setWordPreviewPageCount(
+            Math.max(
+              1,
+              extracted.pages.filter((p) => !excludedPageIndices.includes(p.pageIndex)).length
+            )
+          );
         } catch (err: unknown) {
           if (!cancelled) {
             setWordPreviewError(
@@ -1127,6 +1162,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         }
 
         if (cancelled) return;
+        let appliedXmlPrune = false;
+        if (excludedPageIndices.length > 0) {
+          const pruned = await removePagesFromDocxBlob(previewBlob, excludedPageIndices);
+          previewBlob = pruned.blob;
+          appliedXmlPrune = pruned.appliedXmlPrune;
+        }
+        if (cancelled) return;
         const buf = await previewBlob.arrayBuffer();
         if (cancelled || !wordPreviewHostRef.current) return;
         const { renderAsync } = await import('docx-preview');
@@ -1137,16 +1179,33 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           ignoreWidth: false,
           ignoreHeight: false,
           breakPages: true,
-          experimental: true,
+          experimental: false,
           useBase64URL: true,
           renderHeaders: true,
           renderFooters: true,
           ignoreLastRenderedPageBreak: false,
         });
         if (!cancelled && wordPreviewHostRef.current) {
-          setWordPreviewPageCount(
-            wordPreviewHostRef.current.querySelectorAll('section.docx').length || 1
-          );
+          const { sanitizeRenderedDocxLayout } = await import('../utils/customDocxMerge');
+          if (!cancelled && wordPreviewHostRef.current) {
+            sanitizeRenderedDocxLayout(wordPreviewHostRef.current);
+          }
+          let sections = Array.from(wordPreviewHostRef.current.querySelectorAll('section.docx'));
+          if (excludedPageIndices.length === 0) {
+            setOriginalPreviewPageCount(sections.length || 1);
+          } else if (!appliedXmlPrune) {
+            const excludedSet = new Set(excludedPageIndices);
+            sections.forEach((sec, idx) => {
+              if (excludedSet.has(idx)) sec.remove();
+            });
+            sections = Array.from(wordPreviewHostRef.current.querySelectorAll('section.docx'));
+          }
+          sections.forEach((sec, idx) => {
+            (sec as HTMLElement).dataset.previewPageIndex = String(idx);
+            (sec as HTMLElement).title =
+              'Nhấp đúp vào trang để mở menu xóa trang dư thừa';
+          });
+          setWordPreviewPageCount(sections.length || 1);
         }
       } catch (err: unknown) {
         if (!cancelled) {
@@ -1164,7 +1223,13 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewRenderSignature, activePdfOverlayDoc, isSelectedPdfOverlay]);
+  }, [previewRenderSignature, activePdfOverlayDoc, isSelectedPdfOverlay, excludedPageIndices]);
+
+  // Reset deleted pages when switching record, template, or document kind
+  useEffect(() => {
+    setExcludedPageIndices([]);
+    setPageContextMenu(null);
+  }, [record?.id, selectedCustomTemplateId, templateKind]);
 
   useEffect(() => {
     const scrollEl = wordPreviewScrollRef.current;
@@ -1260,7 +1325,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         handoverContactIdCard: handoverContactIdCard.trim() || undefined,
         handoverContactIdDate: handoverContactIdDate.trim() || undefined,
         serviceQty: parsedServiceQty,
-        taxRatePct: resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT),
+        taxRatePct: resolveTaxRatePct(
+          taxRatePct,
+          getDefaultTaxRatePct(record?.contractDate || record?.invoiceDate || getTodayISODate())
+        ),
         ...(serviceTaxOverride.trim() !== ''
           ? { serviceTaxOverride: parseVnIntegerInput(serviceTaxOverride, 0, 0) }
           : { serviceTaxOverride: undefined }),
@@ -1305,10 +1373,59 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
     }
   };
 
+  const handleWordPreviewDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const hostEl = wordPreviewHostRef.current;
+    if (!hostEl) return;
+    const targetSection = (e.target as HTMLElement | null)?.closest('section.docx') as HTMLElement | null;
+    if (!targetSection) return;
+    const sections = Array.from(hostEl.querySelectorAll('section.docx'));
+    const displayIndex = sections.indexOf(targetSection);
+    if (displayIndex < 0) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    window.getSelection()?.removeAllRanges();
+
+    const totalOriginal = Math.max(
+      originalPreviewPageCount,
+      sections.length + excludedPageIndices.length
+    );
+    const keptOriginals = computeRemainingOriginalPageIndices(totalOriginal, excludedPageIndices);
+    const originalPageIndex = keptOriginals[displayIndex] ?? displayIndex;
+
+    setPageContextMenu({
+      displayIndex,
+      originalPageIndex,
+      totalVisiblePages: sections.length,
+      x: e.clientX,
+      y: e.clientY,
+    });
+  };
+
+  const handleDeleteContractPage = (originalPageIndex: number, displayIndex: number) => {
+    if (wordPreviewPageCount <= 1) {
+      showToast('Hợp đồng phải còn tối thiểu 1 trang.', 'warning');
+      return;
+    }
+    setExcludedPageIndices((prev) =>
+      prev.includes(originalPageIndex)
+        ? prev
+        : [...prev, originalPageIndex].sort((a, b) => a - b)
+    );
+    showToast(`Đã xóa trang ${displayIndex + 1} khỏi hợp đồng.`, 'info');
+  };
+
+  const handleRestoreAllPages = () => {
+    setExcludedPageIndices([]);
+    setPageContextMenu(null);
+    showToast('Đã khôi phục toàn bộ các trang gốc của hợp đồng.', 'success');
+  };
+
   const buildCurrentContractDocxArtifact = async (): Promise<{
     blob: Blob;
     fileName: string;
     templateLabel: string;
+    appliedXmlPrune: boolean;
   }> => {
     if (selectedCustomTemplate) {
       const stored = await getWordTemplateBinary(selectedCustomTemplate.id, targetUsername);
@@ -1322,6 +1439,11 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         isPdfBinary(stored.binary)
       ) {
         const extracted = await extractPdfOverlayDocument(stored.binary.slice(0));
+        const filteredPages =
+          excludedPageIndices.length > 0
+            ? extracted.pages.filter((p) => !excludedPageIndices.includes(p.pageIndex))
+            : extracted.pages;
+        const pagesToExport = filteredPages.length > 0 ? filteredPages : extracted.pages;
         const mergeData = buildWordMergeData(
           activeRecord,
           targetProfile,
@@ -1330,7 +1452,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           customMergeVars
         );
         const { blob } = await exportDocxFromPdfOverlay(
-          extracted.pages,
+          pagesToExport,
           selectedCustomTemplate.pdfOverlayFields || [],
           mergeData
         );
@@ -1342,6 +1464,7 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
             formValues.templateKind
           ),
           templateLabel: selectedCustomTemplate.name,
+          appliedXmlPrune: true,
         };
       }
       const { mergeCustomDocxTemplate } = await import('../utils/customDocxMerge');
@@ -1354,10 +1477,20 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         selectedCustomTemplate.name,
         customMergeVars
       );
+      if (excludedPageIndices.length > 0) {
+        const pruned = await removePagesFromDocxBlob(blob, excludedPageIndices);
+        return {
+          blob: pruned.blob,
+          fileName,
+          templateLabel: selectedCustomTemplate.name,
+          appliedXmlPrune: pruned.appliedXmlPrune,
+        };
+      }
       return {
         blob,
         fileName,
         templateLabel: selectedCustomTemplate.name,
+        appliedXmlPrune: true,
       };
     }
 
@@ -1368,10 +1501,20 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
       targetUsername,
       formValues
     );
+    if (excludedPageIndices.length > 0) {
+      const pruned = await removePagesFromDocxBlob(blob, excludedPageIndices);
+      return {
+        blob: pruned.blob,
+        fileName,
+        templateLabel: 'Mẫu hệ thống VNPT',
+        appliedXmlPrune: pruned.appliedXmlPrune,
+      };
+    }
     return {
       blob,
       fileName,
       templateLabel: 'Mẫu hệ thống VNPT',
+      appliedXmlPrune: true,
     };
   };
 
@@ -1384,6 +1527,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         blob: artifact.blob,
         sourceFileName: artifact.fileName,
         autoPreset: 'color-ink-bw-doc',
+        excludedVisualPageIndices:
+          excludedPageIndices.length > 0 && !artifact.appliedXmlPrune
+            ? excludedPageIndices
+            : [],
       });
       if (result.ok) {
         showToast(result.message, 'success');
@@ -1420,68 +1567,10 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
         }
       }
 
-      let exportedBlob: Blob;
-      let exportedFileName: string;
-      let templateLabel: string;
-
-      if (selectedCustomTemplate) {
-        const stored = await getWordTemplateBinary(selectedCustomTemplate.id, targetUsername);
-        if (!stored) {
-          throw new Error(
-            'Không tìm thấy dữ liệu file mẫu đã tải lên. Vui lòng chọn lại hoặc tải lại file mẫu.'
-          );
-        }
-        if (
-          selectedCustomTemplate.templateFormat === 'PDF_OVERLAY' ||
-          isPdfBinary(stored.binary)
-        ) {
-          const extracted = await extractPdfOverlayDocument(stored.binary.slice(0));
-          const mergeData = buildWordMergeData(
-            activeRecord,
-            targetProfile,
-            targetUsername,
-            formValues,
-            customMergeVars
-          );
-          const { blob } = await exportDocxFromPdfOverlay(
-            extracted.pages,
-            selectedCustomTemplate.pdfOverlayFields || [],
-            mergeData
-          );
-          exportedBlob = blob;
-          exportedFileName = buildGeneratedDocxFileName(
-            formValues.documentDateISO || activeRecord.contractDate,
-            formValues.customerName || activeRecord.customerName,
-            formValues.templateKind
-          );
-          templateLabel = selectedCustomTemplate.name;
-        } else {
-          const { mergeCustomDocxTemplate } = await import('../utils/customDocxMerge');
-          const { blob, fileName } = await mergeCustomDocxTemplate(
-            stored.binary,
-            activeRecord,
-            targetProfile,
-            targetUsername,
-            formValues,
-            selectedCustomTemplate.name,
-            customMergeVars
-          );
-          exportedBlob = blob;
-          exportedFileName = fileName;
-          templateLabel = selectedCustomTemplate.name;
-        }
-      } else {
-        const { generateVnptWordBlob } = await import('../utils/docxExport');
-        const { blob, fileName } = await generateVnptWordBlob(
-          activeRecord,
-          targetProfile,
-          targetUsername,
-          formValues
-        );
-        exportedBlob = blob;
-        exportedFileName = fileName;
-        templateLabel = 'Mẫu hệ thống VNPT';
-      }
+      const artifact = await buildCurrentContractDocxArtifact();
+      const exportedBlob = artifact.blob;
+      const exportedFileName = artifact.fileName;
+      const templateLabel = artifact.templateLabel;
 
       triggerBlobDownload(exportedBlob, exportedFileName);
 
@@ -3137,7 +3226,12 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                             }}
                             onBlur={() =>
                               setTaxRatePct(
-                                String(resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT))
+                                String(
+                                  resolveTaxRatePct(
+                                    taxRatePct,
+                                    getDefaultTaxRatePct(record?.contractDate || getTodayISODate())
+                                  )
+                                )
                               )
                             }
                             placeholder="8"
@@ -3634,6 +3728,11 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                         background: #ffffff !important;
                         overflow-y: visible !important;
                         height: auto !important;
+                        cursor: pointer !important;
+                        transition: outline-color 0.15s ease;
+                      }
+                      .vnpt-modal-word-preview .docx-wrapper > section.docx:hover {
+                        outline: 2px solid rgba(0, 90, 171, 0.35);
                       }
                     `}</style>
                     {wordPreviewLoading && (
@@ -3655,7 +3754,9 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                       selectedCustomTemplate &&
                       activePdfOverlayDoc?.templateId === selectedCustomTemplate.id ? (
                         <PdfOverlayCanvas
-                          pages={activePdfOverlayDoc.extracted.pages}
+                          pages={activePdfOverlayDoc.extracted.pages.filter(
+                            (p) => !excludedPageIndices.includes(p.pageIndex)
+                          )}
                           fields={selectedCustomTemplate.pdfOverlayFields || []}
                           dataMap={buildWordMergeData(
                             activeRecord,
@@ -3666,24 +3767,54 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
                           )}
                           editable={false}
                           zoom={wordPreviewAutoZoom}
+                          onPageDoubleClick={(origIdx, dispIdx, clientX, clientY) => {
+                            const visibleCount = activePdfOverlayDoc.extracted.pages.filter(
+                              (p) => !excludedPageIndices.includes(p.pageIndex)
+                            ).length;
+                            setPageContextMenu({
+                              displayIndex: dispIdx,
+                              originalPageIndex: origIdx,
+                              totalVisiblePages: visibleCount,
+                              x: clientX,
+                              y: clientY,
+                            });
+                          }}
                         />
                       ) : (
                         <div
                           ref={wordPreviewHostRef}
+                          onDoubleClick={handleWordPreviewDoubleClick}
                           style={{ zoom: wordPreviewAutoZoom }}
                         />
                       )}
                     </div>
-                    <div className="px-3 py-1.5 bg-white border-t border-slate-200 text-[10.5px] text-slate-500 flex items-center justify-between gap-2">
-                      <span className="truncate">
-                        Tên lưu:{' '}
-                        <strong className="font-mono text-slate-700">
-                          {formatGeneratedContractName(
-                            documentDateISO || activeRecord.contractDate,
-                            customerName || activeRecord.customerName
-                          )}
-                        </strong>
-                      </span>
+                    <div className="px-3 py-1.5 bg-white border-t border-slate-200 text-[10.5px] text-slate-500 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="truncate">
+                          Tên lưu:{' '}
+                          <strong className="font-mono text-slate-700">
+                            {formatGeneratedContractName(
+                              documentDateISO || activeRecord.contractDate,
+                              customerName || activeRecord.customerName
+                            )}
+                          </strong>
+                        </span>
+                        {excludedPageIndices.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={handleRestoreAllPages}
+                            className="shrink-0 px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer transition"
+                            title="Khôi phục lại tất cả các trang đã xóa"
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            <span>Đã xóa {excludedPageIndices.length} trang · Khôi phục</span>
+                          </button>
+                        ) : (
+                          <span className="hidden xl:inline text-[10px] text-slate-400 shrink-0">
+                            · Nhấp đúp vào trang để xóa trang thừa
+                          </span>
+                        )}
+                      </div>
                       <span className="shrink-0 text-[#005aab] font-semibold tabular-nums">
                         {TEMPLATE_LABELS[templateKind].shortTitle}
                         {wordPreviewPageCount > 0 ? ` · ${wordPreviewPageCount} trang` : ''}
@@ -4149,6 +4280,14 @@ export const WordExportModal: React.FC<WordExportModalProps> = ({
           );
         }}
         showToast={showToast}
+      />
+
+      <ContractPageActionMenu
+        menu={pageContextMenu}
+        deletedCount={excludedPageIndices.length}
+        onDeletePage={handleDeleteContractPage}
+        onRestoreAllPages={handleRestoreAllPages}
+        onClose={() => setPageContextMenu(null)}
       />
     </div>
   );

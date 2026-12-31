@@ -61,6 +61,7 @@ import {
   formatPeriodLabel,
   formatQtyVN,
   formatVND,
+  getDefaultTaxRatePct,
   getTodayISODate,
   getYearMonth,
   isPeriodLocked,
@@ -318,7 +319,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [serviceQty, setServiceQty] = useState('1');
   const [packageName, setPackageName] = useState('');
   const [feePreTax, setFeePreTax] = useState('');
-  const [taxRatePct, setTaxRatePct] = useState('8');
+  const [taxRatePct, setTaxRatePct] = useState(() => String(getDefaultTaxRatePct()));
+  const manualTaxRateRef = useRef(false);
   const [serviceTaxOverride, setServiceTaxOverride] = useState('');
   const [equipmentFee, setEquipmentFee] = useState('0');
   const [equipmentQty, setEquipmentQty] = useState('0');
@@ -576,8 +578,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setServiceQty(formatQtyVN(parseVnIntegerInput(editingRecord.serviceQty, 1, 1)));
       setPackageName(editingRecord.packageName || '');
       setFeePreTax(String(Number(editingRecord.feePreTax) || 0));
+      manualTaxRateRef.current = true;
       setTaxRatePct(
-        String(resolveTaxRatePct(editingRecord.taxRatePct, DEFAULT_TAX_RATE_PCT))
+        String(
+          resolveTaxRatePct(
+            editingRecord.taxRatePct,
+            getDefaultTaxRatePct(editingRecord.contractDate || editingRecord.invoiceDate || '2026-12-31')
+          )
+        )
       );
       setServiceTaxOverride(
         editingRecord.serviceTaxOverride !== undefined &&
@@ -707,8 +715,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
           if (near !== undefined) return near;
           return Math.round(ratioPct * 100) / 100;
         }
-        return DEFAULT_TAX_RATE_PCT;
+        return getDefaultTaxRatePct(invIso || getTodayISODate());
       })();
+      manualTaxRateRef.current = Boolean(
+        (Number(prefillInvoice.feePreTax) || 0) > 0 &&
+          (Number(prefillInvoice.totalAfterTax) || 0) >= (Number(prefillInvoice.feePreTax) || 0)
+      );
       setTaxRatePct(String(inferredTaxPct));
       const preInv = Number(prefillInvoice.feePreTax) || 0;
       const postInv = Number(prefillInvoice.totalAfterTax) || 0;
@@ -844,8 +856,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setFeePreTax(
         prefillDraft.feePreTax && prefillDraft.feePreTax > 0 ? String(prefillDraft.feePreTax) : ''
       );
+      manualTaxRateRef.current = prefillDraft.taxRatePct !== undefined;
       setTaxRatePct(
-        String(resolveTaxRatePct(prefillDraft.taxRatePct, DEFAULT_TAX_RATE_PCT))
+        String(
+          resolveTaxRatePct(
+            prefillDraft.taxRatePct,
+            getDefaultTaxRatePct(prefillDraft.contractDate || getTodayISODate())
+          )
+        )
       );
       setServiceTaxOverride(
         prefillDraft.serviceTaxOverride !== undefined &&
@@ -949,7 +967,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setFeePreTax(
         prefillQuote.feePreTax && prefillQuote.feePreTax > 0 ? String(prefillQuote.feePreTax) : ''
       );
-      setTaxRatePct(String(DEFAULT_TAX_RATE_PCT));
+      manualTaxRateRef.current = false;
+      setTaxRatePct(String(getDefaultTaxRatePct()));
       setServiceTaxOverride('');
       setEquipmentFee(
         prefillQuote.equipmentFee && prefillQuote.equipmentFee > 0
@@ -1049,7 +1068,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       setServiceQty('1');
       setPackageName('');
       setFeePreTax('');
-      setTaxRatePct(String(DEFAULT_TAX_RATE_PCT));
+      manualTaxRateRef.current = false;
+      setTaxRatePct(String(getDefaultTaxRatePct()));
       setServiceTaxOverride('');
       setEquipmentFee('0');
       setEquipmentQty('0');
@@ -1094,6 +1114,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     );
     setContractNumber(nextNum);
   }, [open, editingRecord, selectedServices, contractDate, allRecords, generatedContracts]);
+
+  useEffect(() => {
+    if (!open || editingRecord || manualTaxRateRef.current || serviceTaxOverride.trim() !== '') {
+      return;
+    }
+    const nextDefault = String(getDefaultTaxRatePct(contractDate));
+    setTaxRatePct((cur) => (cur === '8' || cur === '10' || cur === '' ? nextDefault : cur));
+  }, [open, editingRecord, contractDate, serviceTaxOverride]);
 
   useEffect(() => {
     if (!open || manualTemplateOverrideRef.current) return;
@@ -2498,7 +2526,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
       serviceQty: parseVnIntegerInput(serviceQty, 1, 1),
       packageName: packageName.trim(),
       feePreTax: feeVal,
-      taxRatePct: resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT),
+      taxRatePct: resolveTaxRatePct(taxRatePct, getDefaultTaxRatePct(contractDate)),
       ...(serviceTaxOverride.trim() !== ''
         ? { serviceTaxOverride: parseVnIntegerInput(serviceTaxOverride, 0, 0) }
         : {}),
@@ -2539,7 +2567,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const hasEquipmentValues = numericEquipFee > 0 || numericEquipQty > 0;
   const equipmentExpanded = showEquipmentFields || hasEquipmentValues || isVnptCaSelected;
 
-  const liveTaxRatePct = resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT);
+  const liveTaxRatePct = resolveTaxRatePct(taxRatePct, getDefaultTaxRatePct(contractDate));
   const liveTaxMultiplier = 1 + liveTaxRatePct / 100;
   const liveAutoServiceTax = Math.round(liveSubtotalPreTax * liveTaxMultiplier) - liveSubtotalPreTax;
   const hasManualTaxInput = serviceTaxOverride.trim() !== '';
@@ -3967,6 +3995,7 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                             key={rate}
                             type="button"
                             onClick={() => {
+                              manualTaxRateRef.current = true;
                               setTaxRatePct(String(rate));
                               setServiceTaxOverride('');
                             }}
@@ -3989,13 +4018,16 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       step="0.5"
                       value={taxRatePct}
                       onChange={(e) => {
+                        manualTaxRateRef.current = true;
                         setTaxRatePct(e.target.value);
                         setServiceTaxOverride('');
                       }}
                       onBlur={() =>
-                        setTaxRatePct(String(resolveTaxRatePct(taxRatePct, DEFAULT_TAX_RATE_PCT)))
+                        setTaxRatePct(
+                          String(resolveTaxRatePct(taxRatePct, getDefaultTaxRatePct(contractDate)))
+                        )
                       }
-                      placeholder="8"
+                      placeholder={String(getDefaultTaxRatePct(contractDate))}
                       className="w-full h-10 sm:h-8 px-2 rounded-lg border border-slate-300 text-xs font-bold tabular-nums text-amber-700 focus:outline-none focus:border-[#005aab]"
                     />
                   </div>

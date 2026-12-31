@@ -427,11 +427,30 @@ export function numberToVietnameseCurrencyWords(amount: number): string {
   return sentence.charAt(0).toUpperCase() + sentence.slice(1) + ' đồng chẵn./.';
 }
 
-export const DEFAULT_TAX_RATE_PCT = 8;
+export const TAX_RATE_2027_START_ISO = '2027-01-01';
+export const PRE_2027_TAX_RATE_PCT = 8;
+export const POST_2027_TAX_RATE_PCT = 10;
+
+/**
+ * Thuế suất GTGT mặc định theo mốc thời gian:
+ * - Đến hết 31/12/2026: 8%
+ * - Từ 01/01/2027 trở đi: 10%
+ */
+export function getDefaultTaxRatePct(dateISO?: string | null): number {
+  const effectiveISO =
+    dateISO && /^\d{4}-\d{2}-\d{2}/.test(dateISO.trim())
+      ? dateISO.trim().slice(0, 10)
+      : getTodayISODate();
+  return effectiveISO >= TAX_RATE_2027_START_ISO
+    ? POST_2027_TAX_RATE_PCT
+    : PRE_2027_TAX_RATE_PCT;
+}
+
+export const DEFAULT_TAX_RATE_PCT = getDefaultTaxRatePct();
 
 export function resolveTaxRatePct(
   raw: number | string | null | undefined,
-  fallback = DEFAULT_TAX_RATE_PCT
+  fallback = getDefaultTaxRatePct()
 ): number {
   if (raw === undefined || raw === null) return fallback;
   if (typeof raw === 'string') {
@@ -448,7 +467,7 @@ export function resolveTaxRatePct(
 export function computeTaxRatePctFromAmount(
   taxAmount: number,
   feePreTax: number,
-  fallback = DEFAULT_TAX_RATE_PCT
+  fallback = getDefaultTaxRatePct()
 ): number {
   if (!Number.isFinite(feePreTax) || feePreTax <= 0) return fallback;
   const pct = (Math.max(0, taxAmount) / feePreTax) * 100;
@@ -459,7 +478,10 @@ export function computeRecordMetrics(rec: ContractRecord, selectedPeriod: string
   const unitFeePreTax = Number(rec.feePreTax) || 0;
   const serviceQty = parseVnIntegerInput(rec.serviceQty, 1, 1);
   const feePreTax = Math.round(unitFeePreTax * serviceQty);
-  const taxRatePct = resolveTaxRatePct(rec.taxRatePct, DEFAULT_TAX_RATE_PCT);
+  const fallbackTaxForRecord = getDefaultTaxRatePct(
+    rec.contractDate || rec.invoiceDate || '2026-12-31'
+  );
+  const taxRatePct = resolveTaxRatePct(rec.taxRatePct, fallbackTaxForRecord);
   const taxMultiplier = 1 + taxRatePct / 100;
   const equipFeePreTax = Number(rec.equipmentFee) || 0;
   const equipQty = Number(rec.equipmentQty) || 0;

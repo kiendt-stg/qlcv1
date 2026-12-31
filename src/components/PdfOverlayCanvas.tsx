@@ -32,6 +32,12 @@ interface PdfOverlayCanvasProps {
   onSelectFieldId?: (id: string | null) => void;
   onUpsertField?: (field: PdfOverlayField) => void;
   onRemoveField?: (id: string) => void;
+  onPageDoubleClick?: (
+    pageIndex: number,
+    displayIndex: number,
+    clientX: number,
+    clientY: number
+  ) => void;
 }
 
 interface FloatingPdfPickerState {
@@ -77,6 +83,7 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
   onSelectFieldId,
   onUpsertField,
   onRemoveField,
+  onPageDoubleClick,
 }) => {
   const [picker, setPicker] = useState<FloatingPdfPickerState | null>(null);
   const [tagSearch, setTagSearch] = useState('');
@@ -307,7 +314,7 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
 
   return (
     <div className="flex flex-col items-center gap-4 select-none">
-      {pages.map((page) => {
+      {pages.map((page, displayIdx) => {
         const displayWidthPx = Math.round(page.widthPt * 1.3333 * zoom);
         const displayHeightPx = Math.round(page.heightPt * 1.3333 * zoom);
         const scalePtToDisplayPx = displayWidthPx / Math.max(1, page.widthPt);
@@ -326,10 +333,25 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
             {pages.length > 1 && (
               <div
                 style={{ width: `${displayWidthPx}px` }}
-                className="flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold text-slate-600"
+                onDoubleClick={(e) => {
+                  if (onPageDoubleClick) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setPicker(null);
+                    onPageDoubleClick(page.pageIndex, displayIdx, e.clientX, e.clientY);
+                  }
+                }}
+                title={
+                  onPageDoubleClick
+                    ? 'Nhấp đúp để mở menu xóa trang này'
+                    : undefined
+                }
+                className={`flex items-center justify-between px-2 py-0.5 text-[11px] font-semibold text-slate-600 ${
+                  onPageDoubleClick ? 'cursor-pointer hover:text-rose-700' : ''
+                }`}
               >
                 <span>
-                  Trang {page.pageIndex + 1} / {pages.length}
+                  Trang {displayIdx + 1} / {pages.length}
                 </span>
                 <span className="text-[10.5px] text-[#005aab] tabular-nums">
                   {pageFields.length > 0 ? `${pageFields.length} biến đã gắn` : 'Chưa gắn biến'}
@@ -343,12 +365,26 @@ export const PdfOverlayCanvas: React.FC<PdfOverlayCanvasProps> = ({
               onMouseDown={(e) => handleSurfaceMouseDown(page.pageIndex, e)}
               onMouseMove={(e) => handleSurfaceMouseMove(page.pageIndex, e)}
               onMouseUp={(e) => handleSurfaceMouseUp(page.pageIndex, e)}
+              onDoubleClick={(e) => {
+                if (!onPageDoubleClick) return;
+                const el = e.target as HTMLElement | null;
+                if (editable && el?.closest('[data-pdf-interactive="true"]')) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setPicker(null);
+                onPageDoubleClick(page.pageIndex, displayIdx, e.clientX, e.clientY);
+              }}
               style={{
                 width: `${displayWidthPx}px`,
                 height: `${displayHeightPx}px`,
               }}
+              title={
+                onPageDoubleClick
+                  ? 'Nhấp đúp vào trang để mở menu xóa trang dư thừa'
+                  : undefined
+              }
               className={`relative bg-white shadow-md border border-slate-300 overflow-hidden shrink-0 ${
-                editable ? 'cursor-crosshair' : ''
+                editable ? 'cursor-crosshair' : onPageDoubleClick ? 'cursor-pointer' : ''
               }`}
             >
               {/* 100% Pixel-Perfect Original PDF Page */}

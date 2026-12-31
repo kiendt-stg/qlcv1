@@ -10,7 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { CustomerDirectoryItem, ToastType } from '../types';
-import { formatVND } from '../utils/formatters';
+import { formatVND, getDefaultTaxRatePct } from '../utils/formatters';
 import { QuoteTemplateMeta, collectSuggestedPackages } from '../utils/quoteStore';
 import {
   AiQuoteAdvisorResult,
@@ -337,7 +337,8 @@ export const AiSmartQuotePanel: React.FC<AiSmartQuotePanelProps> = ({
             <div className="space-y-2.5">
               {result.plans.map((plan, idx) => {
                 const totalPreTax = plan.feePreTax + plan.equipmentFee;
-                const totalAfterVat = Math.round(totalPreTax * 1.08);
+                const vatPct = getDefaultTaxRatePct();
+                const totalAfterVat = Math.round(totalPreTax * (1 + vatPct / 100));
                 return (
                   <div
                     key={idx}

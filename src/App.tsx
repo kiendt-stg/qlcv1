@@ -542,6 +542,7 @@ import {
   formatQtyVN,
   formatVND,
   getDefaultDateInPeriod,
+  getDefaultTaxRatePct,
   getRecordOriginMonth,
   getTodayISODate,
   getYearMonth,
@@ -3726,7 +3727,7 @@ export default function App() {
     packageName: draft.packageName.trim() || undefined,
     cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
     feePreTax: Math.max(0, Number(draft.feePreTax) || 0),
-    taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+    taxRatePct: resolveTaxRatePct(draft.taxRatePct, getDefaultTaxRatePct(draft.contractDate)),
     ...(draft.serviceTaxOverride.trim() !== ''
       ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
       : {}),
@@ -3829,7 +3830,7 @@ export default function App() {
         serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
         packageName: draft.packageName.trim(),
         feePreTax: feeVal,
-        taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+        taxRatePct: resolveTaxRatePct(draft.taxRatePct, getDefaultTaxRatePct(targetContractDate)),
         ...(draft.serviceTaxOverride.trim() !== ''
           ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
           : {}),
@@ -3932,7 +3933,7 @@ export default function App() {
       packageName: draft.packageName.trim(),
       cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
       feePreTax: Math.max(0, Number(draft.feePreTax) || 0),
-      taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+      taxRatePct: resolveTaxRatePct(draft.taxRatePct, getDefaultTaxRatePct(draft.contractDate)),
       ...(draft.serviceTaxOverride.trim() !== ''
         ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
         : {}),
@@ -4017,7 +4018,7 @@ export default function App() {
       cycleMonths: String(p.cycleMonths || 12),
       serviceQty: String(p.serviceQty || 1),
       feePreTax: String(Math.max(0, Math.round(Number(p.feePreTax) || 0))),
-      taxRatePct: String(DEFAULT_TAX_RATE_PCT),
+      taxRatePct: String(getDefaultTaxRatePct()),
       serviceTaxOverride: '',
       equipmentFee: String(Math.max(0, Math.round(Number(p.equipmentFee) || 0))),
       equipmentQty: String(Math.max(0, Math.round(Number(p.equipmentQty) || 0))),
@@ -4245,7 +4246,7 @@ export default function App() {
         serviceQty: parseVnIntegerInput(draft.serviceQty, 1, 1),
         packageName: draft.packageName.trim(),
         feePreTax: feeVal,
-        taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+        taxRatePct: resolveTaxRatePct(draft.taxRatePct, getDefaultTaxRatePct(targetContractDate)),
         ...(draft.serviceTaxOverride.trim() !== ''
           ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
           : {}),
@@ -4305,7 +4306,7 @@ export default function App() {
       packageName: draft.packageName.trim() || undefined,
       cycleMonths: Math.max(0, Math.round(Number(draft.cycleMonths) || 0)),
       feePreTax: feeVal,
-      taxRatePct: resolveTaxRatePct(draft.taxRatePct, DEFAULT_TAX_RATE_PCT),
+      taxRatePct: resolveTaxRatePct(draft.taxRatePct, getDefaultTaxRatePct(targetContractDate)),
       ...(draft.serviceTaxOverride.trim() !== ''
         ? { serviceTaxOverride: parseVnIntegerInput(draft.serviceTaxOverride, 0, 0) }
         : {}),
@@ -5268,9 +5269,9 @@ export default function App() {
                   row['Thuế (%)'] ??
                   row['ThueGTGT'] ??
                   row['Thuế GTGT'] ??
-                  DEFAULT_TAX_RATE_PCT
+                  getDefaultTaxRatePct(contractDate)
               ),
-              DEFAULT_TAX_RATE_PCT
+              getDefaultTaxRatePct(contractDate)
             ),
             ...(row['TienThue_VND'] !== undefined && String(row['TienThue_VND']).trim() !== ''
               ? {

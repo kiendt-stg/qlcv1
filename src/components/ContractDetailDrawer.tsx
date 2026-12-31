@@ -45,6 +45,7 @@ import {
   getYearMonth,
   isPeriodLocked,
   isRecordLocked,
+  getDefaultTaxRatePct,
   parseRecordServices,
   parseVnIntegerInput,
 } from '../utils/formatters';
@@ -124,7 +125,7 @@ export const ContractDetailDrawer: React.FC<ContractDetailDrawerProps> = ({
   const [invoiceDateDraft, setInvoiceDateDraft] = useState('');
   const [invoiceNoDraft, setInvoiceNoDraft] = useState('');
   const [paymentDateDraft, setPaymentDateDraft] = useState('');
-  const [taxRateDraft, setTaxRateDraft] = useState('8');
+  const [taxRateDraft, setTaxRateDraft] = useState(() => String(getDefaultTaxRatePct()));
   const [taxAmountDraft, setTaxAmountDraft] = useState('0');
   const [showServicePassword, setShowServicePassword] = useState(false);
 

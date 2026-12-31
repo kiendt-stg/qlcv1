@@ -19,7 +19,8 @@ export function buildScanSignFileName(): string {
  */
 export async function convertDocxBlobToContractHtml(
   docxBlob: Blob,
-  docTitle = 'HopDong'
+  docTitle = 'HopDong',
+  excludedVisualPageIndices: number[] = []
 ): Promise<string> {
   const buffer = await docxBlob.arrayBuffer();
   const { renderAsync } = await import('docx-preview');
@@ -32,12 +33,22 @@ export async function convertDocxBlobToContractHtml(
     ignoreWidth: false,
     ignoreHeight: false,
     breakPages: true,
-    experimental: true,
+    experimental: false,
     useBase64URL: true,
     renderHeaders: true,
     renderFooters: true,
     ignoreLastRenderedPageBreak: false,
   });
+
+  if (excludedVisualPageIndices.length > 0) {
+    const excludedSet = new Set(excludedVisualPageIndices);
+    const sections = Array.from(bodyHost.querySelectorAll('section.docx'));
+    sections.forEach((sec, idx) => {
+      if (excludedSet.has(idx)) {
+        sec.remove();
+      }
+    });
+  }
 
   const stylesHtml = styleHost.innerHTML || '';
   const bodyHtml = bodyHost.innerHTML || '';
@@ -52,7 +63,10 @@ export async function convertDocxBlobToContractHtml(
     '    @page { size: A4; margin: 0; }',
     '    html, body { margin: 0; padding: 0; background: #ffffff; color: #000000; font-family: "Times New Roman", Times, serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }',
     '    .docx-wrapper { background: #ffffff !important; padding: 0 !important; margin: 0 !important; display: block !important; }',
-    '    section.docx { margin: 0 auto !important; box-shadow: none !important; border: none !important; background: #ffffff !important; page-break-after: always; break-after: page; }',
+    '    section.docx { margin: 0 auto !important; box-shadow: none !important; border: none !important; background: #ffffff !important; page-break-after: always; break-after: page; box-sizing: border-box !important; }',
+    '    section.docx > header, section.docx > footer, section.docx > article { width: 100% !important; max-width: 100% !important; min-width: 0 !important; box-sizing: border-box !important; }',
+    '    section.docx p { max-width: 100% !important; box-sizing: border-box !important; overflow-wrap: break-word; }',
+    '    section.docx table { max-width: 100% !important; box-sizing: border-box !important; }',
     '    section.docx:last-child { page-break-after: auto; break-after: auto; }',
     '  </style>',
     stylesHtml,
@@ -130,13 +144,18 @@ export async function sendDocxBlobToScanSign(params: {
   blob: Blob;
   sourceFileName?: string;
   autoPreset?: string;
+  excludedVisualPageIndices?: number[];
 }): Promise<SendToScanSignResult> {
   const fileName = buildScanSignFileName();
   const docTitle =
     String(params.sourceFileName || '')
       .replace(/\.(docx?|pdf)$/i, '')
       .trim() || fileName.replace(/\.pdf$/i, '');
-  const html = await convertDocxBlobToContractHtml(params.blob, docTitle);
+  const html = await convertDocxBlobToContractHtml(
+    params.blob,
+    docTitle,
+    params.excludedVisualPageIndices
+  );
   return sendContractHtmlToScanSign({
     html,
     fileName,

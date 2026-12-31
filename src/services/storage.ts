@@ -43,6 +43,7 @@ import {
   formatPeriodLabel,
   formatVND,
   isRecordLocked,
+  getDefaultTaxRatePct,
   normalizePhoneVN,
   parseRecordServices,
 } from '../utils/formatters';
@@ -319,8 +320,14 @@ function describeRecordDiff(prev: ContractRecord, next: ContractRecord): {
   if (prevSvcQty !== nextSvcQty) {
     changes.push(`SL DV: ${prevSvcQty.toLocaleString('vi-VN')} → ${nextSvcQty.toLocaleString('vi-VN')}`);
   }
-  const prevTaxPct = prev.taxRatePct !== undefined ? Number(prev.taxRatePct) : 8;
-  const nextTaxPct = next.taxRatePct !== undefined ? Number(next.taxRatePct) : 8;
+  const prevTaxPct =
+    prev.taxRatePct !== undefined
+      ? Number(prev.taxRatePct)
+      : getDefaultTaxRatePct(prev.contractDate || prev.invoiceDate || '2026-12-31');
+  const nextTaxPct =
+    next.taxRatePct !== undefined
+      ? Number(next.taxRatePct)
+      : getDefaultTaxRatePct(next.contractDate || next.invoiceDate || '2026-12-31');
   if (prevTaxPct !== nextTaxPct) {
     changes.push(`Thuế GTGT: ${prevTaxPct}% → ${nextTaxPct}%`);
   }

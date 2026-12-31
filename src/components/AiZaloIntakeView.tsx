@@ -42,6 +42,7 @@ import {
   computeTaxRatePctFromAmount,
   formatQtyVN,
   formatVND,
+  getDefaultTaxRatePct,
   getTodayISODate,
   parseVnIntegerInput,
   resolveTaxRatePct,
@@ -204,7 +205,7 @@ function createEmptyDraft(defaultService = ''): AiIntakeFormDraft {
     cycleMonths: '12',
     serviceQty: '1',
     feePreTax: '0',
-    taxRatePct: '8',
+    taxRatePct: String(getDefaultTaxRatePct()),
     serviceTaxOverride: '',
     equipmentFee: '0',
     equipmentQty: '0',
@@ -1919,10 +1920,12 @@ export const AiZaloIntakeView: React.FC<AiZaloIntakeViewProps> = ({
                   onBlur={() =>
                     setDraft((prev) => ({
                       ...prev,
-                      taxRatePct: String(resolveTaxRatePct(prev.taxRatePct, DEFAULT_TAX_RATE_PCT)),
+                      taxRatePct: String(
+                        resolveTaxRatePct(prev.taxRatePct, getDefaultTaxRatePct(prev.contractDate))
+                      ),
                     }))
                   }
-                  placeholder="8"
+                  placeholder={String(getDefaultTaxRatePct(draft.contractDate))}
                   className="w-full h-8 px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-amber-700 tabular-nums"
                 />
               </div>

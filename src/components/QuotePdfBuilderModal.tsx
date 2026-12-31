@@ -16,6 +16,7 @@ import {
   formatDateVN,
   formatVND,
   getTodayISODate,
+  getDefaultTaxRatePct,
   normalizeUnitHeader,
   numberToVietnameseCurrencyWords,
 } from '../utils/formatters';
@@ -91,7 +92,7 @@ export const QuotePdfBuilderModal: React.FC<QuotePdfBuilderModalProps> = ({
   const [quoteDate, setQuoteDate] = useState(getTodayISODate);
   const [validDays, setValidDays] = useState(15);
   const [priceIncludesVat, setPriceIncludesVat] = useState<boolean>(true);
-  const [vatRate, setVatRate] = useState<number>(DEFAULT_TAX_RATE_PCT);
+  const [vatRate, setVatRate] = useState<number>(() => getDefaultTaxRatePct());
 
   // Customer fields
   const [customerSearch, setCustomerSearch] = useState('');
